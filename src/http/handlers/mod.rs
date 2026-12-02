@@ -4,6 +4,7 @@ pub mod auth;
 pub mod dashboard;
 pub mod deals;
 pub mod lookups;
+pub mod mail_previews;
 pub mod partners;
 pub mod pipelines;
 pub mod products;

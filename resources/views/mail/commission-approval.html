@@ -1,0 +1,14 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}{{ partner }} earned {{ amount }} on {{ deal }}. It's waiting for your approval.{% endblock %}
+
+{% block content %}
+<h1>Commission waiting for approval</h1>
+<p>Hi {{ name }}, a deal sourced by <strong>{{ partner }}</strong> was won, so their commission has accrued. Approve it when you're happy, then mark it paid once the money goes out.</p>
+{{ ui.figure("Commission", amount, rate ~ " of " ~ base, "blue") }}
+{{ ui.facts([["Partner", partner], ["Deal", deal], ["Organization", organization]]) }}
+{{ ui.button("Review commissions", url) }}
+{% endblock %}
+
+{% block footer_note %}Sent to owners and admins of {{ workspace }} when commission accrues.{% endblock %}

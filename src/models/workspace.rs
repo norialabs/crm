@@ -15,6 +15,7 @@ pub struct Workspace {
     pub currency: String,
     #[default]
     pub timezone: String,
+    pub telegram_chat: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -12,7 +12,9 @@ the commission owed to them, the product catalogue, and the follow-ups that keep
 - `src/http/handlers/` - one file per area, with sub-resources as inline modules.
 - `src/actions/` - multi-step domain operations: creating workspaces, invitations, the deal lifecycle.
 - `src/models/` - one file per area: models, their enums and scopes together.
-- `src/money.rs` - minor units, currency exponents and basis points.
+- `src/money.rs` - minor units, currency exponents, basis points and how amounts display.
+- `src/mail.rs`, `src/notifications.rs`, `src/telegram.rs` - the mailables, the business events that
+  send email and Telegram alerts, and the Telegram channel, formatter and error reporter.
 - `src/console/` - the schedule, `invitations:prune` and the local-only `demo:seed`.
 - `database/migrations/` - raw SQL, carried by each migration.
 - `resources/js/` - pages, `components/` by area, `layouts.tsx`, `types.ts`, `lib/format.ts`.

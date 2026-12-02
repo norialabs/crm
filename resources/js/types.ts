@@ -46,6 +46,7 @@ export interface Workspace {
     slug: string;
     currency: string;
     timezone: string;
+    telegram_chat: string | null;
 }
 
 export interface PipelineStage {

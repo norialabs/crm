@@ -1,0 +1,14 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}{{ workspace }} paid your commission of {{ amount }}.{% endblock %}
+
+{% block content %}
+<h1>Your commission was paid</h1>
+<p>Hi {{ partner }}, {{ workspace }} has paid your commission for the deal below. Thank you for the business.</p>
+{{ ui.figure("Amount paid", amount, "Paid " ~ paid_on, "green") }}
+{{ ui.facts([["Deal", deal], ["Customer", organization], ["Payment reference", reference]]) }}
+{% call ui.note() %}Questions about this payment? Reply to this email and it will reach {{ workspace }}.{% endcall %}
+{% endblock %}
+
+{% block footer_note %}Remittance advice from {{ workspace }} to {{ partner }}.{% endblock %}

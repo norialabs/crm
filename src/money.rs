@@ -34,6 +34,43 @@ impl Money {
     }
 }
 
+pub fn display(minor: i64, currency: &str) -> String {
+    let exponent = exponent(currency);
+    let unit = 10_i64.pow(exponent);
+    let (whole, fraction) = (minor.abs() / unit, minor.abs() % unit);
+
+    let digits = whole.to_string();
+    let mut grouped = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+
+    let sign = if minor < 0 { "-" } else { "" };
+
+    if fraction == 0 {
+        format!("{currency} {sign}{grouped}")
+    } else {
+        format!(
+            "{currency} {sign}{grouped}.{fraction:0width$}",
+            width = exponent as usize
+        )
+    }
+}
+
+pub fn display_bps(bps: i32) -> String {
+    let whole = bps / 100;
+    let fraction = bps % 100;
+
+    match fraction {
+        0 => format!("{whole}%"),
+        f if f % 10 == 0 => format!("{whole}.{}%", f / 10),
+        f => format!("{whole}.{f:02}%"),
+    }
+}
+
 pub fn exponent(currency: &str) -> u32 {
     if ZERO_DECIMAL_CURRENCIES.contains(&currency) {
         0
@@ -73,6 +110,17 @@ mod tests {
         assert_eq!(Money::from_decimal(&decimal("1.005"), "KES"), None);
         assert_eq!(Money::from_decimal(&decimal("12.5"), "UGX"), None);
         assert_eq!(Money::from_decimal(&decimal("-1"), "KES"), None);
+    }
+
+    #[test]
+    fn amounts_display_grouped_with_cents_only_when_present() {
+        assert_eq!(display(5_400_000, "KES"), "KES 54,000");
+        assert_eq!(display(125_050, "KES"), "KES 1,250.50");
+        assert_eq!(display(1_250, "UGX"), "UGX 1,250");
+        assert_eq!(display(5, "KES"), "KES 0.05");
+        assert_eq!(display_bps(1_250), "12.5%");
+        assert_eq!(display_bps(1_862), "18.62%");
+        assert_eq!(display_bps(1_000), "10%");
     }
 
     #[test]

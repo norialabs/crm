@@ -1,0 +1,14 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}{% if overdue %}{{ overdue | length }} overdue, {% endif %}{{ today | length }} due today in {{ workspace }}.{% endblock %}
+
+{% block content %}
+<h1>Your day in {{ workspace }}</h1>
+<p>Good morning {{ name }}. {% if overdue %}You have <strong>{{ overdue | length }} overdue</strong> and {{ today | length }} due today.{% else %}You have {{ today | length }} due today.{% endif %}</p>
+{{ ui.tasks("Overdue", overdue, overdue=true) }}
+{{ ui.tasks("Due today", today) }}
+{{ ui.button("Open my tasks", url) }}
+{% endblock %}
+
+{% block footer_note %}Daily digest, sent at 07:00 {{ timezone }} on days you have tasks due.{% endblock %}

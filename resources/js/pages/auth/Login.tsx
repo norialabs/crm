@@ -33,7 +33,15 @@ export default function Login() {
                             }}
                         />
                     </Field>
-                    <Field label="Password" error={form.errors.password}>
+                    <Field
+                        label="Password"
+                        error={form.errors.password}
+                        hint={
+                            <Link href="/forgot-password" className="text-primary underline-offset-4 hover:underline">
+                                Forgot your password?
+                            </Link>
+                        }
+                    >
                         <PasswordInput
                             placeholder="Your password"
                             autoComplete="current-password"

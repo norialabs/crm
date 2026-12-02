@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::actions;
 use crate::models::{Invitation, Membership, Role, User, Workspace};
+use crate::notifications;
 use crate::tenancy::{self, Tenant};
 
 #[laravel::input]
@@ -65,6 +66,8 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let workspace = actions::workspaces::create(&user, &form.name, &form.currency).await?;
 
+    notifications::settle(notifications::welcome(&user, &workspace).await);
+
     Ok(Redirect::to(format!("/w/{}", workspace.slug)))
 }
 
@@ -78,6 +81,12 @@ pub mod settings {
         name: String,
         #[validate(required, timezone, max_length(64))]
         timezone: String,
+        #[validate(
+            max_length(64),
+            regex(r"\A(-?[0-9]{5,20}|@[A-Za-z0-9_]{5,32})\z"),
+            label = "Telegram chat"
+        )]
+        telegram_chat: Option<String>,
     }
 
     #[derive(Serialize)]
@@ -140,11 +149,40 @@ pub mod settings {
 
         update!(workspace {
             name: &form.name,
-            timezone: &form.timezone
+            timezone: &form.timezone,
+            telegram_chat: form.telegram_chat.clone(),
         })
         .await?;
 
         inertia::flash("toast", "Workspace settings saved.")?;
+
+        Ok(Redirect::back())
+    }
+}
+
+pub mod telegram_test {
+    use super::*;
+    use crate::telegram::{self, TelegramMessage};
+
+    pub async fn store(tenant: Tenant) -> laravel::Result<Redirect> {
+        tenant.require_manager()?;
+
+        let workspace = Workspace::find_or_fail(tenant.workspace_id).await?;
+
+        let Some(chat) = workspace.telegram_chat.clone() else {
+            invalid!(telegram_chat => "Save a Telegram chat first.");
+        };
+
+        let message = TelegramMessage::titled("🔔", "Noria CRM is connected")
+            .headline(&workspace.name)
+            .line("Deals won and lost, new deals, commission and new team members will be posted here.")
+            .button("Open the pipeline", &laravel::url::to(&tenant.path("/deals")));
+
+        if let Err(error) = telegram::deliver(&chat, &message).await {
+            invalid!(telegram_chat => error.to_string());
+        }
+
+        inertia::flash("toast", "Test message sent to Telegram.")?;
 
         Ok(Redirect::back())
     }
@@ -298,7 +336,7 @@ pub mod invitations {
             laravel::abort!(403);
         }
 
-        let (_, token) = tenant
+        let (invitation, token) = tenant
             .scope(async || {
                 let seated = Membership::query()
                     .join("users", User::id.eq(Membership::user_id))
@@ -313,6 +351,10 @@ pub mod invitations {
                 actions::workspaces::invite(tenant.workspace_id, tenant.user_id, &form.email, form.role).await
             })
             .await?;
+
+        let inviter = User::find_or_fail(tenant.user_id).await?;
+        let workspace = Workspace::find_or_fail(tenant.workspace_id).await?;
+        notifications::settle(notifications::invitation(&invitation, &token, &inviter, &workspace).await);
 
         inertia::flash("invitation_url", laravel::url::to(&format!("/invitations/{token}")))?;
         inertia::flash("toast", format!("Invitation created for {}.", form.email))?;
@@ -395,7 +437,11 @@ pub mod invitations {
             }
         };
 
+        let (workspace_id, role, inviter_id) = (invitation.workspace_id, invitation.role, invitation.inviter_id);
+
         actions::workspaces::accept(invitation, &user).await?;
+
+        notifications::settle(notifications::member_joined(workspace_id, &user, role, inviter_id).await);
 
         Ok(Redirect::to(format!("/w/{slug}")))
     }

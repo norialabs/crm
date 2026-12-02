@@ -1,4 +1,4 @@
-use laravel::auth::Auth;
+use laravel::auth::{Auth, Passwords};
 use laravel::hash::Password;
 use laravel::inertia::{self, Inertia, Page, props};
 use laravel::model::create;
@@ -9,6 +9,7 @@ use laravel::validation::ValidRequest;
 use crate::actions;
 use crate::http::handlers::workspaces;
 use crate::models::User;
+use crate::notifications;
 
 #[laravel::input]
 #[validate(anyone)]
@@ -78,6 +79,8 @@ pub async fn register(auth: Auth<User>, Valid(form): Valid<Register>) -> laravel
 
     let workspace = actions::workspaces::create(&user, &form.workspace, &form.currency).await?;
 
+    notifications::settle(notifications::welcome(&user, &workspace).await);
+
     auth.login(&user).await?;
 
     Ok(Redirect::to(format!("/w/{}", workspace.slug)))
@@ -89,4 +92,84 @@ pub async fn logout(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redir
     inertia.clear_history();
 
     Ok(redirect!(show_login))
+}
+
+pub mod passwords {
+    use super::*;
+
+    #[laravel::input]
+    #[validate(anyone)]
+    pub struct ForgotPassword {
+        #[transform(lowercase)]
+        #[validate(required, email)]
+        email: String,
+    }
+
+    #[laravel::input]
+    #[validate(anyone)]
+    pub struct ResetPassword {
+        #[validate(required)]
+        token: String,
+        #[transform(lowercase)]
+        #[validate(required, email)]
+        email: String,
+        #[validate(required, password, confirmed)]
+        password: Password,
+    }
+
+    #[laravel::query]
+    pub struct ResetLink {
+        #[default]
+        email: String,
+    }
+
+    pub async fn show_forgot() -> Page {
+        inertia::render("auth/ForgotPassword", ())
+    }
+
+    pub async fn send_link(
+        passwords: Passwords<User>,
+        Valid(form): Valid<ForgotPassword>,
+    ) -> laravel::Result<Redirect> {
+        passwords
+            .send_reset_link_with(&form.email, async |user, token| {
+                let url = route!(show_reset, token = &token, email = &form.email)?;
+
+                notifications::reset_link(&user, url).await
+            })
+            .await?;
+
+        inertia::flash(
+            "status",
+            "If that email has an account, a reset link is on its way. It works for 60 minutes.",
+        )?;
+
+        Ok(Redirect::back())
+    }
+
+    #[laravel::auth::page(reset_password)]
+    pub async fn show_reset(
+        passwords: Passwords<User>,
+        Params(token): Params<String>,
+        Query(ResetLink { email }): Query<ResetLink>,
+    ) -> laravel::Result<Page> {
+        let expired = passwords.validate(&email, &token).await?.is_none();
+
+        Ok(inertia::render("auth/ResetPassword", props! { token, email, expired }))
+    }
+
+    pub async fn reset(
+        passwords: Passwords<User>,
+        auth: Auth<User>,
+        Valid(form): Valid<ResetPassword>,
+    ) -> laravel::Result<Redirect> {
+        let user = passwords.reset(&form.email, &form.token, &form.password).await?;
+
+        notifications::settle(notifications::password_changed(&user).await);
+
+        auth.login(&user).await?;
+        inertia::flash("toast", "Password changed. Every other device has been signed out.")?;
+
+        Ok(redirect!(workspaces::index))
+    }
 }

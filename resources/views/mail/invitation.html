@@ -1,0 +1,14 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}{{ inviter }} added you as {{ role }}. The link works until {{ expires }}.{% endblock %}
+
+{% block content %}
+<h1>Join {{ workspace }} on Noria CRM</h1>
+<p><strong>{{ inviter }}</strong> invited you to work on the {{ workspace }} pipeline as {{ article }} <strong>{{ role }}</strong>.</p>
+{{ ui.button("Accept the invitation", url) }}
+{{ ui.facts([["Workspace", workspace], ["Your role", role | capitalize], ["Invited by", inviter], ["Link expires", expires]]) }}
+{{ ui.link_fallback(url) }}
+{% endblock %}
+
+{% block footer_note %}The link only works for {{ email }}. If you weren't expecting it, ignore this email.{% endblock %}

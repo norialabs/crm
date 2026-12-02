@@ -14,6 +14,7 @@ use crate::models::{
     Activity, Commission, Contact, Deal, DealProduct, DealStageChange, DealStatus, PipelineStage, Product,
 };
 use crate::money::Money;
+use crate::notifications;
 use crate::tenancy::Tenant;
 
 #[derive(serde::Deserialize)]
@@ -248,6 +249,8 @@ pub async fn store(tenant: Tenant, Valid(form): Valid<NewDeal>) -> laravel::Resu
         })
         .await?;
 
+    notifications::settle(notifications::deal_created(tenant.workspace_id, deal.id, tenant.user_id).await);
+
     inertia::flash("toast", format!("{} added to the pipeline.", deal.title))?;
 
     if form.stay {
@@ -264,7 +267,7 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     let value = value(form.value.as_ref(), &tenant)?;
 
-    tenant
+    let reassigned = tenant
         .scope(async || {
             ensure_references(
                 &tenant,
@@ -276,6 +279,7 @@ pub async fn update(
             .await?;
 
             let mut deal = find(&tenant, params.deal).await?;
+            let reassigned = deal.owner_id != form.owner_id;
 
             let has_lines = DealProduct::query()
                 .filter(DealProduct::workspace_id.eq(tenant.workspace_id) & DealProduct::deal_id.eq(deal.id))
@@ -296,9 +300,15 @@ pub async fn update(
                 change = change.value_minor(value.minor);
             }
 
-            change.await
+            change.await?;
+
+            Ok(reassigned)
         })
         .await?;
+
+    if reassigned {
+        notifications::settle(notifications::deal_reassigned(tenant.workspace_id, params.deal, tenant.user_id).await);
+    }
 
     inertia::flash("toast", "Deal saved.")?;
 
@@ -395,8 +405,14 @@ pub mod outcome {
             .await?;
 
         let message = match deal.status {
-            DealStatus::Won => format!("{} won.", deal.title),
-            _ => format!("{} marked lost.", deal.title),
+            DealStatus::Won => {
+                notifications::settle(notifications::deal_won(tenant.workspace_id, deal.id, tenant.user_id).await);
+                format!("{} won.", deal.title)
+            }
+            _ => {
+                notifications::settle(notifications::deal_lost(tenant.workspace_id, deal.id).await);
+                format!("{} marked lost.", deal.title)
+            }
         };
         inertia::flash("toast", message)?;
 

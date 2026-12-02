@@ -1,7 +1,9 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{accounts, activities, auth, dashboard, deals, partners, pipelines, products, workspaces};
+use crate::http::handlers::{
+    accounts, activities, auth, dashboard, deals, mail_previews, partners, pipelines, products, workspaces,
+};
 use crate::tenancy::resolve_workspace;
 
 pub fn routes(route: &mut Router) {
@@ -12,7 +14,14 @@ pub fn routes(route: &mut Router) {
         route.post("/login", auth::login);
         route.get("/register", auth::show_register);
         route.post("/register", auth::register);
+        route.get("/forgot-password", auth::passwords::show_forgot);
+        route.post("/forgot-password", auth::passwords::send_link);
+        route.get("/reset-password/{token}", auth::passwords::show_reset);
+        route.post("/reset-password", auth::passwords::reset);
     });
+
+    route.get("/dev/mail", mail_previews::index);
+    route.get("/dev/mail/{name}", mail_previews::show);
 
     route.get("/invitations/{token}", workspaces::invitations::show);
     route.post("/invitations/{token}", workspaces::invitations::accept);
@@ -90,6 +99,7 @@ fn workspace_routes(route: &mut Router) {
 
     route.get("/settings", workspaces::settings::show);
     route.put("/settings", workspaces::settings::update);
+    route.post("/telegram-test", workspaces::telegram_test::store);
     route.put("/members/{member}", workspaces::members::update);
     route.delete("/members/{member}", workspaces::members::destroy);
     route.post("/invitations", workspaces::invitations::store);

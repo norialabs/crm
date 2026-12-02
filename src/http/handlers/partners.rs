@@ -14,6 +14,7 @@ use crate::models::{
     Activity, Commission, CommissionStatus, Contact, Deal, DealStatus, Partner, PartnerProduct, PartnerStatus, Product,
 };
 use crate::money::bps_from_percent;
+use crate::notifications;
 use crate::tenancy::Tenant;
 
 #[derive(serde::Deserialize)]
@@ -483,6 +484,10 @@ pub mod commissions {
                 change.await
             })
             .await?;
+
+        if form.status == CommissionStatus::Paid {
+            notifications::settle(notifications::commission_paid(tenant.workspace_id, params.commission).await);
+        }
 
         inertia::flash("toast", "Commission updated.")?;
 

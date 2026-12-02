@@ -52,7 +52,11 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
     const invitationUrl = (page.flash as Record<string, unknown> | undefined)?.invitation_url;
     const errors = page.props.errors as Record<string, string>;
 
-    const general = useForm({ name: workspace.name, timezone: workspace.timezone });
+    const general = useForm({
+        name: workspace.name,
+        timezone: workspace.timezone,
+        telegram_chat: workspace.telegram_chat ?? '',
+    });
     const invite = useForm({ email: '', role: 'member' as Role });
     const [copied, setCopied] = useState(false);
 
@@ -106,6 +110,46 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                         Currency <span className="figure text-foreground">{workspace.currency}</span>. Address{' '}
                         <span className="figure text-foreground">/w/{workspace.slug}</span>.
                     </p>
+                </Panel>
+
+                <Panel title="Telegram alerts" note="Deals won and lost, new deals, commission and new members">
+                    <form
+                        className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-start"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            general.transform((data) => ({ ...data, telegram_chat: data.telegram_chat || null }));
+                            general.put(tenant.path('/settings'), { preserveScroll: true });
+                        }}
+                    >
+                        <Field
+                            label="Group chat ID"
+                            error={general.errors.telegram_chat}
+                            hint="Add the Noria CRM bot to your team's Telegram group, then paste the group's chat ID. Group IDs start with -100."
+                        >
+                            <Input
+                                placeholder="-1001234567890"
+                                disabled={!canManage}
+                                className="figure"
+                                value={general.data.telegram_chat}
+                                onChange={(event) => general.setData('telegram_chat', event.target.value)}
+                            />
+                        </Field>
+                        {canManage && (
+                            <FieldAction>
+                                <Button type="submit" tone="primary" disabled={general.processing || !general.isDirty}>
+                                    Save
+                                </Button>
+                                <Button
+                                    disabled={!workspace.telegram_chat || general.isDirty}
+                                    onClick={() =>
+                                        router.post(tenant.path('/telegram-test'), {}, { preserveScroll: true })
+                                    }
+                                >
+                                    Send a test message
+                                </Button>
+                            </FieldAction>
+                        )}
+                    </form>
                 </Panel>
 
                 <Panel title="Team" note={`${members.length} members`} flush>

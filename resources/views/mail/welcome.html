@@ -1,0 +1,18 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}{{ workspace }} is ready. Here's where to start.{% endblock %}
+
+{% block content %}
+<h1>Welcome to Noria CRM, {{ name }}</h1>
+<p>Your workspace <strong>{{ workspace }}</strong> is ready, with a sales pipeline already set up. Three things get it working for you:</p>
+{{ ui.steps([
+    ["Add your products", "So deals can be itemised and partners authorised to resell them."],
+    ["Invite your team", "Owners, admins and members all work the same pipeline."],
+    ["Add your first deal", "Then give it a next step, so it never goes quiet."],
+]) }}
+{{ ui.button("Open " ~ workspace, url) }}
+{% call ui.note() %}You're getting this because you created {{ workspace }} with {{ email }}.{% endcall %}
+{% endblock %}
+
+{% block footer_note %}One-time email sent when a workspace is created.{% endblock %}
