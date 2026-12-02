@@ -2,6 +2,7 @@ import { Link, router, usePage } from '@inertiajs/react';
 import {
     BadgePercent,
     Building2,
+    CalendarClock,
     ChevronsUpDown,
     Handshake,
     KanbanSquare,
@@ -14,9 +15,11 @@ import {
     Plus,
     Settings,
     Sun,
+    Trophy,
     Users,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { BrandMark, Logo } from '@/components/brand';
 import { Avatar, cx } from '@/components/ui';
 import type { SharedProps } from '@/types';
 
@@ -65,6 +68,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
     const sidebar = (
         <aside className="flex h-full w-60 flex-col border-r bg-card">
+            <div className="flex h-14 shrink-0 items-center px-4">
+                <Logo className="h-7" />
+            </div>
             <WorkspaceSwitcher current={tenant.name} slug={tenant.slug} seats={seats} />
             <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
                 {navigation.map(({ label, path, icon: Icon }) => (
@@ -118,6 +124,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                     <button aria-label="Open menu" onClick={() => setDrawer(true)}>
                         <Menu className="size-5" />
                     </button>
+                    <BrandMark className="size-6" />
                     <span className="truncate text-sm font-semibold">{tenant.name}</span>
                 </div>
                 <main className="flex-1">{children}</main>
@@ -139,7 +146,7 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
     }, [open]);
 
     return (
-        <div ref={root} className="relative border-b p-2">
+        <div ref={root} className="relative border-y p-2">
             <button
                 onClick={() => setOpen(!open)}
                 className="flex h-11 w-full items-center gap-2.5 rounded-md px-2 text-left hover:bg-accent"
@@ -223,148 +230,201 @@ function Toasts() {
     );
 }
 
-const stageBuckets = ['Lead', 'Qualified', 'Proposal', 'Negotiation', 'Commitment'];
+const highlights = [
+    {
+        icon: KanbanSquare,
+        title: 'A board you can drag',
+        body: 'Move deals between stages and watch the weighted value follow.',
+    },
+    {
+        icon: Handshake,
+        title: 'Partners and their commission',
+        body: "Accrued on every won deal, at each reseller's own rates.",
+    },
+    {
+        icon: ListChecks,
+        title: 'No deal without a next step',
+        body: 'Overdue follow-ups surface before a deal goes stale.',
+    },
+];
 
-function NoriaScene() {
-    const buckets = Array.from({ length: 10 }, (_, index) => {
-        const angle = (index * 36 * Math.PI) / 180;
-        return {
-            x: 250 + 170 * Math.cos(angle),
-            y: 250 + 170 * Math.sin(angle),
-            label: index % 2 === 0 ? stageBuckets[index / 2] : null,
-        };
+const sampleStages = ['Lead', 'Qualified', 'Proposal', 'Negotiation', 'Commitment'];
+
+const sampleWins = [
+    { organization: 'Mwangaza Supermarkets', deal: 'NoriaPOS for 12 branches', partner: 'Savannah Systems' },
+    { organization: 'Tumaini Academy', deal: 'SchoolTrack, 2027 intake', partner: 'Lakeside Tech' },
+    { organization: 'Umoja Sacco', deal: 'Member billing on BillGrid', partner: 'Coastline Digital' },
+];
+
+const sampleSteps = ['Call the finance lead', 'Send the revised proposal', 'Demo for the branch managers'];
+
+function between(low: number, high: number): number {
+    return low + Math.floor(Math.random() * (high - low + 1));
+}
+
+function sampleFigures() {
+    let share = 100;
+    const stages = sampleStages.map((name, index) => {
+        share = index === 0 ? 100 : share * (between(55, 85) / 100);
+        return { name, share };
     });
+    const win = sampleWins[between(0, sampleWins.length - 1)] as (typeof sampleWins)[number];
+    const value = between(80, 900) * 1_000;
 
-    const wave = (offset: number) =>
-        `M-900 ${offset} ${Array.from({ length: 40 }, () => 'q30 -9 60 0').join(' ')} V1600 H-900 Z`;
+    return {
+        weighted: between(1_800, 9_600) * 1_000,
+        stages,
+        win,
+        value,
+        commission: Math.round(value * between(8, 15)) / 100,
+        step: sampleSteps[between(0, sampleSteps.length - 1)],
+        time: `${between(9, 16)}:${between(0, 1) ? '00' : '30'}`,
+    };
+}
+
+const shillings = new Intl.NumberFormat('en-KE', { maximumFractionDigits: 0 });
+
+function BrandAside() {
+    const [sample] = useState(sampleFigures);
+    const peak = Math.max(...sample.stages.map((stage) => stage.share));
 
     return (
-        <svg viewBox="0 0 500 500" overflow="visible" className="h-full w-full" aria-hidden>
-            <defs>
-                <linearGradient id="noria-depth" x1="0" y1="418" x2="0" y2="760" gradientUnits="userSpaceOnUse">
-                    <stop offset="0" stopColor="#235E91" />
-                    <stop offset="0.45" stopColor="#163A63" />
-                    <stop offset="1" stopColor="#10233F" />
-                </linearGradient>
-            </defs>
-            <line
-                x1="250"
-                y1="250"
-                x2="168"
-                y2="470"
-                stroke="#A9C6F0"
-                strokeOpacity="0.28"
-                strokeWidth="7"
-                strokeLinecap="round"
+        <aside className="relative hidden overflow-hidden bg-[#001443] text-white lg:block">
+            <div
+                aria-hidden
+                className="pointer-events-none absolute -top-32 -left-24 size-[38rem] animate-glow rounded-full opacity-50 blur-3xl"
+                style={{ background: 'radial-gradient(closest-side, #0063FE, transparent)' }}
             />
-            <line
-                x1="250"
-                y1="250"
-                x2="332"
-                y2="470"
-                stroke="#A9C6F0"
-                strokeOpacity="0.28"
-                strokeWidth="7"
-                strokeLinecap="round"
+            <div
+                aria-hidden
+                className="pointer-events-none absolute -right-24 -bottom-40 size-[34rem] animate-glow rounded-full opacity-35 blur-3xl [animation-delay:-4s]"
+                style={{ background: 'radial-gradient(closest-side, #02E9F1, transparent)' }}
             />
-            <path d="M262 76 L478 116" stroke="#2D7FA8" strokeWidth="12" strokeLinecap="round" />
-            <path
-                className="noria-stream"
-                d="M262 74 L478 114"
-                stroke="#8FD0E8"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeDasharray="18 30"
+            <div
+                aria-hidden
+                className="pointer-events-none absolute inset-0 opacity-[0.1]"
+                style={{
+                    backgroundImage:
+                        'linear-gradient(to right, rgba(255,255,255,0.7) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.7) 1px, transparent 1px)',
+                    backgroundSize: '56px 56px',
+                    maskImage: 'radial-gradient(120% 100% at 30% 20%, black, transparent 75%)',
+                }}
             />
-            <g className="noria-wheel">
-                <circle cx="250" cy="250" r="170" fill="none" stroke="#A9C6F0" strokeOpacity="0.75" strokeWidth="3" />
-                <circle cx="250" cy="250" r="156" fill="none" stroke="#A9C6F0" strokeOpacity="0.35" strokeWidth="1.5" />
-                {buckets.map((bucket, index) => (
-                    <line
-                        key={`spoke-${index}`}
-                        x1="250"
-                        y1="250"
-                        x2={bucket.x}
-                        y2={bucket.y}
-                        stroke="#A9C6F0"
-                        strokeOpacity="0.4"
-                        strokeWidth="2"
-                    />
-                ))}
-                <circle cx="250" cy="250" r="24" fill="#10233F" stroke="#A9C6F0" strokeOpacity="0.8" strokeWidth="3" />
-                <circle cx="250" cy="250" r="6" fill="#A9C6F0" />
-                {buckets.map((bucket, index) => (
-                    <g key={`bucket-${index}`} transform={`translate(${bucket.x} ${bucket.y})`}>
-                        <g className="noria-bucket">
-                            <path
-                                d="M-17 0 H17 L13 26 H-13 Z"
-                                fill="#1C3A63"
-                                stroke="#A9C6F0"
-                                strokeWidth="1.5"
-                                strokeLinejoin="round"
-                            />
-                            <path d="M-15.4 10 H15.4 L12.9 24.6 H-12.9 Z" fill="#4FA3C7" fillOpacity="0.85" />
-                            {bucket.label && (
-                                <text y="42" textAnchor="middle" fill="#DCE7F7" fontSize="11" fontWeight="500">
-                                    {bucket.label}
-                                </text>
-                            )}
-                        </g>
-                    </g>
-                ))}
-            </g>
-            <g className="noria-river">
-                <path d={wave(416)} fill="#2D7FA8" fillOpacity="0.35" />
-                <path d={wave(426)} fill="url(#noria-depth)" />
-            </g>
-        </svg>
+
+            <div className="relative z-10 flex h-full flex-col justify-between p-12 xl:p-16">
+                <Logo onDark className="h-9 self-start" />
+
+                <div className="relative my-10 h-72" aria-hidden>
+                    <div className="absolute top-0 left-0 w-64 -rotate-3 xl:w-72">
+                        <div className="animate-float rounded-2xl border border-white/10 bg-white/[0.06] p-5 backdrop-blur-md">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-medium text-white/55">Weighted pipeline</span>
+                                <span className="text-xs text-white/40">this quarter</span>
+                            </div>
+                            <div className="figure mt-2 text-xl font-medium xl:text-2xl">
+                                KES {shillings.format(sample.weighted)}
+                            </div>
+                            <ul className="mt-4 space-y-1.5">
+                                {sample.stages.map((stage, index) => (
+                                    <li key={stage.name} className="grid grid-cols-[5.5rem_1fr] items-center gap-2">
+                                        <span className="text-[11px] text-white/50">{stage.name}</span>
+                                        <span className="h-1.5 rounded-full bg-white/10">
+                                            <span
+                                                className="block h-full rounded-full"
+                                                style={{
+                                                    width: `${(stage.share / peak) * 100}%`,
+                                                    background: `color-mix(in oklch, #02E9F1 ${100 - index * 18}%, #0063FE)`,
+                                                }}
+                                            />
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    </div>
+
+                    <div className="absolute top-24 right-0 w-64 rotate-[4deg] xl:w-72">
+                        <div className="animate-float rounded-2xl border border-white/10 bg-white/[0.06] p-5 backdrop-blur-md [animation-delay:-2.5s]">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-medium text-white/55">Deal won</span>
+                                <span className="rounded-sm bg-[#3DF0FE]/15 px-2 py-0.5 text-xs font-semibold text-[#7DF3FF]">
+                                    Won
+                                </span>
+                            </div>
+                            <div className="mt-3 flex items-center gap-3">
+                                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#0063FE]/25 text-[#7DB8FF]">
+                                    <Trophy className="size-4" />
+                                </span>
+                                <div className="min-w-0">
+                                    <div className="truncate text-sm font-semibold">{sample.win.organization}</div>
+                                    <div className="truncate text-xs text-white/50">{sample.win.deal}</div>
+                                </div>
+                            </div>
+                            <div className="mt-4 flex items-end justify-between gap-3 border-t border-white/10 pt-3">
+                                <span className="figure text-base">KES {shillings.format(sample.value)}</span>
+                                <span className="text-right text-[11px] leading-tight text-white/50">
+                                    KES {shillings.format(sample.commission)} accrued
+                                    <br />
+                                    for {sample.win.partner}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="absolute bottom-0 left-10 xl:left-16">
+                        <div className="flex animate-float items-center gap-2.5 rounded-full border border-white/10 bg-white/[0.07] py-2 pr-4 pl-2 backdrop-blur-md [animation-delay:-5s]">
+                            <span className="flex size-7 items-center justify-center rounded-full bg-[#02E9F1]/15 text-[#7DF3FF]">
+                                <CalendarClock className="size-3.5" />
+                            </span>
+                            <span className="text-xs">
+                                <span className="text-white/50">Next step, {sample.time}</span>
+                                <span className="ml-2 font-medium">{sample.step}</span>
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="max-w-md">
+                    <p className="font-display text-4xl leading-[1.08] font-semibold tracking-tight xl:text-[2.75rem]">
+                        Every deal, partner and follow-up in one pipeline.
+                    </p>
+                    <p className="mt-4 text-[15px] leading-relaxed text-white/60">
+                        See what's moving, what's stuck, what your resellers brought in and what you owe them.
+                    </p>
+                    <ul className="mt-8 space-y-4">
+                        {highlights.map((item) => (
+                            <li key={item.title} className="flex gap-3.5">
+                                <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-[#7DB8FF]">
+                                    <item.icon className="size-4" />
+                                </span>
+                                <div>
+                                    <div className="text-sm font-semibold">{item.title}</div>
+                                    <div className="text-sm text-white/55">{item.body}</div>
+                                </div>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            </div>
+        </aside>
     );
 }
 
 export function GuestLayout({ children }: { children: ReactNode }) {
     return (
-        <div className="grid min-h-dvh bg-background lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-            <aside className="relative hidden flex-col overflow-hidden bg-[#10233F] px-12 py-10 text-white lg:flex">
-                <Wordmark light />
-                <div className="mx-auto my-6 flex w-full max-w-[30rem] flex-1 items-center">
-                    <NoriaScene />
-                </div>
-                <div className="relative max-w-md space-y-3">
-                    <p className="font-display text-[2.5rem] leading-[1.05] font-semibold tracking-tight">
-                        Lift every deal, one stage at a time.
-                    </p>
-                    <p className="text-[15px] leading-relaxed text-white/65">
-                        Your pipeline, the resellers who feed it and what you owe them, kept moving in one place.
-                    </p>
-                </div>
-            </aside>
+        <div className="grid min-h-dvh bg-background lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+            <BrandAside />
             <main className="flex flex-col px-6 py-8 sm:px-12">
                 <div className="lg:hidden">
-                    <Wordmark />
+                    <Logo className="h-8" />
                 </div>
                 <div className="flex flex-1 items-center">
                     <div className="mx-auto w-full max-w-sm py-10">{children}</div>
                 </div>
+                <p className="text-center text-xs text-muted-foreground">
+                    &copy; {new Date().getFullYear()} Noria Labs
+                </p>
             </main>
-        </div>
-    );
-}
-
-function Wordmark({ light }: { light?: boolean }) {
-    return (
-        <div className="flex items-center gap-2.5">
-            <span
-                aria-hidden
-                className={cx(
-                    'flex size-8 items-center justify-center rounded-md font-display text-lg leading-none font-bold',
-                    light ? 'bg-white text-[#10233F]' : 'bg-primary text-primary-foreground',
-                )}
-            >
-                N
-            </span>
-            <span className={cx('font-display text-lg font-semibold', light ? 'text-white' : 'text-foreground')}>
-                Noria CRM
-            </span>
         </div>
     );
 }

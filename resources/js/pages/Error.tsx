@@ -1,4 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
+import { Logo } from '@/components/brand';
 
 interface Props {
     error: {
@@ -20,6 +21,7 @@ export default function Error({ error }: Props) {
             <Head title={String(error.status)} />
             <div className="flex min-h-dvh items-center justify-center px-6">
                 <main className="max-w-md space-y-4">
+                    <Logo className="mb-10 h-8" />
                     <p className="figure text-sm text-muted-foreground">{error.status}</p>
                     <h1 className="font-display text-2xl font-semibold">{headlines[error.status] ?? error.message}</h1>
                     <Link href="/workspaces" className="inline-block text-sm text-primary hover:underline">

@@ -112,6 +112,8 @@
 
     --animate-settle: settle 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both;
     --animate-slide-in: slide-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    --animate-float: float 6s ease-in-out infinite;
+    --animate-glow: glow 8s ease-in-out infinite;
 }
 
 @keyframes settle {
@@ -184,55 +186,22 @@
     color: var(--muted-foreground);
 }
 
-@keyframes noria-turn {
-    to {
-        transform: rotate(360deg);
+@keyframes float {
+    50% {
+        translate: 0 -6px;
     }
 }
 
-@keyframes noria-hang {
-    to {
-        transform: rotate(-360deg);
+@keyframes glow {
+    50% {
+        opacity: 0.3;
+        scale: 1.06;
     }
-}
-
-@keyframes noria-flow {
-    to {
-        stroke-dashoffset: -48;
-    }
-}
-
-@keyframes noria-swell {
-    to {
-        transform: translateX(-120px);
-    }
-}
-
-.noria-wheel {
-    transform-box: view-box;
-    transform-origin: 250px 250px;
-    animation: noria-turn 90s linear infinite;
-}
-
-.noria-bucket {
-    transform-box: fill-box;
-    transform-origin: 50% 0%;
-    animation: noria-hang 90s linear infinite;
-}
-
-.noria-stream {
-    animation: noria-flow 2.4s linear infinite;
-}
-
-.noria-river {
-    animation: noria-swell 7s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .noria-wheel,
-    .noria-bucket,
-    .noria-stream,
-    .noria-river {
+    .animate-float,
+    .animate-glow {
         animation: none;
     }
 }

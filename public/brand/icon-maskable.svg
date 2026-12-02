@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Noria CRM">
+  <title>Noria CRM</title>
+  <defs>
+  <linearGradient id="tile" x1="40" y1="500" x2="490" y2="20" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#0F1553"/>
+    <stop offset="0.5" stop-color="#0079D0"/>
+    <stop offset="1" stop-color="#02E9F1"/>
+  </linearGradient>
+  <linearGradient id="people" x1="0" y1="140" x2="0" y2="232" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#0285CB"/>
+    <stop offset="1" stop-color="#00519E"/>
+  </linearGradient>
+  <linearGradient id="chevron" x1="120" y1="0" x2="392" y2="0" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#84DFFE"/>
+    <stop offset="1" stop-color="#3DF0FE"/>
+  </linearGradient>
+</defs>
+  <rect width="512" height="512" rx="0" fill="url(#tile)"/>
+  <g transform="translate(71.68 71.68) scale(0.72)">
+  <path d="M256 102 L400 188 L256 274 L112 188 Z" fill="#FEFEFD" stroke="#FEFEFD" stroke-width="36" stroke-linejoin="round"/>
+  <g fill="url(#people)" transform="translate(256 196) scale(1.18) translate(-256 -196)">
+    <circle cx="214" cy="172" r="15"/>
+    <circle cx="298" cy="172" r="15"/>
+    <path d="M186 226 V214 A28 26 0 0 1 242 214 V226 Z"/>
+    <path d="M270 226 V214 A28 26 0 0 1 326 214 V226 Z"/>
+    <circle cx="256" cy="160" r="21" stroke="#FEFEFD" stroke-width="6"/>
+    <path d="M220 232 V216 A36 34 0 0 1 292 216 V232 Z" stroke="#FEFEFD" stroke-width="6" stroke-linejoin="round"/>
+  </g>
+  <path d="M120 254 L256 334 L392 254" fill="none" stroke="#E2F3FE" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M120 324 L256 404 L392 324" fill="none" stroke="url(#chevron)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>
