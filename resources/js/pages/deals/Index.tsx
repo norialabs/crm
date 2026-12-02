@@ -295,8 +295,10 @@ function Board({
                                         {deal.organization?.name ?? deal.contact?.first_name ?? 'No organization'}
                                     </p>
                                     <div className="mt-2.5 flex items-center justify-between gap-2">
-                                        <span className="figure text-sm">{money(deal.value_minor, deal.currency)}</span>
-                                        <div className="flex items-center gap-1.5">
+                                        <span className="figure shrink-0 text-sm whitespace-nowrap">
+                                            {money(deal.value_minor, deal.currency)}
+                                        </span>
+                                        <div className="flex min-w-0 items-center justify-end gap-1.5">
                                             {deal.partner && <Badge tone="primary">{deal.partner.name}</Badge>}
                                             {deal.owner && <Avatar name={deal.owner.name} size="sm" />}
                                         </div>

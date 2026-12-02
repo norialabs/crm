@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { TaskRow } from '@/components/activity';
 import { MonthBars, type MonthPoint, StageBars, type StagePoint } from '@/components/charts';
 import { Avatar, Empty, PageHeader, Panel, Readout, ReadoutGrid, Select } from '@/components/ui';
-import { count, daysSince, date, money } from '@/lib/format';
+import { count, daysSince, date, money, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import type { Activity, Deal } from '@/types';
 
@@ -46,7 +46,7 @@ export default function Dashboard(props: Props) {
                     <Readout
                         label="Open pipeline"
                         value={money(props.pipeline.open_value_minor, currency, { compact: true })}
-                        detail={`${count(props.pipeline.open_deals)} open deals`}
+                        detail={plural(props.pipeline.open_deals, 'open deal')}
                     />
                     <Readout
                         label="Weighted"
@@ -62,7 +62,7 @@ export default function Dashboard(props: Props) {
                     <Readout
                         label="Won this quarter"
                         value={money(props.this_quarter.won_value_minor, currency, { compact: true })}
-                        detail={`${count(props.this_quarter.won_deals)} deals`}
+                        detail={plural(props.this_quarter.won_deals, 'deal')}
                     />
                     <Readout
                         label="Win rate, 90 days"

@@ -1,9 +1,11 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { useState } from 'react';
-import { Button, ConfirmButton, Field, Input, PageHeader, Panel } from '@/components/ui';
+import { Button, ConfirmButton, Field, FieldAction, Input, PageHeader, Panel, cx } from '@/components/ui';
 import { SettingsTabs, useTenant } from '@/layouts';
 import type { PipelineStage } from '@/types';
+
+const stageGrid = 'grid grid-cols-[1.25rem_1fr_5rem_6rem_3.5rem_9rem] items-center gap-2 px-3';
 
 interface PipelineRow {
     id: string;
@@ -40,7 +42,7 @@ export default function PipelineSettings({ pipelines }: { pipelines: PipelineRow
                 {canManage && (
                     <Panel title="New pipeline">
                         <form
-                            className="flex items-end gap-3"
+                            className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-start"
                             onSubmit={(event) => {
                                 event.preventDefault();
                                 create.post(tenant.path('/pipelines'), {
@@ -52,7 +54,6 @@ export default function PipelineSettings({ pipelines }: { pipelines: PipelineRow
                             <Field
                                 label="Name"
                                 error={create.errors.name}
-                                className="flex-1"
                                 hint="Starts with the default stages; rename them as you like"
                             >
                                 <Input
@@ -61,9 +62,11 @@ export default function PipelineSettings({ pipelines }: { pipelines: PipelineRow
                                     onChange={(event) => create.setData('name', event.target.value)}
                                 />
                             </Field>
-                            <Button type="submit" tone="primary" disabled={create.processing}>
-                                Add pipeline
-                            </Button>
+                            <FieldAction>
+                                <Button type="submit" tone="primary" disabled={create.processing}>
+                                    Add pipeline
+                                </Button>
+                            </FieldAction>
                         </form>
                     </Panel>
                 )}
@@ -110,7 +113,7 @@ function PipelineCard({
                     >
                         <Input
                             autoFocus
-                            className="h-8"
+                            dense
                             value={rename.data.name}
                             onChange={(event) => rename.setData('name', event.target.value)}
                         />
@@ -144,6 +147,19 @@ function PipelineCard({
             }
             flush
         >
+            <div
+                className={cx(
+                    stageGrid,
+                    'h-9 border-b bg-secondary/40 text-[11px] font-medium tracking-wide text-muted-foreground uppercase',
+                )}
+            >
+                <span />
+                <span>Stage</span>
+                <span>Win %</span>
+                <span>Stale after</span>
+                <span className="text-right">Open</span>
+                <span />
+            </div>
             <ol>
                 {pipeline.stages.map((entry, index) => (
                     <StageRow
@@ -157,7 +173,7 @@ function PipelineCard({
             </ol>
             {canManage && (
                 <form
-                    className="grid grid-cols-[1fr_6rem_7rem_auto] items-end gap-2 border-t p-3"
+                    className={cx(stageGrid, 'py-2')}
                     onSubmit={(event) => {
                         event.preventDefault();
                         stage.transform((data) => ({ ...data, rot_days: data.rot_days || null }));
@@ -167,35 +183,40 @@ function PipelineCard({
                         });
                     }}
                 >
-                    <Field label="New stage" error={stage.errors.name}>
-                        <Input
-                            value={stage.data.name}
-                            onChange={(event) => stage.setData('name', event.target.value)}
-                        />
-                    </Field>
-                    <Field label="Win %" error={stage.errors.probability}>
-                        <Input
-                            className="figure"
-                            inputMode="numeric"
-                            value={stage.data.probability}
-                            onChange={(event) => stage.setData('probability', event.target.value)}
-                        />
-                    </Field>
-                    <Field label="Stale after (days)" error={stage.errors.rot_days}>
-                        <Input
-                            className="figure"
-                            inputMode="numeric"
-                            value={stage.data.rot_days}
-                            onChange={(event) => stage.setData('rot_days', event.target.value)}
-                        />
-                    </Field>
-                    <Button
-                        type="submit"
-                        icon={<Plus className="size-4" />}
-                        disabled={stage.processing || !stage.data.name}
-                    >
-                        Add
-                    </Button>
+                    <Plus className="size-3.5 text-muted-foreground" />
+                    <Input
+                        dense
+                        placeholder="New stage"
+                        aria-label="New stage name"
+                        value={stage.data.name}
+                        onChange={(event) => stage.setData('name', event.target.value)}
+                    />
+                    <Input
+                        dense
+                        className="figure"
+                        inputMode="numeric"
+                        aria-label="Win percentage"
+                        value={stage.data.probability}
+                        onChange={(event) => stage.setData('probability', event.target.value)}
+                    />
+                    <Input
+                        dense
+                        className="figure"
+                        inputMode="numeric"
+                        placeholder="Never"
+                        aria-label="Days before a deal goes stale"
+                        value={stage.data.rot_days}
+                        onChange={(event) => stage.setData('rot_days', event.target.value)}
+                    />
+                    <span />
+                    <div className="flex justify-end">
+                        <Button size="sm" type="submit" tone="primary" disabled={stage.processing || !stage.data.name}>
+                            Add stage
+                        </Button>
+                    </div>
+                    {Object.values(stage.errors)[0] && (
+                        <p className="col-span-full text-xs text-destructive">{Object.values(stage.errors)[0]}</p>
+                    )}
                 </form>
             )}
         </Panel>
@@ -221,8 +242,8 @@ function StageRow({
     });
 
     return (
-        <li className="grid grid-cols-[auto_1fr_6rem_7rem_auto] items-center gap-2 border-b border-rule px-3 py-2">
-            <div className="flex flex-col">
+        <li className={cx(stageGrid, 'border-b border-rule py-2')}>
+            <div className="flex flex-col items-center">
                 <button
                     disabled={!canManage || !onUp}
                     onClick={onUp}
@@ -240,32 +261,32 @@ function StageRow({
                     <ArrowDown className="size-3.5" />
                 </button>
             </div>
-            <div>
-                <Input
-                    disabled={!canManage}
-                    className="h-9"
-                    value={form.data.name}
-                    onChange={(event) => form.setData('name', event.target.value)}
-                />
-                <span className="text-[11px] text-muted-foreground">{stage.open_deals} open deals</span>
-            </div>
             <Input
                 disabled={!canManage}
-                className="figure h-9"
+                dense
+                value={form.data.name}
+                onChange={(event) => form.setData('name', event.target.value)}
+            />
+            <Input
+                disabled={!canManage}
+                dense
+                className="figure"
                 inputMode="numeric"
                 value={form.data.probability}
                 onChange={(event) => form.setData('probability', event.target.value)}
             />
             <Input
                 disabled={!canManage}
-                className="figure h-9"
+                dense
+                className="figure"
                 inputMode="numeric"
                 placeholder="Never"
                 value={form.data.rot_days}
                 onChange={(event) => form.setData('rot_days', event.target.value)}
             />
+            <span className="figure text-right text-xs text-muted-foreground">{stage.open_deals}</span>
             {canManage && (
-                <div className="flex gap-1">
+                <div className="flex justify-end gap-1">
                     <Button
                         size="sm"
                         disabled={!form.isDirty || form.processing}
@@ -285,7 +306,7 @@ function StageRow({
                 </div>
             )}
             {Object.values(form.errors)[0] && (
-                <p className="col-span-5 text-xs text-destructive">{Object.values(form.errors)[0]}</p>
+                <p className="col-span-full text-xs text-destructive">{Object.values(form.errors)[0]}</p>
             )}
         </li>
     );

@@ -10,6 +10,7 @@ import {
     Dialog,
     Empty,
     Field,
+    FieldAction,
     Input,
     PageHeader,
     Panel,
@@ -456,7 +457,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
             )}
             {adding && (
                 <form
-                    className="grid gap-3 border-t p-4 sm:grid-cols-[1fr_5rem_8rem_6rem_auto] sm:items-end"
+                    className="grid gap-3 border-t p-4 sm:grid-cols-[1fr_5rem_8rem_6rem_auto] sm:items-start"
                     onSubmit={(event) => {
                         event.preventDefault();
                         form.transform((data) => ({
@@ -507,14 +508,14 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                             onChange={(event) => form.setData('discount_percent', event.target.value)}
                         />
                     </Field>
-                    <div className="flex gap-2">
+                    <FieldAction>
                         <Button tone="ghost" onClick={() => setAdding(false)}>
                             Cancel
                         </Button>
                         <Button type="submit" tone="primary" disabled={form.processing || !form.data.product_id}>
                             Add
                         </Button>
-                    </div>
+                    </FieldAction>
                 </form>
             )}
         </Panel>

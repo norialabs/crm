@@ -117,3 +117,7 @@ export function initials(name: string): string {
 export function lineTotal(line: { unit_price_minor: number; quantity: number; discount_bps: number }): number {
     return Math.trunc((line.unit_price_minor * line.quantity * (10_000 - line.discount_bps)) / 10_000);
 }
+
+export function plural(amount: number, noun: string): string {
+    return `${count(amount)} ${noun}${amount === 1 ? '' : 's'}`;
+}

@@ -3,7 +3,7 @@ import { Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PartnerForm, partnerStatuses, partnerTone } from '@/components/forms';
 import { Badge, Button, Dialog, Empty, Input, PageHeader, Select, Table, Td, Th } from '@/components/ui';
-import { money, percent } from '@/lib/format';
+import { money, percent, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import type { Choice, Partner, PartnerFigures, PartnerStatus } from '@/types';
 
@@ -113,13 +113,13 @@ export default function PartnersIndex({ partners, members, filters }: Props) {
                                                 compact: true,
                                             })}
                                             <span className="block text-[11px] text-muted-foreground">
-                                                {partner.figures.open_deals} deals
+                                                {plural(partner.figures.open_deals, 'deal')}
                                             </span>
                                         </Td>
                                         <Td align="right" className="figure text-success">
                                             {money(partner.figures.won_value_minor, tenant.currency, { compact: true })}
                                             <span className="block text-[11px] text-muted-foreground">
-                                                {partner.figures.won_deals} deals
+                                                {plural(partner.figures.won_deals, 'deal')}
                                             </span>
                                         </Td>
                                         <Td align="right" className="figure">

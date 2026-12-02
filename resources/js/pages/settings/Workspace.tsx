@@ -1,7 +1,20 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import { Copy } from 'lucide-react';
 import { useState } from 'react';
-import { Badge, Button, ConfirmButton, Field, Input, PageHeader, Panel, Select, Table, Td, Th } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    ConfirmButton,
+    Field,
+    FieldAction,
+    Input,
+    PageHeader,
+    Panel,
+    Select,
+    Table,
+    Td,
+    Th,
+} from '@/components/ui';
 import { ago, date } from '@/lib/format';
 import { SettingsTabs, useTenant } from '@/layouts';
 import type { Role, Workspace } from '@/types';
@@ -54,7 +67,7 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
             <div className="grid max-w-5xl gap-4 p-4 sm:p-6">
                 <Panel title="Workspace">
                     <form
-                        className="grid gap-4 sm:grid-cols-[1fr_16rem_auto] sm:items-end"
+                        className="grid gap-4 sm:grid-cols-[1fr_16rem_auto] sm:items-start"
                         onSubmit={(event) => {
                             event.preventDefault();
                             general.put(tenant.path('/settings'), { preserveScroll: true });
@@ -80,9 +93,11 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                             />
                         </Field>
                         {canManage && (
-                            <Button type="submit" tone="primary" disabled={general.processing || !general.isDirty}>
-                                Save
-                            </Button>
+                            <FieldAction>
+                                <Button type="submit" tone="primary" disabled={general.processing || !general.isDirty}>
+                                    Save
+                                </Button>
+                            </FieldAction>
                         )}
                     </form>
                     <p className="mt-3 text-xs text-muted-foreground">
@@ -172,7 +187,7 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                 {canManage && (
                     <Panel title="Invite someone">
                         <form
-                            className="grid gap-4 sm:grid-cols-[1fr_10rem_auto] sm:items-end"
+                            className="grid gap-4 sm:grid-cols-[1fr_10rem_auto] sm:items-start"
                             onSubmit={(event) => {
                                 event.preventDefault();
                                 invite.post(tenant.path('/invitations'), {
@@ -200,9 +215,11 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                                     ))}
                                 </Select>
                             </Field>
-                            <Button type="submit" tone="primary" disabled={invite.processing}>
-                                Create invitation
-                            </Button>
+                            <FieldAction>
+                                <Button type="submit" tone="primary" disabled={invite.processing}>
+                                    Create invitation
+                                </Button>
+                            </FieldAction>
                         </form>
                         {typeof invitationUrl === 'string' && (
                             <div className="mt-4 flex items-center gap-2 rounded-md border border-primary/30 bg-primary/5 p-3">

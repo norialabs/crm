@@ -45,7 +45,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
             type={type}
             className={cx(
                 'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50',
-                size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-10 px-3.5 text-sm',
+                size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-11 px-3.5 text-sm sm:h-10',
                 tones[tone],
                 className,
             )}
@@ -77,7 +77,7 @@ export function ButtonLink({
             href={href}
             className={cx(
                 'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-colors duration-150',
-                size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-10 px-3.5 text-sm',
+                size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-11 px-3.5 text-sm sm:h-10',
                 tones[tone],
                 className,
             )}
@@ -124,12 +124,11 @@ export function ConfirmButton({
 const control =
     'w-full rounded-md border border-input bg-card px-3 text-sm text-foreground placeholder:text-muted-foreground/70 transition-[border-color,box-shadow] focus:border-ring focus:outline-none focus:ring-3 focus:ring-ring/15 disabled:opacity-60';
 
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
-    { className, ...props },
-    ref,
-) {
-    return <input ref={ref} className={cx(control, 'h-11 sm:h-10', className)} {...props} />;
-});
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { dense?: boolean }>(
+    function Input({ className, dense, ...props }, ref) {
+        return <input ref={ref} className={cx(control, dense ? 'h-8' : 'h-11 sm:h-10', className)} {...props} />;
+    },
+);
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(
     { className, rows = 3, ...props },
@@ -179,6 +178,17 @@ export function Field({
                 <span className="text-xs text-muted-foreground">{hint}</span>
             ) : null}
         </label>
+    );
+}
+
+export function FieldAction({ children }: { children: ReactNode }) {
+    return (
+        <div className="flex flex-col gap-1.5">
+            <span aria-hidden className="invisible text-xs select-none">
+                &nbsp;
+            </span>
+            <div className="flex gap-2">{children}</div>
+        </div>
     );
 }
 
@@ -408,7 +418,7 @@ export function Badge({ tone = 'neutral', children }: { tone?: keyof typeof badg
     return (
         <span
             className={cx(
-                'inline-flex h-5 items-center rounded-sm px-1.5 text-[11px] font-medium whitespace-nowrap capitalize',
+                'inline-flex h-5 max-w-full items-center truncate rounded-sm px-1.5 text-[11px] font-medium whitespace-nowrap capitalize',
                 badgeTones[tone],
             )}
         >
@@ -553,14 +563,14 @@ export function Segmented<T extends string>({
     onChange: (value: T) => void;
 }) {
     return (
-        <div className="inline-flex h-9 rounded-md border bg-card p-0.5">
+        <div className="inline-flex h-11 shrink-0 rounded-md border bg-card p-0.5 sm:h-10">
             {options.map((option) => (
                 <button
                     key={option.value}
                     type="button"
                     onClick={() => onChange(option.value)}
                     className={cx(
-                        'rounded-sm px-3 text-xs font-medium transition-colors',
+                        'rounded-sm px-3 text-xs font-medium whitespace-nowrap transition-colors',
                         option.value === value
                             ? 'bg-secondary text-foreground'
                             : 'text-muted-foreground hover:text-foreground',

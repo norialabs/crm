@@ -11,6 +11,7 @@ import {
     Dialog,
     Empty,
     Field,
+    FieldAction,
     Input,
     PageHeader,
     Panel,
@@ -22,7 +23,7 @@ import {
     Td,
     Th,
 } from '@/components/ui';
-import { date, fullName, money, percent } from '@/lib/format';
+import { date, fullName, money, percent, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import type { Activity, Commission, Contact, Deal, Lookups, Partner, PartnerFigures, Product } from '@/types';
 
@@ -107,12 +108,12 @@ export default function PartnerShow(props: Props) {
                     <Readout
                         label="Open pipeline"
                         value={money(figures.open_value_minor, tenant.currency, { compact: true })}
-                        detail={`${figures.open_deals} deals`}
+                        detail={plural(figures.open_deals, 'deal')}
                     />
                     <Readout
                         label="Won"
                         value={money(figures.won_value_minor, tenant.currency, { compact: true })}
-                        detail={`${figures.won_deals} deals`}
+                        detail={plural(figures.won_deals, 'deal')}
                         tone="success"
                     />
                     <Readout
@@ -297,7 +298,7 @@ function Authorised({
             )}
             {available.length > 0 && (
                 <form
-                    className="grid grid-cols-[1fr_5.5rem_auto] items-end gap-2 border-t p-3"
+                    className="grid grid-cols-[1fr_5.5rem_auto] items-start gap-2 border-t p-3"
                     onSubmit={(event) => {
                         event.preventDefault();
                         form.transform((data) => ({ ...data, commission_percent: data.commission_percent || null }));
@@ -329,9 +330,11 @@ function Authorised({
                             onChange={(event) => form.setData('commission_percent', event.target.value)}
                         />
                     </Field>
-                    <Button type="submit" tone="primary" disabled={!form.data.product_id || form.processing}>
-                        Add
-                    </Button>
+                    <FieldAction>
+                        <Button type="submit" tone="primary" disabled={!form.data.product_id || form.processing}>
+                            Add
+                        </Button>
+                    </FieldAction>
                 </form>
             )}
         </Panel>

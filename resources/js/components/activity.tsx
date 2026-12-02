@@ -60,23 +60,25 @@ export function Composer({
                 });
             }}
         >
-            <div className="flex flex-wrap gap-1">
-                {kinds.map(({ value, label, icon: Icon }) => (
-                    <button
-                        key={value}
-                        type="button"
-                        onClick={() => form.setData('kind', value)}
-                        className={cx(
-                            'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
-                            form.data.kind === value
-                                ? 'bg-secondary text-foreground'
-                                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                        )}
-                    >
-                        <Icon className="size-3.5" />
-                        {label}
-                    </button>
-                ))}
+            <div className="@container">
+                <div className="grid grid-cols-5 gap-1">
+                    {kinds.map(({ value, label, icon: Icon }) => (
+                        <button
+                            key={value}
+                            type="button"
+                            onClick={() => form.setData('kind', value)}
+                            className={cx(
+                                'inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-md px-0.5 text-xs font-medium transition-colors',
+                                form.data.kind === value
+                                    ? 'bg-secondary text-foreground'
+                                    : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                            )}
+                        >
+                            <Icon className="hidden size-3.5 shrink-0 @md:block" />
+                            <span className="truncate">{label}</span>
+                        </button>
+                    ))}
+                </div>
             </div>
             <Input
                 placeholder={isTask ? 'What needs doing' : 'Summary'}
@@ -131,7 +133,10 @@ export function Timeline({ activities }: { activities: Activity[] }) {
                 const open = activity.due_at !== null && activity.completed_at === null;
 
                 return (
-                    <li key={activity.id} className="group relative flex gap-3 border-b border-rule py-3 last:border-0">
+                    <li
+                        key={activity.id}
+                        className="group relative flex gap-3 border-b border-rule py-3 first:pt-0 last:border-0 last:pb-0"
+                    >
                         <span
                             className={cx(
                                 'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full',

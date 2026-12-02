@@ -98,7 +98,7 @@ export function CommissionLedger({ commissions, showPartner }: { commissions: Co
                                                     tone="primary"
                                                     onClick={() => transition(commission, 'paid')}
                                                 >
-                                                    Paid
+                                                    Mark paid
                                                 </Button>
                                                 <ConfirmButton
                                                     confirmLabel="Void"
