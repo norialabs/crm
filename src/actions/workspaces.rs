@@ -2,9 +2,13 @@ use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::str::{self, Uuid};
+use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
-use crate::models::{Deal, Invitation, Membership, Pipeline, PipelineStage, Role, User, Workspace};
+use crate::models::{
+    Activity, Contact, Deal, Invitation, Membership, Organization, Partner, Pipeline, PipelineStage, Role, User,
+    Workspace,
+};
 use crate::tenancy;
 
 const DEFAULT_STAGES: &[(&str, i16)] = &[
@@ -76,11 +80,13 @@ pub async fn invite(
     let token_hash = hash_token(&token);
 
     let invitation = tenancy::run(workspace_id, async || {
-        Invitation::query()
+        update!(Invitation::query()
             .filter(Invitation::workspace_id.eq(workspace_id) & Invitation::email.eq(email))
-            .filter(Invitation::accepted_at.is_null())
-            .delete()
-            .await?;
+            .filter(Invitation::accepted_at.is_null() & Invitation::deleted_at.is_null())
+        {
+            deleted_at: laravel::now()
+        })
+        .await?;
 
         create!(Invitation {
             workspace_id,
@@ -112,18 +118,28 @@ pub async fn find_invitation(token: &str) -> laravel::Result<Option<Invitation>>
 
 pub async fn accept(mut invitation: Invitation, user: &User) -> laravel::Result<()> {
     tenancy::run(invitation.workspace_id, async || {
-        let seated = Membership::query()
+        let seat = Membership::query()
             .filter(Membership::workspace_id.eq(invitation.workspace_id) & Membership::user_id.eq(user.id))
-            .exists()
+            .first()
             .await?;
 
-        if !seated {
-            create!(Membership {
-                workspace_id: invitation.workspace_id,
-                user_id: user.id,
-                role: invitation.role
-            })
-            .await?;
+        match seat {
+            None => {
+                create!(Membership {
+                    workspace_id: invitation.workspace_id,
+                    user_id: user.id,
+                    role: invitation.role
+                })
+                .await?;
+            }
+            Some(mut seat) if seat.deleted_at.is_some() => {
+                update!(seat {
+                    role: invitation.role,
+                    deleted_at: None::<Timestamp>,
+                })
+                .await?;
+            }
+            Some(_) => {}
         }
 
         update!(invitation {
@@ -136,14 +152,39 @@ pub async fn accept(mut invitation: Invitation, user: &User) -> laravel::Result<
     .await
 }
 
-pub async fn remove_member(workspace_id: Uuid, member: Membership, successor_id: Uuid) -> laravel::Result<()> {
+pub async fn remove_member(workspace_id: Uuid, mut member: Membership, successor_id: Uuid) -> laravel::Result<()> {
     tenancy::run(workspace_id, async || {
-        update!(Deal::query().filter(Deal::workspace_id.eq(workspace_id) & Deal::owner_id.eq(member.user_id)) {
+        let (workspace, user) = (workspace_id, member.user_id);
+
+        update!(Deal::query().filter(Deal::workspace_id.eq(workspace) & Deal::owner_id.eq(user)) {
             owner_id: successor_id,
         })
         .await?;
 
-        member.delete().await?;
+        update!(Organization::query().filter(Organization::workspace_id.eq(workspace) & Organization::owner_id.eq(user)) {
+            owner_id: None::<Uuid>,
+        })
+        .await?;
+
+        update!(Contact::query().filter(Contact::workspace_id.eq(workspace) & Contact::owner_id.eq(user)) {
+            owner_id: None::<Uuid>,
+        })
+        .await?;
+
+        update!(Partner::query().filter(Partner::workspace_id.eq(workspace) & Partner::owner_id.eq(user)) {
+            owner_id: None::<Uuid>,
+        })
+        .await?;
+
+        update!(Activity::query().filter(Activity::workspace_id.eq(workspace) & Activity::assignee_id.eq(user)) {
+            assignee_id: None::<Uuid>,
+        })
+        .await?;
+
+        update!(member {
+            deleted_at: laravel::now()
+        })
+        .await?;
 
         Ok(())
     })

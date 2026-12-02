@@ -78,6 +78,7 @@ pub struct DealProduct {
     pub currency: String,
     #[default]
     pub discount_bps: i32,
+    pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -86,6 +87,10 @@ pub struct DealProduct {
 }
 
 impl DealProduct {
+    pub fn is_live() -> Condition {
+        DealProduct::deleted_at.is_null()
+    }
+
     pub fn total_minor(&self) -> i64 {
         let gross = i128::from(self.unit_price_minor) * i128::from(self.quantity);
         let net = gross * i128::from(10_000 - self.discount_bps) / 10_000;

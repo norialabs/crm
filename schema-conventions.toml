@@ -28,11 +28,21 @@ token_hash = { width = 64, standard = "hex-encoded SHA-256" }
 allowed = []
 
 [lifecycle]
-soft_delete = ["organizations", "contacts", "partners", "deals", "activities"]
+soft_delete = [
+    "memberships",
+    "invitations",
+    "organizations",
+    "contacts",
+    "partners",
+    "partner_products",
+    "deals",
+    "deal_products",
+    "activities",
+]
 append_only = ["deal_stage_changes"]
 retire = ["users", "workspaces", "products", "pipelines", "pipeline_stages", "commissions"]
-composed = ["memberships", "partner_products", "deal_products"]
-ephemeral = ["invitations"]
 
 [uniqueness.exceptions]
 users_email_unique = "users are retired, never soft deleted"
+memberships_workspace_id_user_id_unique = "owner and assignee keys reference the seat, so a returning member gets it restored"
+invitations_token_hash_unique = "a token is never reissued, even after its invitation is revoked"

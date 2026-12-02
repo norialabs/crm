@@ -304,6 +304,53 @@ async fn removing_the_last_line_keeps_the_value_it_had(app: Application) -> lara
 }
 
 #[laravel::test]
+async fn a_removed_line_is_kept_but_no_longer_counts_toward_the_value(app: Application) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+    let payroll = product(&workspace, "PAY", 3_000).await?;
+    let tracking = product(&workspace, "TRK", 1_000).await?;
+    let sold = deal(&workspace, &owner, "Bundle", 0, None).await?;
+    let lines = path(&workspace, &format!("/deals/{}/products", sold.id));
+
+    for item in [&payroll, &tracking] {
+        let item_id = item.id.to_string();
+
+        app.post(&lines)
+            .acting_as(&owner)
+            .form([("product_id", item_id.as_str()), ("quantity", "1")])
+            .await
+            .assert_redirect();
+    }
+
+    let removed = reload(&workspace, async || {
+        DealProduct::first_where(DealProduct::deal_id.eq(sold.id) & DealProduct::product_id.eq(tracking.id)).await
+    })
+    .await?
+    .expect("line");
+
+    app.delete(format!("{lines}/{}", removed.id))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+
+    let (valued, kept) = reload(&workspace, async || {
+        Ok((
+            Deal::find_or_fail(sold.id).await?,
+            DealProduct::find_or_fail(removed.id).await?,
+        ))
+    })
+    .await?;
+    assert_eq!(valued.value_minor, 3_000);
+    assert!(kept.deleted_at.is_some());
+
+    app.delete(format!("{lines}/{}", removed.id))
+        .acting_as(&owner)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn deleting_a_won_deal_keeps_it_won_and_voids_unpaid_commission(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
     let reseller = partner(&workspace, "Reseller Ltd", 1_000).await?;

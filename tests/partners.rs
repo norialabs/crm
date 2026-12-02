@@ -90,6 +90,51 @@ async fn a_product_is_authorised_once_per_partner(app: Application) -> laravel::
 }
 
 #[laravel::test]
+async fn a_removed_product_is_kept_and_can_be_authorised_again(app: Application) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+    let reseller = partner(&workspace, "Reseller Ltd", 1_000).await?;
+    let item = product(&workspace, "PAY", 1_000).await?;
+    let item_id = item.id.to_string();
+    let url = path(&workspace, &format!("/partners/{}/products", reseller.id));
+
+    app.post(&url)
+        .acting_as(&owner)
+        .form([("product_id", item_id.as_str()), ("commission_percent", "20")])
+        .await
+        .assert_redirect();
+
+    let first = reload(&workspace, async || PartnerProduct::query().first_or_fail().await).await?;
+
+    app.delete(format!("{url}/{}", first.id))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+
+    app.get(path(&workspace, &format!("/partners/{}", reseller.id)))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .has_count("authorised", 0);
+
+    app.post(&url)
+        .acting_as(&owner)
+        .form([("product_id", item_id.as_str())])
+        .await
+        .assert_redirect();
+
+    let authorised = reload(&workspace, async || {
+        PartnerProduct::query().order_by(PartnerProduct::id).get().await
+    })
+    .await?;
+    assert_eq!(authorised.len(), 2);
+    assert!(authorised[0].deleted_at.is_some());
+    assert_eq!(authorised[1].deleted_at, None);
+    assert_eq!(authorised[1].commission_bps, None);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn commissions_move_from_accrued_to_approved_to_paid(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
     let reseller = partner(&workspace, "Reseller Ltd", 1_000).await?;

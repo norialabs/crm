@@ -82,6 +82,7 @@ pub async fn record_opening(deal: &Deal, changer_id: Uuid) -> laravel::Result<()
 pub async fn sync_value(mut deal: Deal) -> laravel::Result<Deal> {
     let lines = DealProduct::query()
         .filter(DealProduct::workspace_id.eq(deal.workspace_id) & DealProduct::deal_id.eq(deal.id))
+        .filter(DealProduct::is_live())
         .get()
         .await?;
 
@@ -139,6 +140,7 @@ pub async fn accrue_commission(deal: &Deal) -> laravel::Result<Option<Commission
 async fn commission_amount(deal: &Deal, partner: &Partner) -> laravel::Result<i64> {
     let lines = DealProduct::query()
         .filter(DealProduct::workspace_id.eq(deal.workspace_id) & DealProduct::deal_id.eq(deal.id))
+        .filter(DealProduct::is_live())
         .get()
         .await?;
 
@@ -148,6 +150,7 @@ async fn commission_amount(deal: &Deal, partner: &Partner) -> laravel::Result<i6
 
     let overrides = PartnerProduct::query()
         .filter(PartnerProduct::workspace_id.eq(deal.workspace_id) & PartnerProduct::partner_id.eq(partner.id))
+        .filter(PartnerProduct::is_live())
         .get()
         .await?;
 

@@ -1,6 +1,6 @@
 mod support;
 
-use app::models::{Membership, Pipeline, PipelineStage, Role, User, Workspace};
+use app::models::{Invitation, Membership, Organization, Pipeline, PipelineStage, Role, User, Workspace};
 use app::tenancy;
 use laravel::testing::prelude::*;
 use support::{owner_with_workspace, path};
@@ -229,6 +229,103 @@ async fn removing_a_member_hands_their_deals_to_whoever_removed_them(app: Applic
         .acting_as(&seller)
         .await
         .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_removed_member_keeps_their_seat_and_gets_it_back_when_invited_again(
+    app: Application,
+) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+    let seller = support::member_of(&workspace, Role::Admin).await?;
+    let account = support::organization(&workspace, "Globex").await?;
+    let seat = tenancy::run(workspace.id, async || {
+        let mut account = account.clone();
+        laravel::model::update!(account { owner_id: seller.id }).await?;
+
+        Membership::first_where(Membership::workspace_id.eq(workspace.id) & Membership::user_id.eq(seller.id)).await
+    })
+    .await?
+    .expect("seat");
+
+    app.delete(path(&workspace, &format!("/members/{}", seat.id)))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+
+    let (removed, unowned) = tenancy::run(workspace.id, async || {
+        Ok((
+            Membership::find_or_fail(seat.id).await?,
+            Organization::find_or_fail(account.id).await?,
+        ))
+    })
+    .await?;
+    assert!(removed.deleted_at.is_some());
+    assert_eq!(unowned.owner_id, None);
+
+    app.get(path(&workspace, "/settings"))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .has_count("members", 1);
+
+    app.post(path(&workspace, "/invitations"))
+        .acting_as(&owner)
+        .form([("email", seller.email.as_str()), ("role", "member")])
+        .await
+        .assert_redirect();
+
+    let (_, token) = app::actions::workspaces::invite(workspace.id, owner.id, &seller.email, Role::Member).await?;
+
+    app.post(format!("/invitations/{token}"))
+        .acting_as(&seller)
+        .form([("signed_in", "1")])
+        .await
+        .assert_redirect_to(path(&workspace, ""));
+
+    let restored = tenancy::run(workspace.id, async || Membership::find_or_fail(seat.id).await).await?;
+    assert_eq!(restored.deleted_at, None);
+    assert_eq!(restored.role, Role::Member);
+
+    app.get(path(&workspace, "/deals")).acting_as(&seller).await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_revoked_invitation_is_kept_but_no_longer_opens(app: Application) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+    let (invitation, token) =
+        app::actions::workspaces::invite(workspace.id, owner.id, "baraka@example.com", Role::Member).await?;
+
+    app.delete(path(&workspace, &format!("/invitations/{}", invitation.id)))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+
+    app.get(format!("/invitations/{token}")).await.assert_not_found();
+
+    app.get(path(&workspace, "/settings"))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .has_count("invitations", 0);
+
+    let mut revoked = tenancy::run(workspace.id, async || Invitation::find_or_fail(invitation.id).await).await?;
+    assert!(revoked.deleted_at.is_some());
+
+    assert_eq!(app::console::prune_stale_invitations().await?, 0);
+
+    tenancy::run(workspace.id, async || {
+        laravel::model::update!(revoked {
+            deleted_at: laravel::now().minus(8.days())
+        })
+        .await
+    })
+    .await?;
+
+    assert_eq!(app::console::prune_stale_invitations().await?, 1);
 
     Ok(())
 }

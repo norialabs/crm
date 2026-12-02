@@ -44,7 +44,7 @@ async fn seats(user_id: laravel::str::Uuid) -> laravel::Result<Vec<Seat>> {
     let memberships = tenancy::as_user(user_id, async || {
         Membership::query()
             .with(Membership::workspace)
-            .filter(Membership::user_id.eq(user_id))
+            .filter(Membership::user_id.eq(user_id) & Membership::is_live())
             .get()
             .await
     })

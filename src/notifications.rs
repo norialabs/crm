@@ -517,7 +517,7 @@ async fn managers(workspace_id: Uuid) -> laravel::Result<Vec<User>> {
     let memberships = tenancy::run(workspace_id, async || {
         Membership::query()
             .with(Membership::user)
-            .filter(Membership::workspace_id.eq(workspace_id))
+            .filter(Membership::workspace_id.eq(workspace_id) & Membership::is_live())
             .filter(Membership::role.is_in([Role::Owner, Role::Admin]))
             .order_by(Membership::created_at)
             .order_by(Membership::id)

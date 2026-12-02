@@ -18,7 +18,7 @@ fn schedule(schedule: &mut Schedule) {
     schedule.command("tasks:digest").hourly();
 }
 
-/// Delete invitations that expired or were accepted more than a week ago...
+/// Delete invitations that expired, or were accepted or revoked more than a week ago...
 #[command("invitations:prune")]
 async fn prune_invitations(console: &mut Console) -> laravel::Result<()> {
     let pruned = prune_stale_invitations().await?;
@@ -36,7 +36,11 @@ pub async fn prune_stale_invitations() -> laravel::Result<u64> {
         pruned += tenancy::run(workspace.id, async || {
             Invitation::query()
                 .filter(Invitation::workspace_id.eq(workspace.id))
-                .filter(Invitation::expires_at.lt(laravel::now()) | Invitation::accepted_at.lt(cutoff))
+                .filter(
+                    Invitation::expires_at.lt(laravel::now())
+                        | Invitation::accepted_at.lt(cutoff)
+                        | Invitation::deleted_at.lt(cutoff),
+                )
                 .delete()
                 .await
         })

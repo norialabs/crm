@@ -35,7 +35,7 @@ pub async fn index(
     let memberships = tenancy::as_user(user.id, async || {
         Membership::query()
             .with(Membership::workspace)
-            .filter(Membership::user_id.eq(user.id))
+            .filter(Membership::user_id.eq(user.id) & Membership::is_live())
             .get()
             .await
     })
@@ -106,7 +106,7 @@ pub mod settings {
 
                 let members = Membership::query()
                     .with(Membership::user)
-                    .filter(Membership::workspace_id.eq(tenant.workspace_id))
+                    .filter(Membership::workspace_id.eq(tenant.workspace_id) & Membership::is_live())
                     .order_by(Membership::created_at)
                     .order_by(Membership::id)
                     .get()
@@ -270,6 +270,7 @@ pub mod members {
     async fn find(tenant: &Tenant, id: Uuid) -> laravel::Result<Membership> {
         Membership::query()
             .filter(Membership::workspace_id.eq(tenant.workspace_id) & Membership::id.eq(id))
+            .filter(Membership::is_live())
             .first_or_fail()
             .await
     }
@@ -277,6 +278,7 @@ pub mod members {
     async fn owner_count(tenant: &Tenant) -> laravel::Result<u64> {
         Membership::query()
             .filter(Membership::workspace_id.eq(tenant.workspace_id) & Membership::role.eq(Role::Owner))
+            .filter(Membership::is_live())
             .count()
             .await
     }
@@ -284,7 +286,7 @@ pub mod members {
     async fn any_owner_except(tenant: &Tenant, user_id: Uuid) -> laravel::Result<Uuid> {
         Membership::query()
             .filter(Membership::workspace_id.eq(tenant.workspace_id) & Membership::role.eq(Role::Owner))
-            .filter(Membership::user_id.ne(user_id))
+            .filter(Membership::user_id.ne(user_id) & Membership::is_live())
             .order_by(Membership::created_at)
             .order_by(Membership::id)
             .value(Membership::user_id)
@@ -341,6 +343,7 @@ pub mod invitations {
                 let seated = Membership::query()
                     .join("users", User::id.eq(Membership::user_id))
                     .filter(Membership::workspace_id.eq(tenant.workspace_id) & User::email.eq(&form.email))
+                    .filter(Membership::is_live())
                     .exists()
                     .await?;
 
@@ -367,10 +370,13 @@ pub mod invitations {
 
         tenant
             .scope(async || {
-                Invitation::query()
+                update!(Invitation::query()
                     .filter(Invitation::workspace_id.eq(tenant.workspace_id) & Invitation::id.eq(params.invitation))
-                    .delete()
-                    .await
+                    .filter(Invitation::deleted_at.is_null())
+                {
+                    deleted_at: laravel::now()
+                })
+                .await
             })
             .await?;
 

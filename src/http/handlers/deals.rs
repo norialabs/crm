@@ -157,6 +157,7 @@ pub async fn show(tenant: Tenant, Params(params): Params<DealParams>) -> laravel
             let lines = DealProduct::query()
                 .with(DealProduct::product)
                 .filter(DealProduct::workspace_id.eq(workspace_id) & DealProduct::deal_id.eq(deal.id))
+                .filter(DealProduct::is_live())
                 .order_by(DealProduct::created_at)
                 .order_by(DealProduct::id)
                 .get()
@@ -283,6 +284,7 @@ pub async fn update(
 
             let has_lines = DealProduct::query()
                 .filter(DealProduct::workspace_id.eq(tenant.workspace_id) & DealProduct::deal_id.eq(deal.id))
+                .filter(DealProduct::is_live())
                 .exists()
                 .await?;
 
@@ -535,9 +537,12 @@ pub mod products {
         tenant
             .scope(async || {
                 let deal = find(&tenant, params.deal).await?;
-                let line = find_line(&tenant, &params).await?;
+                let mut line = find_line(&tenant, &params).await?;
 
-                line.delete().await?;
+                update!(line {
+                    deleted_at: laravel::now()
+                })
+                .await?;
 
                 actions::deals::sync_value(deal).await
             })
@@ -552,6 +557,7 @@ pub mod products {
         DealProduct::query()
             .filter(DealProduct::workspace_id.eq(tenant.workspace_id))
             .filter(DealProduct::deal_id.eq(params.deal) & DealProduct::id.eq(params.line))
+            .filter(DealProduct::is_live())
             .first_or_fail()
             .await
     }

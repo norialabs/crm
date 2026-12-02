@@ -104,7 +104,7 @@ pub async fn load(tenant: &Tenant) -> laravel::Result<Lookups> {
 pub async fn members(tenant: &Tenant) -> laravel::Result<Vec<Choice>> {
     let mut members: Vec<Choice> = Membership::query()
         .with(Membership::user)
-        .filter(Membership::workspace_id.eq(tenant.workspace_id))
+        .filter(Membership::workspace_id.eq(tenant.workspace_id) & Membership::is_live())
         .get()
         .await?
         .into_iter()

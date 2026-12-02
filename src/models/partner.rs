@@ -54,11 +54,18 @@ pub struct PartnerProduct {
     pub partner_id: Uuid,
     pub product_id: Uuid,
     pub commission_bps: Option<i32>,
+    pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
     #[belongs_to]
     pub product: BelongsTo<Product>,
+}
+
+impl PartnerProduct {
+    pub fn is_live() -> Condition {
+        PartnerProduct::deleted_at.is_null()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]

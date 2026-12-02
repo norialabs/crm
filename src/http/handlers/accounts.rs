@@ -26,6 +26,7 @@ pub async fn ensure_member(tenant: &Tenant, user_id: Option<Uuid>, field: &str) 
 
     let seated = Membership::query()
         .filter(Membership::workspace_id.eq(tenant.workspace_id) & Membership::user_id.eq(user_id))
+        .filter(Membership::is_live())
         .exists()
         .await?;
 

@@ -116,6 +116,7 @@ pub async fn show(tenant: Tenant, Params(params): Params<PartnerParams>) -> lara
             let authorised = PartnerProduct::query()
                 .with(PartnerProduct::product)
                 .filter(PartnerProduct::workspace_id.eq(workspace_id) & PartnerProduct::partner_id.eq(partner.id))
+                .filter(PartnerProduct::is_live())
                 .order_by(PartnerProduct::created_at)
                 .order_by(PartnerProduct::id)
                 .get()
@@ -347,9 +348,12 @@ pub mod products {
     pub async fn destroy(tenant: Tenant, Params(params): Params<AuthorisationParams>) -> laravel::Result<Redirect> {
         tenant
             .scope(async || {
-                let authorisation = find_authorisation(&tenant, &params).await?;
+                let mut authorisation = find_authorisation(&tenant, &params).await?;
 
-                authorisation.delete().await
+                update!(authorisation {
+                    deleted_at: laravel::now()
+                })
+                .await
             })
             .await?;
 
@@ -362,6 +366,7 @@ pub mod products {
         PartnerProduct::query()
             .filter(PartnerProduct::workspace_id.eq(tenant.workspace_id))
             .filter(PartnerProduct::partner_id.eq(params.partner) & PartnerProduct::id.eq(params.authorisation))
+            .filter(PartnerProduct::is_live())
             .first_or_fail()
             .await
     }

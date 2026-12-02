@@ -48,6 +48,7 @@ pub struct Membership {
     pub workspace_id: Uuid,
     pub user_id: Uuid,
     pub role: Role,
+    pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -55,6 +56,12 @@ pub struct Membership {
     pub user: BelongsTo<User>,
     #[belongs_to]
     pub workspace: BelongsTo<Workspace>,
+}
+
+impl Membership {
+    pub fn is_live() -> Condition {
+        Membership::deleted_at.is_null()
+    }
 }
 
 #[model]
@@ -68,6 +75,7 @@ pub struct Invitation {
     pub inviter_id: Uuid,
     pub expires_at: Timestamp,
     pub accepted_at: Option<Timestamp>,
+    pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -79,6 +87,6 @@ pub struct Invitation {
 
 impl Invitation {
     pub fn is_pending() -> Condition {
-        Invitation::accepted_at.is_null() & Invitation::expires_at.is_future()
+        Invitation::deleted_at.is_null() & Invitation::accepted_at.is_null() & Invitation::expires_at.is_future()
     }
 }
