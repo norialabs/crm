@@ -2,6 +2,7 @@
 engine = "postgres"
 display_timezone = "Africa/Nairobi"
 week_starts = "monday"
+ignore_tables = ["sessions", "cache", "cache_locks", "jobs", "job_batches", "job_batch_jobs", "failed_jobs"]
 
 [tenancy]
 enabled = true
@@ -31,7 +32,7 @@ soft_delete = ["organizations", "contacts", "partners", "deals", "activities"]
 append_only = ["deal_stage_changes"]
 retire = ["users", "workspaces", "products", "pipelines", "pipeline_stages", "commissions"]
 composed = ["memberships", "partner_products", "deal_products"]
-ephemeral = ["invitations", "sessions", "cache", "cache_locks", "jobs", "job_batches", "failed_jobs"]
+ephemeral = ["invitations"]
 
 [uniqueness.exceptions]
 users_email_unique = "users are retired, never soft deleted"

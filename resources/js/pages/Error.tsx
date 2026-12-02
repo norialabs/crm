@@ -1,3 +1,5 @@
+import { Head, Link } from '@inertiajs/react';
+
 interface Props {
     error: {
         status: number;
@@ -5,15 +7,24 @@ interface Props {
     };
 }
 
+const headlines: Record<number, string> = {
+    403: "You don't have access to this.",
+    404: "This page doesn't exist, or it isn't yours to see.",
+    419: 'This page expired. Reload and try again.',
+    500: 'Something broke on our side.',
+};
+
 export default function Error({ error }: Props) {
     return (
         <>
-            <div className="flex min-h-screen items-center justify-center bg-white px-6 text-[#1b1b18]">
-                <main className="flex items-center gap-4 text-[#706f6c]">
-                    <span className="border-r border-[#1b1b18]/10 pr-4 text-lg font-medium text-[#1b1b18]">
-                        {error.status}
-                    </span>
-                    <p className="text-sm">{error.message}</p>
+            <Head title={String(error.status)} />
+            <div className="flex min-h-dvh items-center justify-center px-6">
+                <main className="max-w-md space-y-4">
+                    <p className="figure text-sm text-muted-foreground">{error.status}</p>
+                    <h1 className="font-display text-2xl font-semibold">{headlines[error.status] ?? error.message}</h1>
+                    <Link href="/workspaces" className="inline-block text-sm text-primary hover:underline">
+                        Back to your workspaces
+                    </Link>
                 </main>
             </div>
         </>

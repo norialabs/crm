@@ -1,7 +1,7 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{auth, dashboard, workspaces};
+use crate::http::handlers::{accounts, activities, auth, dashboard, deals, partners, pipelines, products, workspaces};
 use crate::tenancy::resolve_workspace;
 
 pub fn routes(route: &mut Router) {
@@ -34,10 +34,73 @@ pub fn routes(route: &mut Router) {
 fn workspace_routes(route: &mut Router) {
     route.get("/", dashboard::show);
 
+    route.get("/deals", deals::index);
+    route.post("/deals", deals::store);
+    route.get("/deals/{deal}", deals::show);
+    route.put("/deals/{deal}", deals::update);
+    route.delete("/deals/{deal}", deals::destroy);
+    route.put("/deals/{deal}/stage", deals::stage::update);
+    route.post("/deals/{deal}/outcome", deals::outcome::store);
+    route.delete("/deals/{deal}/outcome", deals::outcome::destroy);
+    route.post("/deals/{deal}/products", deals::products::store);
+    route.put("/deals/{deal}/products/{line}", deals::products::update);
+    route.delete("/deals/{deal}/products/{line}", deals::products::destroy);
+
+    route.get("/organizations", accounts::organizations::index);
+    route.post("/organizations", accounts::organizations::store);
+    route.get("/organizations/{organization}", accounts::organizations::show);
+    route.put("/organizations/{organization}", accounts::organizations::update);
+    route.delete("/organizations/{organization}", accounts::organizations::destroy);
+
+    route.get("/contacts", accounts::contacts::index);
+    route.post("/contacts", accounts::contacts::store);
+    route.get("/contacts/{contact}", accounts::contacts::show);
+    route.put("/contacts/{contact}", accounts::contacts::update);
+    route.delete("/contacts/{contact}", accounts::contacts::destroy);
+
+    route.get("/partners", partners::index);
+    route.post("/partners", partners::store);
+    route.get("/partners/{partner}", partners::show);
+    route.put("/partners/{partner}", partners::update);
+    route.delete("/partners/{partner}", partners::destroy);
+    route.post("/partners/{partner}/products", partners::products::store);
+    route.put(
+        "/partners/{partner}/products/{authorisation}",
+        partners::products::update,
+    );
+    route.delete(
+        "/partners/{partner}/products/{authorisation}",
+        partners::products::destroy,
+    );
+
+    route.get("/commissions", partners::commissions::index);
+    route.put("/commissions/{commission}", partners::commissions::update);
+
+    route.get("/products", products::index);
+    route.post("/products", products::store);
+    route.put("/products/{product}", products::update);
+    route.delete("/products/{product}", products::destroy);
+
+    route.get("/activities", activities::index);
+    route.post("/activities", activities::store);
+    route.put("/activities/{activity}", activities::update);
+    route.delete("/activities/{activity}", activities::destroy);
+    route.post("/activities/{activity}/completion", activities::completion::store);
+    route.delete("/activities/{activity}/completion", activities::completion::destroy);
+
     route.get("/settings", workspaces::settings::show);
     route.put("/settings", workspaces::settings::update);
     route.put("/members/{member}", workspaces::members::update);
     route.delete("/members/{member}", workspaces::members::destroy);
     route.post("/invitations", workspaces::invitations::store);
     route.delete("/invitations/{invitation}", workspaces::invitations::destroy);
+
+    route.get("/settings/pipelines", pipelines::index);
+    route.post("/pipelines", pipelines::store);
+    route.put("/pipelines/{pipeline}", pipelines::update);
+    route.delete("/pipelines/{pipeline}", pipelines::destroy);
+    route.post("/pipelines/{pipeline}/stages", pipelines::stages::store);
+    route.put("/pipelines/{pipeline}/stage-order", pipelines::stages::reorder);
+    route.put("/stages/{stage}", pipelines::stages::update);
+    route.delete("/stages/{stage}", pipelines::stages::destroy);
 }

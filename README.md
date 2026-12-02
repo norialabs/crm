@@ -1,34 +1,41 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Noria CRM
 
-## About Laravel
+Deals, pipelines, organizations, contacts, reseller partners and their commission, the product
+catalogue, and the tasks that keep it all moving. Built on Laravel for Rust with Inertia and React,
+in workspaces so a team shares one and a second business can have its own.
 
-Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+The PHP version this replaces is archived at `norialabs/crm-legacy`.
 
-- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
-- Modern frontends in React or Vue with [Inertia](https://laravel.com/rust/docs/inertia).
-- Expressive [request validation](https://laravel.com/rust/docs/validation).
-- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
-- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
-- [Robust background job processing](https://laravel.com/rust/docs/queues).
-- [Concurrent task management](https://laravel.com/rust/docs/tasks).
-- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
-- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
+## Running it locally
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+You need Rust 1.99 or later, Node 24, Postgres 18 or later, and the Laravel CLI from
+`curl -fsSL https://laravel.com/install.sh | sh`. The Composer-installed `laravel` command has the
+same name, so put `~/.laravel/bin` first on your `PATH` or call it by its full path.
 
-## Learning Laravel
+1. Copy `.env.example` to `.env`, set `DATABASE_URL`, and run `laravel key:generate`. The database
+   role needs `CREATEDB`, because the test suite makes its own copies.
+2. `npm install`, then `laravel migrate`.
+3. `laravel dev` starts the server on `:8600`, a queue worker and Vite.
 
-Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
+`laravel demo:seed you@example.com` builds a populated demo workspace for that address, creating the
+account if it doesn't exist and printing its password. It refuses to run in production.
 
-## Code of Conduct
+## Checks
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Everything runs locally before a push:
 
-## Security Vulnerabilities
+```shell
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+npm run types:check && npm run check && npm run build
+```
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+CI runs formatting, clippy, the unit tests, the frontend checks and build, and a check that
+`.env.example` carries no secret values. The database suite does not run in CI.
 
-## License
+## Deploying
 
-Laravel for Rust is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Not deployed yet. `cargo build --release` and `npm run build` produce the binary and the assets.
+The binary runs migrations with `migrate --force`, serves with no arguments, works the queue with
+`queue:work`, and runs scheduled tasks from a cron entry calling `schedule:run` every minute.

@@ -167,7 +167,7 @@ async fn commission_amount(deal: &Deal, partner: &Partner) -> laravel::Result<i6
     Ok(amount)
 }
 
-async fn void_unpaid_commissions(deal: &Deal) -> laravel::Result<()> {
+pub async fn void_unpaid_commissions(deal: &Deal) -> laravel::Result<()> {
     update!(Commission::query()
         .filter(Commission::workspace_id.eq(deal.workspace_id) & Commission::deal_id.eq(deal.id))
         .filter(Commission::is_unpaid())

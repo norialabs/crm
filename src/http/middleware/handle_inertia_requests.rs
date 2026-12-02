@@ -59,7 +59,7 @@ async fn seats(user_id: laravel::str::Uuid) -> laravel::Result<Vec<Seat>> {
         })
         .collect();
 
-    seats.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    seats.sort_by_key(|seat| seat.name.to_lowercase());
 
     Ok(seats)
 }

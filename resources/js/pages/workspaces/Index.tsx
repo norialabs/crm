@@ -1,0 +1,74 @@
+import { Head, Link, useForm } from '@inertiajs/react';
+import { ArrowRight } from 'lucide-react';
+import { Button, Field, Input } from '@/components/ui';
+import type { Role } from '@/types';
+
+interface Props {
+    workspaces: Array<{ slug: string; name: string; currency: string; role: Role }>;
+}
+
+export default function Workspaces({ workspaces }: Props) {
+    const form = useForm({ name: '', currency: 'KES' });
+
+    return (
+        <>
+            <Head title="Workspaces" />
+            <div className="space-y-8">
+                <div className="space-y-1.5">
+                    <h1 className="font-display text-3xl font-semibold">Workspaces</h1>
+                    <p className="text-sm text-muted-foreground">
+                        Each workspace keeps its own pipeline, partners and team.
+                    </p>
+                </div>
+                {workspaces.length > 0 && (
+                    <ul className="divide-y rounded-lg border bg-card">
+                        {workspaces.map((workspace) => (
+                            <li key={workspace.slug}>
+                                <Link
+                                    href={`/w/${workspace.slug}`}
+                                    className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-accent"
+                                >
+                                    <span>
+                                        <span className="block text-sm font-medium">{workspace.name}</span>
+                                        <span className="text-xs text-muted-foreground capitalize">
+                                            {workspace.role} - {workspace.currency}
+                                        </span>
+                                    </span>
+                                    <ArrowRight className="size-4 text-muted-foreground" />
+                                </Link>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                <form
+                    className="space-y-4 rounded-lg border bg-card p-4"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        form.post('/workspaces');
+                    }}
+                >
+                    <h2 className="text-sm font-semibold">New workspace</h2>
+                    <div className="grid grid-cols-[1fr_6rem] gap-3">
+                        <Field label="Name" error={form.errors.name}>
+                            <Input
+                                value={form.data.name}
+                                onChange={(event) => form.setData('name', event.target.value)}
+                            />
+                        </Field>
+                        <Field label="Currency" error={form.errors.currency}>
+                            <Input
+                                maxLength={3}
+                                className="figure uppercase"
+                                value={form.data.currency}
+                                onChange={(event) => form.setData('currency', event.target.value.toUpperCase())}
+                            />
+                        </Field>
+                    </div>
+                    <Button type="submit" tone="primary" disabled={form.processing}>
+                        Create workspace
+                    </Button>
+                </form>
+            </div>
+        </>
+    );
+}

@@ -70,7 +70,7 @@ async fn outsiders_cannot_open_a_workspace(app: Application) -> laravel::Result<
     let (_, workspace) = owner_with_workspace("Acme").await?;
     let (outsider, _) = owner_with_workspace("Globex").await?;
 
-    app.get(&path(&workspace, "/settings"))
+    app.get(path(&workspace, "/settings"))
         .acting_as(&outsider)
         .await
         .assert_not_found();
@@ -84,6 +84,170 @@ async fn rows_are_invisible_without_a_workspace_in_scope(_app: Application) -> l
 
     assert_eq!(Pipeline::query().count().await?, 0);
     assert_eq!(Membership::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_invited_person_joins_with_a_new_account(app: Application) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+
+    app.post(path(&workspace, "/invitations"))
+        .acting_as(&owner)
+        .header("referer", path(&workspace, "/settings"))
+        .form([("email", "Baraka@Example.com"), ("role", "member")])
+        .follow_redirects()
+        .await
+        .assert_inertia()
+        .component("settings/Workspace")
+        .has_flash("invitation_url")
+        .has_count("invitations", 1)
+        .equals("invitations.0.email", "baraka@example.com");
+
+    let (_, token) =
+        app::actions::workspaces::invite(workspace.id, owner.id, "baraka@example.com", Role::Member).await?;
+
+    app.get(format!("/invitations/{token}"))
+        .await
+        .assert_inertia()
+        .component("invitations/Accept")
+        .equals("email", "baraka@example.com")
+        .equals("workspace", "Acme");
+
+    app.post(format!("/invitations/{token}"))
+        .form([
+            ("name", "Baraka"),
+            ("password", "a-long-passphrase"),
+            ("password_confirmation", "a-long-passphrase"),
+        ])
+        .await
+        .assert_redirect_to(path(&workspace, ""));
+
+    let joined = User::first_where(User::email.eq("baraka@example.com"))
+        .await?
+        .expect("user");
+    let seat = tenancy::run(workspace.id, async || {
+        Membership::query()
+            .filter(Membership::workspace_id.eq(workspace.id) & Membership::user_id.eq(joined.id))
+            .first()
+            .await
+    })
+    .await?
+    .expect("seat");
+    assert_eq!(seat.role, Role::Member);
+
+    app.get(format!("/invitations/{token}")).await.assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_invitation_only_works_for_the_address_it_was_sent_to(app: Application) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+    let (someone_else, _) = owner_with_workspace("Globex").await?;
+    let (_, token) =
+        app::actions::workspaces::invite(workspace.id, owner.id, "baraka@example.com", Role::Member).await?;
+
+    app.post(format!("/invitations/{token}"))
+        .acting_as(&someone_else)
+        .form([("signed_in", "1")])
+        .await
+        .assert_invalid(&["signed_in"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn members_cannot_invite_or_change_roles(app: Application) -> laravel::Result<()> {
+    let (_, workspace) = owner_with_workspace("Acme").await?;
+    let seller = support::member_of(&workspace, Role::Member).await?;
+
+    app.post(path(&workspace, "/invitations"))
+        .acting_as(&seller)
+        .form([("email", "x@example.com"), ("role", "member")])
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admins_cannot_make_owners(app: Application) -> laravel::Result<()> {
+    let (_, workspace) = owner_with_workspace("Acme").await?;
+    let admin = support::member_of(&workspace, Role::Admin).await?;
+
+    app.post(path(&workspace, "/invitations"))
+        .acting_as(&admin)
+        .form([("email", "x@example.com"), ("role", "owner")])
+        .await
+        .assert_forbidden();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_last_owner_cannot_step_down(app: Application) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+    let seat = tenancy::run(workspace.id, async || {
+        Membership::query()
+            .filter(Membership::workspace_id.eq(workspace.id))
+            .first_or_fail()
+            .await
+    })
+    .await?;
+
+    app.delete(path(&workspace, &format!("/members/{}", seat.id)))
+        .acting_as(&owner)
+        .await
+        .assert_invalid(&["member"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn removing_a_member_hands_their_deals_to_whoever_removed_them(app: Application) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+    let seller = support::member_of(&workspace, Role::Member).await?;
+    let theirs = support::deal(&workspace, &seller, "Payroll", 1_000, None).await?;
+    let seat = tenancy::run(workspace.id, async || {
+        Membership::query()
+            .filter(Membership::workspace_id.eq(workspace.id) & Membership::user_id.eq(seller.id))
+            .first_or_fail()
+            .await
+    })
+    .await?;
+
+    app.delete(path(&workspace, &format!("/members/{}", seat.id)))
+        .acting_as(&owner)
+        .await
+        .assert_redirect();
+
+    let handed_over = tenancy::run(workspace.id, async || app::models::Deal::find_or_fail(theirs.id).await).await?;
+    assert_eq!(handed_over.owner_id, owner.id);
+
+    app.get(path(&workspace, "/deals"))
+        .acting_as(&seller)
+        .await
+        .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn stale_invitations_are_pruned(_app: Application) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+    let (mut invitation, _) =
+        app::actions::workspaces::invite(workspace.id, owner.id, "late@example.com", Role::Member).await?;
+
+    tenancy::run(workspace.id, async || {
+        laravel::model::update!(invitation {
+            expires_at: laravel::now().minus(1.days())
+        })
+        .await
+    })
+    .await?;
+
+    assert_eq!(app::console::prune_stale_invitations().await?, 1);
 
     Ok(())
 }

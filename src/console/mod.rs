@@ -1,3 +1,5 @@
+mod demo;
+
 use laravel::console::{Console, command};
 use laravel::prelude::*;
 use laravel::schedule::{self, Schedule};

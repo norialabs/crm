@@ -73,20 +73,24 @@ pub async fn invite(
     role: Role,
 ) -> laravel::Result<(Invitation, String)> {
     let token = str::random(48);
+    let token_hash = hash_token(&token);
 
-    Invitation::query()
-        .filter(Invitation::workspace_id.eq(workspace_id) & Invitation::email.eq(email))
-        .filter(Invitation::accepted_at.is_null())
-        .delete()
-        .await?;
+    let invitation = tenancy::run(workspace_id, async || {
+        Invitation::query()
+            .filter(Invitation::workspace_id.eq(workspace_id) & Invitation::email.eq(email))
+            .filter(Invitation::accepted_at.is_null())
+            .delete()
+            .await?;
 
-    let invitation = create!(Invitation {
-        workspace_id,
-        email,
-        role,
-        token_hash: hash_token(&token),
-        inviter_id,
-        expires_at: laravel::now().plus(INVITATION_DAYS.days()),
+        create!(Invitation {
+            workspace_id,
+            email,
+            role,
+            token_hash: &token_hash,
+            inviter_id,
+            expires_at: laravel::now().plus(INVITATION_DAYS.days()),
+        })
+        .await
     })
     .await?;
 

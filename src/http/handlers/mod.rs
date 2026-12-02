@@ -1,3 +1,10 @@
+pub mod accounts;
+pub mod activities;
 pub mod auth;
 pub mod dashboard;
+pub mod deals;
+pub mod lookups;
+pub mod partners;
+pub mod pipelines;
+pub mod products;
 pub mod workspaces;
