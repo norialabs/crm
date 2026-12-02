@@ -353,22 +353,15 @@ export function GuestLayout({ children }: { children: ReactNode }) {
 function Wordmark({ light }: { light?: boolean }) {
     return (
         <div className="flex items-center gap-2.5">
-            <svg viewBox="0 0 32 32" className="size-8" aria-hidden>
-                <rect width="32" height="32" rx="7" fill={light ? '#FFFFFF' : 'var(--primary)'} />
-                <circle cx="16" cy="16" r="9" fill="none" stroke={light ? '#10233F' : '#FFFFFF'} strokeWidth="2.2" />
-                <circle cx="16" cy="16" r="2.4" fill={light ? '#10233F' : '#FFFFFF'} />
-                {[0, 60, 120, 180, 240, 300].map((degrees) => (
-                    <line
-                        key={degrees}
-                        x1="16"
-                        y1="16"
-                        x2={16 + 9 * Math.cos((degrees * Math.PI) / 180)}
-                        y2={16 + 9 * Math.sin((degrees * Math.PI) / 180)}
-                        stroke={light ? '#10233F' : '#FFFFFF'}
-                        strokeWidth="1.6"
-                    />
-                ))}
-            </svg>
+            <span
+                aria-hidden
+                className={cx(
+                    'flex size-8 items-center justify-center rounded-md font-display text-lg leading-none font-bold',
+                    light ? 'bg-white text-[#10233F]' : 'bg-primary text-primary-foreground',
+                )}
+            >
+                N
+            </span>
             <span className={cx('font-display text-lg font-semibold', light ? 'text-white' : 'text-foreground')}>
                 Noria CRM
             </span>
