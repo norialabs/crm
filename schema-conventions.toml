@@ -1,0 +1,37 @@
+[project]
+engine = "postgres"
+display_timezone = "Africa/Nairobi"
+week_starts = "monday"
+
+[tenancy]
+enabled = true
+column = "workspace_id"
+table = "workspaces"
+
+[keys.roles]
+owner_id = "memberships"
+assignee_id = "memberships"
+creator_id = "users"
+inviter_id = "users"
+changer_id = "users"
+from_stage_id = "pipeline_stages"
+to_stage_id = "pipeline_stages"
+
+[columns.widths]
+currency = { width = 3, standard = "ISO 4217" }
+country = { width = 2, standard = "ISO 3166-1 alpha-2" }
+phone = { width = 16, standard = "E.164" }
+token_hash = { width = 64, standard = "hex-encoded SHA-256" }
+
+[columns.json]
+allowed = []
+
+[lifecycle]
+soft_delete = ["organizations", "contacts", "partners", "deals", "activities"]
+append_only = ["deal_stage_changes"]
+retire = ["users", "workspaces", "products", "pipelines", "pipeline_stages", "commissions"]
+composed = ["memberships", "partner_products", "deal_products"]
+ephemeral = ["invitations", "sessions", "cache", "cache_locks", "jobs", "job_batches", "failed_jobs"]
+
+[uniqueness.exceptions]
+users_email_unique = "users are retired, never soft deleted"
