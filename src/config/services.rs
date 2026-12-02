@@ -15,3 +15,9 @@ pub struct Telegram {
     #[env("TELEGRAM_API_URL", default = "https://api.telegram.org")]
     pub api_url: String,
 }
+
+#[derive(Debug, Clone, Section)]
+pub struct Proxies {
+    #[env("TRUSTED_PROXIES", separator = ",")]
+    pub trusted: Vec<String>,
+}

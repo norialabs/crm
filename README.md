@@ -67,6 +67,31 @@ CI runs formatting, clippy, the unit tests, the frontend checks and build, and a
 
 ## Deploying
 
-Not deployed yet. `cargo build --release` and `npm run build` produce the binary and the assets.
-The binary runs migrations with `migrate --force`, serves with no arguments, works the queue with
-`queue:work`, and runs scheduled tasks from a cron entry calling `schedule:run` every minute.
+Not deployed yet, and putting it on a server is a decision rather than a step. Everything it
+needs is here.
+
+`docker build -t noria-crm .` produces one image, about 72 MB: the release binary, the built
+assets and the views on a distroless base, running as a non-root user with nothing else inside, not
+even a shell. The same image plays every part, chosen by its command:
+
+| Service | Command | Does |
+| --- | --- | --- |
+| `migrate` | `migrate --force` | Runs once per deploy; everything else waits for it to succeed |
+| `web-blue`, `web-green` | (none) | Serve on `127.0.0.1:8700` and `:8710`, health-checked through `crm health` |
+| `worker` | `queue:work` | Sends queued email and Telegram messages |
+| `scheduler` | `schedule:loop` | Runs the schedule every minute (task digests, invitation pruning) |
+
+`compose.yaml` runs them on the shared `norialabs` network, read-only, with every capability
+dropped, a writable `storage` volume and capped logs. Put the settings in `.env.production` next to
+it (never in the image): at least `APP_KEY` (`docker run --rm noria-crm key:generate --show`),
+`APP_URL`, `DATABASE_URL`, `MAIL_MAILER` and its key, `MAIL_FROM_ADDRESS`, and
+`TRUSTED_PROXIES=172.16.0.0/12,127.0.0.1/32` so the app believes the host Caddy. `vps.Caddyfile`
+serves `{$CRM_DOMAIN}` behind Cloudflare and balances across both web containers.
+
+```shell
+docker compose up -d
+```
+
+To ship a new version without downtime, rebuild, then recreate one colour at a time:
+`docker compose run --rm migrate`, `docker compose up -d --no-deps web-blue`, wait for healthy, then
+`web-green`, `worker` and `scheduler`.

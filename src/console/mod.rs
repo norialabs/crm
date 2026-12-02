@@ -1,6 +1,9 @@
 mod demo;
 
+use std::time::Duration;
+
 use laravel::console::{Console, command};
+use laravel::http::client;
 use laravel::prelude::*;
 use laravel::schedule::{self, Schedule};
 
@@ -84,4 +87,63 @@ async fn telegram_test(#[arg(long)] workspace: Option<String>, console: &mut Con
     console.success(format!("Sent to {chat}."));
 
     Ok(())
+}
+
+/// Exit non-zero unless this container's server answers its health check...
+#[command("health")]
+async fn health(console: &mut Console) -> laravel::Result<()> {
+    let port = laravel::config().section::<laravel::config::server::Server>().port;
+    let app_url = laravel::config().app.url.to_string();
+    let host = app_url
+        .split("://")
+        .nth(1)
+        .unwrap_or(&app_url)
+        .split('/')
+        .next()
+        .unwrap_or("localhost")
+        .to_owned();
+
+    let response = client::get(format!("http://127.0.0.1:{port}/up"))
+        .header("host", host)
+        .timeout(Duration::from_secs(3))
+        .await
+        .map_err(|_| laravel::abort_with(503, "the server is not answering"))?;
+
+    if !response.status().is_success() {
+        return Err(laravel::abort_with(
+            503,
+            format!("the health check answered {}", response.status()),
+        ));
+    }
+
+    console.line("ok");
+
+    Ok(())
+}
+
+/// Run the scheduler at the start of every minute, for containers without cron...
+#[command("schedule:loop")]
+async fn schedule_loop(console: &mut Console) -> laravel::Result<()> {
+    let binary = std::env::current_exe()?;
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    console.info("Running the schedule every minute.");
+
+    loop {
+        let status = tokio::process::Command::new(&binary)
+            .arg("schedule:run")
+            .status()
+            .await?;
+
+        if !status.success() {
+            tracing::warn!(%status, "schedule:run did not finish cleanly");
+        }
+
+        let second = u64::try_from(laravel::now().second()).unwrap_or(0);
+
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(60 - second.min(59))) => {}
+            _ = terminate.recv() => return Ok(()),
+            _ = tokio::signal::ctrl_c() => return Ok(()),
+        }
+    }
 }

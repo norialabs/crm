@@ -1,0 +1,76 @@
+name: noria-crm
+
+x-base: &base
+    image: ${CRM_IMAGE:-noria-crm:local}
+    build:
+        context: .
+        target: runtime
+    env_file: ${CRM_ENV_FILE:-.env.production}
+    networks: [norialabs]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+        - storage:/app/storage
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    logging:
+        driver: json-file
+        options: { max-size: '10m', max-file: '5' }
+
+x-app: &app
+    <<: *base
+    depends_on:
+        migrate:
+            condition: service_completed_successfully
+
+x-web: &web
+    <<: *app
+    stop_grace_period: 30s
+    deploy:
+        resources:
+            limits: { cpus: '1', memory: 512M }
+            reservations: { memory: 64M }
+
+services:
+    migrate:
+        <<: *base
+        command: [migrate, --force]
+        restart: 'no'
+
+    web-blue:
+        <<: *web
+        ports:
+            - '127.0.0.1:${CRM_BLUE_PORT:-8700}:8000'
+
+    web-green:
+        <<: *web
+        ports:
+            - '127.0.0.1:${CRM_GREEN_PORT:-8710}:8000'
+
+    worker:
+        <<: *app
+        command: ['queue:work']
+        stop_grace_period: 60s
+        healthcheck:
+            disable: true
+        deploy:
+            resources:
+                limits: { cpus: '0.5', memory: 256M }
+
+    scheduler:
+        <<: *app
+        command: ['schedule:loop']
+        healthcheck:
+            disable: true
+        deploy:
+            resources:
+                limits: { cpus: '0.25', memory: 128M }
+
+networks:
+    norialabs:
+        external: true
+
+volumes:
+    storage:
