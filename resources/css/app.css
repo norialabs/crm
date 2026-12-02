@@ -183,3 +183,56 @@
     text-transform: uppercase;
     color: var(--muted-foreground);
 }
+
+@keyframes noria-turn {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes noria-hang {
+    to {
+        transform: rotate(-360deg);
+    }
+}
+
+@keyframes noria-flow {
+    to {
+        stroke-dashoffset: -48;
+    }
+}
+
+@keyframes noria-swell {
+    to {
+        transform: translateX(-120px);
+    }
+}
+
+.noria-wheel {
+    transform-box: view-box;
+    transform-origin: 250px 250px;
+    animation: noria-turn 90s linear infinite;
+}
+
+.noria-bucket {
+    transform-box: fill-box;
+    transform-origin: 50% 0%;
+    animation: noria-hang 90s linear infinite;
+}
+
+.noria-stream {
+    animation: noria-flow 2.4s linear infinite;
+}
+
+.noria-river {
+    animation: noria-swell 7s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .noria-wheel,
+    .noria-bucket,
+    .noria-stream,
+    .noria-river {
+        animation: none;
+    }
+}

@@ -223,38 +223,155 @@ function Toasts() {
     );
 }
 
+const stageBuckets = ['Lead', 'Qualified', 'Proposal', 'Negotiation', 'Commitment'];
+
+function NoriaScene() {
+    const buckets = Array.from({ length: 10 }, (_, index) => {
+        const angle = (index * 36 * Math.PI) / 180;
+        return {
+            x: 250 + 170 * Math.cos(angle),
+            y: 250 + 170 * Math.sin(angle),
+            label: index % 2 === 0 ? stageBuckets[index / 2] : null,
+        };
+    });
+
+    const wave = (offset: number) =>
+        `M-900 ${offset} ${Array.from({ length: 40 }, () => 'q30 -9 60 0').join(' ')} V1600 H-900 Z`;
+
+    return (
+        <svg viewBox="0 0 500 500" overflow="visible" className="h-full w-full" aria-hidden>
+            <defs>
+                <linearGradient id="noria-depth" x1="0" y1="418" x2="0" y2="760" gradientUnits="userSpaceOnUse">
+                    <stop offset="0" stopColor="#235E91" />
+                    <stop offset="0.45" stopColor="#163A63" />
+                    <stop offset="1" stopColor="#10233F" />
+                </linearGradient>
+            </defs>
+            <line
+                x1="250"
+                y1="250"
+                x2="168"
+                y2="470"
+                stroke="#A9C6F0"
+                strokeOpacity="0.28"
+                strokeWidth="7"
+                strokeLinecap="round"
+            />
+            <line
+                x1="250"
+                y1="250"
+                x2="332"
+                y2="470"
+                stroke="#A9C6F0"
+                strokeOpacity="0.28"
+                strokeWidth="7"
+                strokeLinecap="round"
+            />
+            <path d="M262 76 L478 116" stroke="#2D7FA8" strokeWidth="12" strokeLinecap="round" />
+            <path
+                className="noria-stream"
+                d="M262 74 L478 114"
+                stroke="#8FD0E8"
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeDasharray="18 30"
+            />
+            <g className="noria-wheel">
+                <circle cx="250" cy="250" r="170" fill="none" stroke="#A9C6F0" strokeOpacity="0.75" strokeWidth="3" />
+                <circle cx="250" cy="250" r="156" fill="none" stroke="#A9C6F0" strokeOpacity="0.35" strokeWidth="1.5" />
+                {buckets.map((bucket, index) => (
+                    <line
+                        key={`spoke-${index}`}
+                        x1="250"
+                        y1="250"
+                        x2={bucket.x}
+                        y2={bucket.y}
+                        stroke="#A9C6F0"
+                        strokeOpacity="0.4"
+                        strokeWidth="2"
+                    />
+                ))}
+                <circle cx="250" cy="250" r="24" fill="#10233F" stroke="#A9C6F0" strokeOpacity="0.8" strokeWidth="3" />
+                <circle cx="250" cy="250" r="6" fill="#A9C6F0" />
+                {buckets.map((bucket, index) => (
+                    <g key={`bucket-${index}`} transform={`translate(${bucket.x} ${bucket.y})`}>
+                        <g className="noria-bucket">
+                            <path
+                                d="M-17 0 H17 L13 26 H-13 Z"
+                                fill="#1C3A63"
+                                stroke="#A9C6F0"
+                                strokeWidth="1.5"
+                                strokeLinejoin="round"
+                            />
+                            <path d="M-15.4 10 H15.4 L12.9 24.6 H-12.9 Z" fill="#4FA3C7" fillOpacity="0.85" />
+                            {bucket.label && (
+                                <text y="42" textAnchor="middle" fill="#DCE7F7" fontSize="11" fontWeight="500">
+                                    {bucket.label}
+                                </text>
+                            )}
+                        </g>
+                    </g>
+                ))}
+            </g>
+            <g className="noria-river">
+                <path d={wave(416)} fill="#2D7FA8" fillOpacity="0.35" />
+                <path d={wave(426)} fill="url(#noria-depth)" />
+            </g>
+        </svg>
+    );
+}
+
 export function GuestLayout({ children }: { children: ReactNode }) {
     return (
-        <div className="grid min-h-dvh lg:grid-cols-[1fr_minmax(0,34rem)]">
-            <aside className="relative hidden overflow-hidden bg-[oklch(0.2_0.04_262)] p-10 text-white lg:flex lg:flex-col lg:justify-between">
-                <div
-                    aria-hidden
-                    className="absolute inset-0 opacity-[0.07]"
-                    style={{
-                        backgroundImage:
-                            'linear-gradient(to right, white 1px, transparent 1px), linear-gradient(to bottom, white 1px, transparent 1px)',
-                        backgroundSize: '32px 32px',
-                    }}
-                />
-                <div className="relative flex items-center gap-2.5">
-                    <span className="flex size-8 items-center justify-center rounded-md bg-white font-display text-base font-bold text-[oklch(0.2_0.04_262)]">
-                        N
-                    </span>
-                    <span className="font-display text-lg font-semibold">Noria CRM</span>
+        <div className="grid min-h-dvh bg-background lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+            <aside className="relative hidden flex-col overflow-hidden bg-[#10233F] px-12 py-10 text-white lg:flex">
+                <Wordmark light />
+                <div className="mx-auto my-6 flex w-full max-w-[30rem] flex-1 items-center">
+                    <NoriaScene />
                 </div>
-                <div className="relative max-w-md space-y-4">
-                    <p className="font-display text-4xl leading-tight font-semibold">
-                        Every deal, partner and follow-up in one pipeline.
+                <div className="relative max-w-md space-y-3">
+                    <p className="font-display text-[2.5rem] leading-[1.05] font-semibold tracking-tight">
+                        Lift every deal, one stage at a time.
                     </p>
-                    <p className="text-sm text-white/65">
-                        Track what's moving, what's stuck, what your resellers brought in and what you owe them.
+                    <p className="text-[15px] leading-relaxed text-white/65">
+                        Your pipeline, the resellers who feed it and what you owe them, kept moving in one place.
                     </p>
                 </div>
-                <p className="relative figure text-xs text-white/40">noria labs</p>
             </aside>
-            <main className="flex items-center justify-center px-6 py-12">
-                <div className="w-full max-w-sm">{children}</div>
+            <main className="flex flex-col px-6 py-8 sm:px-12">
+                <div className="lg:hidden">
+                    <Wordmark />
+                </div>
+                <div className="flex flex-1 items-center">
+                    <div className="mx-auto w-full max-w-sm py-10">{children}</div>
+                </div>
             </main>
+        </div>
+    );
+}
+
+function Wordmark({ light }: { light?: boolean }) {
+    return (
+        <div className="flex items-center gap-2.5">
+            <svg viewBox="0 0 32 32" className="size-8" aria-hidden>
+                <rect width="32" height="32" rx="7" fill={light ? '#FFFFFF' : 'var(--primary)'} />
+                <circle cx="16" cy="16" r="9" fill="none" stroke={light ? '#10233F' : '#FFFFFF'} strokeWidth="2.2" />
+                <circle cx="16" cy="16" r="2.4" fill={light ? '#10233F' : '#FFFFFF'} />
+                {[0, 60, 120, 180, 240, 300].map((degrees) => (
+                    <line
+                        key={degrees}
+                        x1="16"
+                        y1="16"
+                        x2={16 + 9 * Math.cos((degrees * Math.PI) / 180)}
+                        y2={16 + 9 * Math.sin((degrees * Math.PI) / 180)}
+                        stroke={light ? '#10233F' : '#FFFFFF'}
+                        strokeWidth="1.6"
+                    />
+                ))}
+            </svg>
+            <span className={cx('font-display text-lg font-semibold', light ? 'text-white' : 'text-foreground')}>
+                Noria CRM
+            </span>
         </div>
     );
 }

@@ -1,5 +1,5 @@
 import { Head, Link, useForm } from '@inertiajs/react';
-import { Button, Field, Input } from '@/components/ui';
+import { Button, Field, Input, PasswordInput } from '@/components/ui';
 import type { Role } from '@/types';
 
 interface Props {
@@ -17,17 +17,19 @@ export default function Accept({ token, workspace, email, role, signed_in_as }: 
     return (
         <>
             <Head title={`Join ${workspace}`} />
-            <div className="space-y-8">
-                <div className="space-y-1.5">
+            <div className="space-y-9">
+                <div className="space-y-2">
                     <span className="eyebrow">Invitation</span>
-                    <h1 className="font-display text-3xl font-semibold">Join {workspace}</h1>
-                    <p className="text-sm text-muted-foreground">
+                    <h1 className="font-display text-[2rem] leading-tight font-semibold tracking-tight">
+                        Join {workspace}
+                    </h1>
+                    <p className="text-[15px] text-muted-foreground">
                         You were invited as <span className="font-medium text-foreground capitalize">{role}</span> at{' '}
                         <span className="figure text-foreground">{email}</span>.
                     </p>
                 </div>
                 <form
-                    className="space-y-4"
+                    className="space-y-5"
                     onSubmit={(event) => {
                         event.preventDefault();
                         form.post(`/invitations/${token}`);
@@ -41,24 +43,25 @@ export default function Accept({ token, workspace, email, role, signed_in_as }: 
                         <>
                             <Field label="Your name" error={form.errors.name}>
                                 <Input
+                                    placeholder="Your full name"
                                     autoFocus
                                     autoComplete="name"
                                     value={form.data.name}
                                     onChange={(event) => form.setData('name', event.target.value)}
                                 />
                             </Field>
-                            <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-5">
                                 <Field label="Password" error={form.errors.password}>
-                                    <Input
-                                        type="password"
+                                    <PasswordInput
+                                        placeholder="At least 10 characters"
                                         autoComplete="new-password"
                                         value={form.data.password}
                                         onChange={(event) => form.setData('password', event.target.value)}
                                     />
                                 </Field>
                                 <Field label="Confirm password">
-                                    <Input
-                                        type="password"
+                                    <PasswordInput
+                                        placeholder="Repeat the password"
                                         autoComplete="new-password"
                                         value={form.data.password_confirmation}
                                         onChange={(event) => form.setData('password_confirmation', event.target.value)}
@@ -73,9 +76,9 @@ export default function Accept({ token, workspace, email, role, signed_in_as }: 
                     </Button>
                 </form>
                 {!signedIn && (
-                    <p className="text-sm text-muted-foreground">
+                    <p className="border-t pt-6 text-sm text-muted-foreground">
                         Already have an account?{' '}
-                        <Link href="/login" className="font-medium text-foreground underline-offset-4 hover:underline">
+                        <Link href="/login" className="font-medium text-primary underline-offset-4 hover:underline">
                             Sign in first
                         </Link>
                         , then open the link again.

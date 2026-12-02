@@ -13,10 +13,10 @@ export default function Workspaces({ workspaces }: Props) {
     return (
         <>
             <Head title="Workspaces" />
-            <div className="space-y-8">
-                <div className="space-y-1.5">
-                    <h1 className="font-display text-3xl font-semibold">Workspaces</h1>
-                    <p className="text-sm text-muted-foreground">
+            <div className="space-y-9">
+                <div className="space-y-2">
+                    <h1 className="font-display text-[2rem] leading-tight font-semibold tracking-tight">Workspaces</h1>
+                    <p className="text-[15px] text-muted-foreground">
                         Each workspace keeps its own pipeline, partners and team.
                     </p>
                 </div>
@@ -51,12 +51,14 @@ export default function Workspaces({ workspaces }: Props) {
                     <div className="grid grid-cols-[1fr_6rem] gap-3">
                         <Field label="Name" error={form.errors.name}>
                             <Input
+                                placeholder="Company or team name"
                                 value={form.data.name}
                                 onChange={(event) => form.setData('name', event.target.value)}
                             />
                         </Field>
                         <Field label="Currency" error={form.errors.currency}>
                             <Input
+                                placeholder="KES"
                                 maxLength={3}
                                 className="figure uppercase"
                                 value={form.data.currency}

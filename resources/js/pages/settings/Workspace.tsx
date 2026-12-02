@@ -75,6 +75,7 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                     >
                         <Field label="Name" error={general.errors.name}>
                             <Input
+                                placeholder="Workspace name"
                                 disabled={!canManage}
                                 value={general.data.name}
                                 onChange={(event) => general.setData('name', event.target.value)}
@@ -86,6 +87,7 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                             hint="Due dates and month boundaries use it"
                         >
                             <Input
+                                placeholder="Africa/Nairobi"
                                 disabled={!canManage}
                                 className="figure"
                                 value={general.data.timezone}
@@ -198,6 +200,7 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                         >
                             <Field label="Email" error={invite.errors.email}>
                                 <Input
+                                    placeholder="colleague@company.co.ke"
                                     type="email"
                                     value={invite.data.email}
                                     onChange={(event) => invite.setData('email', event.target.value)}

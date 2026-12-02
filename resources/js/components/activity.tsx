@@ -96,6 +96,7 @@ export function Composer({
                 <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1">
                         <Input
+                            placeholder="Due date and time"
                             type="datetime-local"
                             value={form.data.due_at}
                             onChange={(event) => form.setData('due_at', event.target.value)}

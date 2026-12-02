@@ -130,6 +130,24 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
     },
 );
 
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+    const [visible, setVisible] = useState(false);
+
+    return (
+        <div className="relative">
+            <Input {...props} type={visible ? 'text' : 'password'} className="pr-16" />
+            <button
+                type="button"
+                onClick={() => setVisible(!visible)}
+                aria-pressed={visible}
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+                {visible ? 'Hide' : 'Show'}
+            </button>
+        </div>
+    );
+}
+
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(
     { className, rows = 3, ...props },
     ref,

@@ -17,8 +17,9 @@ same name, so put `~/.laravel/bin` first on your `PATH` or call it by its full p
 2. `npm install`, then `laravel migrate`.
 3. `laravel dev` starts the server on `:8600`, a queue worker and Vite.
 
-`laravel demo:seed you@example.com` builds a populated demo workspace for that address, creating the
-account if it doesn't exist and printing its password. It refuses to run in production.
+`laravel demo:seed` builds a populated demo workspace. Sign in as `demo@noria.co.ke`, or as the
+admin `achieng@noria.co.ke`; every demo account's password is `Demo@2026!`. Running it again resets
+those passwords instead of building a second workspace, and it refuses to run in production.
 
 ## Checks
 

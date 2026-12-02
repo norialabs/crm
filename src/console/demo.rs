@@ -1,13 +1,13 @@
 use laravel::console::{Console, command};
 use laravel::model::{create, update};
 use laravel::prelude::*;
-use laravel::str::{self, Uuid};
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
 use crate::actions;
 use crate::models::{
     Activity, ActivityKind, BillingPeriod, Commission, CommissionStatus, Contact, Deal, DealProduct, Membership,
-    Organization, Partner, PartnerProduct, PartnerStatus, PipelineStage, Product, Role, User,
+    Organization, Partner, PartnerProduct, PartnerStatus, PipelineStage, Product, Role, User, Workspace,
 };
 use crate::tenancy;
 
@@ -191,61 +191,77 @@ const DEALS: &[Plan] = &[
     },
 ];
 
-/// Create a workspace full of believable demo data for the given email address...
+const DEMO_EMAIL: &str = "demo@noria.co.ke";
+const DEMO_PASSWORD: &str = "Demo@2026!";
+const WORKSPACE_NAME: &str = "Noria Labs Demo";
+
+/// Build the demo workspace, or reset the demo passwords if it already exists...
 #[command("demo:seed")]
-async fn seed(email: String, console: &mut Console) -> laravel::Result<()> {
+async fn seed(email: Option<String>, console: &mut Console) -> laravel::Result<()> {
     if laravel::config().app.env.is_production() {
         console.error("demo:seed does not run in production.");
         return Ok(());
     }
 
-    let email = email.to_lowercase();
-    let owner = match User::first_where(User::email.eq(&email)).await? {
-        Some(user) => user,
-        None => {
-            let password = str::random(16);
-            let user = create!(User {
-                name: "Demo Owner",
-                email: &email,
-                password: &password,
-                email_verified_at: laravel::now(),
-            })
-            .await?;
-            console.info(format!("Created {email} with password {password}"));
-            user
-        }
-    };
+    let email = email.unwrap_or_else(|| DEMO_EMAIL.to_owned()).to_lowercase();
+    let owner = demo_account("Demo Owner", &email).await?;
+    let colleague = demo_account("Achieng Odhiambo", "achieng@noria.co.ke").await?;
 
-    let workspace = actions::workspaces::create(&owner, "Noria Labs Demo", "KES").await?;
-    let colleague = colleague(workspace.id, "Achieng Odhiambo", Role::Admin).await?;
+    let seated = tenancy::as_user(owner.id, async || {
+        Membership::query()
+            .join("workspaces", Workspace::id.eq(Membership::workspace_id))
+            .filter(Membership::user_id.eq(owner.id) & Workspace::name.eq(WORKSPACE_NAME))
+            .exists()
+            .await
+    })
+    .await?;
 
-    tenancy::run(workspace.id, async || fill(workspace.id, &owner, &colleague).await).await?;
+    if seated {
+        console.info(format!(
+            "{email} already has the demo workspace. Passwords reset to the demo password."
+        ));
+        return Ok(());
+    }
 
-    console.success(format!("Demo workspace ready at /w/{}", workspace.slug));
+    let workspace = actions::workspaces::create(&owner, WORKSPACE_NAME, "KES").await?;
+    tenancy::run(workspace.id, async || {
+        create!(Membership {
+            workspace_id: workspace.id,
+            user_id: colleague.id,
+            role: Role::Admin
+        })
+        .await?;
+        fill(workspace.id, &owner, &colleague).await
+    })
+    .await?;
+
+    console.success(format!(
+        "Demo workspace ready at /w/{}. Sign in as {email}.",
+        workspace.slug
+    ));
 
     Ok(())
 }
 
-async fn colleague(workspace_id: Uuid, name: &str, role: Role) -> laravel::Result<User> {
-    let user = create!(User {
-        name,
-        email: format!("{}@example.com", str::random(10).to_lowercase()),
-        password: str::random(24),
-        email_verified_at: laravel::now(),
-    })
-    .await?;
-
-    tenancy::run(workspace_id, async || {
-        create!(Membership {
-            workspace_id,
-            user_id: user.id,
-            role
-        })
-        .await
-    })
-    .await?;
-
-    Ok(user)
+async fn demo_account(name: &str, email: &str) -> laravel::Result<User> {
+    match User::first_where(User::email.eq(email)).await? {
+        Some(mut user) => {
+            update!(user {
+                password: DEMO_PASSWORD
+            })
+            .await?;
+            Ok(user)
+        }
+        None => {
+            create!(User {
+                name,
+                email,
+                password: DEMO_PASSWORD,
+                email_verified_at: laravel::now()
+            })
+            .await
+        }
+    }
 }
 
 async fn fill(workspace_id: Uuid, owner: &User, colleague: &User) -> laravel::Result<()> {

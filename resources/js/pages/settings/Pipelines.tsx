@@ -112,6 +112,7 @@ function PipelineCard({
                         }}
                     >
                         <Input
+                            placeholder="Pipeline name"
                             autoFocus
                             dense
                             value={rename.data.name}
@@ -192,6 +193,7 @@ function PipelineCard({
                         onChange={(event) => stage.setData('name', event.target.value)}
                     />
                     <Input
+                        placeholder="50"
                         dense
                         className="figure"
                         inputMode="numeric"
@@ -262,12 +264,14 @@ function StageRow({
                 </button>
             </div>
             <Input
+                placeholder="Stage name"
                 disabled={!canManage}
                 dense
                 value={form.data.name}
                 onChange={(event) => form.setData('name', event.target.value)}
             />
             <Input
+                placeholder="0"
                 disabled={!canManage}
                 dense
                 className="figure"

@@ -340,6 +340,7 @@ function LoseDialog({ deal, open, onClose }: { deal: Deal; open: boolean; onClos
                 </div>
                 <Field label="Reason" error={form.errors.lost_reason}>
                     <Input
+                        placeholder="Why it was lost"
                         autoFocus
                         value={form.data.lost_reason}
                         onChange={(event) => form.setData('lost_reason', event.target.value)}
@@ -486,6 +487,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                     </Field>
                     <Field label="Qty" error={form.errors.quantity}>
                         <Input
+                            placeholder="1"
                             inputMode="numeric"
                             className="figure"
                             value={form.data.quantity}
@@ -494,6 +496,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                     </Field>
                     <Field label="Unit price" error={form.errors.unit_price}>
                         <Input
+                            placeholder="List price"
                             inputMode="decimal"
                             className="figure"
                             value={form.data.unit_price}
@@ -502,6 +505,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                     </Field>
                     <Field label="Discount %" error={form.errors.discount_percent}>
                         <Input
+                            placeholder="0"
                             inputMode="decimal"
                             className="figure"
                             value={form.data.discount_percent}

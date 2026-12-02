@@ -133,6 +133,7 @@ export function DealForm({
                 </Field>
                 <Field label="Expected close" error={form.errors.expected_close_on}>
                     <Input
+                        placeholder="Pick a date"
                         type="date"
                         value={form.data.expected_close_on}
                         onChange={(event) => form.setData('expected_close_on', event.target.value)}
@@ -175,6 +176,7 @@ export function DealForm({
             </div>
             <Field label="Notes" error={form.errors.description}>
                 <Textarea
+                    placeholder="Context, decision makers, next steps"
                     value={form.data.description}
                     onChange={(event) => form.setData('description', event.target.value)}
                 />
@@ -217,6 +219,7 @@ export function OrganizationForm({
         >
             <Field label="Name" error={form.errors.name}>
                 <Input
+                    placeholder="Company name"
                     autoFocus
                     value={form.data.name}
                     onChange={(event) => form.setData('name', event.target.value)}
@@ -232,6 +235,7 @@ export function OrganizationForm({
                 </Field>
                 <Field label="Email" error={form.errors.email}>
                     <Input
+                        placeholder="info@company.co.ke"
                         type="email"
                         value={form.data.email}
                         onChange={(event) => form.setData('email', event.target.value)}
@@ -253,10 +257,15 @@ export function OrganizationForm({
                     />
                 </Field>
                 <Field label="City" error={form.errors.city}>
-                    <Input value={form.data.city} onChange={(event) => form.setData('city', event.target.value)} />
+                    <Input
+                        placeholder="Nairobi"
+                        value={form.data.city}
+                        onChange={(event) => form.setData('city', event.target.value)}
+                    />
                 </Field>
                 <Field label="Country" error={form.errors.country} hint="Two-letter code, like KE">
                     <Input
+                        placeholder="KE"
                         maxLength={2}
                         className="figure uppercase"
                         value={form.data.country}
@@ -265,7 +274,11 @@ export function OrganizationForm({
                 </Field>
             </div>
             <Field label="Notes" error={form.errors.notes}>
-                <Textarea value={form.data.notes} onChange={(event) => form.setData('notes', event.target.value)} />
+                <Textarea
+                    placeholder="Anything the team should know"
+                    value={form.data.notes}
+                    onChange={(event) => form.setData('notes', event.target.value)}
+                />
             </Field>
             <Actions
                 processing={form.processing}
@@ -315,6 +328,7 @@ export function ContactForm({
             <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="First name" error={form.errors.first_name}>
                     <Input
+                        placeholder="First name"
                         autoFocus
                         value={form.data.first_name}
                         onChange={(event) => form.setData('first_name', event.target.value)}
@@ -322,12 +336,14 @@ export function ContactForm({
                 </Field>
                 <Field label="Last name" error={form.errors.last_name}>
                     <Input
+                        placeholder="Last name"
                         value={form.data.last_name}
                         onChange={(event) => form.setData('last_name', event.target.value)}
                     />
                 </Field>
                 <Field label="Job title" error={form.errors.job_title}>
                     <Input
+                        placeholder="Head of operations"
                         value={form.data.job_title}
                         onChange={(event) => form.setData('job_title', event.target.value)}
                     />
@@ -341,6 +357,7 @@ export function ContactForm({
                 </Field>
                 <Field label="Email" error={form.errors.email}>
                     <Input
+                        placeholder="name@company.co.ke"
                         type="email"
                         value={form.data.email}
                         onChange={(event) => form.setData('email', event.target.value)}
@@ -370,7 +387,11 @@ export function ContactForm({
                 </Field>
             </div>
             <Field label="Notes" error={form.errors.notes}>
-                <Textarea value={form.data.notes} onChange={(event) => form.setData('notes', event.target.value)} />
+                <Textarea
+                    placeholder="Anything the team should know"
+                    value={form.data.notes}
+                    onChange={(event) => form.setData('notes', event.target.value)}
+                />
             </Field>
             <Actions processing={form.processing} label={contact ? 'Save' : 'Add contact'} onCancel={onDone} />
         </form>
@@ -413,6 +434,7 @@ export function PartnerForm({
         >
             <Field label="Name" error={form.errors.name}>
                 <Input
+                    placeholder="Reseller company name"
                     autoFocus
                     value={form.data.name}
                     onChange={(event) => form.setData('name', event.target.value)}
@@ -437,6 +459,7 @@ export function PartnerForm({
                     hint="Applied to deals they bring in, unless a product overrides it"
                 >
                     <Input
+                        placeholder="10"
                         inputMode="decimal"
                         className="figure"
                         value={form.data.commission_percent}
@@ -452,6 +475,7 @@ export function PartnerForm({
                 </Field>
                 <Field label="Partner since" error={form.errors.joined_on}>
                     <Input
+                        placeholder="Pick a date"
                         type="date"
                         value={form.data.joined_on}
                         onChange={(event) => form.setData('joined_on', event.target.value)}
@@ -459,6 +483,7 @@ export function PartnerForm({
                 </Field>
                 <Field label="Email" error={form.errors.email}>
                     <Input
+                        placeholder="partners@reseller.co.ke"
                         type="email"
                         value={form.data.email}
                         onChange={(event) => form.setData('email', event.target.value)}
@@ -481,10 +506,15 @@ export function PartnerForm({
                 </Field>
                 <div className="grid grid-cols-[1fr_5rem] gap-3">
                     <Field label="City" error={form.errors.city}>
-                        <Input value={form.data.city} onChange={(event) => form.setData('city', event.target.value)} />
+                        <Input
+                            placeholder="Nairobi"
+                            value={form.data.city}
+                            onChange={(event) => form.setData('city', event.target.value)}
+                        />
                     </Field>
                     <Field label="Country" error={form.errors.country}>
                         <Input
+                            placeholder="KE"
                             maxLength={2}
                             className="figure uppercase"
                             value={form.data.country}
@@ -494,7 +524,11 @@ export function PartnerForm({
                 </div>
             </div>
             <Field label="Notes" error={form.errors.notes}>
-                <Textarea value={form.data.notes} onChange={(event) => form.setData('notes', event.target.value)} />
+                <Textarea
+                    placeholder="Territory, terms, who to call"
+                    value={form.data.notes}
+                    onChange={(event) => form.setData('notes', event.target.value)}
+                />
             </Field>
             <Actions processing={form.processing} label={partner ? 'Save partner' : 'Add partner'} onCancel={onDone} />
         </form>
@@ -524,6 +558,7 @@ export function ProductForm({ product, onDone }: { product?: Product; onDone: ()
             <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">
                 <Field label="Name" error={form.errors.name}>
                     <Input
+                        placeholder="Product name"
                         autoFocus
                         value={form.data.name}
                         onChange={(event) => form.setData('name', event.target.value)}
@@ -531,6 +566,7 @@ export function ProductForm({ product, onDone }: { product?: Product; onDone: ()
                 </Field>
                 <Field label="Code" error={form.errors.code}>
                     <Input
+                        placeholder="SKU-001"
                         className="figure uppercase"
                         value={form.data.code}
                         onChange={(event) => form.setData('code', event.target.value.toUpperCase())}
@@ -540,6 +576,7 @@ export function ProductForm({ product, onDone }: { product?: Product; onDone: ()
             <div className="grid gap-4 sm:grid-cols-2">
                 <Field label={`Price (${tenant.currency})`} error={form.errors.price}>
                     <Input
+                        placeholder="0.00"
                         inputMode="decimal"
                         className="figure"
                         value={form.data.price}
@@ -561,6 +598,7 @@ export function ProductForm({ product, onDone }: { product?: Product; onDone: ()
             </div>
             <Field label="Description" error={form.errors.description}>
                 <Textarea
+                    placeholder="What the customer gets"
                     value={form.data.description}
                     onChange={(event) => form.setData('description', event.target.value)}
                 />

@@ -1,5 +1,5 @@
 import { Head, Link, useForm } from '@inertiajs/react';
-import { Button, Field, Input } from '@/components/ui';
+import { Button, Field, Input, PasswordInput } from '@/components/ui';
 
 export default function Register({ currency }: { currency: string }) {
     const form = useForm({
@@ -14,15 +14,17 @@ export default function Register({ currency }: { currency: string }) {
     return (
         <>
             <Head title="Create a workspace" />
-            <div className="space-y-8">
-                <div className="space-y-1.5">
-                    <h1 className="font-display text-3xl font-semibold">Create a workspace</h1>
-                    <p className="text-sm text-muted-foreground">
+            <div className="space-y-9">
+                <div className="space-y-2">
+                    <h1 className="font-display text-[2rem] leading-tight font-semibold tracking-tight">
+                        Create a workspace
+                    </h1>
+                    <p className="text-[15px] text-muted-foreground">
                         You'll be its owner. Invite your team once you're in.
                     </p>
                 </div>
                 <form
-                    className="space-y-4"
+                    className="space-y-5"
                     onSubmit={(event) => {
                         event.preventDefault();
                         form.post('/register', { onFinish: () => form.reset('password', 'password_confirmation') });
@@ -30,6 +32,7 @@ export default function Register({ currency }: { currency: string }) {
                 >
                     <Field label="Your name" error={form.errors.name}>
                         <Input
+                            placeholder="Your full name"
                             autoComplete="name"
                             autoFocus
                             value={form.data.name}
@@ -38,24 +41,25 @@ export default function Register({ currency }: { currency: string }) {
                     </Field>
                     <Field label="Email" error={form.errors.email}>
                         <Input
+                            placeholder="you@company.co.ke"
                             type="email"
                             autoComplete="email"
                             value={form.data.email}
                             onChange={(event) => form.setData('email', event.target.value)}
                         />
                     </Field>
-                    <div className="grid grid-cols-2 gap-3">
-                        <Field label="Password" error={form.errors.password} hint="At least 10 characters">
-                            <Input
-                                type="password"
+                    <div className="space-y-5">
+                        <Field label="Password" error={form.errors.password}>
+                            <PasswordInput
+                                placeholder="At least 10 characters"
                                 autoComplete="new-password"
                                 value={form.data.password}
                                 onChange={(event) => form.setData('password', event.target.value)}
                             />
                         </Field>
                         <Field label="Confirm password" error={form.errors.password_confirmation}>
-                            <Input
-                                type="password"
+                            <PasswordInput
+                                placeholder="Repeat the password"
                                 autoComplete="new-password"
                                 value={form.data.password_confirmation}
                                 onChange={(event) => form.setData('password_confirmation', event.target.value)}
@@ -72,6 +76,7 @@ export default function Register({ currency }: { currency: string }) {
                         </Field>
                         <Field label="Currency" error={form.errors.currency}>
                             <Input
+                                placeholder="KES"
                                 maxLength={3}
                                 className="figure uppercase"
                                 value={form.data.currency}
@@ -83,9 +88,9 @@ export default function Register({ currency }: { currency: string }) {
                         {form.processing ? 'Creating' : 'Create workspace'}
                     </Button>
                 </form>
-                <p className="text-sm text-muted-foreground">
+                <p className="border-t pt-6 text-sm text-muted-foreground">
                     Already have an account?{' '}
-                    <Link href="/login" className="font-medium text-foreground underline-offset-4 hover:underline">
+                    <Link href="/login" className="font-medium text-primary underline-offset-4 hover:underline">
                         Sign in
                     </Link>
                 </p>
