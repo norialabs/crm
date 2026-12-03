@@ -68,6 +68,18 @@ func (m PasswordChangedEmail) Build() mail.Message {
 	return message("Your Noria CRM password was "+m.Change, "mail.password-changed", m)
 }
 
+type WorkspaceClosingEmail struct {
+	Name      string
+	Requester string
+	Workspace string
+	PurgeOn   string
+	URL       string
+}
+
+func (m WorkspaceClosingEmail) Build() mail.Message {
+	return message(m.Workspace+" will be deleted on "+m.PurgeOn, "mail.workspace-closing", m)
+}
+
 type MemberJoinedEmail struct {
 	Name        string
 	Member      string

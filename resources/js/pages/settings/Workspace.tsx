@@ -1,5 +1,5 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Check, Copy, LogOut, Send, UserMinus, X } from 'lucide-react';
+import { Check, Copy, Crown, LogOut, Send, Trash2, UserMinus, X } from 'lucide-react';
 import { useState } from 'react';
 import {
     Badge,
@@ -266,7 +266,22 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                         <Td className="figure text-xs text-muted-foreground">
                                             {date(member.joined_at, tenant.timezone)}
                                         </Td>
-                                        <Td align="right">
+                                        <Td align="right" className="whitespace-nowrap">
+                                            {tenant.role === 'owner' && !isMe && (
+                                                <ConfirmButton
+                                                    icon={<Crown />}
+                                                    confirmLabel="Step down?"
+                                                    onConfirm={() =>
+                                                        router.post(
+                                                            `/members/${member.id}/ownership`,
+                                                            {},
+                                                            { preserveScroll: true },
+                                                        )
+                                                    }
+                                                >
+                                                    Hand over
+                                                </ConfirmButton>
+                                            )}
                                             {(editable || isMe) && (
                                                 <ConfirmButton
                                                     icon={isMe ? <LogOut /> : <UserMinus />}
@@ -382,8 +397,52 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                         </ul>
                     </Panel>
                 )}
+                {tenant.role === 'owner' && <DeleteWorkspace name={tenant.name} />}
             </div>
         </>
+    );
+}
+
+function DeleteWorkspace({ name }: { name: string }) {
+    const form = useForm({ confirm: '' });
+
+    return (
+        <Panel
+            title="Delete workspace"
+            note="Owners only. Nobody can open it once asked, and it is erased 30 days later"
+        >
+            <form
+                className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-start"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    form.delete('/workspace');
+                }}
+            >
+                <Field
+                    label={`Type ${name} to confirm`}
+                    error={form.errors.confirm}
+                    hint="Deals, contacts, messages, files and history go with it. Any owner can keep it during the 30 days."
+                >
+                    <Input
+                        placeholder={name}
+                        autoComplete="off"
+                        value={form.data.confirm}
+                        onChange={(event) => form.setData('confirm', event.target.value)}
+                    />
+                </Field>
+                <FieldAction>
+                    <Button
+                        type="submit"
+                        tone="danger"
+                        icon={<Trash2 />}
+                        loading={form.processing}
+                        disabled={form.data.confirm.trim() !== name}
+                    >
+                        Delete
+                    </Button>
+                </FieldAction>
+            </form>
+        </Panel>
     );
 }
 

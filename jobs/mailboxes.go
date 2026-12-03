@@ -150,7 +150,7 @@ func fail(ctx context.Context, connection models.MailboxConnection, cause error)
 func QueueMailboxSyncs(ctx context.Context) error {
 	ctx = tenancy.Without(ctx)
 
-	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces ORDER BY id")
+	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL ORDER BY id")
 	if err != nil {
 		return err
 	}

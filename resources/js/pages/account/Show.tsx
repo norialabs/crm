@@ -147,8 +147,52 @@ export default function Account({
                 <TwoFactorPanel security={security} path={path} />
                 <PasskeysPanel security={security} path={path} />
                 <SessionsPanel security={security} path={path} />
+                <DeleteAccount path={path} />
             </div>
         </>
+    );
+}
+
+function DeleteAccount({ path }: { path: string }) {
+    const form = useForm({ confirm: '' });
+
+    return (
+        <Panel
+            title="Delete account"
+            note="Your name and email leave every workspace; records you own pass to an owner"
+        >
+            <form
+                className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-start"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    form.delete(path);
+                }}
+            >
+                <Field
+                    label="Type DELETE to confirm"
+                    error={form.errors.confirm}
+                    hint="If you are the only owner of a workspace, hand it over or delete it first."
+                >
+                    <Input
+                        placeholder="DELETE"
+                        autoComplete="off"
+                        value={form.data.confirm}
+                        onChange={(event) => form.setData('confirm', event.target.value)}
+                    />
+                </Field>
+                <FieldAction>
+                    <Button
+                        type="submit"
+                        tone="danger"
+                        icon={<Trash2 />}
+                        loading={form.processing}
+                        disabled={form.data.confirm.trim() !== 'DELETE'}
+                    >
+                        Delete
+                    </Button>
+                </FieldAction>
+            </form>
+        </Panel>
     );
 }
 
@@ -189,7 +233,7 @@ function PasswordPanel({ hasPassword, path }: { hasPassword: boolean; path: stri
     return (
         <Panel
             title="Password"
-            note="Optional. You can always sign in with an email code."
+            note="Optional, and always followed by a second step"
             actions={
                 hasPassword ? (
                     <ConfirmButton icon={<Trash2 />} onConfirm={remove}>

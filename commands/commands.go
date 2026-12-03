@@ -60,7 +60,7 @@ func PruneStaleInvitations(ctx context.Context) (int64, error) {
 	now := date.Now(ctx)
 	cutoff := now.AddDate(0, 0, -7)
 
-	workspaces, err := model.Query[models.Workspace]().Get(ctx)
+	workspaces, err := model.Query[models.Workspace]().WhereNull("deletion_requested_at").Get(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -100,7 +100,7 @@ func (d *Digest) Flags(flags *flag.FlagSet) {
 }
 
 func (d *Digest) Run(ctx context.Context, c *console.Console) error {
-	workspaces, err := model.Query[models.Workspace]().Get(ctx)
+	workspaces, err := model.Query[models.Workspace]().WhereNull("deletion_requested_at").Get(ctx)
 	if err != nil {
 		return err
 	}

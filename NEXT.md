@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-03, after restoring deleted records.
+Last updated 2026-12-03, after the workspace and account lifecycle.
 
 ## Where things stand
 
@@ -30,16 +30,18 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   restore records they deleted; managers restore anything. A team returns with its members, an
   automation with its switch, a sequence with the enrollments its deletion stopped. Merged, erased
   and undone-import records never come back.
+- Workspace and account lifecycle: members leave on their own, an owner hands the workspace over
+  and steps down in one step, an owner deletes a workspace (locked at once, purged after 30 days by
+  `workspaces:purge`, any owner can keep it until then), and a person deletes their own account
+  (anonymised and retired, refused while they are a workspace's only owner). Deleted records are
+  never purged on their own: they stay restorable until their workspace is deleted, and personal
+  data goes through erasure.
 - Every route in `routes/web.go` is called by a feature test, and every page renders in
   `TestEveryScreenRendersForAFreshWorkspace`.
 
 ## Next, in order
 
-### 1. Merge PR #3 into main
-
-Everything above is on `dev`. Review and merge `dev` into `main` (never push to `main` directly).
-
-### 2. Turn on the real integrations and try each one
+### 1. Turn on the real integrations and try each one
 
 Every integration has only run against fakes in tests. Set the keys in `.env`, then use each feature
 once in the browser and fix what breaks.
@@ -61,16 +63,7 @@ Done when each feature works once against the real service.
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
 
-### 3. Workspace and account lifecycle
-
-- A member leaves a workspace on their own; their deals go to an owner.
-- An owner hands ownership to another member and steps down in one step.
-- An owner deletes a workspace: a grace period, then a purge of every row it holds.
-- Decide here whether deleted records are purged after a retention period. Paid commissions and the
-  append-only audit trail reference them, so a purge must say what it keeps.
-- A person deletes their own account, refused while they are the last owner of a workspace.
-
-### 4. Two-way calendar sync
+### 2. Two-way calendar sync
 
 Meetings come in from Google and Microsoft calendars (`mailboxes.Events`), but a meeting logged in
 the CRM does not create a calendar event. Add event creation and updates through the Google Calendar
@@ -78,7 +71,7 @@ API and Microsoft Graph for activities of kind `meeting`, using the connected ma
 (`jobs/mailboxes.go`). Store the provider's event id in `activities.external_id` so the next import
 does not duplicate it.
 
-### 5. Complete the REST API
+### 3. Complete the REST API
 
 `/api/v1` covers deals, organizations, contacts, partners, products and activities. Add quotes and
 their lines, commissions, a deal's products, tags and custom field values, messages, deleting a
@@ -86,35 +79,35 @@ product, editing an activity and restoring a deleted record, so an integration c
 event a webhook announces.
 The MCP tools follow the same list.
 
-### 6. In-app notifications
+### 4. In-app notifications
 
 Alerts reach people only by email and Telegram. Add a notifications table and an unread list in
 the app for assignments, stalled deals, overdue tasks, quote answers and mentions, with each
 person choosing per event which channels they get.
 
-### 7. Microsoft sign-in
+### 5. Microsoft sign-in
 
 Sign-in offers Google only (`signInProviderList` in `handlers/auth`). The framework's social driver
 supports Microsoft, and `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` are already read for
 Outlook mailboxes. Offer Microsoft beside Google, with the same verified-email linking and tests.
 
-### 8. AI-written deal health
+### 6. AI-written deal health
 
 `ai.ScoreDeal` is a free, instant rule-based score. Add an AI assessment on top through OpenRouter,
 run on demand and on the nightly `deals:health` pass when AI is on, with its reasons stored beside
 the rule-based ones and its cost recorded in `ai_usage`.
 
-### 9. Generated quote PDFs
+### 7. Generated quote PDFs
 
 Today the quote's print page is printed to PDF from the browser. Generate the PDF on the server, so
 a sent quote carries it as an attachment and the public page offers a download.
 
-### 10. Semantic search
+### 8. Semantic search
 
 Search is trigram matching, and Ask answers questions through tool use. Add embeddings for records,
 notes and messages so search and Ask find by meaning, not only by spelling.
 
-### 11. Show the new data on the dashboard
+### 9. Show the new data on the dashboard
 
 `resources/js/pages/Dashboard.tsx` predates forecast, deal health, the inbox and AI. Add, from data
 that already exists: the month's forecast against quota, the deals at risk with their reasons

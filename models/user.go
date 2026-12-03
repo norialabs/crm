@@ -22,8 +22,9 @@ type User struct {
 	TwoFactorConfirmedAt   *time.Time                 `json:"two_factor_confirmed_at"`
 	TwoFactorLastStep      *int64                     `json:"-"`
 
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	RetiredAt *time.Time `json:"-"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 func CurrentUser(ctx context.Context) *User {

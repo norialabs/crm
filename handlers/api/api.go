@@ -99,6 +99,9 @@ func tenantOf(ctx context.Context, token models.APIToken) (tenancy.Tenant, model
 	if err != nil {
 		return tenancy.Tenant{}, models.User{}, err
 	}
+	if workspace.Closing() {
+		return tenancy.Tenant{}, models.User{}, tenancy.ErrClosing
+	}
 
 	membership, err := tenancy.RunValue(ctx, token.WorkspaceID, func(ctx context.Context) (models.Membership, error) {
 		return model.Query[models.Membership]().

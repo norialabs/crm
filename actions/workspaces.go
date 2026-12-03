@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
+	"go.laravel.com/storage"
 	"go.laravel.com/str"
 	"go.laravel.com/web"
 
@@ -240,5 +242,200 @@ func JoinWorkspace(ctx context.Context, workspaceID uuid.UUID, user models.User,
 		}
 
 		return seat, nil
+	})
+}
+
+const WorkspaceGraceDays = 30
+
+func PurgeOn(workspace models.Workspace) *time.Time {
+	if workspace.DeletionRequestedAt == nil {
+		return nil
+	}
+	on := workspace.DeletionRequestedAt.AddDate(0, 0, WorkspaceGraceDays)
+
+	return &on
+}
+
+func ScheduleWorkspaceDeletion(ctx context.Context, workspaceID uuid.UUID) error {
+	now := date.Now(ctx)
+	_, err := db.Exec(tenancy.Without(ctx), "UPDATE workspaces SET deletion_requested_at = ?, updated_at = ? WHERE id = ? AND deletion_requested_at IS NULL",
+		now, now, workspaceID)
+
+	return err
+}
+
+func KeepWorkspace(ctx context.Context, workspaceID uuid.UUID) error {
+	_, err := db.Exec(tenancy.Without(ctx), "UPDATE workspaces SET deletion_requested_at = NULL, updated_at = ? WHERE id = ?", date.Now(ctx), workspaceID)
+
+	return err
+}
+
+func PurgeDueWorkspaces(ctx context.Context) error {
+	_, err := PurgeWorkspaces(ctx)
+
+	return err
+}
+
+func PurgeWorkspaces(ctx context.Context) (int, error) {
+	ctx = tenancy.Without(ctx)
+	due, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at <= ? ORDER BY id",
+		date.Now(ctx).AddDate(0, 0, -WorkspaceGraceDays))
+	if err != nil {
+		return 0, err
+	}
+
+	for _, workspaceID := range due {
+		err := db.Transaction(ctx, func(ctx context.Context) error {
+			if _, err := db.Exec(ctx, "SELECT set_config('app.purging_workspace', ?, true)", workspaceID.String()); err != nil {
+				return err
+			}
+			_, err := db.Exec(ctx, "DELETE FROM workspaces WHERE id = ? AND deletion_requested_at IS NOT NULL", workspaceID)
+
+			return err
+		})
+		if err != nil {
+			return 0, fmt.Errorf("purge workspace %s: %w", workspaceID, err)
+		}
+		if err := storage.DeleteDirectory(ctx, "attachments/"+workspaceID.String()); err != nil {
+			return 0, fmt.Errorf("purge workspace %s files: %w", workspaceID, err)
+		}
+	}
+
+	return len(due), nil
+}
+
+func HandOver(ctx context.Context, workspaceID, ownerID uuid.UUID, successor models.Membership) error {
+	return tenancy.Run(tenancy.Without(ctx), workspaceID, func(ctx context.Context) error {
+		current, err := model.Query[models.Membership]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("user_id", ownerID).
+			Scope(models.LiveMemberships).
+			First(ctx)
+		if err != nil {
+			return err
+		}
+		if err := model.Update(ctx, &successor, db.Values{"role": models.RoleOwner}); err != nil {
+			return err
+		}
+
+		return model.Update(ctx, &current, db.Values{"role": models.RoleAdmin})
+	})
+}
+
+type seatHeld struct {
+	membership models.Membership
+	others     []uuid.UUID
+	closing    bool
+	name       string
+}
+
+func seatsOf(ctx context.Context, userID uuid.UUID) ([]seatHeld, error) {
+	ctx = tenancy.Without(ctx)
+	memberships, err := tenancy.AsUser(ctx, userID, func(ctx context.Context) ([]models.Membership, error) {
+		return model.Query[models.Membership]().
+			With("workspace").
+			WhereEq("user_id", userID).
+			Scope(models.LiveMemberships).
+			OrderBy("created_at").
+			Get(ctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	seats := make([]seatHeld, 0, len(memberships))
+	for _, membership := range memberships {
+		others, err := tenancy.RunValue(ctx, membership.WorkspaceID, func(ctx context.Context) ([]uuid.UUID, error) {
+			return db.Select[uuid.UUID](ctx, `SELECT user_id FROM memberships WHERE workspace_id = ? AND role = ? AND user_id <> ?
+                AND deleted_at IS NULL ORDER BY created_at, id`, membership.WorkspaceID, models.RoleOwner, userID)
+		})
+		if err != nil {
+			return nil, err
+		}
+		seats = append(seats, seatHeld{
+			membership: membership,
+			others:     others,
+			closing:    membership.Workspace.Closing(),
+			name:       membership.Workspace.Name,
+		})
+	}
+
+	return seats, nil
+}
+
+func SoleOwnerOf(ctx context.Context, userID uuid.UUID) ([]string, error) {
+	seats, err := seatsOf(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	names := []string{}
+	for _, seat := range seats {
+		if seat.membership.Role == models.RoleOwner && len(seat.others) == 0 && !seat.closing {
+			names = append(names, seat.name)
+		}
+	}
+
+	return names, nil
+}
+
+func RetireUser(ctx context.Context, user models.User) error {
+	return db.Transaction(tenancy.Without(ctx), func(ctx context.Context) error {
+		return retire(ctx, user)
+	})
+}
+
+func retire(ctx context.Context, user models.User) error {
+	seats, err := seatsOf(ctx, user.ID)
+	if err != nil {
+		return err
+	}
+	now := date.Now(ctx)
+
+	for _, seat := range seats {
+		successor := user.ID
+		if len(seat.others) > 0 {
+			successor = seat.others[0]
+		}
+		workspaceID := seat.membership.WorkspaceID
+		err := tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
+			if _, err := db.Exec(ctx, "UPDATE api_tokens SET revoked_at = ?, updated_at = ? WHERE workspace_id = ? AND user_id = ? AND revoked_at IS NULL",
+				now, now, workspaceID, user.ID); err != nil {
+				return err
+			}
+			_, err := db.Exec(ctx, `UPDATE mailbox_connections SET deleted_at = ?, access_token = '', refresh_token = NULL, updated_at = ?
+                WHERE workspace_id = ? AND user_id = ? AND deleted_at IS NULL`, now, now, workspaceID, user.ID)
+
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if err := RemoveMember(ctx, workspaceID, seat.membership, successor); err != nil {
+			return err
+		}
+	}
+
+	for _, statement := range []string{
+		"DELETE FROM passkeys WHERE user_id = ?",
+		"DELETE FROM user_identities WHERE user_id = ?",
+		"DELETE FROM sessions WHERE user_id = ?",
+		"UPDATE users SET current_workspace_id = NULL WHERE id = ?",
+	} {
+		if _, err := db.Exec(ctx, statement, user.ID); err != nil {
+			return err
+		}
+	}
+
+	return model.Update(ctx, &user, db.Values{
+		"name":                      "Deleted user",
+		"email":                     "retired-" + user.ID.String() + "@users.invalid",
+		"password":                  nil,
+		"remember_token":            nil,
+		"two_factor_secret":         nil,
+		"two_factor_recovery_codes": nil,
+		"two_factor_confirmed_at":   nil,
+		"two_factor_last_step":      nil,
+		"retired_at":                now,
 	})
 }

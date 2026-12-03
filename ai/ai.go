@@ -911,7 +911,7 @@ func runTool(ctx context.Context, tools map[string]Tool, requested toolCall) str
 func ScoreDeals(ctx context.Context) error {
 	ctx = tenancy.Without(ctx)
 
-	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces ORDER BY id")
+	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL ORDER BY id")
 	if err != nil {
 		return err
 	}

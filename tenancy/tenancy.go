@@ -78,6 +78,8 @@ func Link(workspaceID uuid.UUID, rest string) string {
 
 var ErrNoWorkspace = errors.New("the person belongs to no workspace")
 
+var ErrClosing = errors.New("the workspace is waiting to be deleted")
+
 func Resolve(r *web.Request, next web.Next) *web.Response {
 	user := models.CurrentUser(r)
 	if user == nil {
@@ -132,7 +134,7 @@ func current(ctx context.Context, user models.User) (models.Workspace, models.Me
 	}
 	if chosen != nil {
 		workspace, membership, err := seat(ctx, *chosen, user.ID)
-		if err == nil || !db.IsNotFound(err) {
+		if err == nil || (!db.IsNotFound(err) && !errors.Is(err, ErrClosing)) {
 			return workspace, membership, err
 		}
 	}
@@ -141,6 +143,7 @@ func current(ctx context.Context, user models.User) (models.Workspace, models.Me
 		return model.Query[models.Membership]().
 			WhereEq("user_id", user.ID).
 			Scope(models.LiveMemberships).
+			WhereRaw("EXISTS (SELECT 1 FROM workspaces w WHERE w.id = memberships.workspace_id AND w.deletion_requested_at IS NULL)").
 			OrderBy("created_at").
 			OrderBy("id").
 			Limit(1).
@@ -168,6 +171,9 @@ func seat(ctx context.Context, workspaceID, userID uuid.UUID) (models.Workspace,
 	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
 	if err != nil {
 		return workspace, models.Membership{}, err
+	}
+	if workspace.Closing() {
+		return workspace, models.Membership{}, ErrClosing
 	}
 
 	membership, err := RunValue(Without(ctx), workspaceID, func(ctx context.Context) (models.Membership, error) {

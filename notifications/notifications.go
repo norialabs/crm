@@ -100,6 +100,35 @@ func PasswordChanged(ctx context.Context, user models.User, change string) error
 	})
 }
 
+func WorkspaceClosing(ctx context.Context, workspace models.Workspace, requester models.User, purgeOn time.Time) error {
+	owners, err := tenancy.RunValue(tenancy.Without(ctx), workspace.ID, func(ctx context.Context) ([]models.Membership, error) {
+		return model.Query[models.Membership]().
+			With("user").
+			WhereEq("workspace_id", workspace.ID).
+			WhereEq("role", models.RoleOwner).
+			Scope(models.LiveMemberships).
+			Get(ctx)
+	})
+	if err != nil {
+		return err
+	}
+
+	for _, owner := range owners {
+		err := mail.To(recipient(*owner.User)).Queue(ctx, mails.WorkspaceClosingEmail{
+			Name:      firstName(owner.User.Name),
+			Requester: requester.Name,
+			Workspace: workspace.Name,
+			PurgeOn:   purgeOn.Format("2 Jan 2006"),
+			URL:       urls.To(ctx, "/workspaces?all=1"),
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func MemberJoined(ctx context.Context, workspaceID uuid.UUID, member models.User, role models.Role, inviterID uuid.UUID) error {
 	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
 	if err != nil {

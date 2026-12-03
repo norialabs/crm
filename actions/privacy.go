@@ -242,7 +242,7 @@ func PurgeMessages(ctx context.Context) error {
 		ID   uuid.UUID `json:"id"`
 		Days int32     `json:"message_retention_days"`
 	}
-	policies, err := db.Select[policy](ctx, "SELECT id, message_retention_days AS days FROM workspaces WHERE message_retention_days IS NOT NULL")
+	policies, err := db.Select[policy](ctx, "SELECT id, message_retention_days AS days FROM workspaces WHERE message_retention_days IS NOT NULL AND deletion_requested_at IS NULL")
 	if err != nil {
 		return err
 	}

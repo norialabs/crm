@@ -1,11 +1,18 @@
-import { Head, Link, useForm } from '@inertiajs/react';
-import { ArrowRight, Plus } from 'lucide-react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import { ArrowRight, Plus, Undo2 } from 'lucide-react';
 import { Button, Field, Input, Select } from '@/components/ui';
-import { currencyCodes, currencySymbol } from '@/lib/format';
+import { currencyCodes, currencySymbol, date } from '@/lib/format';
 import type { Role } from '@/types';
 
 interface Props {
-    workspaces: Array<{ id: string; slug: string; name: string; currency: string; role: Role }>;
+    workspaces: Array<{
+        id: string;
+        slug: string;
+        name: string;
+        currency: string;
+        role: Role;
+        purge_on: string | null;
+    }>;
 }
 
 export default function Workspaces({ workspaces }: Props) {
@@ -23,24 +30,44 @@ export default function Workspaces({ workspaces }: Props) {
                 </div>
                 {workspaces.length > 0 && (
                     <ul className="divide-y rounded-lg border bg-card">
-                        {workspaces.map((workspace) => (
-                            <li key={workspace.slug}>
-                                <Link
-                                    href={`/workspaces/${workspace.id}/switch`}
-                                    method="post"
-                                    as="button"
-                                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-accent"
-                                >
+                        {workspaces.map((workspace) =>
+                            workspace.purge_on ? (
+                                <li key={workspace.slug} className="flex items-center justify-between gap-3 px-4 py-3">
                                     <span>
-                                        <span className="block text-sm font-medium">{workspace.name}</span>
-                                        <span className="text-xs text-muted-foreground capitalize">
-                                            {workspace.role} - {workspace.currency}
+                                        <span className="block text-sm font-medium text-muted-foreground line-through">
+                                            {workspace.name}
+                                        </span>
+                                        <span className="text-xs text-destructive">
+                                            Deleted on {date(workspace.purge_on)}
                                         </span>
                                     </span>
-                                    <ArrowRight className="size-4 text-muted-foreground" />
-                                </Link>
-                            </li>
-                        ))}
+                                    <Button
+                                        size="sm"
+                                        icon={<Undo2 />}
+                                        onClick={() => router.post(`/workspaces/${workspace.id}/keeping`)}
+                                    >
+                                        Keep
+                                    </Button>
+                                </li>
+                            ) : (
+                                <li key={workspace.slug}>
+                                    <Link
+                                        href={`/workspaces/${workspace.id}/switch`}
+                                        method="post"
+                                        as="button"
+                                        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-accent"
+                                    >
+                                        <span>
+                                            <span className="block text-sm font-medium">{workspace.name}</span>
+                                            <span className="text-xs text-muted-foreground capitalize">
+                                                {workspace.role} - {workspace.currency}
+                                            </span>
+                                        </span>
+                                        <ArrowRight className="size-4 text-muted-foreground" />
+                                    </Link>
+                                </li>
+                            ),
+                        )}
                     </ul>
                 )}
                 <form

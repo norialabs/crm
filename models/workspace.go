@@ -24,8 +24,13 @@ type Workspace struct {
 	AIModel              *string                  `json:"ai_model" db:"ai_model"`
 	MessageRetentionDays *int32                   `json:"message_retention_days"`
 	OutreachNeedsConsent bool                     `json:"outreach_needs_consent" db:",default"`
+	DeletionRequestedAt  *time.Time               `json:"deletion_requested_at"`
 	CreatedAt            time.Time                `json:"created_at"`
 	UpdatedAt            time.Time                `json:"updated_at"`
+}
+
+func (w Workspace) Closing() bool {
+	return w.DeletionRequestedAt != nil
 }
 
 func (w Workspace) TelegramRoute() string {

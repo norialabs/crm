@@ -1514,3 +1514,45 @@ func DestroyOtherSessions(r *web.Request) *web.Response {
 
 	return web.Back()
 }
+
+type AccountDeletion struct {
+	Confirm string `json:"confirm"`
+}
+
+func (f *AccountDeletion) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Confirm, rule.Required, rule.Max(16)))
+}
+
+func DestroyAccount(r *web.Request) *web.Response {
+	form, err := r.Validate[AccountDeletion]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if strings.TrimSpace(form.Confirm) != "DELETE" {
+		return web.Invalid("confirm", "Type DELETE to confirm.")
+	}
+
+	user, err := freshUser(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	sole, err := actions.SoleOwnerOf(r, user.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if len(sole) > 0 {
+		return web.Invalid("confirm", "You are the only owner of "+strings.Join(sole, ", ")+". Hand it to someone or delete it first.")
+	}
+
+	if err := actions.RetireUser(r, *user); err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Logout(r); err != nil {
+		return web.Fail(err)
+	}
+	inertia.ClearHistory(r)
+	inertia.Flash(r, "status", "Your account is deleted. Your name and email are gone from every workspace.")
+
+	return web.RedirectRoute("login")
+}

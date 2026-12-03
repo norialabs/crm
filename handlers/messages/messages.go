@@ -613,7 +613,7 @@ func ReachHook(r *web.Request) *web.Response {
 	}
 
 	workspace, err := model.Find[models.Workspace](r, workspaceID)
-	if err != nil || workspace.ReachSigningSecret == nil {
+	if err != nil || workspace.ReachSigningSecret == nil || workspace.Closing() {
 		return web.Abort(http.StatusNotFound)
 	}
 

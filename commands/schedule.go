@@ -19,4 +19,5 @@ func Schedule(ctx context.Context, s *schedule.Schedule) {
 	s.Call("records:stalled", automations.DetectStalled).EveryFifteenMinutes().WithoutOverlapping()
 	s.Call("deals:health", ai.ScoreDeals).DailyAt("04:30").WithoutOverlapping()
 	s.Call("messages:retention", actions.PurgeMessages).DailyAt("03:30").WithoutOverlapping()
+	s.Call("workspaces:purge", actions.PurgeDueWorkspaces).DailyAt("02:30").WithoutOverlapping()
 }

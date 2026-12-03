@@ -88,6 +88,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/workspaces", workspaces.Store)
 		route.Post("/workspaces/{workspace}/switch", workspaces.Switch)
 		route.Get("/workspaces/{workspace}/open", workspaces.Open)
+		route.Post("/workspaces/{workspace}/keeping", workspaces.Keep)
 
 		route.Middleware(web.MiddlewareFunc(tenancy.Resolve)).Group(workspaceRoutes)
 	})
@@ -171,6 +172,7 @@ func workspaceRoutes(route *routing.Router) {
 
 	route.Get("/account", authhandlers.ShowAccount)
 	route.Put("/account", authhandlers.UpdateAccount)
+	route.Delete("/account", authhandlers.DestroyAccount)
 	route.Put("/account/password", authhandlers.SetPassword)
 	route.Delete("/account/password", authhandlers.RemovePassword)
 	route.Delete("/account/identities/{identity}", authhandlers.UnlinkIdentity)
@@ -189,6 +191,8 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/telegram-test", workspaces.StoreTelegramTest)
 	route.Put("/members/{member}", workspaces.UpdateMember)
 	route.Delete("/members/{member}", workspaces.DestroyMember)
+	route.Post("/members/{member}/ownership", workspaces.HandOver)
+	route.Delete("/workspace", workspaces.Destroy)
 	route.Post("/invitations", workspaces.StoreInvitation)
 	route.Delete("/invitations/{invitation}", workspaces.DestroyInvitation)
 
