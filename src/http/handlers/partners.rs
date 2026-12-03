@@ -1,4 +1,5 @@
-use laravel::db;
+use laravel::db::{self, Builder};
+use laravel::http::Download;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
@@ -10,12 +11,15 @@ use serde::Serialize;
 
 use crate::http::handlers::accounts::ensure_member;
 use crate::http::handlers::lookups;
+use crate::http::handlers::transfer::{self as transfer_handlers, ExportQuery};
 use crate::models::{
     Activity, Commission, CommissionStatus, Contact, Deal, DealStatus, Partner, PartnerProduct, PartnerStatus, Product,
+    TransferKind,
 };
 use crate::money::bps_from_percent;
 use crate::notifications;
 use crate::tenancy::Tenant;
+use crate::transfer::{self, Exporter};
 
 #[derive(serde::Deserialize)]
 pub struct PartnerParams {
@@ -73,23 +77,47 @@ struct PartnerRow {
     figures: PartnerFigures,
 }
 
+pub fn listing(tenant: &Tenant, filters: &PartnerFilters) -> Builder<Partner> {
+    Partner::query()
+        .filter(Partner::workspace_id.eq(tenant.workspace_id) & Partner::is_live())
+        .filter(
+            filters
+                .q
+                .as_ref()
+                .map(|q| Partner::name.contains(q) | Partner::city.contains(q)),
+        )
+        .filter(filters.status.map(|status| Partner::status.eq(status)))
+        .order_by(Partner::name)
+        .order_by(Partner::id)
+}
+
+pub async fn export(
+    tenant: Tenant,
+    Query(filters): Query<PartnerFilters>,
+    Query(export): Query<ExportQuery>,
+) -> laravel::Result<Download> {
+    let records = tenant
+        .scope(async || {
+            listing(&tenant, &filters)
+                .with(Partner::owner)
+                .limit(transfer::MAX_EXPORT_ROWS)
+                .get()
+                .await
+        })
+        .await?;
+
+    transfer_handlers::download(
+        &tenant,
+        TransferKind::Partners,
+        export.format,
+        Exporter::new(&tenant).partners(records),
+    )
+}
+
 pub async fn index(tenant: Tenant, Query(filters): Query<PartnerFilters>) -> laravel::Result<Page> {
     let (partners, members) = tenant
         .scope(async || {
-            let partners = Partner::query()
-                .with(Partner::owner)
-                .filter(Partner::workspace_id.eq(tenant.workspace_id) & Partner::is_live())
-                .filter(
-                    filters
-                        .q
-                        .as_ref()
-                        .map(|q| Partner::name.contains(q) | Partner::city.contains(q)),
-                )
-                .filter(filters.status.map(|status| Partner::status.eq(status)))
-                .order_by(Partner::name)
-                .order_by(Partner::id)
-                .get()
-                .await?;
+            let partners = listing(&tenant, &filters).with(Partner::owner).get().await?;
 
             let mut rows = Vec::with_capacity(partners.len());
 
@@ -400,6 +428,34 @@ pub mod commissions {
         accrued_minor: i64,
         approved_minor: i64,
         paid_minor: i64,
+    }
+
+    pub async fn export(
+        tenant: Tenant,
+        Query(filters): Query<CommissionFilters>,
+        Query(export): Query<ExportQuery>,
+    ) -> laravel::Result<Download> {
+        let records = tenant
+            .scope(async || {
+                Commission::query()
+                    .with((Commission::partner, Commission::deal))
+                    .filter(Commission::workspace_id.eq(tenant.workspace_id))
+                    .filter(filters.partner.map(|partner| Commission::partner_id.eq(partner)))
+                    .filter(filters.status.map(|status| Commission::status.eq(status)))
+                    .order_by(Commission::created_at.desc())
+                    .order_by(Commission::id.desc())
+                    .limit(transfer::MAX_EXPORT_ROWS)
+                    .get()
+                    .await
+            })
+            .await?;
+
+        transfer_handlers::download(
+            &tenant,
+            TransferKind::Commissions,
+            export.format,
+            Exporter::new(&tenant).commissions(records),
+        )
     }
 
     pub async fn index(tenant: Tenant, Query(filters): Query<CommissionFilters>) -> laravel::Result<Page> {

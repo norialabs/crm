@@ -1,3 +1,4 @@
+use laravel::http::Download;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -8,8 +9,10 @@ use serde::Serialize;
 
 use crate::http::handlers::accounts::{ensure_member, ensure_organization, ensure_partner};
 use crate::http::handlers::lookups;
-use crate::models::{Activity, ActivityKind, Contact, Deal};
+use crate::http::handlers::transfer::{self as transfer_handlers, ExportQuery};
+use crate::models::{Activity, ActivityKind, Contact, Deal, TransferKind};
 use crate::tenancy::Tenant;
+use crate::transfer::{self, Exporter};
 
 #[derive(serde::Deserialize)]
 pub struct ActivityParams {
@@ -54,6 +57,44 @@ struct Agenda {
     today: Vec<Activity>,
     upcoming: Vec<Activity>,
     done: Vec<Activity>,
+}
+
+pub async fn export(
+    tenant: Tenant,
+    Query(filters): Query<TaskFilters>,
+    Query(export): Query<ExportQuery>,
+) -> laravel::Result<Download> {
+    let assignee = match filters.whose.unwrap_or(Whose::Mine) {
+        Whose::Mine => Some(tenant.user_id),
+        Whose::Everyone => filters.assignee,
+    };
+
+    let records = tenant
+        .scope(async || {
+            Activity::query()
+                .with((
+                    Activity::deal,
+                    Activity::organization,
+                    Activity::contact,
+                    Activity::partner,
+                    Activity::assignee,
+                ))
+                .filter(Activity::workspace_id.eq(tenant.workspace_id) & Activity::is_live())
+                .filter(assignee.map(|assignee| Activity::assignee_id.eq(assignee)))
+                .order_by(Activity::created_at.desc())
+                .order_by(Activity::id.desc())
+                .limit(transfer::MAX_EXPORT_ROWS)
+                .get()
+                .await
+        })
+        .await?;
+
+    transfer_handlers::download(
+        &tenant,
+        TransferKind::Activities,
+        export.format,
+        Exporter::new(&tenant).activities(records),
+    )
 }
 
 pub async fn index(tenant: Tenant, Query(filters): Query<TaskFilters>) -> laravel::Result<Page> {

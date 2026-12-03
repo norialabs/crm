@@ -32,6 +32,7 @@ pub struct Activity {
     pub organization_id: Option<Uuid>,
     pub contact_id: Option<Uuid>,
     pub partner_id: Option<Uuid>,
+    pub import_id: Option<Uuid>,
     pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

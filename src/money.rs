@@ -7,6 +7,27 @@ const ZERO_DECIMAL_CURRENCIES: &[&str] = &[
     "BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "VND",
 ];
 
+const SYMBOLS: &[(&str, &str)] = &[
+    ("KES", "Ksh"),
+    ("UGX", "USh"),
+    ("TZS", "TSh"),
+    ("RWF", "FRw"),
+    ("BIF", "FBu"),
+    ("ETB", "Br"),
+    ("NGN", "\u{20a6}"),
+    ("GHS", "GH\u{20b5}"),
+    ("ZAR", "R"),
+    ("EGP", "E\u{a3}"),
+    ("USD", "$"),
+    ("EUR", "\u{20ac}"),
+    ("GBP", "\u{a3}"),
+    ("INR", "\u{20b9}"),
+    ("CNY", "CN\u{a5}"),
+    ("JPY", "\u{a5}"),
+    ("CAD", "CA$"),
+    ("AUD", "A$"),
+];
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Money {
     pub minor: i64,
@@ -48,16 +69,32 @@ pub fn display(minor: i64, currency: &str) -> String {
         grouped.push(digit);
     }
 
-    let sign = if minor < 0 { "-" } else { "" };
-
-    if fraction == 0 {
-        format!("{currency} {sign}{grouped}")
+    let amount = if fraction == 0 {
+        grouped
     } else {
-        format!(
-            "{currency} {sign}{grouped}.{fraction:0width$}",
-            width = exponent as usize
-        )
-    }
+        format!("{grouped}.{fraction:0width$}", width = exponent as usize)
+    };
+
+    with_symbol(currency, minor < 0, &amount)
+}
+
+pub fn symbol(currency: &str) -> &str {
+    SYMBOLS
+        .iter()
+        .find(|(code, _)| *code == currency)
+        .map_or(currency, |(_, symbol)| symbol)
+}
+
+fn with_symbol(currency: &str, negative: bool, amount: &str) -> String {
+    let symbol = symbol(currency);
+    let sign = if negative { "-" } else { "" };
+    let gap = if symbol.ends_with(|c: char| c.is_ascii_alphabetic()) {
+        " "
+    } else {
+        ""
+    };
+
+    format!("{sign}{symbol}{gap}{amount}")
 }
 
 pub fn display_bps(bps: i32) -> String {
@@ -114,10 +151,12 @@ mod tests {
 
     #[test]
     fn amounts_display_grouped_with_cents_only_when_present() {
-        assert_eq!(display(5_400_000, "KES"), "KES 54,000");
-        assert_eq!(display(125_050, "KES"), "KES 1,250.50");
-        assert_eq!(display(1_250, "UGX"), "UGX 1,250");
-        assert_eq!(display(5, "KES"), "KES 0.05");
+        assert_eq!(display(5_400_000, "KES"), "Ksh 54,000");
+        assert_eq!(display(125_050, "KES"), "Ksh 1,250.50");
+        assert_eq!(display(1_250, "UGX"), "USh 1,250");
+        assert_eq!(display(5, "KES"), "Ksh 0.05");
+        assert_eq!(display(-199_900, "USD"), "-$1,999");
+        assert_eq!(display(1_000, "XOF"), "XOF 10");
         assert_eq!(display_bps(1_250), "12.5%");
         assert_eq!(display_bps(1_862), "18.62%");
         assert_eq!(display_bps(1_000), "10%");

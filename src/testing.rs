@@ -19,6 +19,8 @@ pub fn configure() -> ApplicationBuilder {
             ("MAIL_MAILER", "log"),
             ("OTEL_SDK_DISABLED", "true"),
             ("QUEUE_CONNECTION", "sync"),
+            ("REACH_KEY", ""),
+            ("MAIL_SIGNIN_FALLBACK", ""),
             ("SEARCH_ENGINE", "database"),
             ("SESSION_DRIVER", "memory"),
             ("SMS_SENDER", "log"),

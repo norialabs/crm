@@ -176,9 +176,9 @@ pub mod telegram_test {
         let message = TelegramMessage::titled("🔔", "Noria CRM is connected")
             .headline(&workspace.name)
             .line("Deals won and lost, new deals, commission and new team members will be posted here.")
-            .button("Open the pipeline", &laravel::url::to(&tenant.path("/deals")));
+            .button("Open pipeline", &laravel::url::to(&tenant.path("/deals")));
 
-        if let Err(error) = telegram::deliver(&chat, &message).await {
+        if let Err(error) = telegram::send_now(&chat, &message).await {
             invalid!(telegram_chat => error.to_string());
         }
 
@@ -296,7 +296,6 @@ pub mod members {
 }
 
 pub mod invitations {
-    use laravel::hash::Password;
     use laravel::model::create;
 
     use super::*;
@@ -325,8 +324,6 @@ pub mod invitations {
     pub struct Acceptance {
         #[validate(max_length(128), required_without(signed_in))]
         name: Option<String>,
-        #[validate(password, confirmed)]
-        password: Option<Password>,
         #[serde(default)]
         signed_in: bool,
     }
@@ -385,11 +382,23 @@ pub mod invitations {
         Ok(Redirect::back())
     }
 
-    pub async fn show(auth: Auth<User>, Params(params): Params<TokenParams>) -> laravel::Result<Page> {
+    pub async fn show(
+        auth: Auth<User>,
+        session: Session,
+        Params(params): Params<TokenParams>,
+    ) -> laravel::Result<Page> {
         let invitation = actions::workspaces::find_invitation(&params.token)
             .await?
             .ok_or_else(|| laravel::abort(404))?;
         let user = auth.user().await?;
+
+        if user.is_none() {
+            // The framework's Redirect::intended reads this key after any sign-in.
+            session.put(
+                "url.intended",
+                laravel::url::to(&format!("/invitations/{}", params.token)),
+            );
+        }
 
         Ok(inertia::render(
             "invitations/Accept",
@@ -419,10 +428,6 @@ pub mod invitations {
                 invalid!(signed_in => "This invitation was sent to another address. Sign out and open the link again.")
             }
             None => {
-                let Some(password) = form.password.as_ref() else {
-                    invalid!(password => "Choose a password.");
-                };
-
                 let existing = User::first_where(User::email.eq(&invitation.email)).await?;
 
                 if existing.is_some() {
@@ -432,7 +437,6 @@ pub mod invitations {
                 let user = create!(User {
                     name: form.name.clone().unwrap_or_else(|| invitation.email.clone()),
                     email: &invitation.email,
-                    password,
                     email_verified_at: laravel::now(),
                 })
                 .await?;

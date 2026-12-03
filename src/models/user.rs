@@ -13,9 +13,21 @@ pub struct User {
     pub email: String,
     pub email_verified_at: Option<Timestamp>,
     #[serde(skip)]
-    pub password: PasswordHash,
+    pub password: Option<PasswordHash>,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+#[model]
+pub struct UserIdentity {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub provider: String,
+    #[serde(skip)]
+    pub subject: String,
+    pub email: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

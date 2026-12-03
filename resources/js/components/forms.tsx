@@ -1,6 +1,7 @@
+import { Check, Plus } from 'lucide-react';
 import { useForm } from '@inertiajs/react';
 import { Button, Combobox, Field, Input, Select, Textarea } from '@/components/ui';
-import { toMajor } from '@/lib/format';
+import { currencySymbol, toMajor } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import type {
     BillingPeriod,
@@ -33,7 +34,7 @@ export const billingPeriods: Array<{ value: BillingPeriod; label: string }> = [
     { value: 'yearly', label: 'Yearly' },
 ];
 
-function Actions({ processing, label, onCancel }: { processing: boolean; label: string; onCancel?: () => void }) {
+function Actions({ processing, editing, onCancel }: { processing: boolean; editing: boolean; onCancel?: () => void }) {
     return (
         <div className="flex justify-end gap-2 border-t pt-4">
             {onCancel && (
@@ -41,8 +42,8 @@ function Actions({ processing, label, onCancel }: { processing: boolean; label: 
                     Cancel
                 </Button>
             )}
-            <Button type="submit" tone="primary" disabled={processing}>
-                {label}
+            <Button type="submit" tone="primary" loading={processing} icon={editing ? <Check /> : <Plus />}>
+                {editing ? 'Save' : 'Add'}
             </Button>
         </div>
     );
@@ -122,7 +123,7 @@ export function DealForm({
                 </Field>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={`Value (${tenant.currency})`} error={form.errors.value}>
+                <Field label={`Value (${currencySymbol(tenant.currency)})`} error={form.errors.value}>
                     <Input
                         inputMode="decimal"
                         className="figure"
@@ -181,7 +182,7 @@ export function DealForm({
                     onChange={(event) => form.setData('description', event.target.value)}
                 />
             </Field>
-            <Actions processing={form.processing} label={deal ? 'Save deal' : 'Add deal'} onCancel={onDone} />
+            <Actions processing={form.processing} editing={Boolean(deal)} onCancel={onDone} />
         </form>
     );
 }
@@ -280,11 +281,7 @@ export function OrganizationForm({
                     onChange={(event) => form.setData('notes', event.target.value)}
                 />
             </Field>
-            <Actions
-                processing={form.processing}
-                label={organization ? 'Save' : 'Add organization'}
-                onCancel={onDone}
-            />
+            <Actions processing={form.processing} editing={Boolean(organization)} onCancel={onDone} />
         </form>
     );
 }
@@ -393,7 +390,7 @@ export function ContactForm({
                     onChange={(event) => form.setData('notes', event.target.value)}
                 />
             </Field>
-            <Actions processing={form.processing} label={contact ? 'Save' : 'Add contact'} onCancel={onDone} />
+            <Actions processing={form.processing} editing={Boolean(contact)} onCancel={onDone} />
         </form>
     );
 }
@@ -530,7 +527,7 @@ export function PartnerForm({
                     onChange={(event) => form.setData('notes', event.target.value)}
                 />
             </Field>
-            <Actions processing={form.processing} label={partner ? 'Save partner' : 'Add partner'} onCancel={onDone} />
+            <Actions processing={form.processing} editing={Boolean(partner)} onCancel={onDone} />
         </form>
     );
 }
@@ -574,7 +571,7 @@ export function ProductForm({ product, onDone }: { product?: Product; onDone: ()
                 </Field>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={`Price (${tenant.currency})`} error={form.errors.price}>
+                <Field label={`Price (${currencySymbol(tenant.currency)})`} error={form.errors.price}>
                     <Input
                         placeholder="0.00"
                         inputMode="decimal"
@@ -603,7 +600,7 @@ export function ProductForm({ product, onDone }: { product?: Product; onDone: ()
                     onChange={(event) => form.setData('description', event.target.value)}
                 />
             </Field>
-            <Actions processing={form.processing} label={product ? 'Save product' : 'Add product'} onCancel={onDone} />
+            <Actions processing={form.processing} editing={Boolean(product)} onCancel={onDone} />
         </form>
     );
 }

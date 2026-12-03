@@ -11,12 +11,16 @@ const STATEMENTS: &[&str] = &[
         price_minor bigint NOT NULL DEFAULT 0,
         currency varchar(3) NOT NULL,
         billing_period varchar(16) NOT NULL,
+        import_id uuid,
         archived_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT products_workspace_id_id_unique UNIQUE (workspace_id, id),
-        CONSTRAINT products_price_minor_bounds CHECK (price_minor BETWEEN 0 AND 1000000000000000)
+        CONSTRAINT products_price_minor_bounds CHECK (price_minor BETWEEN 0 AND 1000000000000000),
+        CONSTRAINT products_import_id_foreign FOREIGN KEY (workspace_id, import_id)
+            REFERENCES imports (workspace_id, id) ON DELETE SET NULL (import_id)
     )",
+    "CREATE INDEX products_workspace_id_import_id_index ON products (workspace_id, import_id)",
     "CREATE UNIQUE INDEX products_workspace_id_code_unique ON products (workspace_id, code)",
     "CREATE INDEX products_workspace_id_name_index ON products (workspace_id, name)",
     "CREATE TABLE organizations (
@@ -30,13 +34,17 @@ const STATEMENTS: &[&str] = &[
         country varchar(2),
         owner_id uuid,
         notes text,
+        import_id uuid,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT organizations_workspace_id_id_unique UNIQUE (workspace_id, id),
         CONSTRAINT organizations_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
-            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id),
+        CONSTRAINT organizations_import_id_foreign FOREIGN KEY (workspace_id, import_id)
+            REFERENCES imports (workspace_id, id) ON DELETE SET NULL (import_id)
     )",
+    "CREATE INDEX organizations_workspace_id_import_id_index ON organizations (workspace_id, import_id)",
     "CREATE INDEX organizations_workspace_id_name_index ON organizations (workspace_id, name)",
     "CREATE INDEX organizations_workspace_id_owner_id_index ON organizations (workspace_id, owner_id)",
     "CREATE TABLE partners (
@@ -53,14 +61,18 @@ const STATEMENTS: &[&str] = &[
         owner_id uuid,
         joined_on date,
         notes text,
+        import_id uuid,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT partners_workspace_id_id_unique UNIQUE (workspace_id, id),
         CONSTRAINT partners_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
             REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id),
-        CONSTRAINT partners_commission_bps_range CHECK (commission_bps BETWEEN 0 AND 10000)
+        CONSTRAINT partners_commission_bps_range CHECK (commission_bps BETWEEN 0 AND 10000),
+        CONSTRAINT partners_import_id_foreign FOREIGN KEY (workspace_id, import_id)
+            REFERENCES imports (workspace_id, id) ON DELETE SET NULL (import_id)
     )",
+    "CREATE INDEX partners_workspace_id_import_id_index ON partners (workspace_id, import_id)",
     "CREATE INDEX partners_workspace_id_name_index ON partners (workspace_id, name)",
     "CREATE INDEX partners_workspace_id_status_index ON partners (workspace_id, status)",
     "CREATE INDEX partners_workspace_id_owner_id_index ON partners (workspace_id, owner_id)",
@@ -76,6 +88,7 @@ const STATEMENTS: &[&str] = &[
         phone varchar(16),
         owner_id uuid,
         notes text,
+        import_id uuid,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
@@ -85,8 +98,11 @@ const STATEMENTS: &[&str] = &[
         CONSTRAINT contacts_partner_id_foreign FOREIGN KEY (workspace_id, partner_id)
             REFERENCES partners (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT contacts_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
-            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id),
+        CONSTRAINT contacts_import_id_foreign FOREIGN KEY (workspace_id, import_id)
+            REFERENCES imports (workspace_id, id) ON DELETE SET NULL (import_id)
     )",
+    "CREATE INDEX contacts_workspace_id_import_id_index ON contacts (workspace_id, import_id)",
     "CREATE INDEX contacts_workspace_id_first_name_index ON contacts (workspace_id, first_name)",
     "CREATE INDEX contacts_workspace_id_organization_id_index ON contacts (workspace_id, organization_id)",
     "CREATE INDEX contacts_workspace_id_partner_id_index ON contacts (workspace_id, partner_id)",

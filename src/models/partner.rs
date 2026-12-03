@@ -33,6 +33,7 @@ pub struct Partner {
     pub owner_id: Option<Uuid>,
     pub joined_on: Option<Date>,
     pub notes: Option<String>,
+    pub import_id: Option<Uuid>,
     pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

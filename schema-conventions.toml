@@ -15,6 +15,7 @@ assignee_id = "memberships"
 creator_id = "users"
 inviter_id = "users"
 changer_id = "users"
+importer_id = "users"
 from_stage_id = "pipeline_stages"
 to_stage_id = "pipeline_stages"
 
@@ -40,7 +41,8 @@ soft_delete = [
     "activities",
 ]
 append_only = ["deal_stage_changes"]
-retire = ["users", "workspaces", "products", "pipelines", "pipeline_stages", "commissions"]
+retire = ["imports", "users", "workspaces", "products", "pipelines", "pipeline_stages", "commissions"]
+composed = ["user_identities"]
 
 [uniqueness.exceptions]
 users_email_unique = "users are retired, never soft deleted"

@@ -91,11 +91,17 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 ))}
             </nav>
             <div className="flex items-center gap-2 border-t px-3 py-3">
-                {auth.user && <Avatar name={auth.user.name} />}
-                <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{auth.user?.name}</p>
-                    <p className="truncate text-xs text-muted-foreground capitalize">{tenant.role}</p>
-                </div>
+                <Link
+                    href={`${base}/account`}
+                    title="Your account"
+                    className="-m-1 flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 hover:bg-accent"
+                >
+                    {auth.user && <Avatar name={auth.user.name} />}
+                    <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium">{auth.user?.name}</p>
+                        <p className="truncate text-xs text-muted-foreground capitalize">{tenant.role}</p>
+                    </div>
+                </Link>
                 <ThemeToggle />
                 <Link
                     href="/logout"
@@ -322,7 +328,7 @@ function BrandAside() {
                                 <span className="text-xs text-white/40">this quarter</span>
                             </div>
                             <div className="figure mt-2 text-xl font-medium xl:text-2xl">
-                                KES {shillings.format(sample.weighted)}
+                                Ksh {shillings.format(sample.weighted)}
                             </div>
                             <ul className="mt-4 space-y-1.5">
                                 {sample.stages.map((stage, index) => (
@@ -361,9 +367,9 @@ function BrandAside() {
                                 </div>
                             </div>
                             <div className="mt-4 flex items-end justify-between gap-3 border-t border-white/10 pt-3">
-                                <span className="figure text-base">KES {shillings.format(sample.value)}</span>
+                                <span className="figure text-base">Ksh {shillings.format(sample.value)}</span>
                                 <span className="text-right text-[11px] leading-tight text-white/50">
-                                    KES {shillings.format(sample.commission)} accrued
+                                    Ksh {shillings.format(sample.commission)} accrued
                                     <br />
                                     for {sample.win.partner}
                                 </span>
@@ -422,18 +428,19 @@ export function GuestLayout({ children }: { children: ReactNode }) {
                     <div className="mx-auto w-full max-w-sm py-10">{children}</div>
                 </div>
                 <p className="text-center text-xs text-muted-foreground">
-                    &copy; {new Date().getFullYear()} Noria Labs
+                    &copy; {new Date().getFullYear()} Noria Technologies
                 </p>
             </main>
         </div>
     );
 }
 
-export function SettingsTabs({ current }: { current: 'workspace' | 'pipelines' }) {
+export function SettingsTabs({ current }: { current: 'workspace' | 'pipelines' | 'imports' }) {
     const tenant = useTenant();
     const tabs = [
         { key: 'workspace', label: 'Workspace and team', href: tenant.path('/settings') },
         { key: 'pipelines', label: 'Pipelines', href: tenant.path('/settings/pipelines') },
+        { key: 'imports', label: 'Imports', href: tenant.path('/settings/imports') },
     ];
 
     return (

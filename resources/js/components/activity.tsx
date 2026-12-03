@@ -1,5 +1,15 @@
 import { Link, router, useForm } from '@inertiajs/react';
-import { CalendarClock, Mail, MessageSquareText, Phone, SquareCheck, Users } from 'lucide-react';
+import {
+    CalendarClock,
+    CalendarPlus,
+    Check,
+    Mail,
+    MessageSquareText,
+    Phone,
+    SquareCheck,
+    Trash2,
+    Users,
+} from 'lucide-react';
 import { Avatar, Button, Combobox, ConfirmButton, Empty, Input, Textarea, cx } from '@/components/ui';
 import { ago, dateTime, fullName } from '@/lib/format';
 import { useTenant } from '@/layouts';
@@ -112,8 +122,15 @@ export function Composer({
                 </div>
             )}
             <div className="flex justify-end">
-                <Button type="submit" size="sm" tone="primary" disabled={form.processing || !form.data.subject}>
-                    {isTask ? 'Schedule task' : 'Log it'}
+                <Button
+                    type="submit"
+                    size="sm"
+                    tone="primary"
+                    icon={isTask ? <CalendarPlus /> : <Check />}
+                    loading={form.processing}
+                    disabled={!form.data.subject}
+                >
+                    {isTask ? 'Schedule' : 'Log'}
                 </Button>
             </div>
         </form>
@@ -173,7 +190,7 @@ export function Timeline({ activities }: { activities: Activity[] }) {
                         <div className="flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                             {activity.due_at && <CompleteToggle activity={activity} />}
                             <ConfirmButton
-                                confirmLabel="Delete"
+                                icon={<Trash2 />}
                                 onConfirm={() =>
                                     router.delete(tenant.path(`/activities/${activity.id}`), { preserveScroll: true })
                                 }

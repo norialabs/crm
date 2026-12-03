@@ -1,0 +1,93 @@
+import { usePage } from '@inertiajs/react';
+import { ChevronDown, Download, FileJson, FileSpreadsheet, FileText, Upload } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ButtonLink, cx } from '@/components/ui';
+import { useTenant } from '@/layouts';
+
+export type TransferKind = 'organizations' | 'contacts' | 'partners' | 'products' | 'deals' | 'activities';
+
+export const kindLabels: Record<TransferKind | 'commissions', string> = {
+    organizations: 'organizations',
+    contacts: 'contacts',
+    partners: 'partners',
+    products: 'products',
+    deals: 'deals',
+    activities: 'tasks and activities',
+    commissions: 'commissions',
+};
+
+export const formats = [
+    { value: 'csv', label: 'CSV', icon: FileText },
+    { value: 'xlsx', label: 'Excel', icon: FileSpreadsheet },
+    { value: 'json', label: 'JSON', icon: FileJson },
+] as const;
+
+export function ImportButton({ kind }: { kind: TransferKind }) {
+    const tenant = useTenant();
+
+    return (
+        <ButtonLink href={tenant.path(`/import/${kind}`)} icon={<Upload />}>
+            Import
+        </ButtonLink>
+    );
+}
+
+export function ExportMenu({ list }: { list: string }) {
+    const tenant = useTenant();
+    const { url } = usePage();
+    const [open, setOpen] = useState(false);
+    const menu = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!open) return;
+        const close = (event: MouseEvent) => {
+            if (!menu.current?.contains(event.target as Node)) setOpen(false);
+        };
+        document.addEventListener('mousedown', close);
+        return () => document.removeEventListener('mousedown', close);
+    }, [open]);
+
+    const query = new URLSearchParams(url.split('?')[1] ?? '');
+    query.delete('page');
+
+    const href = (format: string) => {
+        const params = new URLSearchParams(query);
+        params.set('format', format);
+        return `${tenant.path(`/${list}/export`)}?${params.toString()}`;
+    };
+
+    return (
+        <div ref={menu} className="relative">
+            <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className="inline-flex h-11 items-center gap-1.5 rounded-md border border-input bg-card px-3.5 text-sm font-medium transition-colors hover:bg-accent sm:h-10 [&_svg]:size-4"
+            >
+                <Download />
+                Export
+                <ChevronDown className={cx('transition-transform', open && 'rotate-180')} />
+            </button>
+            {open && (
+                <div
+                    role="menu"
+                    className="absolute right-0 z-30 mt-1 w-44 overflow-hidden rounded-md border bg-card py-1 shadow-lg"
+                >
+                    {formats.map(({ value, label, icon: Icon }) => (
+                        <a
+                            key={value}
+                            role="menuitem"
+                            href={href(value)}
+                            onClick={() => setOpen(false)}
+                            className="flex items-center gap-2.5 px-3 py-2 text-sm hover:bg-accent [&_svg]:size-4 [&_svg]:text-muted-foreground"
+                        >
+                            <Icon />
+                            {label}
+                        </a>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}

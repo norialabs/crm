@@ -4,17 +4,44 @@ export function exponent(currency: string): number {
     return ZERO_DECIMAL.has(currency) ? 0 : 2;
 }
 
+const SYMBOLS: Record<string, string> = {
+    KES: 'Ksh',
+    UGX: 'USh',
+    TZS: 'TSh',
+    RWF: 'FRw',
+    BIF: 'FBu',
+    ETB: 'Br',
+    NGN: '\u20a6',
+    GHS: 'GH\u20b5',
+    ZAR: 'R',
+    EGP: 'E\u00a3',
+    USD: '$',
+    EUR: '\u20ac',
+    GBP: '\u00a3',
+    INR: '\u20b9',
+    CNY: 'CN\u00a5',
+    JPY: '\u00a5',
+    CAD: 'CA$',
+    AUD: 'A$',
+};
+
+export function currencySymbol(currency: string): string {
+    return SYMBOLS[currency] ?? currency;
+}
+
 export function money(minor: number, currency: string, options: { compact?: boolean } = {}): string {
     const major = minor / 10 ** exponent(currency);
+    const amount =
+        options.compact && Math.abs(major) >= 10_000
+            ? new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(Math.abs(major))
+            : new Intl.NumberFormat('en', {
+                  minimumFractionDigits: 0,
+                  maximumFractionDigits: exponent(currency),
+              }).format(Math.abs(major));
+    const symbol = currencySymbol(currency);
+    const gap = /[A-Za-z]$/.test(symbol) ? ' ' : '';
 
-    if (options.compact && Math.abs(major) >= 10_000) {
-        return `${currency} ${new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(major)}`;
-    }
-
-    return `${currency} ${new Intl.NumberFormat('en', {
-        minimumFractionDigits: 0,
-        maximumFractionDigits: exponent(currency),
-    }).format(major)}`;
+    return `${major < 0 ? '-' : ''}${symbol}${gap}${amount}`;
 }
 
 export function toMajor(minor: number, currency: string): string {

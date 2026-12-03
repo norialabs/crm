@@ -8,7 +8,7 @@
 <p>Hi {{ name }}, <strong>{{ owner }}</strong> just closed this deal{% if organization %} with <strong>{{ organization }}</strong>{% endif %}.</p>
 {{ ui.figure("Won value", value, "Closed " ~ closed_on, "green") }}
 {{ ui.facts([["Owner", owner], ["Sourced by", partner], ["Partner commission", commission]]) }}
-{{ ui.button("Open the deal", url) }}
+{{ ui.button("Open deal", url) }}
 {% endblock %}
 
 {% block footer_note %}Sent to owners and admins of {{ workspace }} when a deal is won.{% endblock %}

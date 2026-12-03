@@ -26,6 +26,15 @@ pub struct InvitationEmail {
 }
 
 #[derive(Mailable)]
+#[mail(subject = "{code} is your Noria CRM sign-in code", view = "mail.sign-in-code")]
+pub struct SignInCodeEmail {
+    pub code: String,
+    pub email: String,
+    pub minutes: i64,
+    pub url: String,
+}
+
+#[derive(Mailable)]
 #[mail(subject = "Reset your Noria CRM password", view = "mail.reset-password")]
 pub struct ResetPasswordEmail {
     pub name: String,
@@ -35,9 +44,10 @@ pub struct ResetPasswordEmail {
 }
 
 #[derive(Mailable)]
-#[mail(subject = "Your Noria CRM password was changed", view = "mail.password-changed")]
+#[mail(subject = "Your Noria CRM password was {change}", view = "mail.password-changed")]
 pub struct PasswordChangedEmail {
     pub name: String,
+    pub change: String,
     pub email: String,
     pub changed_at: String,
     pub reset_url: String,

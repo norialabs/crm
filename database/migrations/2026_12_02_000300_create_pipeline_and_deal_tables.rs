@@ -52,6 +52,7 @@ const STATEMENTS: &[&str] = &[
         closed_at timestamptz,
         lost_reason varchar(256),
         description text,
+        import_id uuid,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
@@ -68,8 +69,11 @@ const STATEMENTS: &[&str] = &[
             REFERENCES partners (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT deals_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
             REFERENCES memberships (workspace_id, user_id) ON DELETE RESTRICT,
-        CONSTRAINT deals_value_minor_bounds CHECK (value_minor BETWEEN 0 AND 1000000000000000)
+        CONSTRAINT deals_value_minor_bounds CHECK (value_minor BETWEEN 0 AND 1000000000000000),
+        CONSTRAINT deals_import_id_foreign FOREIGN KEY (workspace_id, import_id)
+            REFERENCES imports (workspace_id, id) ON DELETE SET NULL (import_id)
     )",
+    "CREATE INDEX deals_workspace_id_import_id_index ON deals (workspace_id, import_id)",
     "CREATE INDEX deals_workspace_id_status_closed_at_index ON deals (workspace_id, status, closed_at)",
     "CREATE INDEX deals_workspace_id_expected_close_on_index ON deals (workspace_id, expected_close_on)",
     "CREATE INDEX deals_workspace_id_pipeline_id_index ON deals (workspace_id, pipeline_id)",
@@ -185,6 +189,7 @@ const STATEMENTS: &[&str] = &[
         organization_id uuid,
         contact_id uuid,
         partner_id uuid,
+        import_id uuid,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
@@ -197,8 +202,11 @@ const STATEMENTS: &[&str] = &[
         CONSTRAINT activities_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
             REFERENCES contacts (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT activities_partner_id_foreign FOREIGN KEY (workspace_id, partner_id)
-            REFERENCES partners (workspace_id, id) ON DELETE RESTRICT
+            REFERENCES partners (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT activities_import_id_foreign FOREIGN KEY (workspace_id, import_id)
+            REFERENCES imports (workspace_id, id) ON DELETE SET NULL (import_id)
     )",
+    "CREATE INDEX activities_workspace_id_import_id_index ON activities (workspace_id, import_id)",
     "CREATE INDEX activities_workspace_id_assignee_id_due_at_index
         ON activities (workspace_id, assignee_id, due_at) WHERE completed_at IS NULL AND deleted_at IS NULL",
     "CREATE INDEX activities_workspace_id_assignee_id_index ON activities (workspace_id, assignee_id)",

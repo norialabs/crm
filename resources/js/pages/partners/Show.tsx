@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Globe, Mail, Pencil, Phone, Plus, X } from 'lucide-react';
+import { Globe, Mail, Pencil, Phone, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Composer, Timeline } from '@/components/activity';
 import { CommissionLedger } from '@/components/commissions';
@@ -62,10 +62,10 @@ export default function PartnerShow(props: Props) {
                 }
                 actions={
                     <>
-                        <Button tone="primary" icon={<Plus className="size-4" />} onClick={() => setSheet('deal')}>
-                            Register a deal
+                        <Button tone="primary" icon={<Plus />} onClick={() => setSheet('deal')}>
+                            New deal
                         </Button>
-                        <Button tone="ghost" icon={<Pencil className="size-4" />} onClick={() => setSheet('edit')}>
+                        <Button tone="ghost" icon={<Pencil />} onClick={() => setSheet('edit')}>
                             Edit
                         </Button>
                     </>
@@ -181,11 +181,7 @@ export default function PartnerShow(props: Props) {
                             title="People"
                             flush
                             actions={
-                                <Button
-                                    size="sm"
-                                    icon={<Plus className="size-3.5" />}
-                                    onClick={() => setSheet('contact')}
-                                >
+                                <Button size="sm" icon={<Plus />} onClick={() => setSheet('contact')}>
                                     Add
                                 </Button>
                             }
@@ -219,7 +215,7 @@ export default function PartnerShow(props: Props) {
                         )}
                         <div className="flex justify-end">
                             <ConfirmButton
-                                confirmLabel="Delete partner"
+                                icon={<Trash2 />}
                                 onConfirm={() => router.delete(tenant.path(`/partners/${partner.id}`))}
                             >
                                 Delete
@@ -283,15 +279,14 @@ function Authorised({
                                 </p>
                             </div>
                             <ConfirmButton
-                                confirmLabel="Remove"
+                                icon={<X />}
+                                aria-label="Remove product"
                                 onConfirm={() =>
                                     router.delete(tenant.path(`/partners/${partner.id}/products/${entry.id}`), {
                                         preserveScroll: true,
                                     })
                                 }
-                            >
-                                <X className="size-3.5" />
-                            </ConfirmButton>
+                            />
                         </li>
                     ))}
                 </ul>
@@ -331,7 +326,13 @@ function Authorised({
                         />
                     </Field>
                     <FieldAction>
-                        <Button type="submit" tone="primary" disabled={!form.data.product_id || form.processing}>
+                        <Button
+                            type="submit"
+                            tone="primary"
+                            icon={<Plus />}
+                            loading={form.processing}
+                            disabled={!form.data.product_id}
+                        >
                             Add
                         </Button>
                     </FieldAction>

@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 
 use crate::mail::{
     CommissionApprovalEmail, CommissionPaidEmail, DealAssignedEmail, DealWonEmail, InvitationEmail, MemberJoinedEmail,
-    PasswordChangedEmail, ResetPasswordEmail, TaskDigestEmail, TaskLine, WelcomeEmail,
+    PasswordChangedEmail, ResetPasswordEmail, SignInCodeEmail, TaskDigestEmail, TaskLine, WelcomeEmail,
 };
 use crate::models::{
     Activity, Commission, Contact, Deal, Invitation, Membership, Organization, Partner, PipelineStage, Role, User,
@@ -64,7 +64,8 @@ pub async fn invitation(
 ) -> laravel::Result<()> {
     let role = role_name(invitation.role);
 
-    mail::to(invitation.email.as_str())
+    mail::mailer("secure")
+        .to(invitation.email.as_str())
         .queue(InvitationEmail {
             inviter: inviter.name.clone(),
             workspace: workspace.name.clone(),
@@ -82,8 +83,21 @@ pub async fn invitation(
         .await
 }
 
+pub async fn sign_in_code(email: &str, code: &str, minutes: i64, url: String) -> laravel::Result<()> {
+    mail::mailer("signin")
+        .to(email)
+        .queue(SignInCodeEmail {
+            code: code.to_owned(),
+            email: email.to_owned(),
+            minutes,
+            url,
+        })
+        .await
+}
+
 pub async fn reset_link(user: &User, url: String) -> laravel::Result<()> {
-    mail::to(user)
+    mail::mailer("secure")
+        .to(user)
         .queue(ResetPasswordEmail {
             name: first_name(&user.name),
             email: user.email.clone(),
@@ -93,10 +107,11 @@ pub async fn reset_link(user: &User, url: String) -> laravel::Result<()> {
         .await
 }
 
-pub async fn password_changed(user: &User) -> laravel::Result<()> {
+pub async fn password_changed(user: &User, change: &str) -> laravel::Result<()> {
     mail::to(user)
         .queue(PasswordChangedEmail {
             name: first_name(&user.name),
+            change: change.to_owned(),
             email: user.email.clone(),
             changed_at: format!("{} UTC", laravel::now().timestamp().strftime("%-d %b %Y, %H:%M")),
             reset_url: laravel::url::to("/forgot-password"),
@@ -127,7 +142,7 @@ pub async fn member_joined(workspace_id: Uuid, member: &User, role: Role, invite
             .headline(&member.name)
             .field("Role", role_name(role))
             .field("Email", &member.email)
-            .button("See the team", &link(&workspace, "/settings")),
+            .button("View team", &link(&workspace, "/settings")),
     )
     .await
 }

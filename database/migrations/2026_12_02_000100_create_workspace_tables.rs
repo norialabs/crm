@@ -13,12 +13,23 @@ const STATEMENTS: &[&str] = &[
         name varchar(128) NOT NULL,
         email varchar(256) NOT NULL,
         email_verified_at timestamptz,
-        password varchar(256) NOT NULL,
+        password varchar(256),
         remember_token varchar(128),
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL
     )",
     "CREATE UNIQUE INDEX users_email_unique ON users (email)",
+    "CREATE TABLE user_identities (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        provider varchar(32) NOT NULL,
+        subject varchar(256) NOT NULL,
+        email varchar(256),
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL
+    )",
+    "CREATE UNIQUE INDEX user_identities_provider_subject_unique ON user_identities (provider, subject)",
+    "CREATE INDEX user_identities_user_id_index ON user_identities (user_id)",
     "CREATE TABLE sessions (
         id varchar(128) PRIMARY KEY,
         user_id uuid REFERENCES users (id) ON DELETE CASCADE,
@@ -72,9 +83,25 @@ const STATEMENTS: &[&str] = &[
     "CREATE INDEX invitations_workspace_id_inviter_id_index ON invitations (workspace_id, inviter_id)",
     "CREATE POLICY invitations_by_token ON invitations FOR SELECT
         USING (token_hash = app_invitation_token() AND deleted_at IS NULL)",
+    "CREATE TABLE imports (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        kind varchar(32) NOT NULL,
+        file_name varchar(256) NOT NULL,
+        importer_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        created_count integer NOT NULL DEFAULT 0,
+        updated_count integer NOT NULL DEFAULT 0,
+        skipped_count integer NOT NULL DEFAULT 0,
+        undone_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT imports_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )",
+    "CREATE INDEX imports_workspace_id_created_at_index ON imports (workspace_id, created_at)",
+    "CREATE INDEX imports_workspace_id_importer_id_index ON imports (workspace_id, importer_id)",
 ];
 
-const PROTECTED: &[&str] = &["memberships", "invitations"];
+const PROTECTED: &[&str] = &["memberships", "invitations", "imports"];
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     for statement in STATEMENTS {

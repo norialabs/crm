@@ -8,21 +8,19 @@ use support::{owner_with_workspace, path};
 #[laravel::test]
 async fn registering_creates_a_workspace_with_an_owner_and_a_pipeline(app: Application) -> laravel::Result<()> {
     app.post("/register")
+        .with_session(json!({ "pending_sign_up": { "email": "wanjiku@example.com" } }))
         .form([
             ("name", "Wanjiku Kamau"),
-            ("email", "Wanjiku@Example.com"),
-            ("password", "correct-horse-battery"),
-            ("password_confirmation", "correct-horse-battery"),
-            ("workspace", "Noria Labs"),
+            ("workspace", "Noria Technologies"),
             ("currency", "kes"),
         ])
         .await
-        .assert_redirect_to("/w/noria-labs");
+        .assert_redirect_to("/w/noria-technologies");
 
     let user = User::first_where(User::email.eq("wanjiku@example.com"))
         .await?
         .expect("user");
-    let workspace = Workspace::first_where(Workspace::slug.eq("noria-labs"))
+    let workspace = Workspace::first_where(Workspace::slug.eq("noria-technologies"))
         .await?
         .expect("workspace");
     assert_eq!(workspace.currency, "KES");
@@ -115,11 +113,7 @@ async fn an_invited_person_joins_with_a_new_account(app: Application) -> laravel
         .equals("workspace", "Acme");
 
     app.post(format!("/invitations/{token}"))
-        .form([
-            ("name", "Baraka"),
-            ("password", "a-long-passphrase"),
-            ("password_confirmation", "a-long-passphrase"),
-        ])
+        .form([("name", "Baraka")])
         .await
         .assert_redirect_to(path(&workspace, ""));
 

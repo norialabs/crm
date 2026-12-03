@@ -1,3 +1,4 @@
+import { ArrowRight } from 'lucide-react';
 import { Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { TaskRow } from '@/components/activity';
@@ -113,8 +114,12 @@ export default function Dashboard(props: Props) {
                         title="My tasks"
                         note={overdue > 0 ? `${overdue} overdue` : 'Due today or earlier'}
                         actions={
-                            <Link className="text-xs text-primary" href={tenant.path('/activities')}>
+                            <Link
+                                className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
+                                href={tenant.path('/activities')}
+                            >
                                 All tasks
+                                <ArrowRight />
                             </Link>
                         }
                         flush

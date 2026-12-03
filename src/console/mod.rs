@@ -76,18 +76,25 @@ async fn telegram_test(#[arg(long)] workspace: Option<String>, console: &mut Con
         .button("Open Noria CRM", &laravel::url::to("/"));
 
     let chat = match workspace {
-        Some(slug) => Workspace::first_where(Workspace::slug.eq(&slug))
-            .await?
-            .and_then(|workspace| workspace.telegram_chat)
-            .ok_or_else(|| laravel::abort_with(404, format!("No Telegram group is set for {slug}")))?,
-        None => laravel::config()
-            .section::<crate::config::services::Telegram>()
-            .ops_chat
-            .clone()
-            .ok_or_else(|| laravel::abort_with(404, "TELEGRAM_OPS_CHAT is not set"))?,
+        Some(slug) => {
+            let chat = Workspace::first_where(Workspace::slug.eq(&slug))
+                .await?
+                .and_then(|workspace| workspace.telegram_chat)
+                .ok_or_else(|| laravel::abort_with(404, format!("No Telegram group is set for {slug}")))?;
+            telegram::send_now(&chat, &message).await?;
+            chat
+        }
+        None => {
+            let chat = laravel::config()
+                .section::<crate::config::services::Telegram>()
+                .ops_chat
+                .clone()
+                .ok_or_else(|| laravel::abort_with(404, "TELEGRAM_OPS_CHAT is not set"))?;
+            telegram::deliver_direct(&chat, &message).await?;
+            chat
+        }
     };
 
-    telegram::deliver(&chat, &message).await?;
     console.success(format!("Sent to {chat}."));
 
     Ok(())

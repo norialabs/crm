@@ -36,6 +36,7 @@ pub struct Deal {
     pub closed_at: Option<Timestamp>,
     pub lost_reason: Option<String>,
     pub description: Option<String>,
+    pub import_id: Option<Uuid>,
     pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

@@ -1,3 +1,4 @@
+import { Ban, Banknote, Check } from 'lucide-react';
 import { Link, router } from '@inertiajs/react';
 import { Badge, Button, ConfirmButton, Empty, Panel, Table, Td, Th } from '@/components/ui';
 import { date, money, percent } from '@/lib/format';
@@ -88,6 +89,7 @@ export function CommissionLedger({ commissions, showPartner }: { commissions: Co
                                                 {commission.status === 'accrued' && (
                                                     <Button
                                                         size="sm"
+                                                        icon={<Check />}
                                                         onClick={() => transition(commission, 'approved')}
                                                     >
                                                         Approve
@@ -96,12 +98,13 @@ export function CommissionLedger({ commissions, showPartner }: { commissions: Co
                                                 <Button
                                                     size="sm"
                                                     tone="primary"
+                                                    icon={<Banknote />}
                                                     onClick={() => transition(commission, 'paid')}
                                                 >
-                                                    Mark paid
+                                                    Paid
                                                 </Button>
                                                 <ConfirmButton
-                                                    confirmLabel="Void"
+                                                    icon={<Ban />}
                                                     onConfirm={() => transition(commission, 'void')}
                                                 >
                                                     Void

@@ -2,6 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { AlertTriangle, CalendarClock, Plus, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { DealForm } from '@/components/forms';
+import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
     Avatar,
     Badge,
@@ -71,13 +72,13 @@ export default function DealsIndex(props: Props) {
                 eyebrow="Pipeline"
                 title="Deals"
                 actions={
-                    <Button
-                        tone="primary"
-                        icon={<Plus className="size-4" />}
-                        onClick={() => setCreating(firstStage ?? '')}
-                    >
-                        New deal
-                    </Button>
+                    <>
+                        <ImportButton kind="deals" />
+                        <ExportMenu list="deals" />
+                        <Button tone="primary" icon={<Plus />} onClick={() => setCreating(firstStage ?? '')}>
+                            New deal
+                        </Button>
+                    </>
                 }
             >
                 <div className="flex flex-wrap items-center gap-2">
@@ -257,10 +258,9 @@ function Board({
                             size="sm"
                             tone="ghost"
                             aria-label={`Add deal to ${stage.name}`}
+                            icon={<Plus />}
                             onClick={() => onAdd(stage.id)}
-                        >
-                            <Plus className="size-4" />
-                        </Button>
+                        />
                     </header>
                     <ol className="flex flex-1 flex-col gap-2 p-2">
                         {stageDeals.map((deal) => {

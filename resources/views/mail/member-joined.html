@@ -7,7 +7,7 @@
 <h1>{{ member }} joined {{ workspace }}</h1>
 <p>Hi {{ name }}, your invitation was accepted. {{ member }} can now see the pipeline and own deals.</p>
 {{ ui.facts([["Name", member], ["Email", member_email], ["Role", role | capitalize]]) }}
-{{ ui.button("See the team", url) }}
+{{ ui.button("View team", url) }}
 {% endblock %}
 
 {% block footer_note %}Sent because you invited {{ member_email }} to {{ workspace }}.{% endblock %}

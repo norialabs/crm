@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Check, Pencil, Plus, RotateCcw, Trophy, X } from 'lucide-react';
+import { Check, Pencil, Plus, RotateCcw, Trash2, Trophy, X } from 'lucide-react';
 import { useState } from 'react';
 import { Composer, Timeline } from '@/components/activity';
 import { DealForm } from '@/components/forms';
@@ -66,7 +66,7 @@ export default function DealShow({ deal, lines, history, stage_names, activities
                             <>
                                 <Button
                                     tone="primary"
-                                    icon={<Trophy className="size-4" />}
+                                    icon={<Trophy />}
                                     onClick={() =>
                                         router.post(
                                             tenant.path(`/deals/${deal.id}/outcome`),
@@ -77,13 +77,13 @@ export default function DealShow({ deal, lines, history, stage_names, activities
                                 >
                                     Won
                                 </Button>
-                                <Button icon={<X className="size-4" />} onClick={() => setLosing(true)}>
+                                <Button icon={<X />} onClick={() => setLosing(true)}>
                                     Lost
                                 </Button>
                             </>
                         ) : (
                             <Button
-                                icon={<RotateCcw className="size-4" />}
+                                icon={<RotateCcw />}
                                 onClick={() =>
                                     router.delete(tenant.path(`/deals/${deal.id}/outcome`), { preserveScroll: true })
                                 }
@@ -91,7 +91,7 @@ export default function DealShow({ deal, lines, history, stage_names, activities
                                 Reopen
                             </Button>
                         )}
-                        <Button tone="ghost" icon={<Pencil className="size-4" />} onClick={() => setEditing(true)}>
+                        <Button tone="ghost" icon={<Pencil />} onClick={() => setEditing(true)}>
                             Edit
                         </Button>
                     </>
@@ -269,10 +269,10 @@ export default function DealShow({ deal, lines, history, stage_names, activities
 
                     <div className="flex justify-end">
                         <ConfirmButton
-                            confirmLabel="Delete this deal"
+                            icon={<Trash2 />}
                             onConfirm={() => router.delete(tenant.path(`/deals/${deal.id}`))}
                         >
-                            Delete deal
+                            Delete
                         </ConfirmButton>
                     </div>
                 </aside>
@@ -350,8 +350,8 @@ function LoseDialog({ deal, open, onClose }: { deal: Deal; open: boolean; onClos
                     <Button tone="ghost" onClick={onClose}>
                         Cancel
                     </Button>
-                    <Button type="submit" tone="danger" disabled={form.processing}>
-                        Mark lost
+                    <Button type="submit" tone="danger" icon={<X />} loading={form.processing}>
+                        Lost
                     </Button>
                 </div>
             </form>
@@ -382,7 +382,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
             actions={
                 !adding &&
                 lookups.products.length > 0 && (
-                    <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setAdding(true)}>
+                    <Button size="sm" icon={<Plus />} onClick={() => setAdding(true)}>
                         Add line
                     </Button>
                 )
@@ -429,15 +429,14 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                                 </Td>
                                 <Td align="right">
                                     <ConfirmButton
-                                        confirmLabel="Remove"
+                                        icon={<X />}
+                                        aria-label="Remove line"
                                         onConfirm={() =>
                                             router.delete(tenant.path(`/deals/${deal.id}/products/${line.id}`), {
                                                 preserveScroll: true,
                                             })
                                         }
-                                    >
-                                        <X className="size-3.5" />
-                                    </ConfirmButton>
+                                    />
                                 </Td>
                             </tr>
                         ))}
@@ -516,7 +515,13 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                         <Button tone="ghost" onClick={() => setAdding(false)}>
                             Cancel
                         </Button>
-                        <Button type="submit" tone="primary" disabled={form.processing || !form.data.product_id}>
+                        <Button
+                            type="submit"
+                            tone="primary"
+                            icon={<Plus />}
+                            loading={form.processing}
+                            disabled={!form.data.product_id}
+                        >
                             Add
                         </Button>
                     </FieldAction>

@@ -8,4 +8,5 @@ pub mod mail_previews;
 pub mod partners;
 pub mod pipelines;
 pub mod products;
+pub mod transfer;
 pub mod workspaces;

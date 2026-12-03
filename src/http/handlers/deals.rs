@@ -1,3 +1,5 @@
+use laravel::db::Builder;
+use laravel::http::Download;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
@@ -10,12 +12,14 @@ use serde::Serialize;
 use crate::actions;
 use crate::http::handlers::accounts::{ensure_member, ensure_organization, ensure_partner};
 use crate::http::handlers::lookups;
+use crate::http::handlers::transfer::{self as transfer_handlers, ExportQuery};
 use crate::models::{
-    Activity, Commission, Contact, Deal, DealProduct, DealStageChange, DealStatus, PipelineStage, Product,
+    Activity, Commission, Contact, Deal, DealProduct, DealStageChange, DealStatus, PipelineStage, Product, TransferKind,
 };
 use crate::money::Money;
 use crate::notifications;
 use crate::tenancy::Tenant;
+use crate::transfer::{self, Exporter};
 
 #[derive(serde::Deserialize)]
 pub struct DealParams {
@@ -79,6 +83,48 @@ pub struct DealDetails {
     description: Option<String>,
 }
 
+fn listing(tenant: &Tenant, filters: &DealFilters) -> Builder<Deal> {
+    Deal::query()
+        .filter(Deal::workspace_id.eq(tenant.workspace_id) & Deal::is_live())
+        .filter(filters.owner.map(|owner| Deal::owner_id.eq(owner)))
+        .filter(filters.partner.map(|partner| Deal::partner_id.eq(partner)))
+        .filter(filters.q.as_ref().map(|q| Deal::title.contains(q)))
+}
+
+pub async fn export(
+    tenant: Tenant,
+    Query(filters): Query<DealFilters>,
+    Query(export): Query<ExportQuery>,
+) -> laravel::Result<Download> {
+    let records = tenant
+        .scope(async || {
+            listing(&tenant, &filters)
+                .with((
+                    Deal::pipeline,
+                    Deal::pipeline_stage,
+                    Deal::organization,
+                    Deal::contact,
+                    Deal::partner,
+                    Deal::owner,
+                ))
+                .filter(filters.status.map(|status| Deal::status.eq(status)))
+                .filter(filters.pipeline.map(|id| Deal::pipeline_id.eq(id)))
+                .order_by(Deal::updated_at.desc())
+                .order_by(Deal::id.desc())
+                .limit(transfer::MAX_EXPORT_ROWS)
+                .get()
+                .await
+        })
+        .await?;
+
+    transfer_handlers::download(
+        &tenant,
+        TransferKind::Deals,
+        export.format,
+        Exporter::new(&tenant).deals(records),
+    )
+}
+
 pub async fn index(tenant: Tenant, Query(filters): Query<DealFilters>) -> laravel::Result<Page> {
     let view = filters.view.unwrap_or(DealView::Board);
 
@@ -91,18 +137,13 @@ pub async fn index(tenant: Tenant, Query(filters): Query<DealFilters>) -> larave
                 .or_else(|| lookups.pipelines.first().map(|pipeline| pipeline.id));
 
             let base = || {
-                Deal::query()
-                    .with((
-                        Deal::organization,
-                        Deal::owner,
-                        Deal::partner,
-                        Deal::pipeline_stage,
-                        Deal::contact,
-                    ))
-                    .filter(Deal::workspace_id.eq(tenant.workspace_id) & Deal::is_live())
-                    .filter(filters.owner.map(|owner| Deal::owner_id.eq(owner)))
-                    .filter(filters.partner.map(|partner| Deal::partner_id.eq(partner)))
-                    .filter(filters.q.as_ref().map(|q| Deal::title.contains(q)))
+                listing(&tenant, &filters).with((
+                    Deal::organization,
+                    Deal::owner,
+                    Deal::partner,
+                    Deal::pipeline_stage,
+                    Deal::contact,
+                ))
             };
 
             Ok(match view {

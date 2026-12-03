@@ -1,5 +1,6 @@
 import { Head, router } from '@inertiajs/react';
 import { Composer, TaskRow } from '@/components/activity';
+import { ExportMenu, ImportButton } from '@/components/transfer';
 import { Combobox, Empty, PageHeader, Panel, Segmented } from '@/components/ui';
 import { useTenant } from '@/layouts';
 import type { Activity, Lookups } from '@/types';
@@ -31,7 +32,16 @@ export default function ActivitiesIndex({ agenda, lookups, whose, filters }: Pro
     return (
         <>
             <Head title="Tasks" />
-            <PageHeader eyebrow="Follow-ups" title="Tasks">
+            <PageHeader
+                eyebrow="Follow-ups"
+                title="Tasks"
+                actions={
+                    <>
+                        <ImportButton kind="activities" />
+                        <ExportMenu list="activities" />
+                    </>
+                }
+            >
                 <div className="flex flex-wrap gap-2">
                     <Segmented
                         value={whose}
