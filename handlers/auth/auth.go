@@ -48,7 +48,7 @@ type signInProvider struct {
 	Label string          `json:"label"`
 }
 
-var signInProviderList = []signInProvider{{Name: social.Google, Label: "Google"}}
+var signInProviderList = []signInProvider{{Name: social.Google, Label: "Google"}, {Name: social.Microsoft, Label: "Microsoft"}}
 
 type pendingSignUp struct {
 	Email    string  `json:"email"`

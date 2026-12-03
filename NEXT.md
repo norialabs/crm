@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-03, after in-app notifications.
+Last updated 2026-12-03, after Microsoft sign-in.
 
 ## Where things stand
 
@@ -13,7 +13,7 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
 - Deals, pipelines, organizations, contacts, partners and commission, products, tasks.
 - Record tools: custom fields, tags, saved views, bulk edit, search, files, audit history, duplicate
   merge.
-- Access: teams and record visibility (enforced by Postgres RLS), Google sign-in, emailed-code
+- Access: teams and record visibility (enforced by Postgres RLS), Google and Microsoft sign-in, emailed-code
   sign-in, password sign-in with a mandatory second step, two-factor, passkeys, signed-in devices,
   API tokens with a REST API, webhooks.
 - Sales: quotes with a public accept page, forecast categories, quotas, forecast page.
@@ -60,8 +60,10 @@ once in the browser and fix what breaks.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: the Google button appears on the sign-in page. Sign in
   with Google, then connect Gmail from Your account and run a sync. Meetings with known contacts
   should land on their timelines.
-- `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT`: only if Outlook mailboxes
-  are wanted.
+- `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT`: the Microsoft button appears
+  on the sign-in page and Outlook mailboxes can connect. Register both `/auth/microsoft/callback` and
+  `/mailboxes/callback` as Web redirect URIs, and add the `xms_edov` optional claim so work accounts'
+  addresses count as verified.
 - Reach: send a real WhatsApp or SMS from a contact, and point a Reach webhook at the address shown
   in Settings to receive replies.
 - Passkeys: add one from Your account with a real device in Chrome, sign out, and sign in with it.
@@ -72,29 +74,23 @@ Done when each feature works once against the real service.
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
 
-### 2. Microsoft sign-in
-
-Sign-in offers Google only (`signInProviderList` in `handlers/auth`). The framework's social driver
-supports Microsoft, and `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` are already read for
-Outlook mailboxes. Offer Microsoft beside Google, with the same verified-email linking and tests.
-
-### 3. AI-written deal health
+### 2. AI-written deal health
 
 `ai.ScoreDeal` is a free, instant rule-based score. Add an AI assessment on top through OpenRouter,
 run on demand and on the nightly `deals:health` pass when AI is on, with its reasons stored beside
 the rule-based ones and its cost recorded in `ai_usage`.
 
-### 4. Generated quote PDFs
+### 3. Generated quote PDFs
 
 Today the quote's print page is printed to PDF from the browser. Generate the PDF on the server, so
 a sent quote carries it as an attachment and the public page offers a download.
 
-### 5. Semantic search
+### 4. Semantic search
 
 Search is trigram matching, and Ask answers questions through tool use. Add embeddings for records,
 notes and messages so search and Ask find by meaning, not only by spelling.
 
-### 6. Show the new data on the dashboard
+### 5. Show the new data on the dashboard
 
 `resources/js/pages/Dashboard.tsx` predates forecast, deal health, the inbox and AI. Add, from data
 that already exists: the month's forecast against quota, the deals at risk with their reasons
@@ -103,7 +99,7 @@ that already exists: the month's forecast against quota, the deals at risk with 
 
 ## Paused until a client asks
 
-Only single sign-on is paused. Sign-in is Google first, an emailed one-time code second, and a
+Only single sign-on is paused. Sign-in is Google (then Microsoft) first, an emailed one-time code second, and a
 password last. A password never signs in alone: it is followed by the authenticator app, a passkey,
 or an emailed code.
 

@@ -170,6 +170,40 @@ func TestTheSignInPageOffersOnlyTheProvidersThatAreConfigured(t *testing.T) {
 		}).
 		AssertProp("providers.0.name", "google").
 		AssertProp("providers.0.label", "Google")
+
+	withGoogleAndMicrosoft(t).Get("/login").
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("providers", 2)
+		}).
+		AssertProp("providers.0.name", "google").
+		AssertProp("providers.1.name", "microsoft").
+		AssertProp("providers.1.label", "Microsoft")
+}
+
+func withGoogleAndMicrosoft(t *testing.T) *laraveltest.Client {
+	return tests.New(t, laraveltest.Env(map[string]string{
+		"GOOGLE_CLIENT_ID":        "client-id",
+		"GOOGLE_CLIENT_SECRET":    "client-secret",
+		"MICROSOFT_CLIENT_ID":     "client-id",
+		"MICROSOFT_CLIENT_SECRET": "client-secret",
+	}))
+}
+
+func TestMicrosoftSignsInAVerifiedEmailAndRefusesAnUnverifiedOne(t *testing.T) {
+	client := withGoogleAndMicrosoft(t)
+	user := client.Create(factories.User)
+
+	verified := client.FakeSocial(social.Microsoft, &social.Profile{ID: "ms-123", Name: "Wanjiku", Email: user.Email, EmailVerified: true})
+	verified.Get("/auth/microsoft/redirect").AssertRedirect("https://social.fake/microsoft/authorize")
+	verified.Get("/auth/microsoft/callback").AssertRedirect("/workspaces").AssertAuthenticatedAs(&user)
+	if identity := identityWhere(t, client, "subject", "ms-123"); identity.UserID != user.ID || identity.Provider != "microsoft" {
+		t.Errorf("identity = %+v", identity)
+	}
+
+	stranger := withGoogleAndMicrosoft(t)
+	someone := stranger.Create(factories.User)
+	unverified := stranger.FakeSocial(social.Microsoft, &social.Profile{ID: "ms-456", Name: "Baraka", Email: someone.Email})
+	unverified.Get("/auth/microsoft/callback").AssertRedirect("/login").AssertGuest()
 }
 
 func TestGoogleSignsInThePersonWithThatVerifiedEmailAndLinksThem(t *testing.T) {
