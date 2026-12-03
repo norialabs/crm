@@ -1382,8 +1382,15 @@ func DestroySession(r *web.Request) *web.Response {
 		return web.Invalid("session", "Sign out of this device from the menu instead.")
 	}
 
-	if _, err := db.Exec(r, "DELETE FROM sessions WHERE id = ? AND user_id = ?", id, models.CurrentUser(r).ID); err != nil {
+	user := models.CurrentUser(r)
+	ended, err := db.Exec(r, "DELETE FROM sessions WHERE id = ? AND user_id = ?", id, user.ID)
+	if err != nil {
 		return web.Fail(err)
+	}
+	if count, _ := ended.RowsAffected(); count > 0 {
+		if err := model.Update(r, user, db.Values{"remember_token": nil}); err != nil {
+			return web.Fail(err)
+		}
 	}
 
 	inertia.Flash(r, "toast", "That device is signed out.")

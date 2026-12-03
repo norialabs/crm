@@ -75,6 +75,10 @@ func TestPartnersSignInWithACodeAndSeeOnlyTheirOwnBusiness(t *testing.T) {
 
 	_, other := tests.OwnerWithWorkspace(t, client, "Globex")
 	partner.Get("/p/" + other.Slug).AssertRedirect("/p/" + other.Slug + "/login")
+
+	partner.Post("/p/"+workspace.Slug+"/logout", nil).AssertRedirect("/p/" + workspace.Slug + "/login")
+	partner.Get("/p/" + workspace.Slug).AssertRedirect("/p/" + workspace.Slug + "/login")
+	partner.Get("/p/" + workspace.Slug + "/statement").AssertRedirect("/p/" + workspace.Slug + "/login")
 }
 
 func TestARegisteredDealIsReviewedAndBecomesADeal(t *testing.T) {

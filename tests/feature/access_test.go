@@ -179,3 +179,107 @@ func TestWebhookSettingsAreForManagersAndShowTheSecretOnce(t *testing.T) {
 		props.Count("webhooks", 1).Equals("webhooks.0.events", "deal.won,contact.created").Missing("webhooks.0.secret")
 	})
 }
+
+func teamMembers(t *testing.T, client *laraveltest.Client, workspace models.Workspace, name string) []uuid.UUID {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]uuid.UUID, error) {
+		return db.Select[uuid.UUID](ctx, `SELECT m.user_id FROM team_members m JOIN teams t ON t.workspace_id = m.workspace_id AND t.id = m.team_id
+			WHERE t.workspace_id = ? AND t.name = ? AND t.deleted_at IS NULL ORDER BY m.user_id`, workspace.ID, name)
+	})
+}
+
+func TestManagersBuildTeamsThatDecideWhatMembersSee(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	mate := tests.MemberOf(t, client, workspace, models.RoleMember)
+	stranger, _ := tests.OwnerWithWorkspace(t, client, "Other")
+	tests.Deal(t, client, workspace, mate, "Mate's", 1_000, nil)
+	setVisibility(t, client, workspace, models.VisibleToTeam)
+	settings := "/settings/access"
+	visibleDeals := func(n int) {
+		t.Helper()
+		client.ActingAs(&member).Get("/deals?view=list").AssertInertiaMatches(func(props *webtest.JSON) { props.Count("deals.data", n) })
+	}
+
+	north := url.Values{"name": {"North"}, "member_ids[]": {member.ID.String(), mate.ID.String()}}
+	client.ActingAs(&member).Post("/teams", north).AssertForbidden()
+	client.ActingAs(&owner).From(settings).Post("/teams", url.Values{"name": {"North"}, "member_ids[]": {stranger.ID.String()}}).AssertInvalid("member_ids")
+	client.ActingAs(&owner).From(settings).Post("/teams", north).AssertRedirectBack().AssertValid()
+	client.ActingAs(&owner).From(settings).Post("/teams", url.Values{"name": {" north "}}).AssertInvalid("name")
+	if got := teamMembers(t, client, workspace, "North"); len(got) != 2 {
+		t.Fatalf("North has %d members, want 2", len(got))
+	}
+	visibleDeals(1)
+
+	team := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Team, error) {
+		return model.Query[models.Team]().WhereEq("workspace_id", workspace.ID).WhereEq("name", "North").First(ctx)
+	})
+	path := "/teams/" + team.ID.String()
+	client.ActingAs(&member).Put(path, north).AssertForbidden()
+	client.ActingAs(&owner).From(settings).Put(path, url.Values{"name": {"North region"}, "member_ids[]": {member.ID.String()}}).
+		AssertRedirectBack().AssertValid()
+	if got := teamMembers(t, client, workspace, "North region"); len(got) != 1 || got[0] != member.ID {
+		t.Fatalf("North region members = %v, want only the member", got)
+	}
+	visibleDeals(0)
+
+	client.ActingAs(&owner).From(settings).Put(path, north).AssertRedirectBack()
+	visibleDeals(1)
+
+	client.ActingAs(&member).Delete(path).AssertForbidden()
+	client.ActingAs(&owner).From(settings).Delete(path).AssertRedirectBack()
+	visibleDeals(0)
+	client.AssertDatabaseMissing("team_members", db.Values{"team_id": team.ID})
+	client.ActingAs(&owner).Get(settings).AssertInertiaMatches(func(props *webtest.JSON) { props.Count("teams", 0) })
+	client.ActingAs(&owner).From(settings).Post("/teams", url.Values{"name": {"North"}}).AssertRedirectBack().AssertValid()
+}
+
+func TestTeamsOfAnotherWorkspaceAreNotFound(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	outsider, _ := tests.OwnerWithWorkspace(t, client, "Other")
+	client.ActingAs(&owner).From("/settings/access").Post("/teams", url.Values{"name": {"North"}}).AssertRedirectBack()
+	team := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Team, error) {
+		return model.Query[models.Team]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+
+	client.ActingAs(&outsider).Put("/teams/"+team.ID.String(), url.Values{"name": {"Mine"}}).AssertNotFound()
+	client.ActingAs(&outsider).Delete("/teams/" + team.ID.String()).AssertNotFound()
+}
+
+func TestAFailedWebhookDeliveryIsRetriedByAManager(t *testing.T) {
+	client := tests.New(t)
+	received := httpclienttest.New(client).Respond("hooks.example.com/flaky", httpclienttest.NewSequence(httpclienttest.Status(500)).WhenEmpty(httpclienttest.Status(200)))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	outsider, _ := tests.OwnerWithWorkspace(t, client, "Other")
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.WebhookEndpoint, error) {
+		hook := models.WebhookEndpoint{
+			WorkspaceID: workspace.ID, URL: "https://hooks.example.com/flaky", Events: "deal.created",
+			Secret: crypt.NewEncrypted("whsec_test"), CreatorID: owner.ID,
+		}
+		return hook, model.Create(ctx, &hook)
+	})
+	tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
+	delivery := func() models.WebhookDelivery {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.WebhookDelivery, error) {
+			return model.Query[models.WebhookDelivery]().WhereEq("workspace_id", workspace.ID).First(ctx)
+		})
+	}
+	failed := delivery()
+	if failed.Status == models.DeliveryDelivered {
+		t.Fatalf("the first delivery should have failed, status = %s", failed.Status)
+	}
+	retry := "/webhook-deliveries/" + failed.ID.String() + "/retry"
+
+	client.ActingAs(&member).Post(retry, nil).AssertForbidden()
+	client.ActingAs(&outsider).Post(retry, nil).AssertNotFound()
+	client.ActingAs(&owner).From("/settings/access").Post(retry, nil).AssertRedirectBack()
+
+	if retried := delivery(); retried.Status != models.DeliveryDelivered {
+		t.Errorf("after a retry the delivery is %s, want delivered", retried.Status)
+	}
+	received.AssertSentCount(2)
+}

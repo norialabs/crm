@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.laravel.com/auth/social"
+	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mail"
@@ -588,4 +589,129 @@ func TestTurningTwoFactorOffNeedsACurrentCode(t *testing.T) {
 	if findUser(t, client, owner).HasTwoFactor() {
 		t.Error("two-factor should be off")
 	}
+}
+
+type passkeyChallenge struct {
+	Challenge string `json:"challenge"`
+}
+
+func TestAPasskeyIsAddedThenSignsInWithoutAPassword(t *testing.T) {
+	client := tests.New(t)
+	owner, _ := tests.OwnerWithWorkspace(t, client, "Acme")
+	party, err := factors.PartyFor(config.From(client.Context()).App.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device := tests.NewAuthenticator(t, party)
+
+	account := client.NewBrowser().ActingAs(&owner)
+	challenge := account.PostJSON("/account/passkeys/options", nil).AssertOK().JSON[passkeyChallenge]().Challenge
+	registration := device.Register(challenge)
+	added := url.Values{"name": {"Laptop"}, "client_data_json": {registration.ClientDataJSON}, "attestation_object": {registration.AttestationObject}}
+	account.From("/account").Post("/account/passkeys", added).AssertRedirectBack().AssertValid()
+	account.From("/account").Post("/account/passkeys", added).AssertInvalid("name")
+	client.AssertDatabaseCount("passkeys", 1)
+
+	guest := client.NewBrowser()
+	signIn := guest.PostJSON("/login/passkey/options", nil).AssertOK().JSON[passkeyChallenge]().Challenge
+	assertion := device.Assert(signIn)
+	guest.PostJSON("/login/passkey", assertion).AssertOK().AssertAuthenticatedAs(&owner)
+
+	stored, err := model.Query[models.Passkey]().WhereEq("user_id", owner.ID).First(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.SignCount != 1 || stored.LastUsedAt == nil {
+		t.Errorf("sign count = %d, last used = %v", stored.SignCount, stored.LastUsedAt)
+	}
+
+	replay := client.NewBrowser()
+	replay.PostJSON("/login/passkey/options", nil).AssertOK()
+	replay.PostJSON("/login/passkey", assertion).AssertInvalid("passkey").AssertGuest()
+
+	stranger := tests.NewAuthenticator(t, party)
+	unknown := client.NewBrowser()
+	unknownChallenge := unknown.PostJSON("/login/passkey/options", nil).JSON[passkeyChallenge]().Challenge
+	unknown.PostJSON("/login/passkey", stranger.Assert(unknownChallenge)).AssertInvalid("passkey").AssertGuest()
+}
+
+func TestAPasskeyIsRemovedOnlyByItsOwner(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	other := tests.MemberOf(t, client, workspace, models.RoleAdmin)
+	passkey := models.Passkey{UserID: owner.ID, Name: "Phone", CredentialID: "credential", PublicKey: "key", Algorithm: -7}
+	if err := model.Create(client.Context(), &passkey); err != nil {
+		t.Fatal(err)
+	}
+
+	client.NewBrowser().ActingAs(&other).Delete("/account/passkeys/" + passkey.ID.String()).AssertNotFound()
+	client.AssertDatabaseCount("passkeys", 1)
+
+	client.NewBrowser().ActingAs(&owner).From("/account").Delete("/account/passkeys/" + passkey.ID.String()).AssertRedirectBack()
+	client.AssertDatabaseCount("passkeys", 0)
+}
+
+func TestSigningOutADeviceEndsItsSessionAndItsRememberedSignIn(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"SESSION_DRIVER": "database"}))
+	owner, _ := tests.OwnerWithWorkspace(t, client, "Acme")
+	stranger, _ := tests.OwnerWithWorkspace(t, client, "Other")
+	signIn := func(user models.User) (*laraveltest.Client, string) {
+		device := client.NewBrowser()
+		device.Post("/login", url.Values{"email": {user.Email}, "password": {"password"}}).AssertAuthenticatedAs(&user)
+
+		return device, device.Get("/account").AssertOK().Request.Session().ID()
+	}
+	laptop, laptopSession := signIn(owner)
+	phone, phoneSession := signIn(owner)
+	tablet, _ := signIn(owner)
+	_, strangerSession := signIn(stranger)
+
+	laptop.Get("/account").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("security.sessions", 3)
+	})
+
+	laptop.From("/account").Delete("/account/sessions/" + laptopSession).AssertInvalid("session")
+	laptop.From("/account").Delete("/account/sessions/" + strangerSession).AssertRedirectBack()
+	client.AssertDatabaseHas("sessions", db.Values{"id": strangerSession})
+
+	laptop.From("/account").Delete("/account/sessions/" + phoneSession).AssertRedirectBack()
+	phone.Get("/workspaces").AssertRedirect("/login")
+	tablet.Get("/workspaces").AssertOK()
+
+	laptop.From("/account").Delete("/account/sessions").AssertRedirectBack()
+	tablet.Get("/workspaces").AssertRedirect("/login")
+	laptop.Get("/workspaces").AssertOK()
+}
+
+func TestNewRecoveryCodesReplaceTheOldOnes(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	owner, old := enableTwoFactor(t, client, owner, workspace)
+
+	client.NewBrowser().ActingAs(&owner).From("/account").Post("/account/recovery-codes", nil).AssertRedirectBack()
+
+	fresh := findUser(t, client, owner).TwoFactorRecoveryCodes.Value
+	if len(fresh) != 10 || slices.Contains(fresh, old[0]) {
+		t.Fatalf("recovery codes after renewal = %v", fresh)
+	}
+
+	browser := client.NewBrowser()
+	browser.Post("/login", url.Values{"email": {owner.Email}, "password": {"password"}})
+	browser.From("/login/two-factor").Post("/login/two-factor", url.Values{"recovery_code": {old[0]}}).AssertInvalid("recovery_code")
+}
+
+func TestSigningOutEndsTheSessionAndTheRememberedSignIn(t *testing.T) {
+	client := tests.New(t)
+	owner, _ := tests.OwnerWithWorkspace(t, client, "Acme")
+
+	browser := client.NewBrowser()
+	remembered := browser.Post("/login", url.Values{"email": {owner.Email}, "password": {"password"}}).
+		AssertCookiePresent("remember_web").
+		Cookie("remember_web")
+
+	browser.Post("/logout", nil).AssertRedirect("/login").AssertGuest()
+	browser.Get("/workspaces").AssertRedirect("/login")
+
+	stolen := client.NewBrowser().WithCookie(remembered.Name, remembered.Value)
+	stolen.Get("/workspaces").AssertRedirect("/login")
 }

@@ -18,6 +18,8 @@ import (
 	"go.laravel.com/mail"
 	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
+	"go.laravel.com/queuetest"
+	"go.laravel.com/webtest"
 
 	"app/jobs"
 	"app/mails"
@@ -222,4 +224,130 @@ func TestMailboxSyncKeepsOnlyMailWithContactsAndImportsMeetings(t *testing.T) {
 	if again != 1 {
 		t.Errorf("a second sync made %d meetings, want 1", again)
 	}
+}
+
+func TestConnectingAMailboxStoresItOnceAndSyncsIt(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"GOOGLE_CLIENT_ID": "client-id", "GOOGLE_CLIENT_SECRET": "client-secret"}))
+	queued := queuetest.New(client)
+	httpclienttest.New(client).
+		Respond("oauth2.googleapis.com/token", httpclienttest.JSON(map[string]any{"access_token": "access", "refresh_token": "refresh", "expires_in": 3600})).
+		Respond("gmail.googleapis.com/gmail/v1/users/me/profile", httpclienttest.JSON(map[string]any{"emailAddress": "Me@Acme.co.ke"}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	browser := client.NewBrowser().ActingAs(&owner)
+	connect := func() string {
+		t.Helper()
+		location, err := url.Parse(browser.WithoutRedirects().Get("/mailboxes/google/connect").AssertRedirectContains("accounts.google.com").Header.Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return location.Query().Get("state")
+	}
+
+	connect()
+	browser.Get("/mailboxes/callback?state=forged&code=abc").AssertOK()
+	client.AssertDatabaseCount("mailbox_connections", 0)
+
+	browser.WithoutRedirects().Get("/mailboxes/callback?state=" + connect() + "&code=abc").AssertRedirect("/account")
+	browser.WithoutRedirects().Get("/mailboxes/callback?state=" + connect() + "&code=abc").AssertRedirect("/account")
+
+	connections := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.MailboxConnection, error) {
+		return model.Query[models.MailboxConnection]().WhereEq("workspace_id", workspace.ID).Get(ctx)
+	})
+	if len(connections) != 1 || connections[0].Email != "me@acme.co.ke" || connections[0].Status != "active" {
+		t.Fatalf("connections = %+v, want one active me@acme.co.ke", connections)
+	}
+	queued.AssertPushed(func(job queuetest.Job[jobs.SyncMailbox]) bool { return job.Job.ConnectionID == connections[0].ID })
+
+	browser.WithoutRedirects().From("/account").Get("/mailboxes/microsoft/connect").AssertRedirectBack()
+	browser.Get("/mailboxes/yahoo/connect").AssertNotFound()
+}
+
+func TestOnlyTheOwnerOfAMailboxSyncsOrDisconnectsIt(t *testing.T) {
+	client := tests.New(t)
+	queued := queuetest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	colleague := tests.MemberOf(t, client, workspace, models.RoleAdmin)
+	connection := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.MailboxConnection, error) {
+		connection := models.MailboxConnection{
+			WorkspaceID: workspace.ID, UserID: owner.ID, Provider: "google", Email: "me@acme.co.ke", AccessToken: crypt.NewEncrypted("token"),
+		}
+		return connection, model.Create(ctx, &connection)
+	})
+	path := "/mailboxes/" + connection.ID.String()
+
+	client.ActingAs(&colleague).Post(path+"/sync", nil).AssertNotFound()
+	client.ActingAs(&colleague).Delete(path).AssertNotFound()
+	queued.AssertNothingPushed()
+
+	client.ActingAs(&owner).From("/account").Post(path+"/sync", nil).AssertRedirectBack()
+	queued.AssertPushed(func(job queuetest.Job[jobs.SyncMailbox]) bool { return job.Job.ConnectionID == connection.ID })
+
+	client.ActingAs(&owner).From("/account").Delete(path).AssertRedirectBack()
+	gone := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.MailboxConnection, error) {
+		return model.Find[models.MailboxConnection](ctx, connection.ID)
+	})
+	if gone.DeletedAt == nil || gone.AccessToken.Value != "" || gone.RefreshToken != nil {
+		t.Errorf("a disconnected mailbox keeps deleted_at = %v and its tokens", gone.DeletedAt)
+	}
+	client.ActingAs(&owner).Post(path+"/sync", nil).AssertNotFound()
+}
+
+func TestTheReachSecretIsSetByManagersAndStoredEncrypted(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+
+	client.ActingAs(&member).Put("/messaging", url.Values{"reach_signing_secret": {"whsec_new"}}).AssertForbidden()
+	client.ActingAs(&owner).From("/settings").Put("/messaging", url.Values{"reach_signing_secret": {" whsec_new "}}).AssertRedirectBack()
+
+	saved, _ := model.Find[models.Workspace](client.Context(), workspace.ID)
+	if saved.ReachSigningSecret == nil || saved.ReachSigningSecret.Value != "whsec_new" {
+		t.Fatalf("reach secret = %v, want whsec_new", saved.ReachSigningSecret)
+	}
+	raw, err := db.SelectOne[string](client.Context(), "SELECT reach_signing_secret FROM workspaces WHERE id = ?", workspace.ID)
+	if err != nil || strings.Contains(raw, "whsec_new") {
+		t.Errorf("the stored secret is readable: %q, %v", raw, err)
+	}
+	client.ActingAs(&owner).Get("/settings").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("messaging.has_reach_secret", true).Missing("messaging.reach_signing_secret")
+	})
+}
+
+func TestTheInboxShowsOnlyMessagesOnRecordsThePersonCanSee(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	mine := tests.Deal(t, client, workspace, member, "Mine", 1_000, nil)
+	theirs := tests.Deal(t, client, workspace, owner, "Theirs", 1_000, nil)
+	message := func(deal models.Deal, channel models.Channel, direction, subject string) {
+		tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
+			message := models.Message{
+				WorkspaceID: workspace.ID, Channel: channel, Direction: direction, Provider: "test", Subject: &subject,
+				Status: models.MessageDelivered, SentAt: client.Now(), DealID: &deal.ID,
+			}
+			return message, model.Create(ctx, &message)
+		})
+	}
+	message(mine, models.ChannelEmail, "inbound", "Renewal pricing")
+	message(theirs, models.ChannelWhatsApp, "inbound", "Board approval")
+	message(theirs, models.ChannelEmail, "outbound", "Proposal attached")
+	setVisibility(t, client, workspace, models.VisibleToOwner)
+
+	inbox := func(user models.User, query string, subjects ...string) {
+		t.Helper()
+		client.ActingAs(&user).Get("/inbox" + query).AssertOK().AssertInertia("messages/Inbox").AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("messages.data", len(subjects))
+			for index, subject := range subjects {
+				props.Equals(fmt.Sprintf("messages.data.%d.subject", index), subject)
+			}
+		})
+	}
+	inbox(member, "", "Renewal pricing")
+	inbox(owner, "?channel=whatsapp", "Board approval")
+	inbox(owner, "?direction=outbound", "Proposal attached")
+	inbox(owner, "?q=renewal", "Renewal pricing")
+	client.ActingAs(&owner).Get("/inbox?channel=pigeon").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("messages.data", 3).Equals("filters.channel", nil)
+	})
 }

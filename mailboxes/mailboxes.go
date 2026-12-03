@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"go.laravel.com/date"
 	"go.laravel.com/httpclient"
 
 	"app/services"
@@ -168,7 +169,7 @@ func tokenRequest(ctx context.Context, provider string, form url.Values) (Tokens
 	if err != nil {
 		return tokens, err
 	}
-	tokens.ExpiresAt = time.Now().Add(time.Duration(max(tokens.ExpiresIn-60, 60)) * time.Second)
+	tokens.ExpiresAt = date.Now(ctx).Add(time.Duration(max(tokens.ExpiresIn-60, 60)) * time.Second)
 
 	return tokens, nil
 }

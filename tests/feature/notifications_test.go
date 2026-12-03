@@ -2,8 +2,10 @@ package feature_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -587,4 +589,46 @@ func TestWhatsappTemplatesCarryTheirBodyParameters(t *testing.T) {
 			at(body, "template", "language", "code") == "en" &&
 			at(body, "template", "components", 0, "parameters", 1, "text") == "Ksh 54,000"
 	})
+}
+
+func TestTheTelegramTestPostsToTheSavedChat(t *testing.T) {
+	client := withTelegram(t)
+	http := httpclienttest.New(client).Respond("api.telegram.org/*", httpclienttest.NewSequence(
+		httpclienttest.JSON(map[string]any{"ok": true}),
+		httpclienttest.JSON(map[string]any{"ok": false, "description": "Bad Request: chat not found"}).WithStatus(400),
+	))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+
+	client.ActingAs(&member).Post("/telegram-test", nil).AssertForbidden()
+	client.ActingAs(&owner).From("/settings").Post("/telegram-test", nil).AssertInvalid("telegram_chat")
+	http.AssertNothingSent()
+
+	connectTelegram(t, client, workspace)
+	client.ActingAs(&owner).From("/settings").Post("/telegram-test", nil).AssertRedirectBack().AssertValid()
+	http.AssertSent(func(req *httpclienttest.Request) bool {
+		var body map[string]any
+		_ = json.Unmarshal(req.Body, &body)
+
+		return req.URL == "https://api.telegram.org/bot123:secret-token/sendMessage" && body["chat_id"] == "-1001234567890"
+	})
+
+	client.ActingAs(&owner).From("/settings").Post("/telegram-test", nil).AssertInvalid("telegram_chat")
+}
+
+func TestEveryEmailPreviewRendersAndNoneInProduction(t *testing.T) {
+	client := tests.New(t)
+	index := client.Get("/dev/mail").AssertOK().Body
+	names := regexp.MustCompile(`href="/dev/mail/([^"]+)"`).FindAllStringSubmatch(index, -1)
+	if len(names) == 0 {
+		t.Fatal("the preview index lists no emails")
+	}
+	for _, name := range names {
+		client.Get("/dev/mail/" + name[1]).AssertOK().AssertSee("</html>")
+	}
+	client.Get("/dev/mail/nothing").AssertNotFound()
+
+	production := tests.New(t, laraveltest.Env(map[string]string{"APP_ENV": "production", "APP_DEBUG": "false", "APP_URL": "http://example.com"}))
+	production.Get("/dev/mail").AssertNotFound()
+	production.Get("/dev/mail/" + names[0][1]).AssertNotFound()
 }
