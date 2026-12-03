@@ -523,6 +523,9 @@ func RetryDelivery(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
+		if delivery.Status == models.DeliveryDelivered {
+			return lookups.Invalid("delivery", "This event was already delivered.")
+		}
 		if err := model.Update(ctx, &delivery, db.Values{"status": models.DeliveryPending, "failed_at": nil}); err != nil {
 			return err
 		}

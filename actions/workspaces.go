@@ -193,6 +193,10 @@ func RemoveMember(ctx context.Context, workspaceID uuid.UUID, member models.Memb
 			return err
 		}
 
+		if _, err := db.Exec(ctx, "DELETE FROM team_members WHERE workspace_id = ? AND user_id = ?", workspaceID, userID); err != nil {
+			return err
+		}
+
 		return model.Update(ctx, &member, db.Values{"deleted_at": date.Now(ctx)})
 	})
 }

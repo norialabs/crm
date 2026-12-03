@@ -282,4 +282,25 @@ func TestAFailedWebhookDeliveryIsRetriedByAManager(t *testing.T) {
 		t.Errorf("after a retry the delivery is %s, want delivered", retried.Status)
 	}
 	received.AssertSentCount(2)
+	client.ActingAs(&owner).From("/settings/access").Post(retry, nil).AssertInvalid("delivery")
+	received.AssertSentCount(2)
+}
+
+func TestARemovedMemberLeavesTheirTeams(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	mate := tests.MemberOf(t, client, workspace, models.RoleMember)
+	client.ActingAs(&owner).From("/settings/access").Post("/teams", url.Values{
+		"name": {"North"}, "member_ids[]": {member.ID.String(), mate.ID.String()},
+	}).AssertRedirectBack()
+	seat := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Membership, error) {
+		return model.Query[models.Membership]().WhereEq("workspace_id", workspace.ID).WhereEq("user_id", member.ID).First(ctx)
+	})
+
+	client.WithoutRedirects().ActingAs(&owner).From("/settings").Delete("/members/" + seat.ID.String()).AssertRedirectBack()
+
+	if got := teamMembers(t, client, workspace, "North"); len(got) != 1 || got[0] != mate.ID {
+		t.Errorf("after removing the member, North has %v", got)
+	}
 }

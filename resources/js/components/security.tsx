@@ -131,7 +131,7 @@ export function TwoFactorPanel({ security, path }: { security: Security; path: s
                             disable.delete(`${path}/two-factor`, { preserveScroll: true });
                         }}
                     >
-                        <Field label="Current code to turn off" error={disable.errors.code}>
+                        <Field label="Current code from the app" error={disable.errors.code}>
                             <Input
                                 placeholder="123456"
                                 inputMode="numeric"
@@ -153,7 +153,8 @@ export function TwoFactorPanel({ security, path }: { security: Security; path: s
                     </form>
                     <Button
                         icon={<RefreshCw />}
-                        onClick={() => router.post(`${path}/recovery-codes`, {}, { preserveScroll: true })}
+                        disabled={disable.data.code.length !== 6}
+                        onClick={() => disable.post(`${path}/recovery-codes`, { preserveScroll: true })}
                     >
                         New recovery codes
                     </Button>

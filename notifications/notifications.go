@@ -90,6 +90,14 @@ func ResetLink(ctx context.Context, user models.User, url string) error {
 	})
 }
 
+func AccountDeleted(ctx context.Context, user models.User) error {
+	return mail.Use("secure").To(recipient(user)).Queue(ctx, mails.AccountDeletedEmail{
+		Name:      firstName(user.Name),
+		Email:     user.Email,
+		DeletedAt: date.Now(ctx).UTC().Format("2 Jan 2006, 15:04") + " UTC",
+	})
+}
+
 func PasswordChanged(ctx context.Context, user models.User, change string) error {
 	return mail.To(recipient(user)).Queue(ctx, mails.PasswordChangedEmail{
 		Name:      firstName(user.Name),
@@ -443,6 +451,7 @@ func TaskDigests(ctx context.Context, workspace models.Workspace) (int, error) {
 		members, err := model.Query[models.Membership]().
 			With("user").
 			WhereEq("workspace_id", workspace.ID).
+			Scope(models.LiveMemberships).
 			Get(ctx)
 
 		return digestData{tasks: tasks, members: members}, err

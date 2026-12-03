@@ -68,6 +68,16 @@ func (m PasswordChangedEmail) Build() mail.Message {
 	return message("Your Noria CRM password was "+m.Change, "mail.password-changed", m)
 }
 
+type AccountDeletedEmail struct {
+	Name      string
+	Email     string
+	DeletedAt string
+}
+
+func (m AccountDeletedEmail) Build() mail.Message {
+	return message("Your Noria CRM account is deleted", "mail.account-deleted", m)
+}
+
 type NoticeEmail struct {
 	Name      string
 	Title     string

@@ -27,6 +27,7 @@ import (
 	"app/handlers/lookups"
 	"app/handlers/messages"
 	"app/handlers/partners"
+	"app/handlers/products"
 	"app/handlers/quotes"
 	"app/handlers/records"
 	"app/models"
@@ -236,6 +237,8 @@ var tools = []tool{
 			"entity": choice("", "deal", "organization", "contact", "partner"), "id": text("The record's id"),
 			"channel": choice("", "email", "whatsapp", "sms"), "subject": text("Email subject"), "body": text(""),
 		})},
+	{Name: "archive_product", Title: "Archive or restore a product", writes: true, Description: "Take a product out of the catalogue, or put it back. Deals that sold it keep it. Managers only.",
+		InputSchema: object([]string{"product_id", "archived"}, map[string]any{"product_id": text("Product id from search_crm"), "archived": map[string]any{"type": "boolean"}})},
 	{Name: "restore_record", Title: "Restore a deleted record", writes: true, Description: "Bring back a deleted deal, organization, contact, partner or task.",
 		InputSchema: object([]string{"entity", "id"}, map[string]any{"entity": choice("", "deal", "organization", "contact", "partner", "activity"), "id": text("")})},
 }
@@ -568,6 +571,16 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		message, err := messages.Send(ctx, tenant, input.Entity, input.ID, input.Outgoing)
 		return map[string]any{"id": message.ID, "channel": message.Channel, "status": message.Status}, err
+	case "archive_product":
+		var input struct {
+			ProductID uuid.UUID `json:"product_id"`
+			Archived  bool      `json:"archived"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		product, err := products.Archive(ctx, tenant, input.ProductID, input.Archived)
+		return map[string]any{"id": product.ID, "name": product.Name, "archived": input.Archived}, err
 	case "restore_record":
 		var input struct {
 			Entity models.Entity `json:"entity"`

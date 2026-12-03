@@ -1351,12 +1351,20 @@ func DestroyTwoFactor(r *web.Request) *web.Response {
 }
 
 func StoreRecoveryCodes(r *web.Request) *web.Response {
+	form, err := r.Validate[FactorCode]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	user, err := freshUser(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	if !user.HasTwoFactor() {
 		return web.Back()
+	}
+	if _, ok := factors.Verify(user.TwoFactorSecret.Value, form.Code, date.Now(r), nil); !ok {
+		return web.Invalid("code", "Enter a current code from your authenticator app to make new recovery codes.")
 	}
 
 	codes := factors.RecoveryCodes()
@@ -1554,6 +1562,7 @@ func DestroyAccount(r *web.Request) *web.Response {
 	if err := actions.RetireUser(r, *user); err != nil {
 		return web.Fail(err)
 	}
+	notifications.Settle(r, notifications.AccountDeleted(r, *user))
 	if err := auth.Logout(r); err != nil {
 		return web.Fail(err)
 	}
