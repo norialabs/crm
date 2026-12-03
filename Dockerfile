@@ -9,27 +9,27 @@ COPY resources ./resources
 COPY public ./public
 RUN npm run build
 
-FROM rust:1.100-slim-trixie AS binary
+FROM golang:1.27-trixie AS binary
 WORKDIR /app
-ENV CARGO_INCREMENTAL=0 \
-    CARGO_BUILD_BUILD_DIR=/app/target \
-    CARGO_TERM_COLOR=never
-COPY Cargo.toml Cargo.lock build.rs ./
-COPY .cargo ./.cargo
-COPY src ./src
-COPY database ./database
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/app/target \
-    cargo build --release --locked \
-    && cp target/release/crm /usr/local/bin/crm \
-    && mkdir -p /out/storage/app /out/storage/logs
+ENV CGO_ENABLED=0
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -buildvcs=false -tags timetzdata -ldflags="-s -w" -o /out/app/crm . \
+    && mkdir -p /out/app/storage/app /out/app/storage/logs /out/app/storage/framework \
+    && mkdir -p -m 1777 /out/tmp \
+    && mkdir -p /out/etc/ssl/certs \
+    && cp /etc/ssl/certs/ca-certificates.crt /out/etc/ssl/certs/ \
+    && cp /etc/mime.types /out/etc/ \
+    && chown -R 65532:65532 /out/app/storage
 
-FROM gcr.io/distroless/cc-debian13:nonroot AS runtime
+FROM scratch AS runtime
+COPY --from=binary /out/ /
+COPY --from=assets /app/public /app/public
 WORKDIR /app
-COPY --from=binary /usr/local/bin/crm /app/crm
-COPY --from=binary --chown=65532:65532 /out/storage /app/storage
-COPY --from=assets /app/public ./public
-COPY resources/views ./resources/views
+USER 65532:65532
 ENV APP_ENV=production \
     APP_DEBUG=false \
     SERVER_HOST=0.0.0.0 \

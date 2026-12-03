@@ -1,0 +1,645 @@
+package workspaces
+
+import (
+	"context"
+	"net/http"
+	"time"
+	"uuid"
+
+	"go.laravel.com/auth"
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/inertia"
+	"go.laravel.com/model"
+	"go.laravel.com/urls"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/actions"
+	"app/handlers/lookups"
+	"app/models"
+	"app/notifications"
+	"app/telegram"
+	"app/tenancy"
+)
+
+type NewWorkspace struct {
+	Name     string `json:"name"`
+	Currency string `json:"currency" transform:"uppercase"`
+}
+
+func (f *NewWorkspace) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required, rule.Max(128)),
+		rule.Field(&f.Currency, rule.Required, lookups.Matches(`\A[A-Z]{3}\z`)),
+	)
+}
+
+type HomeQuery struct {
+	All bool `json:"all"`
+}
+
+type WorkspaceSettings struct {
+	Name         string  `json:"name"`
+	Timezone     string  `json:"timezone"`
+	TelegramChat *string `json:"telegram_chat"`
+}
+
+func (f *WorkspaceSettings) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required, rule.Max(128)),
+		rule.Field(&f.Timezone, rule.Required, rule.Timezone, rule.Max(64)),
+		rule.Field(&f.TelegramChat, rule.Max(64), rule.Regex(`\A(-?[0-9]{5,20}|@[A-Za-z0-9_]{5,32})\z`)).Label("Telegram chat"),
+	)
+}
+
+type MemberRole struct {
+	Role models.Role `json:"role"`
+}
+
+func (f *MemberRole) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Role, rule.Required, rule.In(models.Roles...)),
+	)
+}
+
+type NewInvitation struct {
+	Email string      `json:"email" transform:"lowercase"`
+	Role  models.Role `json:"role"`
+}
+
+func (f *NewInvitation) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Email, rule.Required, rule.Email, rule.Max(256)),
+		rule.Field(&f.Role, rule.Required, rule.In(models.Roles...)),
+	)
+}
+
+type Acceptance struct {
+	Name     *string `json:"name"`
+	SignedIn *bool   `json:"signed_in"`
+}
+
+func (f *Acceptance) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name,
+			rule.Max(128),
+			rule.When(f.SignedIn == nil, rule.Required.Message("The :attribute field is required when signed in is not present.")),
+		),
+	)
+}
+
+type workspaceChoice struct {
+	Slug     string      `json:"slug"`
+	Name     string      `json:"name"`
+	Currency string      `json:"currency"`
+	Role     models.Role `json:"role"`
+}
+
+type member struct {
+	ID       uuid.UUID   `json:"id"`
+	UserID   uuid.UUID   `json:"user_id"`
+	Name     string      `json:"name"`
+	Email    string      `json:"email"`
+	Role     models.Role `json:"role"`
+	JoinedAt time.Time   `json:"joined_at"`
+}
+
+func Index(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+
+	query, err := r.Query[HomeQuery]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	memberships, err := tenancy.AsUser(r, user.ID, func(ctx context.Context) ([]models.Membership, error) {
+		return model.Query[models.Membership]().
+			With("workspace").
+			WhereEq("user_id", user.ID).
+			Scope(models.LiveMemberships).
+			Get(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if len(memberships) == 1 && !query.All {
+		return web.Redirect("/w/" + memberships[0].Workspace.Slug)
+	}
+
+	workspaces := make([]workspaceChoice, 0, len(memberships))
+	for _, membership := range memberships {
+		workspaces = append(workspaces, workspaceChoice{
+			Slug:     membership.Workspace.Slug,
+			Name:     membership.Workspace.Name,
+			Currency: membership.Workspace.Currency,
+			Role:     membership.Role,
+		})
+	}
+
+	return inertia.Render("workspaces/Index", inertia.Props{"workspaces": workspaces})
+}
+
+func Store(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+
+	form, err := r.Validate[NewWorkspace]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	workspace, err := actions.CreateWorkspace(r, *user, form.Name, form.Currency)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	notifications.Settle(r, notifications.Welcome(r, *user, workspace))
+
+	return web.Redirect("/w/" + workspace.Slug)
+}
+
+func ShowSettings(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var workspace models.Workspace
+	var memberships []models.Membership
+	var invitations []models.Invitation
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		var err error
+
+		if workspace, err = model.Find[models.Workspace](ctx, tenant.WorkspaceID); err != nil {
+			return err
+		}
+
+		memberships, err = model.Query[models.Membership]().
+			With("user").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			Scope(models.LiveMemberships).
+			OrderBy("created_at").
+			OrderBy("id").
+			Get(ctx)
+		if err != nil {
+			return err
+		}
+
+		invitations, err = model.Query[models.Invitation]().
+			With("inviter").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			Scope(models.PendingInvitations).
+			OrderByDesc("created_at").
+			OrderByDesc("id").
+			Get(ctx)
+
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	members := make([]member, 0, len(memberships))
+	for _, membership := range memberships {
+		members = append(members, member{
+			ID:       membership.ID,
+			UserID:   membership.UserID,
+			Name:     membership.User.Name,
+			Email:    membership.User.Email,
+			Role:     membership.Role,
+			JoinedAt: membership.CreatedAt,
+		})
+	}
+	if invitations == nil {
+		invitations = []models.Invitation{}
+	}
+
+	return inertia.Render("settings/Workspace", inertia.Props{
+		"workspace":   workspace,
+		"members":     members,
+		"invitations": invitations,
+	})
+}
+
+func UpdateSettings(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[WorkspaceSettings]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+		if err != nil {
+			return err
+		}
+
+		return model.Update(ctx, &workspace, db.Values{
+			"name":          form.Name,
+			"timezone":      form.Timezone,
+			"telegram_chat": form.TelegramChat,
+		})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Workspace settings saved.")
+
+	return web.Back()
+}
+
+func StoreTelegramTest(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	workspace, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Workspace, error) {
+		return model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if workspace.TelegramChat == nil {
+		return web.Fail(lookups.Invalid("telegram_chat", "Save a Telegram chat first."))
+	}
+
+	message := telegram.Titled("🔔", "Noria CRM is connected").
+		Headline(workspace.Name).
+		Line("Deals won and lost, new deals, commission and new team members will be posted here.").
+		Button("Open pipeline", urls.To(r, tenant.Path("/deals")))
+
+	if err := telegram.SendNow(r, *workspace.TelegramChat, message); err != nil {
+		return web.Fail(lookups.Invalid("telegram_chat", err.Error()))
+	}
+
+	inertia.Flash(r, "toast", "Test message sent to Telegram.")
+
+	return web.Back()
+}
+
+func UpdateMember(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	memberID, err := pathID(r, "member")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[MemberRole]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	if !tenant.Role.CanGrant(form.Role) {
+		return web.Abort(http.StatusForbidden)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		member, err := findMember(ctx, tenant, memberID)
+		if err != nil {
+			return err
+		}
+
+		if !tenant.Role.CanGrant(member.Role) {
+			return &web.Error{Status: http.StatusForbidden}
+		}
+
+		if member.Role == models.RoleOwner && form.Role != models.RoleOwner {
+			owners, err := ownerCount(ctx, tenant)
+			if err != nil {
+				return err
+			}
+			if owners == 1 {
+				return lookups.Invalid("role", "A workspace needs at least one owner.")
+			}
+		}
+
+		return model.Update(ctx, &member, db.Values{"role": form.Role})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Role updated.")
+
+	return web.Back()
+}
+
+func DestroyMember(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	memberID, err := pathID(r, "member")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	member, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Membership, error) {
+		return findMember(ctx, tenant, memberID)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	leaving := member.UserID == tenant.UserID
+
+	if !leaving && !(tenant.Role.CanManageWorkspace() && tenant.Role.CanGrant(member.Role)) {
+		return web.Abort(http.StatusForbidden)
+	}
+
+	if member.Role == models.RoleOwner {
+		owners, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (int, error) {
+			return ownerCount(ctx, tenant)
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+		if owners == 1 {
+			return web.Fail(lookups.Invalid("member", "A workspace needs at least one owner. Make someone else an owner first."))
+		}
+	}
+
+	successor := tenant.UserID
+	if leaving {
+		successor, err = tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (uuid.UUID, error) {
+			return anyOwnerExcept(ctx, tenant, member.UserID)
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+	}
+
+	if err := actions.RemoveMember(r, tenant.WorkspaceID, member, successor); err != nil {
+		return web.Fail(err)
+	}
+
+	if leaving {
+		return web.Redirect("/workspaces?all=1")
+	}
+
+	inertia.Flash(r, "toast", "Member removed. Their deals are now yours.")
+
+	return web.Back()
+}
+
+func StoreInvitation(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[NewInvitation]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	if !tenant.Role.CanGrant(form.Role) {
+		return web.Abort(http.StatusForbidden)
+	}
+
+	var invitation models.Invitation
+	var token string
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		seated, err := model.Query[models.Membership]().
+			Join("users", "users.id", "=", "memberships.user_id").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("users.email", form.Email).
+			Scope(models.LiveMemberships).
+			Exists(ctx)
+		if err != nil {
+			return err
+		}
+
+		if seated {
+			return lookups.Invalid("email", "This person is already a member.")
+		}
+
+		invitation, token, err = actions.Invite(ctx, tenant.WorkspaceID, tenant.UserID, form.Email, form.Role)
+
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inviter, err := model.Find[models.User](r, tenant.UserID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	workspace, err := model.Find[models.Workspace](r, tenant.WorkspaceID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	notifications.Settle(r, notifications.Invitation(r, invitation, token, inviter, workspace))
+
+	inertia.Flash(r, "invitation_url", urls.To(r, "/invitations/"+token))
+	inertia.Flash(r, "toast", "Invitation created for "+form.Email+".")
+
+	return web.Back()
+}
+
+func DestroyInvitation(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	invitationID, err := pathID(r, "invitation")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		_, err := model.Query[models.Invitation]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("id", invitationID).
+			WhereNull("deleted_at").
+			Update(ctx, db.Values{"deleted_at": date.Now(ctx)})
+
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Invitation revoked.")
+
+	return web.Back()
+}
+
+func ShowInvitation(r *web.Request) *web.Response {
+	token := r.PathValue("token")
+
+	invitation, err := actions.FindInvitation(r, token)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if invitation == nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	user := models.CurrentUser(r)
+
+	var signedInAs *string
+	if user == nil {
+		r.Session().Put("url.intended", urls.To(r, "/invitations/"+token))
+	} else {
+		signedInAs = &user.Email
+	}
+
+	return inertia.Render("invitations/Accept", inertia.Props{
+		"token":        token,
+		"workspace":    invitation.Workspace.Name,
+		"email":        invitation.Email,
+		"role":         invitation.Role,
+		"signed_in_as": signedInAs,
+	})
+}
+
+func AcceptInvitation(r *web.Request) *web.Response {
+	token := r.PathValue("token")
+
+	form, err := r.Validate[Acceptance]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	invitation, err := actions.FindInvitation(r, token)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if invitation == nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	slug := invitation.Workspace.Slug
+
+	user, err := joiningUser(r, *invitation, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	workspaceID, role, inviterID := invitation.WorkspaceID, invitation.Role, invitation.InviterID
+
+	if err := actions.AcceptInvitation(r, *invitation, user); err != nil {
+		return web.Fail(err)
+	}
+
+	notifications.Settle(r, notifications.MemberJoined(r, workspaceID, user, role, inviterID))
+
+	return web.Redirect("/w/" + slug)
+}
+
+func joiningUser(r *web.Request, invitation models.Invitation, form Acceptance) (models.User, error) {
+	if user := models.CurrentUser(r); user != nil {
+		if user.Email != invitation.Email {
+			return models.User{}, lookups.Invalid("signed_in", "This invitation was sent to another address. Sign out and open the link again.")
+		}
+
+		return *user, nil
+	}
+
+	existing, err := model.Query[models.User]().WhereEq("email", invitation.Email).Exists(r)
+	if err != nil {
+		return models.User{}, err
+	}
+	if existing {
+		return models.User{}, lookups.Invalid("signed_in", "You already have an account. Sign in, then open the link again.")
+	}
+
+	name := invitation.Email
+	if form.Name != nil {
+		name = *form.Name
+	}
+
+	now := date.Now(r)
+	user := models.User{Name: name, Email: invitation.Email, EmailVerifiedAt: &now}
+	if err := model.Create(r, &user); err != nil {
+		return models.User{}, err
+	}
+
+	if err := auth.Login(r, &user, false); err != nil {
+		return models.User{}, err
+	}
+
+	return user, nil
+}
+
+func pathID(r *web.Request, name string) (uuid.UUID, error) {
+	id, err := uuid.Parse(r.PathValue(name))
+	if err != nil {
+		return uuid.UUID{}, &web.Error{Status: http.StatusNotFound}
+	}
+
+	return id, nil
+}
+
+func findMember(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Membership, error) {
+	return model.Query[models.Membership]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", id).
+		Scope(models.LiveMemberships).
+		First(ctx)
+}
+
+func ownerCount(ctx context.Context, tenant tenancy.Tenant) (int, error) {
+	return model.Query[models.Membership]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("role", models.RoleOwner).
+		Scope(models.LiveMemberships).
+		Count(ctx)
+}
+
+func anyOwnerExcept(ctx context.Context, tenant tenancy.Tenant, userID uuid.UUID) (uuid.UUID, error) {
+	owner, err := model.Query[models.Membership]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("role", models.RoleOwner).
+		WhereNe("user_id", userID).
+		Scope(models.LiveMemberships).
+		OrderBy("created_at").
+		OrderBy("id").
+		Value[uuid.UUID](ctx, "user_id")
+	if db.IsNotFound(err) {
+		return owner, &web.Error{Status: http.StatusConflict}
+	}
+
+	return owner, err
+}

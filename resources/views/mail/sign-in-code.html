@@ -1,15 +1,14 @@
-{% extends "mail.layout" %}
-{% import "mail.components" as ui %}
+{{template "mail.layout" . -}}
 
-{% block preheader %}Your sign-in code is {{ code }}. It works for {{ minutes }} minutes.{% endblock %}
+{{define "preheader"}}Your sign-in code is {{.Code}}. It works for {{.Minutes}} minutes.{{end -}}
 
-{% block content %}
+{{define "content"}}
 <h1>Your sign-in code</h1>
-<p>Enter this code on the Noria CRM sign-in page. It works once, for {{ minutes }} minutes.</p>
-{{ ui.figure("Sign-in code", code) }}
-{{ ui.button("Sign in", url) }}
+<p>Enter this code on the Noria CRM sign-in page. It works once, for {{.Minutes}} minutes.</p>
+{{template "figure" (dict "Label" "Sign-in code" "Value" .Code)}}
+{{template "button" (dict "Label" "Sign in" "URL" .URL)}}
 <p>If you didn't try to sign in, you can ignore this email. Nobody gets in without the code.</p>
-{{ ui.link_fallback(url) }}
-{% endblock %}
+{{template "link_fallback" .URL}}
+{{end -}}
 
-{% block footer_note %}Security email sent to {{ email }}.{% endblock %}
+{{define "footer_note"}}Security email sent to {{.Email}}.{{end -}}

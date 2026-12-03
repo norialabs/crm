@@ -1,14 +1,13 @@
-{% extends "mail.layout" %}
-{% import "mail.components" as ui %}
+{{template "mail.layout" . -}}
 
-{% block preheader %}{{ partner }} earned {{ amount }} on {{ deal }}. It's waiting for your approval.{% endblock %}
+{{define "preheader"}}{{.Partner}} earned {{.Amount}} on {{.Deal}}. It's waiting for your approval.{{end -}}
 
-{% block content %}
+{{define "content"}}
 <h1>Commission waiting for approval</h1>
-<p>Hi {{ name }}, a deal sourced by <strong>{{ partner }}</strong> was won, so their commission has accrued. Approve it when you're happy, then mark it paid once the money goes out.</p>
-{{ ui.figure("Commission", amount, rate ~ " of " ~ base, "blue") }}
-{{ ui.facts([["Partner", partner], ["Deal", deal], ["Organization", organization]]) }}
-{{ ui.button("Review commissions", url) }}
-{% endblock %}
+<p>Hi {{.Name}}, a deal sourced by <strong>{{.Partner}}</strong> was won, so their commission has accrued. Approve it when you're happy, then mark it paid once the money goes out.</p>
+{{template "figure" (dict "Label" "Commission" "Value" .Amount "Note" (print .Rate " of " .Base) "Tone" "blue")}}
+{{template "facts" (list (list "Partner" .Partner) (list "Deal" .Deal) (list "Organization" .Organization))}}
+{{template "button" (dict "Label" "Review commissions" "URL" .URL)}}
+{{end -}}
 
-{% block footer_note %}Sent to owners and admins of {{ workspace }} when commission accrues.{% endblock %}
+{{define "footer_note"}}Sent to owners and admins of {{.Workspace}} when commission accrues.{{end -}}

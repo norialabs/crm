@@ -1,18 +1,19 @@
-{% extends "mail.layout" %}
-{% import "mail.components" as ui %}
+{{template "mail.layout" . -}}
 
-{% block preheader %}{{ workspace }} is ready. Here's where to start.{% endblock %}
+{{define "preheader"}}{{.Workspace}} is ready. Here's where to start.{{end -}}
 
-{% block content %}
-<h1>Welcome to Noria CRM, {{ name }}</h1>
-<p>Your workspace <strong>{{ workspace }}</strong> is ready, with a sales pipeline already set up. Three things get it working for you:</p>
-{{ ui.steps([
-    ["Add your products", "So deals can be itemised and partners authorised to resell them."],
-    ["Invite your team", "Owners, admins and members all work the same pipeline."],
-    ["Add your first deal", "Then give it a next step, so it never goes quiet."],
-]) }}
-{{ ui.button("Open " ~ workspace, url) }}
-{% call ui.note() %}You're getting this because you created {{ workspace }} with {{ email }}.{% endcall %}
-{% endblock %}
+{{define "content"}}
+<h1>Welcome to Noria CRM, {{.Name}}</h1>
+<p>Your workspace <strong>{{.Workspace}}</strong> is ready, with a sales pipeline already set up. Three things get it working for you:</p>
+{{template "steps" (list
+    (list "Add your products" "So deals can be itemised and partners authorised to resell them.")
+    (list "Invite your team" "Owners, admins and members all work the same pipeline.")
+    (list "Add your first deal" "Then give it a next step, so it never goes quiet.")
+)}}
+{{template "button" (dict "Label" (print "Open " .Workspace) "URL" .URL)}}
+{{template "note" (render "welcome_note" .)}}
+{{end -}}
 
-{% block footer_note %}One-time email sent when a workspace is created.{% endblock %}
+{{define "welcome_note"}}You're getting this because you created {{.Workspace}} with {{.Email}}.{{end -}}
+
+{{define "footer_note"}}One-time email sent when a workspace is created.{{end -}}

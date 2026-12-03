@@ -1,14 +1,13 @@
-{% extends "mail.layout" %}
-{% import "mail.components" as ui %}
+{{template "mail.layout" . -}}
 
-{% block preheader %}{{ owner }} closed {{ deal }} for {{ value }}.{% endblock %}
+{{define "preheader"}}{{.Owner}} closed {{.Deal}} for {{.Value}}.{{end -}}
 
-{% block content %}
-<h1>Won: {{ deal }}</h1>
-<p>Hi {{ name }}, <strong>{{ owner }}</strong> just closed this deal{% if organization %} with <strong>{{ organization }}</strong>{% endif %}.</p>
-{{ ui.figure("Won value", value, "Closed " ~ closed_on, "green") }}
-{{ ui.facts([["Owner", owner], ["Sourced by", partner], ["Partner commission", commission]]) }}
-{{ ui.button("Open deal", url) }}
-{% endblock %}
+{{define "content"}}
+<h1>Won: {{.Deal}}</h1>
+<p>Hi {{.Name}}, <strong>{{.Owner}}</strong> just closed this deal{{if .Organization}} with <strong>{{.Organization}}</strong>{{end}}.</p>
+{{template "figure" (dict "Label" "Won value" "Value" .Value "Note" (print "Closed " .ClosedOn) "Tone" "green")}}
+{{template "facts" (list (list "Owner" .Owner) (list "Sourced by" .Partner) (list "Partner commission" .Commission))}}
+{{template "button" (dict "Label" "Open deal" "URL" .URL)}}
+{{end -}}
 
-{% block footer_note %}Sent to owners and admins of {{ workspace }} when a deal is won.{% endblock %}
+{{define "footer_note"}}Sent to owners and admins of {{.Workspace}} when a deal is won.{{end -}}

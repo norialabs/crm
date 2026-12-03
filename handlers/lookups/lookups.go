@@ -1,0 +1,269 @@
+package lookups
+
+import (
+	"cmp"
+	"context"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"uuid"
+
+	"go.laravel.com/model"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/models"
+	"app/tenancy"
+)
+
+type Choice struct {
+	ID       uuid.UUID  `json:"id"`
+	Label    string     `json:"label"`
+	Hint     *string    `json:"hint"`
+	ParentID *uuid.UUID `json:"parent_id"`
+}
+
+type ProductChoice struct {
+	ID         uuid.UUID `json:"id"`
+	Label      string    `json:"label"`
+	Code       string    `json:"code"`
+	PriceMinor int64     `json:"price_minor"`
+	Currency   string    `json:"currency"`
+}
+
+type PipelineChoice struct {
+	ID     uuid.UUID              `json:"id"`
+	Name   string                 `json:"name"`
+	Stages []models.PipelineStage `json:"stages"`
+}
+
+type Lookups struct {
+	Members       []Choice         `json:"members"`
+	Organizations []Choice         `json:"organizations"`
+	Contacts      []Choice         `json:"contacts"`
+	Partners      []Choice         `json:"partners"`
+	Products      []ProductChoice  `json:"products"`
+	Pipelines     []PipelineChoice `json:"pipelines"`
+}
+
+func Invalid(field, message string) error {
+	return &web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}}
+}
+
+func RouteID(r *web.Request, name string) (uuid.UUID, error) {
+	id, err := uuid.Parse(r.PathValue(name))
+	if err != nil {
+		return id, &web.Error{Status: http.StatusNotFound}
+	}
+
+	return id, nil
+}
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func Containing(text string) string {
+	return "%" + likeEscaper.Replace(text) + "%"
+}
+
+// rule.Regex reads the submitted text before a transform tag applies, so a transformed field matches with this instead...
+func Matches(pattern string) rule.Func {
+	compiled := regexp.MustCompile(pattern)
+
+	return func(ctx context.Context, field validation.Field) error {
+		if !compiled.MatchString(field.String()) {
+			return field.Fail("The :attribute field format is invalid.")
+		}
+
+		return nil
+	}
+}
+
+func Load(ctx context.Context, tenant tenancy.Tenant) (Lookups, error) {
+	var lookups Lookups
+	var err error
+
+	if lookups.Members, err = Members(ctx, tenant); err != nil {
+		return lookups, err
+	}
+
+	organizations, err := model.Query[models.Organization]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.LiveOrganizations).
+		OrderBy("name").
+		Get(ctx)
+	if err != nil {
+		return lookups, err
+	}
+	lookups.Organizations = make([]Choice, 0, len(organizations))
+	for _, organization := range organizations {
+		lookups.Organizations = append(lookups.Organizations, Choice{ID: organization.ID, Label: organization.Name, Hint: organization.City})
+	}
+
+	contacts, err := model.Query[models.Contact]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.LiveContacts).
+		OrderBy("first_name").
+		Get(ctx)
+	if err != nil {
+		return lookups, err
+	}
+	lookups.Contacts = make([]Choice, 0, len(contacts))
+	for _, contact := range contacts {
+		lookups.Contacts = append(lookups.Contacts, Choice{
+			ID:       contact.ID,
+			Label:    contact.FullName(),
+			Hint:     contact.JobTitle,
+			ParentID: contact.OrganizationID,
+		})
+	}
+
+	partners, err := model.Query[models.Partner]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.LivePartners).
+		OrderBy("name").
+		Get(ctx)
+	if err != nil {
+		return lookups, err
+	}
+	lookups.Partners = make([]Choice, 0, len(partners))
+	for _, partner := range partners {
+		lookups.Partners = append(lookups.Partners, Choice{ID: partner.ID, Label: partner.Name})
+	}
+
+	products, err := model.Query[models.Product]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.ActiveProducts).
+		OrderBy("name").
+		Get(ctx)
+	if err != nil {
+		return lookups, err
+	}
+	lookups.Products = make([]ProductChoice, 0, len(products))
+	for _, product := range products {
+		lookups.Products = append(lookups.Products, ProductChoice{
+			ID:         product.ID,
+			Label:      product.Name,
+			Code:       product.Code,
+			PriceMinor: product.PriceMinor,
+			Currency:   product.Currency,
+		})
+	}
+
+	lookups.Pipelines, err = Pipelines(ctx, tenant)
+
+	return lookups, err
+}
+
+func Members(ctx context.Context, tenant tenancy.Tenant) ([]Choice, error) {
+	memberships, err := model.Query[models.Membership]().
+		With("user").
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.LiveMemberships).
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	members := make([]Choice, 0, len(memberships))
+	for _, membership := range memberships {
+		members = append(members, Choice{
+			ID:    membership.UserID,
+			Label: membership.User.Name,
+			Hint:  &membership.User.Email,
+		})
+	}
+
+	slices.SortStableFunc(members, func(a, b Choice) int {
+		return cmp.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label))
+	})
+
+	return members, nil
+}
+
+func Pipelines(ctx context.Context, tenant tenancy.Tenant) ([]PipelineChoice, error) {
+	pipelines, err := model.Query[models.Pipeline]().
+		WithQuery("stages", func(q *model.Builder[models.PipelineStage]) *model.Builder[models.PipelineStage] {
+			return q.Scope(models.ActiveStages).OrderBy("position").OrderBy("id")
+		}).
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.ActivePipelines).
+		OrderBy("position").
+		OrderBy("id").
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	choices := make([]PipelineChoice, 0, len(pipelines))
+	for _, pipeline := range pipelines {
+		stages := pipeline.Stages
+		if stages == nil {
+			stages = []models.PipelineStage{}
+		}
+		choices = append(choices, PipelineChoice{ID: pipeline.ID, Name: pipeline.Name, Stages: stages})
+	}
+
+	return choices, nil
+}
+
+func EnsureMember(ctx context.Context, tenant tenancy.Tenant, userID *uuid.UUID, field string) error {
+	if userID == nil {
+		return nil
+	}
+
+	seated, err := model.Query[models.Membership]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("user_id", *userID).
+		Scope(models.LiveMemberships).
+		Exists(ctx)
+	if err != nil {
+		return err
+	}
+	if !seated {
+		return Invalid(field, "Pick someone in this workspace.")
+	}
+
+	return nil
+}
+
+func EnsureOrganization(ctx context.Context, tenant tenancy.Tenant, id *uuid.UUID) error {
+	if id == nil {
+		return nil
+	}
+
+	found, err := model.Query[models.Organization]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", *id).
+		Scope(models.LiveOrganizations).
+		Exists(ctx)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return Invalid("organization_id", "Pick an organization in this workspace.")
+	}
+
+	return nil
+}
+
+func EnsurePartner(ctx context.Context, tenant tenancy.Tenant, id *uuid.UUID) error {
+	if id == nil {
+		return nil
+	}
+
+	found, err := model.Query[models.Partner]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", *id).
+		Scope(models.LivePartners).
+		Exists(ctx)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return Invalid("partner_id", "Pick a partner in this workspace.")
+	}
+
+	return nil
+}

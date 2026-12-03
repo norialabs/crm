@@ -1,14 +1,13 @@
-{% extends "mail.layout" %}
-{% import "mail.components" as ui %}
+{{template "mail.layout" . -}}
 
-{% block preheader %}{{ inviter }} added you as {{ role }}. The link works until {{ expires }}.{% endblock %}
+{{define "preheader"}}{{.Inviter}} added you as {{.Role}}. The link works until {{.Expires}}.{{end -}}
 
-{% block content %}
-<h1>Join {{ workspace }} on Noria CRM</h1>
-<p><strong>{{ inviter }}</strong> invited you to work on the {{ workspace }} pipeline as {{ article }} <strong>{{ role }}</strong>.</p>
-{{ ui.button("Accept invitation", url) }}
-{{ ui.facts([["Workspace", workspace], ["Your role", role | capitalize], ["Invited by", inviter], ["Link expires", expires]]) }}
-{{ ui.link_fallback(url) }}
-{% endblock %}
+{{define "content"}}
+<h1>Join {{.Workspace}} on Noria CRM</h1>
+<p><strong>{{.Inviter}}</strong> invited you to work on the {{.Workspace}} pipeline as {{.Article}} <strong>{{.Role}}</strong>.</p>
+{{template "button" (dict "Label" "Accept invitation" "URL" .URL)}}
+{{template "facts" (list (list "Workspace" .Workspace) (list "Your role" (title .Role)) (list "Invited by" .Inviter) (list "Link expires" .Expires))}}
+{{template "link_fallback" .URL}}
+{{end -}}
 
-{% block footer_note %}The link only works for {{ email }}. If you weren't expecting it, ignore this email.{% endblock %}
+{{define "footer_note"}}The link only works for {{.Email}}. If you weren't expecting it, ignore this email.{{end -}}

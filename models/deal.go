@@ -1,0 +1,119 @@
+package models
+
+import (
+	"math/big"
+	"time"
+	"uuid"
+
+	"go.laravel.com/date"
+	"go.laravel.com/model"
+)
+
+type DealStatus string
+
+const (
+	DealOpen DealStatus = "open"
+	DealWon  DealStatus = "won"
+	DealLost DealStatus = "lost"
+)
+
+type Deal struct {
+	ID              uuid.UUID  `json:"id"`
+	WorkspaceID     uuid.UUID  `json:"workspace_id"`
+	PipelineID      uuid.UUID  `json:"pipeline_id"`
+	PipelineStageID uuid.UUID  `json:"pipeline_stage_id"`
+	Title           string     `json:"title"`
+	OrganizationID  *uuid.UUID `json:"organization_id"`
+	ContactID       *uuid.UUID `json:"contact_id"`
+	PartnerID       *uuid.UUID `json:"partner_id"`
+	OwnerID         uuid.UUID  `json:"owner_id"`
+	ValueMinor      int64      `json:"value_minor" db:",default"`
+	Currency        string     `json:"currency"`
+	ExpectedCloseOn *date.Date `json:"expected_close_on"`
+	Status          DealStatus `json:"status" db:",default"`
+	StageEnteredAt  time.Time  `json:"stage_entered_at"`
+	ClosedAt        *time.Time `json:"closed_at"`
+	LostReason      *string    `json:"lost_reason"`
+	Description     *string    `json:"description"`
+	ImportID        *uuid.UUID `json:"import_id"`
+	DeletedAt       *time.Time `json:"deleted_at"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+
+	Pipeline      *Pipeline      `json:"pipeline,omitzero" model:"belongs_to"`
+	PipelineStage *PipelineStage `json:"pipeline_stage,omitzero" model:"belongs_to"`
+	Organization  *Organization  `json:"organization,omitzero" model:"belongs_to"`
+	Contact       *Contact       `json:"contact,omitzero" model:"belongs_to"`
+	Partner       *Partner       `json:"partner,omitzero" model:"belongs_to"`
+	Owner         *User          `json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`
+	Products      []DealProduct  `json:"products,omitzero" model:"has_many"`
+}
+
+func LiveDeals(q *model.Builder[Deal]) *model.Builder[Deal] {
+	return q.WhereNull("deleted_at")
+}
+
+func OpenDeals(q *model.Builder[Deal]) *model.Builder[Deal] {
+	return q.WhereNull("deleted_at").WhereEq("status", DealOpen)
+}
+
+type DealProduct struct {
+	ID             uuid.UUID  `json:"id"`
+	WorkspaceID    uuid.UUID  `json:"workspace_id"`
+	DealID         uuid.UUID  `json:"deal_id"`
+	ProductID      uuid.UUID  `json:"product_id"`
+	Quantity       int32      `json:"quantity" db:",default"`
+	UnitPriceMinor int64      `json:"unit_price_minor"`
+	Currency       string     `json:"currency"`
+	DiscountBps    int32      `json:"discount_bps" db:",default"`
+	DeletedAt      *time.Time `json:"deleted_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+
+	Product *Product `json:"product,omitzero" model:"belongs_to"`
+}
+
+func LiveDealProducts(q *model.Builder[DealProduct]) *model.Builder[DealProduct] {
+	return q.WhereNull("deleted_at")
+}
+
+func (line DealProduct) TotalMinor() int64 {
+	gross := new(big.Int).Mul(big.NewInt(line.UnitPriceMinor), big.NewInt(int64(line.Quantity)))
+	net := gross.Mul(gross, big.NewInt(int64(10_000-line.DiscountBps)))
+	net.Quo(net, big.NewInt(10_000))
+
+	return clampToInt64(net)
+}
+
+func Share(minor int64, bps int32) int64 {
+	amount := new(big.Int).Mul(big.NewInt(minor), big.NewInt(int64(bps)))
+	amount.Quo(amount, big.NewInt(10_000))
+
+	return clampToInt64(amount)
+}
+
+func clampToInt64(n *big.Int) int64 {
+	if !n.IsInt64() {
+		if n.Sign() < 0 {
+			return -1 << 63
+		}
+
+		return 1<<63 - 1
+	}
+
+	return n.Int64()
+}
+
+type DealStageChange struct {
+	ID          uuid.UUID   `json:"id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	DealID      uuid.UUID   `json:"deal_id"`
+	FromStageID *uuid.UUID  `json:"from_stage_id"`
+	ToStageID   uuid.UUID   `json:"to_stage_id"`
+	FromStatus  *DealStatus `json:"from_status"`
+	ToStatus    DealStatus  `json:"to_status"`
+	ChangerID   uuid.UUID   `json:"changer_id"`
+	ChangedAt   time.Time   `json:"changed_at"`
+
+	Changer *User `json:"changer,omitzero" model:"belongs_to,foreign_key=changer_id"`
+}

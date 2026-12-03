@@ -1,0 +1,1057 @@
+package deals
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"uuid"
+
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/inertia"
+	"go.laravel.com/model"
+	"go.laravel.com/numeric"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/actions"
+	"app/handlers/lookups"
+	"app/models"
+	"app/money"
+	"app/notifications"
+	"app/tenancy"
+	"app/transfer"
+)
+
+type DealView string
+
+const (
+	Board DealView = "board"
+	List  DealView = "list"
+)
+
+type Outcome string
+
+const (
+	Won  Outcome = "won"
+	Lost Outcome = "lost"
+)
+
+const typeMismatch = "The :attribute field is invalid."
+
+type DealFilters struct {
+	View     *DealView          `json:"view"`
+	Pipeline *uuid.UUID         `json:"pipeline"`
+	Owner    *uuid.UUID         `json:"owner"`
+	Partner  *uuid.UUID         `json:"partner"`
+	Status   *models.DealStatus `json:"status"`
+	Q        *string            `json:"q"`
+	Page     int                `json:"page"`
+}
+
+func (f *DealFilters) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.View, rule.In(Board, List)),
+		rule.Field(&f.Status, rule.In(models.DealOpen, models.DealWon, models.DealLost)),
+		rule.Field(&f.Q, rule.Max(128)),
+		rule.Field(&f.Page, rule.Min(1)),
+	)
+}
+
+type NewDeal struct {
+	Title           string           `json:"title"`
+	PipelineStageID uuid.UUID        `json:"pipeline_stage_id"`
+	OrganizationID  *uuid.UUID       `json:"organization_id"`
+	ContactID       *uuid.UUID       `json:"contact_id"`
+	PartnerID       *uuid.UUID       `json:"partner_id"`
+	OwnerID         *uuid.UUID       `json:"owner_id"`
+	Value           *numeric.Decimal `json:"value"`
+	ExpectedCloseOn *date.Date       `json:"expected_close_on"`
+	Description     *string          `json:"description"`
+	Stay            bool             `json:"stay"`
+}
+
+func (f *NewDeal) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Title, rule.Required, rule.Max(256)),
+		rule.Field(&f.PipelineStageID, rule.Required),
+		rule.Field(&f.Value, rule.Min(0)).Invalid(typeMismatch),
+		rule.Field(&f.ExpectedCloseOn).Invalid(typeMismatch),
+		rule.Field(&f.Description, rule.Max(10000)),
+	)
+}
+
+type DealDetails struct {
+	Title           string           `json:"title"`
+	OrganizationID  *uuid.UUID       `json:"organization_id"`
+	ContactID       *uuid.UUID       `json:"contact_id"`
+	PartnerID       *uuid.UUID       `json:"partner_id"`
+	OwnerID         uuid.UUID        `json:"owner_id"`
+	Value           *numeric.Decimal `json:"value"`
+	ExpectedCloseOn *date.Date       `json:"expected_close_on"`
+	Description     *string          `json:"description"`
+}
+
+func (f *DealDetails) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Title, rule.Required, rule.Max(256)),
+		rule.Field(&f.OwnerID, rule.Required),
+		rule.Field(&f.Value, rule.Min(0)).Invalid(typeMismatch),
+		rule.Field(&f.ExpectedCloseOn).Invalid(typeMismatch),
+		rule.Field(&f.Description, rule.Max(10000)),
+	)
+}
+
+type StageMove struct {
+	PipelineStageID uuid.UUID `json:"pipeline_stage_id"`
+}
+
+func (f *StageMove) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.PipelineStageID, rule.Required),
+	)
+}
+
+type Closing struct {
+	Outcome    Outcome `json:"outcome"`
+	LostReason *string `json:"lost_reason"`
+}
+
+func (f *Closing) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Outcome, rule.Required, rule.In(Won, Lost)),
+		rule.Field(&f.LostReason, rule.Max(256)),
+	)
+}
+
+type Line struct {
+	ProductID       uuid.UUID        `json:"product_id"`
+	Quantity        int32            `json:"quantity"`
+	UnitPrice       *numeric.Decimal `json:"unit_price"`
+	DiscountPercent *numeric.Decimal `json:"discount_percent"`
+}
+
+func (f *Line) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.ProductID, rule.Required),
+		rule.Field(&f.Quantity, rule.Required, rule.Min(1), rule.Max(1000000)),
+		rule.Field(&f.UnitPrice, rule.Min(0)).Invalid(typeMismatch),
+		rule.Field(&f.DiscountPercent, rule.Min(0), rule.Max(100)).Label("discount").Invalid(typeMismatch),
+	)
+}
+
+func Export(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	filters := DealFilters{Page: 1}
+	if err := r.QueryInto(&filters); err != nil {
+		return web.Fail(err)
+	}
+
+	export := transfer.ExportQuery{Format: transfer.FormatCSV}
+	if err := r.QueryInto(&export); err != nil {
+		return web.Fail(err)
+	}
+
+	records, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.Deal, error) {
+		return listing(tenant, filters).
+			With("pipeline", "pipeline_stage", "organization", "contact", "partner", "owner").
+			When(filters.Status != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+				return q.WhereEq("status", *filters.Status)
+			}).
+			When(filters.Pipeline != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+				return q.WhereEq("pipeline_id", *filters.Pipeline)
+			}).
+			OrderByDesc("updated_at").
+			OrderByDesc("id").
+			Limit(transfer.MaxExportRows).
+			Get(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return transfer.Download(r, tenant, models.TransferDeals, export.Format, transfer.NewExporter(tenant).Deals(records))
+}
+
+func Index(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	filters := DealFilters{Page: 1}
+	if err := r.QueryInto(&filters); err != nil {
+		return web.Fail(err)
+	}
+
+	view := Board
+	if filters.View != nil {
+		view = *filters.View
+	}
+
+	props, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (inertia.Props, error) {
+		choices, err := lookups.Load(ctx, tenant)
+		if err != nil {
+			return nil, err
+		}
+
+		pipelineID := chosenPipeline(filters.Pipeline, choices.Pipelines)
+
+		base := func() *model.Builder[models.Deal] {
+			return listing(tenant, filters).With("organization", "owner", "partner", "pipeline_stage", "contact")
+		}
+
+		if view == Board {
+			deals, err := base().
+				WhereEq("status", models.DealOpen).
+				When(pipelineID != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+					return q.WhereEq("pipeline_id", *pipelineID)
+				}).
+				OrderBy("stage_entered_at").
+				OrderBy("id").
+				Get(ctx)
+			if err != nil {
+				return nil, err
+			}
+
+			tasks, err := nextTasks(ctx, tenant, model.Keys(deals))
+			if err != nil {
+				return nil, err
+			}
+
+			return inertia.Props{
+				"view":        view,
+				"pipeline_id": pipelineID,
+				"deals":       deals,
+				"next_tasks":  tasks,
+				"lookups":     choices,
+				"filters":     filters,
+			}, nil
+		}
+
+		deals, err := base().
+			When(filters.Status != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+				return q.WhereEq("status", *filters.Status)
+			}).
+			When(filters.Pipeline != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+				return q.WhereEq("pipeline_id", *filters.Pipeline)
+			}).
+			OrderByDesc("updated_at").
+			OrderByDesc("id").
+			Paginate(ctx, r.Page(50))
+		if err != nil {
+			return nil, err
+		}
+
+		return inertia.Props{
+			"view":        view,
+			"pipeline_id": pipelineID,
+			"deals":       deals.Appends(filters.query()),
+			"lookups":     choices,
+			"filters":     filters,
+		}, nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("deals/Index", props)
+}
+
+func Show(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := routeID(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	props, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (inertia.Props, error) {
+		deal, err := find(ctx, tenant, id)
+		if err != nil {
+			return nil, err
+		}
+
+		err = model.Load(ctx, &deal, "organization", "contact", "partner", "owner", "pipeline", "pipeline_stage")
+		if err != nil {
+			return nil, err
+		}
+
+		lines, err := model.Query[models.DealProduct]().
+			With("product").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("deal_id", deal.ID).
+			Scope(models.LiveDealProducts).
+			OrderBy("created_at").
+			OrderBy("id").
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		history, err := model.Query[models.DealStageChange]().
+			With("changer").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("deal_id", deal.ID).
+			OrderByDesc("changed_at").
+			OrderByDesc("id").
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		stageIDs := make([]uuid.UUID, 0, len(history)*2)
+		for _, change := range history {
+			stageIDs = append(stageIDs, change.ToStageID)
+			if change.FromStageID != nil {
+				stageIDs = append(stageIDs, *change.FromStageID)
+			}
+		}
+
+		stages, err := model.Query[models.PipelineStage]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereIn("id", stageIDs).
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		stageNames := make(map[string]string, len(stages))
+		for _, stage := range stages {
+			stageNames[stage.ID.String()] = stage.Name
+		}
+
+		activities, err := model.Query[models.Activity]().
+			With("creator", "assignee").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("deal_id", deal.ID).
+			Scope(models.LiveActivities).
+			OrderByDesc("created_at").
+			OrderByDesc("id").
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		commissions, err := model.Query[models.Commission]().
+			With("partner").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("deal_id", deal.ID).
+			OrderByDesc("created_at").
+			OrderByDesc("id").
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		choices, err := lookups.Load(ctx, tenant)
+		if err != nil {
+			return nil, err
+		}
+
+		return inertia.Props{
+			"deal":        deal,
+			"lines":       lines,
+			"history":     history,
+			"stage_names": stageNames,
+			"activities":  activities,
+			"commissions": commissions,
+			"lookups":     choices,
+		}, nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("deals/Show", props)
+}
+
+func Store(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[NewDeal]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	value, err := amount(form.Value, tenant)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	deal, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Deal, error) {
+		stage, err := findStage(ctx, tenant, form.PipelineStageID)
+		if err != nil {
+			return models.Deal{}, err
+		}
+
+		ownerID := tenant.UserID
+		if form.OwnerID != nil {
+			ownerID = *form.OwnerID
+		}
+
+		err = ensureReferences(ctx, tenant, ownerID, form.OrganizationID, form.ContactID, form.PartnerID)
+		if err != nil {
+			return models.Deal{}, err
+		}
+
+		deal := models.Deal{
+			WorkspaceID:     tenant.WorkspaceID,
+			PipelineID:      stage.PipelineID,
+			PipelineStageID: stage.ID,
+			Title:           form.Title,
+			OrganizationID:  form.OrganizationID,
+			ContactID:       form.ContactID,
+			PartnerID:       form.PartnerID,
+			OwnerID:         ownerID,
+			ValueMinor:      value.Minor,
+			Currency:        value.Currency,
+			ExpectedCloseOn: form.ExpectedCloseOn,
+			StageEnteredAt:  date.Now(ctx),
+			Description:     form.Description,
+		}
+		if err := model.Create(ctx, &deal); err != nil {
+			return deal, err
+		}
+
+		return deal, actions.RecordOpening(ctx, deal, tenant.UserID)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	notifications.Settle(r, notifications.DealCreated(r, tenant.WorkspaceID, deal.ID, tenant.UserID))
+
+	inertia.Flash(r, "toast", deal.Title+" added to the pipeline.")
+
+	if form.Stay {
+		return web.Back()
+	}
+
+	return web.Redirect(tenant.Path("/deals/" + deal.ID.String()))
+}
+
+func Update(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := routeID(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[DealDetails]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	value, err := amount(form.Value, tenant)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	reassigned, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (bool, error) {
+		err := ensureReferences(ctx, tenant, form.OwnerID, form.OrganizationID, form.ContactID, form.PartnerID)
+		if err != nil {
+			return false, err
+		}
+
+		deal, err := find(ctx, tenant, id)
+		if err != nil {
+			return false, err
+		}
+		reassigned := deal.OwnerID != form.OwnerID
+
+		hasLines, err := model.Query[models.DealProduct]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("deal_id", deal.ID).
+			Scope(models.LiveDealProducts).
+			Exists(ctx)
+		if err != nil {
+			return false, err
+		}
+
+		change := db.Values{
+			"title":             form.Title,
+			"organization_id":   form.OrganizationID,
+			"contact_id":        form.ContactID,
+			"partner_id":        form.PartnerID,
+			"owner_id":          form.OwnerID,
+			"expected_close_on": form.ExpectedCloseOn,
+			"description":       form.Description,
+		}
+		if !hasLines {
+			change["value_minor"] = value.Minor
+		}
+
+		return reassigned, model.Update(ctx, &deal, change)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if reassigned {
+		notifications.Settle(r, notifications.DealReassigned(r, tenant.WorkspaceID, id, tenant.UserID))
+	}
+
+	inertia.Flash(r, "toast", "Deal saved.")
+
+	return web.Back()
+}
+
+func Destroy(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := routeID(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		deal, err := find(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+
+		if err := actions.VoidUnpaidCommissions(ctx, deal); err != nil {
+			return err
+		}
+
+		return model.Update(ctx, &deal, db.Values{"deleted_at": date.Now(ctx)})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Deal deleted.")
+
+	return web.Redirect(tenant.Path("/deals"))
+}
+
+func UpdateStage(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := routeID(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[StageMove]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		deal, err := find(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+
+		if deal.Status != models.DealOpen {
+			return lookups.Invalid("pipeline_stage_id", "Reopen the deal before moving it.")
+		}
+
+		stage, err := findStage(ctx, tenant, form.PipelineStageID)
+		if err != nil {
+			return err
+		}
+
+		_, err = actions.MoveToStage(ctx, deal, stage, tenant.UserID)
+
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+
+func StoreOutcome(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := routeID(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[Closing]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	deal, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Deal, error) {
+		deal, err := find(ctx, tenant, id)
+		if err != nil {
+			return deal, err
+		}
+
+		if deal.Status != models.DealOpen {
+			return deal, lookups.Invalid("outcome", "This deal is already closed.")
+		}
+
+		if form.Outcome == Won {
+			return actions.Win(ctx, deal, tenant.UserID)
+		}
+
+		return actions.Lose(ctx, deal, form.LostReason, tenant.UserID)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var message string
+	if deal.Status == models.DealWon {
+		notifications.Settle(r, notifications.DealWon(r, tenant.WorkspaceID, deal.ID, tenant.UserID))
+		message = deal.Title + " won."
+	} else {
+		notifications.Settle(r, notifications.DealLost(r, tenant.WorkspaceID, deal.ID))
+		message = deal.Title + " marked lost."
+	}
+	inertia.Flash(r, "toast", message)
+
+	return web.Back()
+}
+
+func DestroyOutcome(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := routeID(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		deal, err := find(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+
+		if deal.Status == models.DealOpen {
+			return nil
+		}
+
+		_, err = actions.Reopen(ctx, deal, tenant.UserID)
+
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Deal reopened.")
+
+	return web.Back()
+}
+
+func StoreLine(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := routeID(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[Line]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	discountBps, unitPrice, err := pricing(form, tenant)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		deal, err := find(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+
+		product, err := findProduct(ctx, tenant, form.ProductID)
+		if err != nil {
+			return err
+		}
+
+		line := models.DealProduct{
+			WorkspaceID:    tenant.WorkspaceID,
+			DealID:         deal.ID,
+			ProductID:      product.ID,
+			Quantity:       form.Quantity,
+			UnitPriceMinor: unitPriceMinor(unitPrice, product),
+			Currency:       deal.Currency,
+			DiscountBps:    discountBps,
+		}
+		if err := model.Create(ctx, &line); err != nil {
+			return err
+		}
+
+		_, err = actions.SyncValue(ctx, deal)
+
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Line added.")
+
+	return web.Back()
+}
+
+func UpdateLine(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	dealID, lineID, err := lineParams(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[Line]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	discountBps, unitPrice, err := pricing(form, tenant)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		deal, err := find(ctx, tenant, dealID)
+		if err != nil {
+			return err
+		}
+
+		line, err := findLine(ctx, tenant, dealID, lineID)
+		if err != nil {
+			return err
+		}
+
+		product, err := findProduct(ctx, tenant, form.ProductID)
+		if err != nil {
+			return err
+		}
+
+		err = model.Update(ctx, &line, db.Values{
+			"product_id":       product.ID,
+			"quantity":         form.Quantity,
+			"unit_price_minor": unitPriceMinor(unitPrice, product),
+			"discount_bps":     discountBps,
+		})
+		if err != nil {
+			return err
+		}
+
+		_, err = actions.SyncValue(ctx, deal)
+
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Line saved.")
+
+	return web.Back()
+}
+
+func DestroyLine(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	dealID, lineID, err := lineParams(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		deal, err := find(ctx, tenant, dealID)
+		if err != nil {
+			return err
+		}
+
+		line, err := findLine(ctx, tenant, dealID, lineID)
+		if err != nil {
+			return err
+		}
+
+		if err := model.Update(ctx, &line, db.Values{"deleted_at": date.Now(ctx)}); err != nil {
+			return err
+		}
+
+		_, err = actions.SyncValue(ctx, deal)
+
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Line removed.")
+
+	return web.Back()
+}
+
+func listing(tenant tenancy.Tenant, filters DealFilters) *model.Builder[models.Deal] {
+	return model.Query[models.Deal]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.LiveDeals).
+		When(filters.Owner != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+			return q.WhereEq("owner_id", *filters.Owner)
+		}).
+		When(filters.Partner != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+			return q.WhereEq("partner_id", *filters.Partner)
+		}).
+		When(filters.Q != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+			return q.WhereLike("title", containing(*filters.Q), false)
+		})
+}
+
+func (f DealFilters) query() url.Values {
+	values := url.Values{}
+	if f.View != nil {
+		values.Set("view", string(*f.View))
+	}
+	if f.Pipeline != nil {
+		values.Set("pipeline", f.Pipeline.String())
+	}
+	if f.Owner != nil {
+		values.Set("owner", f.Owner.String())
+	}
+	if f.Partner != nil {
+		values.Set("partner", f.Partner.String())
+	}
+	if f.Status != nil {
+		values.Set("status", string(*f.Status))
+	}
+	if f.Q != nil {
+		values.Set("q", *f.Q)
+	}
+
+	return values
+}
+
+func containing(text string) string {
+	var pattern strings.Builder
+	pattern.WriteByte('%')
+	for _, character := range text {
+		if character == '\\' || character == '%' || character == '_' {
+			pattern.WriteByte('\\')
+		}
+		pattern.WriteRune(character)
+	}
+	pattern.WriteByte('%')
+
+	return pattern.String()
+}
+
+func chosenPipeline(requested *uuid.UUID, pipelines []lookups.PipelineChoice) *uuid.UUID {
+	if requested != nil {
+		for _, pipeline := range pipelines {
+			if pipeline.ID == *requested {
+				return requested
+			}
+		}
+	}
+
+	if len(pipelines) == 0 {
+		return nil
+	}
+
+	return &pipelines[0].ID
+}
+
+func nextTasks(ctx context.Context, tenant tenancy.Tenant, dealIDs []any) (map[string]models.Activity, error) {
+	tasks, err := model.Query[models.Activity]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.OpenTasks).
+		WhereIn("deal_id", dealIDs).
+		OrderBy("due_at").
+		OrderBy("id").
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	next := make(map[string]models.Activity)
+	for _, task := range tasks {
+		if task.DealID == nil {
+			continue
+		}
+		if _, seen := next[task.DealID.String()]; !seen {
+			next[task.DealID.String()] = task
+		}
+	}
+
+	return next, nil
+}
+
+func ensureReferences(ctx context.Context, tenant tenancy.Tenant, ownerID uuid.UUID, organizationID, contactID, partnerID *uuid.UUID) error {
+	if err := lookups.EnsureMember(ctx, tenant, &ownerID, "owner_id"); err != nil {
+		return err
+	}
+	if err := lookups.EnsureOrganization(ctx, tenant, organizationID); err != nil {
+		return err
+	}
+	if err := lookups.EnsurePartner(ctx, tenant, partnerID); err != nil {
+		return err
+	}
+
+	if contactID == nil {
+		return nil
+	}
+
+	found, err := model.Query[models.Contact]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", *contactID).
+		Scope(models.LiveContacts).
+		Exists(ctx)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return lookups.Invalid("contact_id", "Pick a contact in this workspace.")
+	}
+
+	return nil
+}
+
+func find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Deal, error) {
+	return model.Query[models.Deal]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", id).
+		Scope(models.LiveDeals).
+		First(ctx)
+}
+
+func findStage(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.PipelineStage, error) {
+	stage, err := model.Query[models.PipelineStage]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", id).
+		Scope(models.ActiveStages).
+		First(ctx)
+	if db.IsNotFound(err) {
+		return stage, lookups.Invalid("pipeline_stage_id", "Pick a stage in this workspace.")
+	}
+
+	return stage, err
+}
+
+func findLine(ctx context.Context, tenant tenancy.Tenant, dealID, lineID uuid.UUID) (models.DealProduct, error) {
+	return model.Query[models.DealProduct]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("deal_id", dealID).
+		WhereEq("id", lineID).
+		Scope(models.LiveDealProducts).
+		First(ctx)
+}
+
+func findProduct(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Product, error) {
+	product, err := model.Query[models.Product]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", id).
+		First(ctx)
+	if db.IsNotFound(err) {
+		return product, lookups.Invalid("product_id", "Pick a product from the catalogue.")
+	}
+
+	return product, err
+}
+
+func amount(value *numeric.Decimal, tenant tenancy.Tenant) (money.Money, error) {
+	if value == nil {
+		return money.New(0, tenant.Currency), nil
+	}
+
+	parsed, ok := money.FromDecimal(*value, tenant.Currency)
+	if !ok {
+		return parsed, lookups.Invalid("value", "Enter an amount with at most two decimal places.")
+	}
+
+	return parsed, nil
+}
+
+func pricing(form Line, tenant tenancy.Tenant) (int32, *money.Money, error) {
+	var discountBps int32
+	if form.DiscountPercent != nil {
+		bps, ok := money.BpsFromPercent(*form.DiscountPercent)
+		if !ok {
+			return 0, nil, lookups.Invalid("discount_percent", "Enter a discount between 0 and 100.")
+		}
+		discountBps = bps
+	}
+
+	if form.UnitPrice == nil {
+		return discountBps, nil, nil
+	}
+
+	price, err := amount(form.UnitPrice, tenant)
+	if err != nil {
+		return 0, nil, err
+	}
+
+	return discountBps, &price, nil
+}
+
+func unitPriceMinor(price *money.Money, product models.Product) int64 {
+	if price == nil {
+		return product.PriceMinor
+	}
+
+	return price.Minor
+}
+
+func routeID(r *web.Request, name string) (uuid.UUID, error) {
+	id, err := uuid.Parse(r.PathValue(name))
+	if err != nil {
+		return id, &web.Error{Status: http.StatusNotFound}
+	}
+
+	return id, nil
+}
+
+func lineParams(r *web.Request) (uuid.UUID, uuid.UUID, error) {
+	dealID, err := routeID(r, "deal")
+	if err != nil {
+		return dealID, uuid.UUID{}, err
+	}
+
+	lineID, err := routeID(r, "line")
+
+	return dealID, lineID, err
+}
