@@ -11,7 +11,8 @@
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
         "check": "vp check",
-        "check:fix": "vp check --fix"
+        "check:fix": "vp check --fix",
+        "verify": "sh .githooks/pre-push"
     },
     "dependencies": {
         "@inertiajs/react": "^3.8.0",

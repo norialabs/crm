@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+unformatted=$(gofmt -l $(git ls-files '*.go'))
+if [ -n "$unformatted" ]; then
+    echo "gofmt would change:"
+    echo "$unformatted"
+    exit 1
+fi
+
+go vet ./...
+go test ./...
+npm run types:check
+npm run check
+npm run build
