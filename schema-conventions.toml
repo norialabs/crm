@@ -107,7 +107,9 @@ composed = [
     "quote_lines",
     "quotas",
     "ai_insights",
+    "notification_preferences",
 ]
+ephemeral = ["notifications"]
 
 [uniqueness.exceptions]
 users_email_unique = "users are retired, never soft deleted"

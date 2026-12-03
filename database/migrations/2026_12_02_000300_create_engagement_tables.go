@@ -428,6 +428,33 @@ func createEngagementTables(ctx context.Context) error {
     )`,
 		`CREATE INDEX ai_usage_workspace_id_created_at_index ON ai_usage (workspace_id, created_at)`,
 		`CREATE INDEX ai_usage_workspace_id_user_id_index ON ai_usage (workspace_id, user_id)`,
+		`CREATE TABLE notifications (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        user_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        kind varchar(32) NOT NULL,
+        title varchar(256) NOT NULL,
+        body varchar(512),
+        url varchar(512) NOT NULL,
+        read_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT notifications_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX notifications_workspace_id_user_id_created_at_index ON notifications (workspace_id, user_id, created_at)`,
+		`CREATE INDEX notifications_workspace_id_user_id_unread_index ON notifications (workspace_id, user_id) WHERE read_at IS NULL`,
+		`CREATE TABLE notification_preferences (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        kind varchar(32) NOT NULL,
+        in_app boolean NOT NULL,
+        email boolean NOT NULL,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT notification_preferences_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT notification_preferences_workspace_id_user_id_kind_unique UNIQUE (workspace_id, user_id, kind)
+    )`,
 	}
 	for _, table := range []string{"custom_field_values", "taggings", "attachments", "ai_insights"} {
 		statements = append(statements, recordParentIndexes(table)...)
@@ -437,6 +464,6 @@ func createEngagementTables(ctx context.Context) error {
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
 		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
-		"automation_actions", "automation_runs", "ai_insights", "ai_usage",
+		"automation_actions", "automation_runs", "ai_insights", "ai_usage", "notifications", "notification_preferences",
 	)
 }

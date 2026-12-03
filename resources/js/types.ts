@@ -43,6 +43,7 @@ export interface SharedProps {
     tenant: Tenant | null;
     currencies: Record<string, Currency>;
     seats: Seat[];
+    unread?: number;
     errors: Record<string, string>;
     [key: string]: unknown;
 }

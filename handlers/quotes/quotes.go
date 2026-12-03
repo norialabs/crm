@@ -737,8 +737,11 @@ func AnswerPublic(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if quote.Status == models.QuoteAccepted {
+	switch quote.Status {
+	case models.QuoteAccepted:
 		notifications.Settle(r, notifications.QuoteAccepted(r, quote.WorkspaceID, quote.ID))
+	case models.QuoteDeclined:
+		notifications.Settle(r, notifications.QuoteDeclined(r, quote.WorkspaceID, quote.ID))
 	}
 
 	return web.Back()

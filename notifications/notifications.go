@@ -141,7 +141,11 @@ func MemberJoined(ctx context.Context, workspaceID uuid.UUID, member models.User
 	}
 
 	if err == nil && inviter.ID != member.ID {
-		err := mail.To(recipient(inviter)).Queue(ctx, mails.MemberJoinedEmail{
+		err := notify(ctx, workspace, inviter, KindMemberJoined, Notice{
+			Title: member.Name + " joined " + workspace.Name,
+			Body:  "As " + roleName(role),
+			Path:  "/settings",
+		}, mails.MemberJoinedEmail{
 			Name:        firstName(inviter.Name),
 			Member:      member.Name,
 			MemberEmail: member.Email,
@@ -279,7 +283,11 @@ func DealWon(ctx context.Context, workspaceID, dealID, actorID uuid.UUID) error 
 			continue
 		}
 
-		err := mail.To(recipient(user)).Queue(ctx, mails.DealWonEmail{
+		err := notify(ctx, workspace, user, KindDealWon, Notice{
+			Title: deal.Owner.Name + " won " + deal.Title,
+			Body:  value,
+			Path:  "/deals/" + deal.ID.String(),
+		}, mails.DealWonEmail{
 			Name:         firstName(user.Name),
 			Owner:        deal.Owner.Name,
 			Deal:         deal.Title,
@@ -470,8 +478,15 @@ func TaskDigests(ctx context.Context, workspace models.Workspace) (int, error) {
 		if len(overdue)+len(today) == 0 {
 			continue
 		}
+		preference, err := preferenceFor(ctx, workspace.ID, membership.UserID, KindTaskDigest)
+		if err != nil {
+			return sent, err
+		}
+		if !preference.Email {
+			continue
+		}
 
-		err := mail.To(recipient(*membership.User)).Queue(ctx, mails.TaskDigestEmail{
+		err = mail.To(recipient(*membership.User)).Queue(ctx, mails.TaskDigestEmail{
 			Name:      firstName(membership.User.Name),
 			Workspace: workspace.Name,
 			Timezone:  workspace.Timezone,
@@ -531,7 +546,11 @@ func QuoteAccepted(ctx context.Context, workspaceID, quoteID uuid.UUID) error {
 	url := link(ctx, workspace, "/quotes/"+quote.ID.String())
 
 	for _, user := range recipients {
-		err := mail.To(recipient(user)).Queue(ctx, mails.QuoteAcceptedEmail{
+		err := notify(ctx, workspace, user, KindQuoteAnswered, Notice{
+			Title: quote.Reference() + " for " + deal.Title + " was accepted",
+			Body:  "Signed by " + cmp.Or(signer, "the buyer"),
+			Path:  "/quotes/" + quote.ID.String(),
+		}, mails.QuoteAcceptedEmail{
 			Name:      firstName(user.Name),
 			Reference: quote.Reference(),
 			Deal:      deal.Title,
@@ -584,7 +603,11 @@ func assigned(ctx context.Context, workspace models.Workspace, deal dealContext,
 		expectedClose = deal.ExpectedCloseOn.Format("2 Jan 2006")
 	}
 
-	return mail.To(recipient(*deal.Owner)).Queue(ctx, mails.DealAssignedEmail{
+	return notify(ctx, workspace, *deal.Owner, KindDealAssigned, Notice{
+		Title: actor.Name + " handed you " + deal.Title,
+		Body:  cmp.Or(deal.organization, money.Display(deal.ValueMinor, deal.Currency)),
+		Path:  "/deals/" + deal.ID.String(),
+	}, mails.DealAssignedEmail{
 		Name:          firstName(deal.Owner.Name),
 		Assigner:      actor.Name,
 		Deal:          deal.Title,
@@ -615,7 +638,11 @@ func commissionAccrued(ctx context.Context, workspace models.Workspace, deal dea
 	}
 
 	for _, manager := range recipients {
-		err := mail.To(recipient(manager)).Queue(ctx, mails.CommissionApprovalEmail{
+		err := notify(ctx, workspace, manager, KindCommissionApproval, Notice{
+			Title: amount + " commission for " + deal.Partner.Name + " waits for approval",
+			Body:  deal.Title,
+			Path:  "/commissions?partner=" + deal.Partner.ID.String(),
+		}, mails.CommissionApprovalEmail{
 			Name:         firstName(manager.Name),
 			Partner:      deal.Partner.Name,
 			Deal:         deal.Title,
@@ -731,4 +758,320 @@ func firstName(name string) string {
 
 func roleName(role models.Role) string {
 	return string(role)
+}
+
+type Kind string
+
+const (
+	KindDealAssigned       Kind = "deal_assigned"
+	KindDealWon            Kind = "deal_won"
+	KindDealStalled        Kind = "deal_stalled"
+	KindTaskOverdue        Kind = "task_overdue"
+	KindQuoteAnswered      Kind = "quote_answered"
+	KindCommissionApproval Kind = "commission_approval"
+	KindMemberJoined       Kind = "member_joined"
+	KindMention            Kind = "mention"
+	KindTaskDigest         Kind = "task_digest"
+)
+
+type KindInfo struct {
+	Kind        Kind   `json:"kind"`
+	Label       string `json:"label"`
+	OffersInApp bool   `json:"offers_in_app"`
+	OffersEmail bool   `json:"offers_email"`
+	inApp       bool
+	email       bool
+}
+
+var Kinds = []KindInfo{
+	{Kind: KindDealAssigned, Label: "A deal is handed to you", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
+	{Kind: KindDealWon, Label: "A deal is won", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
+	{Kind: KindDealStalled, Label: "Your deal goes quiet in its stage", OffersInApp: true, OffersEmail: true, inApp: true},
+	{Kind: KindTaskOverdue, Label: "Your task is overdue", OffersInApp: true, OffersEmail: true, inApp: true},
+	{Kind: KindQuoteAnswered, Label: "A quote is accepted or declined", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
+	{Kind: KindCommissionApproval, Label: "Commission waits for approval", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
+	{Kind: KindMemberJoined, Label: "Someone you invited joins", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
+	{Kind: KindMention, Label: "Someone mentions you", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
+	{Kind: KindTaskDigest, Label: "Morning list of your tasks", OffersEmail: true, email: true},
+}
+
+type Preference struct {
+	KindInfo
+	InApp bool `json:"in_app"`
+	Email bool `json:"email"`
+}
+
+type Notice struct {
+	Title string
+	Body  string
+	Path  string
+}
+
+const readNotificationDays = 90
+
+func kindInfo(kind Kind) (KindInfo, bool) {
+	for _, info := range Kinds {
+		if info.Kind == kind {
+			return info, true
+		}
+	}
+
+	return KindInfo{}, false
+}
+
+func PreferencesOf(ctx context.Context, workspaceID, userID uuid.UUID) ([]Preference, error) {
+	stored, err := tenancy.RunValue(tenancy.Without(ctx), workspaceID, func(ctx context.Context) ([]models.NotificationPreference, error) {
+		return model.Query[models.NotificationPreference]().WhereEq("workspace_id", workspaceID).WhereEq("user_id", userID).Get(ctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	preferences := make([]Preference, 0, len(Kinds))
+	for _, info := range Kinds {
+		preference := Preference{KindInfo: info, InApp: info.inApp, Email: info.email}
+		for _, saved := range stored {
+			if Kind(saved.Kind) == info.Kind {
+				preference.InApp = saved.InApp && info.OffersInApp
+				preference.Email = saved.Email && info.OffersEmail
+			}
+		}
+		preferences = append(preferences, preference)
+	}
+
+	return preferences, nil
+}
+
+func preferenceFor(ctx context.Context, workspaceID, userID uuid.UUID, kind Kind) (Preference, error) {
+	preferences, err := PreferencesOf(ctx, workspaceID, userID)
+	if err != nil {
+		return Preference{}, err
+	}
+	for _, preference := range preferences {
+		if preference.Kind == kind {
+			return preference, nil
+		}
+	}
+
+	return Preference{}, fmt.Errorf("unknown notification kind %s", kind)
+}
+
+func SavePreference(ctx context.Context, workspaceID, userID uuid.UUID, kind Kind, inApp, email bool) error {
+	info, ok := kindInfo(kind)
+	if !ok {
+		return fmt.Errorf("unknown notification kind %s", kind)
+	}
+	inApp, email = inApp && info.OffersInApp, email && info.OffersEmail
+
+	return tenancy.Run(tenancy.Without(ctx), workspaceID, func(ctx context.Context) error {
+		saved, err := model.Query[models.NotificationPreference]().
+			WhereEq("workspace_id", workspaceID).WhereEq("user_id", userID).WhereEq("kind", string(kind)).First(ctx)
+		if err == nil {
+			return model.Update(ctx, &saved, db.Values{"in_app": inApp, "email": email})
+		}
+		if !db.IsNotFound(err) {
+			return err
+		}
+
+		saved = models.NotificationPreference{WorkspaceID: workspaceID, UserID: userID, Kind: string(kind), InApp: inApp, Email: email}
+
+		return model.Create(ctx, &saved)
+	})
+}
+
+func notify(ctx context.Context, workspace models.Workspace, user models.User, kind Kind, notice Notice, email mail.Mailable) error {
+	preference, err := preferenceFor(ctx, workspace.ID, user.ID, kind)
+	if err != nil {
+		return err
+	}
+
+	if preference.InApp {
+		err := tenancy.Run(tenancy.Without(ctx), workspace.ID, func(ctx context.Context) error {
+			row := models.Notification{
+				WorkspaceID: workspace.ID, UserID: user.ID, Kind: string(kind),
+				Title: clip(notice.Title, 256), Body: optionalText(clip(notice.Body, 512)), URL: tenancy.Link(workspace.ID, notice.Path),
+			}
+
+			return model.Create(ctx, &row)
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	if !preference.Email {
+		return nil
+	}
+	if email == nil {
+		email = mails.NoticeEmail{
+			Name: firstName(user.Name), Title: notice.Title, Body: notice.Body, Workspace: workspace.Name, URL: link(ctx, workspace, notice.Path),
+		}
+	}
+
+	return mail.To(recipient(user)).Queue(ctx, email)
+}
+
+func Unread(ctx context.Context, workspaceID, userID uuid.UUID) (int, error) {
+	return tenancy.RunValue(tenancy.Without(ctx), workspaceID, func(ctx context.Context) (int, error) {
+		return model.Query[models.Notification]().
+			WhereEq("workspace_id", workspaceID).WhereEq("user_id", userID).Scope(models.UnreadNotifications).Count(ctx)
+	})
+}
+
+func PruneNotifications(ctx context.Context) error {
+	ctx = tenancy.Without(ctx)
+	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces ORDER BY id")
+	if err != nil {
+		return err
+	}
+	cutoff := date.Now(ctx).AddDate(0, 0, -readNotificationDays)
+
+	for _, workspaceID := range workspaces {
+		err := tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
+			_, err := db.Exec(ctx, "DELETE FROM notifications WHERE workspace_id = ? AND read_at < ?", workspaceID, cutoff)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func DealStalled(ctx context.Context, workspaceID, dealID uuid.UUID) error {
+	workspace, err := model.Find[models.Workspace](tenancy.Without(ctx), workspaceID)
+	if err != nil {
+		return err
+	}
+	deal, err := loadDeal(ctx, workspace, dealID)
+	if err != nil {
+		return err
+	}
+
+	return notify(ctx, workspace, *deal.Owner, KindDealStalled, Notice{
+		Title: deal.Title + " has gone quiet in " + deal.PipelineStage.Name,
+		Body:  cmp.Or(deal.organization, money.Display(deal.ValueMinor, deal.Currency)),
+		Path:  "/deals/" + deal.ID.String(),
+	}, nil)
+}
+
+func TaskOverdue(ctx context.Context, workspaceID, activityID uuid.UUID) error {
+	ctx = tenancy.Without(ctx)
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	task, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.Activity, error) {
+		return model.Query[models.Activity]().
+			With("deal", "organization", "contact", "partner", "assignee", "creator").
+			WhereEq("workspace_id", workspaceID).WhereEq("id", activityID).First(ctx)
+	})
+	if err != nil {
+		return err
+	}
+	person := task.Creator
+	if task.Assignee != nil {
+		person = task.Assignee
+	}
+	if person == nil {
+		return nil
+	}
+
+	return notify(ctx, workspace, *person, KindTaskOverdue, Notice{
+		Title: "Overdue: " + task.Subject,
+		Body:  about(task),
+		Path:  aboutPath(task),
+	}, nil)
+}
+
+func QuoteDeclined(ctx context.Context, workspaceID, quoteID uuid.UUID) error {
+	ctx = tenancy.Without(ctx)
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	quote, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.Quote, error) {
+		return model.Query[models.Quote]().WhereEq("workspace_id", workspaceID).WhereEq("id", quoteID).First(ctx)
+	})
+	if err != nil {
+		return err
+	}
+	deal, err := loadDeal(ctx, workspace, quote.DealID)
+	if err != nil {
+		return err
+	}
+
+	recipients, err := managers(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	if !containsUser(recipients, deal.Owner.ID) {
+		recipients = append(recipients, *deal.Owner)
+	}
+
+	body := "No reason given."
+	if quote.DeclinedReason != nil && strings.TrimSpace(*quote.DeclinedReason) != "" {
+		body = "Reason: " + *quote.DeclinedReason
+	}
+	for _, user := range recipients {
+		err := notify(ctx, workspace, user, KindQuoteAnswered, Notice{
+			Title: quote.Reference() + " for " + deal.Title + " was declined",
+			Body:  body,
+			Path:  "/quotes/" + quote.ID.String(),
+		}, nil)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func Mentioned(ctx context.Context, workspaceID uuid.UUID, task models.Activity, author models.User, mentioned []uuid.UUID) error {
+	if len(mentioned) == 0 {
+		return nil
+	}
+	ctx = tenancy.Without(ctx)
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	people, err := model.Query[models.User]().WhereIn("id", mentioned).Get(ctx)
+	if err != nil {
+		return err
+	}
+
+	body := task.Subject
+	if task.Body != nil {
+		body = *task.Body
+	}
+	for _, person := range people {
+		err := notify(ctx, workspace, person, KindMention, Notice{
+			Title: author.Name + " mentioned you",
+			Body:  body,
+			Path:  aboutPath(task),
+		}, nil)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func clip(text string, limit int) string {
+	if runes := []rune(text); len(runes) > limit {
+		return string(runes[:limit-3]) + "..."
+	}
+
+	return text
+}
+
+func optionalText(text string) *string {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+
+	return &text
 }

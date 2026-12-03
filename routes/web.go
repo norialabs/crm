@@ -24,6 +24,7 @@ import (
 	"app/handlers/mailpreviews"
 	"app/handlers/mcp"
 	"app/handlers/messages"
+	notificationhandlers "app/handlers/notifications"
 	"app/handlers/partners"
 	"app/handlers/pipelines"
 	"app/handlers/portal"
@@ -219,6 +220,10 @@ func workspaceRoutes(route *routing.Router) {
 	route.Delete("/portal-users/{portal_user}", portal.Revoke)
 	route.Put("/registrations/{registration}", portal.Decide)
 	route.Get("/inbox", messages.Inbox)
+	route.Get("/notifications", notificationhandlers.Index)
+	route.Post("/notifications/reading", notificationhandlers.ReadAll)
+	route.Post("/notifications/{notification}/reading", notificationhandlers.Read)
+	route.Put("/notification-preferences", notificationhandlers.UpdatePreference)
 	route.Post("/records/{entity}/{record}/messages", messages.Store)
 	route.Get("/mailboxes/{provider}/connect", messages.Connect)
 	route.Post("/mailboxes/{mailbox}/sync", messages.SyncNow)

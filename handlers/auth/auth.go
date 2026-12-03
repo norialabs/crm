@@ -649,6 +649,11 @@ func ShowAccount(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	preferences, err := notifications.PreferencesOf(r, tenant.WorkspaceID, user.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	connections, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.MailboxConnection, error) {
 		return model.Query[models.MailboxConnection]().
 			WhereEq("workspace_id", tenant.WorkspaceID).
@@ -667,12 +672,13 @@ func ShowAccount(r *web.Request) *web.Response {
 			mailboxes.Google:    mailboxes.Configured(r, mailboxes.Google),
 			mailboxes.Microsoft: mailboxes.Configured(r, mailboxes.Microsoft),
 		},
-		"account":      map[string]string{"name": user.Name, "email": user.Email},
-		"has_password": user.Password != nil,
-		"identities":   identities,
-		"providers":    signInProviders(r),
-		"path":         tenant.Path("/account"),
-		"security":     security,
+		"account":       map[string]string{"name": user.Name, "email": user.Email},
+		"has_password":  user.Password != nil,
+		"identities":    identities,
+		"providers":     signInProviders(r),
+		"path":          tenant.Path("/account"),
+		"security":      security,
+		"notifications": preferences,
 	})
 }
 

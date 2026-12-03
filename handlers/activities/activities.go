@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -18,6 +19,7 @@ import (
 
 	"app/handlers/lookups"
 	"app/models"
+	"app/notifications"
 	"app/tenancy"
 	"app/transfer"
 )
@@ -295,8 +297,11 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 			source := "capture"
 			activity.Source, activity.ExternalID = &source, form.captureID
 		}
+		if err := model.Create(ctx, &activity); err != nil {
+			return activity, err
+		}
 
-		return activity, model.Create(ctx, &activity)
+		return activity, announceMentions(ctx, tenant, activity, nil)
 	})
 }
 
@@ -340,8 +345,9 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 		if err != nil {
 			return activity, err
 		}
+		before := activity.Body
 
-		return activity, model.Update(ctx, &activity, db.Values{
+		err = model.Update(ctx, &activity, db.Values{
 			"kind":            form.Kind,
 			"subject":         form.Subject,
 			"body":            form.Body,
@@ -352,7 +358,86 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 			"contact_id":      form.ContactID,
 			"partner_id":      form.PartnerID,
 		})
+		if err != nil {
+			return activity, err
+		}
+
+		return activity, announceMentions(ctx, tenant, activity, before)
 	})
+}
+
+var mentionToken = regexp.MustCompile(`@([\p{L}\p{N}][\p{L}\p{N}._-]*)`)
+
+func mentionedIn(text *string, members []models.Membership, author uuid.UUID) []uuid.UUID {
+	if text == nil {
+		return nil
+	}
+
+	handles := map[string][]uuid.UUID{}
+	for _, member := range members {
+		if member.User == nil || member.UserID == author {
+			continue
+		}
+		names := strings.Fields(strings.ToLower(member.User.Name))
+		local, _, _ := strings.Cut(strings.ToLower(member.User.Email), "@")
+		for _, handle := range []string{strings.Join(names, "."), strings.Join(names, ""), local, first(names)} {
+			if handle != "" && !slices.Contains(handles[handle], member.UserID) {
+				handles[handle] = append(handles[handle], member.UserID)
+			}
+		}
+	}
+
+	var found []uuid.UUID
+	for _, match := range mentionToken.FindAllStringSubmatch(*text, -1) {
+		people := handles[strings.TrimRight(strings.ToLower(match[1]), ".-_")]
+		if len(people) == 1 && !slices.Contains(found, people[0]) {
+			found = append(found, people[0])
+		}
+	}
+
+	return found
+}
+
+func first(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+
+	return names[0]
+}
+
+func announceMentions(ctx context.Context, tenant tenancy.Tenant, activity models.Activity, before *string) error {
+	if activity.Body == nil || !strings.Contains(*activity.Body, "@") {
+		return nil
+	}
+
+	members, err := model.Query[models.Membership]().
+		With("user").
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.LiveMemberships).
+		Get(ctx)
+	if err != nil {
+		return err
+	}
+
+	already := mentionedIn(before, members, tenant.UserID)
+	var fresh []uuid.UUID
+	for _, id := range mentionedIn(activity.Body, members, tenant.UserID) {
+		if !slices.Contains(already, id) {
+			fresh = append(fresh, id)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+
+	author := models.CurrentUser(ctx)
+	if author == nil {
+		return nil
+	}
+	notifications.Settle(ctx, notifications.Mentioned(ctx, tenant.WorkspaceID, activity, *author, fresh))
+
+	return nil
 }
 
 func Destroy(r *web.Request) *web.Response {

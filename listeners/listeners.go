@@ -19,6 +19,7 @@ import (
 	"app/events"
 	"app/jobs"
 	"app/models"
+	"app/notifications"
 	"app/tenancy"
 )
 
@@ -27,7 +28,19 @@ var All = append(audits(),
 	laravel.Listen(automations.Dispatch),
 	laravel.Listen(ai.QueueTriage),
 	laravel.Listen(QueueCalendarPush),
+	laravel.Listen(NotifyPeople),
 )
+
+func NotifyPeople(ctx context.Context, e events.Happened) error {
+	switch e.Type {
+	case "deal.rotting":
+		notifications.Settle(ctx, notifications.DealStalled(ctx, e.WorkspaceID, e.RecordID))
+	case "activity.overdue":
+		notifications.Settle(ctx, notifications.TaskOverdue(ctx, e.WorkspaceID, e.RecordID))
+	}
+
+	return nil
+}
 
 var calendarFields = []string{"subject", "body", "due_at", "kind", "deleted_at", "assignee_id"}
 
