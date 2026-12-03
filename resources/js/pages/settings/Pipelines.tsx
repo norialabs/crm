@@ -45,7 +45,7 @@ export default function PipelineSettings({ pipelines }: { pipelines: PipelineRow
                             className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-start"
                             onSubmit={(event) => {
                                 event.preventDefault();
-                                create.post(tenant.path('/pipelines'), {
+                                create.post('/pipelines', {
                                     preserveScroll: true,
                                     onSuccess: () => create.reset(),
                                 });
@@ -84,7 +84,6 @@ function PipelineCard({
     canManage: boolean;
     removable: boolean;
 }) {
-    const tenant = useTenant();
     const [renaming, setRenaming] = useState(false);
     const rename = useForm({ name: pipeline.name });
     const stage = useForm({ name: '', probability: '50', rot_days: '' });
@@ -94,7 +93,7 @@ function PipelineCard({
         const target = index + offset;
         if (target < 0 || target >= ids.length) return;
         [ids[index], ids[target]] = [ids[target] as string, ids[index] as string];
-        router.put(tenant.path(`/pipelines/${pipeline.id}/stage-order`), { stage_ids: ids }, { preserveScroll: true });
+        router.put(`/pipelines/${pipeline.id}/stage-order`, { stage_ids: ids }, { preserveScroll: true });
     };
 
     return (
@@ -105,7 +104,7 @@ function PipelineCard({
                         className="flex items-center gap-2"
                         onSubmit={(event) => {
                             event.preventDefault();
-                            rename.put(tenant.path(`/pipelines/${pipeline.id}`), {
+                            rename.put(`/pipelines/${pipeline.id}`, {
                                 preserveScroll: true,
                                 onSuccess: () => setRenaming(false),
                             });
@@ -136,9 +135,7 @@ function PipelineCard({
                         {removable && (
                             <ConfirmButton
                                 icon={<Archive />}
-                                onConfirm={() =>
-                                    router.delete(tenant.path(`/pipelines/${pipeline.id}`), { preserveScroll: true })
-                                }
+                                onConfirm={() => router.delete(`/pipelines/${pipeline.id}`, { preserveScroll: true })}
                             >
                                 Archive
                             </ConfirmButton>
@@ -178,7 +175,7 @@ function PipelineCard({
                     onSubmit={(event) => {
                         event.preventDefault();
                         stage.transform((data) => ({ ...data, rot_days: data.rot_days || null }));
-                        stage.post(tenant.path(`/pipelines/${pipeline.id}/stages`), {
+                        stage.post(`/pipelines/${pipeline.id}/stages`, {
                             preserveScroll: true,
                             onSuccess: () => stage.reset(),
                         });
@@ -243,7 +240,6 @@ function StageRow({
     onUp?: () => void;
     onDown?: () => void;
 }) {
-    const tenant = useTenant();
     const form = useForm({
         name: stage.name,
         probability: String(stage.probability),
@@ -305,14 +301,14 @@ function StageRow({
                         disabled={!form.isDirty}
                         onClick={() => {
                             form.transform((data) => ({ ...data, rot_days: data.rot_days || null }));
-                            form.put(tenant.path(`/stages/${stage.id}`), { preserveScroll: true });
+                            form.put(`/stages/${stage.id}`, { preserveScroll: true });
                         }}
                     >
                         Save
                     </Button>
                     <ConfirmButton
                         icon={<X />}
-                        onConfirm={() => router.delete(tenant.path(`/stages/${stage.id}`), { preserveScroll: true })}
+                        onConfirm={() => router.delete(`/stages/${stage.id}`, { preserveScroll: true })}
                     >
                         Remove
                     </ConfirmButton>

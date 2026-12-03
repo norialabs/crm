@@ -26,6 +26,7 @@ export default function PortalLogin({ workspace, slug }: { workspace: string; sl
                 >
                     <Field label="Email" error={form.errors.email}>
                         <Input
+                            placeholder="you@partner.co.ke"
                             type="email"
                             autoFocus
                             autoComplete="email"

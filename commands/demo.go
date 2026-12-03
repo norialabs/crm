@@ -161,7 +161,7 @@ func (*DemoSeed) Run(ctx context.Context, c *console.Console) error {
 		return err
 	}
 
-	c.Successf("Demo workspace ready at /w/%s. Sign in as %s.", workspace.Slug, email)
+	c.Successf("Demo workspace %s is ready. Sign in as %s.", workspace.Name, email)
 
 	return nil
 }

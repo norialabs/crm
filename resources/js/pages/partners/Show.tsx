@@ -72,7 +72,7 @@ export default function PartnerShow(props: Props) {
         <>
             <Head title={partner.name} />
             <PageHeader
-                eyebrow={<Link href={tenant.path('/partners')}>Partners</Link>}
+                eyebrow={<Link href={'/partners'}>Partners</Link>}
                 title={
                     <span className="flex items-center gap-3">
                         {partner.name} <Badge tone={partnerTone(partner.status)}>{partner.status}</Badge>
@@ -163,7 +163,7 @@ export default function PartnerShow(props: Props) {
                                             <tr key={deal.id} className="hover:bg-accent/60">
                                                 <Td>
                                                     <Link
-                                                        href={tenant.path(`/deals/${deal.id}`)}
+                                                        href={`/deals/${deal.id}`}
                                                         className="font-medium hover:text-primary"
                                                     >
                                                         {deal.title}
@@ -217,7 +217,7 @@ export default function PartnerShow(props: Props) {
                                     {contacts.map((contact) => (
                                         <li key={contact.id} className="border-b border-rule px-4 py-2.5 last:border-0">
                                             <Link
-                                                href={tenant.path(`/contacts/${contact.id}`)}
+                                                href={`/contacts/${contact.id}`}
                                                 className="text-sm hover:text-primary"
                                             >
                                                 {fullName(contact)}
@@ -238,10 +238,7 @@ export default function PartnerShow(props: Props) {
                             </Panel>
                         )}
                         <div className="flex justify-end">
-                            <ConfirmButton
-                                icon={<Trash2 />}
-                                onConfirm={() => router.delete(tenant.path(`/partners/${partner.id}`))}
-                            >
+                            <ConfirmButton icon={<Trash2 />} onConfirm={() => router.delete(`/partners/${partner.id}`)}>
                                 Delete
                             </ConfirmButton>
                         </div>
@@ -277,7 +274,6 @@ function Authorised({
     authorised: Authorisation[];
     lookups: Lookups;
 }) {
-    const tenant = useTenant();
     const form = useForm({ product_id: '', commission_percent: '' });
     const available = lookups.products.filter(
         (product) => !authorised.some((entry) => entry.product_id === product.id),
@@ -306,7 +302,7 @@ function Authorised({
                                 icon={<X />}
                                 aria-label="Remove product"
                                 onConfirm={() =>
-                                    router.delete(tenant.path(`/partners/${partner.id}/products/${entry.id}`), {
+                                    router.delete(`/partners/${partner.id}/products/${entry.id}`, {
                                         preserveScroll: true,
                                     })
                                 }
@@ -321,7 +317,7 @@ function Authorised({
                     onSubmit={(event) => {
                         event.preventDefault();
                         form.transform((data) => ({ ...data, commission_percent: data.commission_percent || null }));
-                        form.post(tenant.path(`/partners/${partner.id}/products`), {
+                        form.post(`/partners/${partner.id}/products`, {
                             preserveScroll: true,
                             onSuccess: () => form.reset(),
                         });
@@ -375,7 +371,6 @@ function PortalPanel({
     users: Props['portal_users'];
     registrations: Props['registrations'];
 }) {
-    const tenant = useTenant();
     const [inviting, setInviting] = useState(false);
     const invite = useForm({ name: '', email: '' });
     const pending = registrations.filter((registration) => registration.status === 'pending');
@@ -426,7 +421,7 @@ function PortalPanel({
                                         tone="primary"
                                         onClick={() =>
                                             router.put(
-                                                tenant.path(`/registrations/${registration.id}`),
+                                                `/registrations/${registration.id}`,
                                                 { decision: 'approve' },
                                                 { preserveScroll: true },
                                             )
@@ -438,7 +433,7 @@ function PortalPanel({
                                         confirmLabel="Decline"
                                         onConfirm={() =>
                                             router.put(
-                                                tenant.path(`/registrations/${registration.id}`),
+                                                `/registrations/${registration.id}`,
                                                 { decision: 'reject' },
                                                 { preserveScroll: true },
                                             )
@@ -450,7 +445,7 @@ function PortalPanel({
                             )}
                             {registration.deal_id && (
                                 <Link
-                                    href={tenant.path(`/deals/${registration.deal_id}`)}
+                                    href={`/deals/${registration.deal_id}`}
                                     className="text-xs text-primary hover:underline"
                                 >
                                     Open the deal
@@ -478,9 +473,7 @@ function PortalPanel({
                             <ConfirmButton
                                 icon={<Trash2 />}
                                 aria-label={`Remove ${user.name}`}
-                                onConfirm={() =>
-                                    router.delete(tenant.path(`/portal-users/${user.id}`), { preserveScroll: true })
-                                }
+                                onConfirm={() => router.delete(`/portal-users/${user.id}`, { preserveScroll: true })}
                             />
                         </li>
                     ))}
@@ -491,7 +484,7 @@ function PortalPanel({
                     className="space-y-3"
                     onSubmit={(event) => {
                         event.preventDefault();
-                        invite.post(tenant.path(`/partners/${partnerId}/portal-users`), {
+                        invite.post(`/partners/${partnerId}/portal-users`, {
                             preserveScroll: true,
                             onSuccess: () => {
                                 invite.reset();
@@ -502,6 +495,7 @@ function PortalPanel({
                 >
                     <Field label="Name" error={invite.errors.name}>
                         <Input
+                            placeholder="Wanjiku Mwangi"
                             autoFocus
                             value={invite.data.name}
                             onChange={(event) => invite.setData('name', event.target.value)}
@@ -509,6 +503,7 @@ function PortalPanel({
                     </Field>
                     <Field label="Email" error={invite.errors.email}>
                         <Input
+                            placeholder="name@partner.co.ke"
                             type="email"
                             value={invite.data.email}
                             onChange={(event) => invite.setData('email', event.target.value)}

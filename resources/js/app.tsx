@@ -1,7 +1,8 @@
 import '../css/app.css';
-import { createInertiaApp, router } from '@inertiajs/react';
+import { createInertiaApp, http, router } from '@inertiajs/react';
 import { AppLayout, GuestLayout, PortalGuestLayout, PortalLayout } from '@/layouts';
 import { registerCurrencies } from '@/lib/format';
+import { followWorkspace, workspaceHeader } from '@/lib/http';
 import { registerOffline } from '@/lib/offline';
 import type { SharedProps } from '@/types';
 
@@ -14,6 +15,7 @@ void createInertiaApp({
     },
     withApp: (app, { page }) => {
         registerCurrencies((page.props as unknown as SharedProps).currencies);
+        followWorkspace((page.props as unknown as SharedProps).tenant?.workspace_id);
         return app;
     },
     layout: (name) => {
@@ -25,6 +27,11 @@ void createInertiaApp({
 });
 
 registerOffline();
+
+router.on('navigate', (event) =>
+    followWorkspace((event.detail.page.props as unknown as SharedProps).tenant?.workspace_id),
+);
+http.onRequest((config) => ({ ...config, headers: { ...config.headers, ...workspaceHeader() } }));
 
 if (import.meta.env.DEV && typeof document !== 'undefined') {
     document.addEventListener('laravel:restarted', (event) => {

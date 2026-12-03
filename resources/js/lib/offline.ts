@@ -2,9 +2,9 @@ import { router } from '@inertiajs/react';
 import { xsrfToken } from '@/lib/http';
 import type { SharedProps } from '@/types';
 
-async function syncCaptures(slug: string) {
+async function syncCaptures(workspace: string) {
     const registration = await navigator.serviceWorker.ready;
-    registration.active?.postMessage({ type: 'sync', slug, token: xsrfToken() });
+    registration.active?.postMessage({ type: 'sync', workspace, token: xsrfToken() });
 }
 
 export function registerOffline() {
@@ -13,15 +13,15 @@ export function registerOffline() {
     void navigator.serviceWorker.register('/sw.js');
 
     const remember = (props: SharedProps) => {
-        const slug = props.tenant?.slug;
-        if (!slug) return;
-        localStorage.setItem('noria.workspace', slug);
-        if (navigator.onLine) void syncCaptures(slug);
+        const workspace = props.tenant?.workspace_id;
+        if (!workspace) return;
+        localStorage.setItem('noria.workspace', workspace);
+        if (navigator.onLine) void syncCaptures(workspace);
     };
 
     router.on('navigate', (event) => remember(event.detail.page.props as unknown as SharedProps));
     window.addEventListener('online', () => {
-        const slug = localStorage.getItem('noria.workspace');
-        if (slug) void syncCaptures(slug);
+        const workspace = localStorage.getItem('noria.workspace');
+        if (workspace) void syncCaptures(workspace);
     });
 }

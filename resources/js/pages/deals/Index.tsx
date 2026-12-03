@@ -52,14 +52,13 @@ interface Props {
 }
 
 export default function DealsIndex(props: Props) {
-    const tenant = useTenant();
     const [creating, setCreating] = useState<string | null>(null);
     const [q, setQ] = useState(props.filters.q ?? '');
 
     const navigate = (changes: Partial<Filters>) => {
         const next = { ...props.filters, view: props.view, pipeline: props.pipeline_id, ...changes };
         const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== null && value !== ''));
-        router.get(tenant.path('/deals'), query, { preserveState: true, preserveScroll: true, replace: true });
+        router.get('/deals', query, { preserveState: true, preserveScroll: true, replace: true });
     };
 
     useEffect(() => {
@@ -221,7 +220,7 @@ function Board({
 
         setPlacement((current) => ({ ...current, [dealId]: stageId }));
         router.put(
-            tenant.path(`/deals/${dealId}/stage`),
+            `/deals/${dealId}/stage`,
             { pipeline_stage_id: stageId },
             {
                 preserveScroll: true,
@@ -296,7 +295,7 @@ function Board({
                                     )}
                                 >
                                     <Link
-                                        href={tenant.path(`/deals/${deal.id}`)}
+                                        href={`/deals/${deal.id}`}
                                         className="line-clamp-2 text-sm font-medium hover:text-primary"
                                     >
                                         {deal.title}
@@ -362,7 +361,6 @@ function Board({
 }
 
 function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: Lookups; extras: ListExtras }) {
-    const tenant = useTenant();
     const selection = useSelection(page.data.map((deal) => deal.id));
     const stages = lookups.pipelines.flatMap((pipeline) =>
         pipeline.stages.map((stage) => ({
@@ -409,10 +407,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                     />
                                 </Td>
                                 <Td>
-                                    <Link
-                                        href={tenant.path(`/deals/${deal.id}`)}
-                                        className="font-medium hover:text-primary"
-                                    >
+                                    <Link href={`/deals/${deal.id}`} className="font-medium hover:text-primary">
                                         {deal.title}
                                     </Link>
                                     <span className="block text-xs text-muted-foreground">

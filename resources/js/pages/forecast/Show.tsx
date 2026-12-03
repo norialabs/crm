@@ -69,7 +69,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
     const tenant = useTenant();
     const currency = tenant.currency;
     const go = (month: string, span = period.span) =>
-        router.get(tenant.path('/forecast'), { month, span }, { preserveScroll: true });
+        router.get('/forecast', { month, span }, { preserveScroll: true });
     const total = (key: keyof Row) => rows.reduce((sum, row) => sum + (row[key] as number), 0);
     const quota = total('quota_minor');
     const won = total('won_minor');
@@ -221,10 +221,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                 {deals.map((deal) => (
                                     <tr key={deal.id}>
                                         <Td>
-                                            <Link
-                                                href={tenant.path(`/deals/${deal.id}`)}
-                                                className="font-medium hover:text-primary"
-                                            >
+                                            <Link href={`/deals/${deal.id}`} className="font-medium hover:text-primary">
                                                 {deal.title}
                                             </Link>
                                         </Td>
@@ -244,7 +241,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                                     value={deal.chosen ? deal.category : ''}
                                                     onChange={(event) =>
                                                         router.put(
-                                                            tenant.path(`/deals/${deal.id}/forecast`),
+                                                            `/deals/${deal.id}/forecast`,
                                                             { category: event.target.value || null },
                                                             { preserveScroll: true },
                                                         )
@@ -271,7 +268,6 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
 }
 
 function QuotaInput({ row, month, currency }: { row: Row; month: string; currency: string }) {
-    const tenant = useTenant();
     const [value, setValue] = useState(row.month_quota_minor ? toMajor(row.month_quota_minor, currency) : '');
 
     return (
@@ -279,11 +275,7 @@ function QuotaInput({ row, month, currency }: { row: Row; month: string; currenc
             className="ml-auto w-28"
             onSubmit={(event) => {
                 event.preventDefault();
-                router.put(
-                    tenant.path('/quotas'),
-                    { user_id: row.user_id, month, amount: value || '0' },
-                    { preserveScroll: true },
-                );
+                router.put('/quotas', { user_id: row.user_id, month, amount: value || '0' }, { preserveScroll: true });
             }}
         >
             <Input

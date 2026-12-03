@@ -61,7 +61,7 @@ export function AssistantPanel({ entity, id, summary }: { entity: Entity; id: st
 
     const summarize = () =>
         router.post(
-            tenant.path(`/records/${entity}/${id}/ai/summary`),
+            `/records/${entity}/${id}/ai/summary`,
             {},
             {
                 preserveScroll: true,
@@ -71,7 +71,7 @@ export function AssistantPanel({ entity, id, summary }: { entity: Entity; id: st
         );
 
     const add = (suggestion: AISuggestion) => {
-        createTask(tenant.path('/activities'), entity, id, suggestion, tenant.user_id);
+        createTask('/activities', entity, id, suggestion, tenant.user_id);
         setCreated((current) => [...current, suggestion.subject]);
     };
 
@@ -170,7 +170,6 @@ function Suggestions({
 }
 
 function NotesForm({ entity, id, onDone }: { entity: Entity; id: string; onDone: () => void }) {
-    const tenant = useTenant();
     const { errors } = useShared();
     const [transcript, setTranscript] = useState('');
     const [file, setFile] = useState<File | null>(null);
@@ -181,7 +180,7 @@ function NotesForm({ entity, id, onDone }: { entity: Entity; id: string; onDone:
             className="space-y-3"
             onSubmit={(event) => {
                 event.preventDefault();
-                router.post(tenant.path(`/records/${entity}/${id}/ai/notes`), file ? { file } : { transcript }, {
+                router.post(`/records/${entity}/${id}/ai/notes`, file ? { file } : { transcript }, {
                     forceFormData: !!file,
                     preserveScroll: true,
                     onStart: () => setBusy(true),
@@ -195,7 +194,12 @@ function NotesForm({ entity, id, onDone }: { entity: Entity; id: string; onDone:
                 error={errors.transcript ?? errors.ai}
                 hint="Paste a call or meeting transcript, or attach a .txt, .vtt or .srt file."
             >
-                <Textarea rows={10} value={transcript} onChange={(event) => setTranscript(event.target.value)} />
+                <Textarea
+                    placeholder="Paste the call or meeting transcript"
+                    rows={10}
+                    value={transcript}
+                    onChange={(event) => setTranscript(event.target.value)}
+                />
             </Field>
             <input
                 type="file"
@@ -224,7 +228,6 @@ export function DraftButton({
     channel: Channel;
     onDraft: (draft: { subject: string; body: string }) => void;
 }) {
-    const tenant = useTenant();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [instruction, setInstruction] = useState('');
@@ -235,7 +238,7 @@ export function DraftButton({
         setError(null);
         try {
             onDraft(
-                await postJSON<{ subject: string; body: string }>(tenant.path(`/records/${entity}/${id}/ai/draft`), {
+                await postJSON<{ subject: string; body: string }>(`/records/${entity}/${id}/ai/draft`, {
                     channel,
                     instruction: instruction || null,
                 }),
@@ -261,6 +264,7 @@ export function DraftButton({
                         error={error ?? undefined}
                     >
                         <Textarea
+                            placeholder="Propose a meeting next week"
                             autoFocus
                             value={instruction}
                             onChange={(event) => setInstruction(event.target.value)}
@@ -330,7 +334,7 @@ export function AskDrawer() {
         const history = turns.slice(-10);
         setTurns([...turns, { role: 'user', content: text }]);
         try {
-            const result = await postJSON<{ answer: string }>(`/w/${tenant.slug}/ask`, { question: text, history });
+            const result = await postJSON<{ answer: string }>('/ask', { question: text, history });
             setTurns((current) => [...current, { role: 'assistant', content: result.answer }]);
         } catch (failure) {
             setError(failure instanceof RequestError ? failure.message : 'The assistant could not answer.');

@@ -3,6 +3,7 @@ package workspaces
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 	"uuid"
 
@@ -101,6 +102,7 @@ func (f *Acceptance) Rules() validation.Rules {
 }
 
 type workspaceChoice struct {
+	ID       uuid.UUID   `json:"id"`
 	Slug     string      `json:"slug"`
 	Name     string      `json:"name"`
 	Currency string      `json:"currency"`
@@ -135,13 +137,26 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if len(memberships) == 1 && !query.All {
-		return web.Redirect("/w/" + memberships[0].Workspace.Slug)
+	chosen, err := tenancy.Chosen(r, user.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if !query.All {
+		for _, membership := range memberships {
+			if len(memberships) == 1 || (chosen != nil && *chosen == membership.WorkspaceID) {
+				if err := tenancy.SwitchTo(r, user.ID, membership.WorkspaceID); err != nil {
+					return web.Fail(err)
+				}
+				return web.Redirect("/")
+			}
+		}
 	}
 
 	workspaces := make([]workspaceChoice, 0, len(memberships))
 	for _, membership := range memberships {
 		workspaces = append(workspaces, workspaceChoice{
+			ID:       membership.WorkspaceID,
 			Slug:     membership.Workspace.Slug,
 			Name:     membership.Workspace.Name,
 			Currency: membership.Workspace.Currency,
@@ -167,7 +182,47 @@ func Store(r *web.Request) *web.Response {
 
 	notifications.Settle(r, notifications.Welcome(r, *user, workspace))
 
-	return web.Redirect("/w/" + workspace.Slug)
+	if err := tenancy.SwitchTo(r, user.ID, workspace.ID); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Redirect("/")
+}
+
+func Switch(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+	id, err := lookups.RouteID(r, "workspace")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := tenancy.SwitchTo(r, user.ID, id); err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Location("/")
+}
+
+func Open(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+	id, err := lookups.RouteID(r, "workspace")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := tenancy.SwitchTo(r, user.ID, id); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Redirect(localPath(r.URL.Query().Get("to")))
+}
+
+func localPath(target string) string {
+	if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") || strings.HasPrefix(target, "/\\") {
+		return "/"
+	}
+
+	return target
 }
 
 func ShowSettings(r *web.Request) *web.Response {
@@ -334,7 +389,7 @@ func StoreTelegramTest(r *web.Request) *web.Response {
 	message := telegram.Titled("🔔", "Noria CRM is connected").
 		Headline(workspace.Name).
 		Line("Deals won and lost, new deals, commission and new team members will be posted here.").
-		Button("Open pipeline", urls.To(r, tenant.Path("/deals")))
+		Button("Open pipeline", urls.To(r, tenancy.Link(tenant.WorkspaceID, "/deals")))
 
 	if err := telegram.SendNow(r, *workspace.TelegramChat, message); err != nil {
 		return web.Fail(lookups.Invalid("telegram_chat", err.Error()))
@@ -600,8 +655,6 @@ func AcceptInvitation(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 
-	slug := invitation.Workspace.Slug
-
 	user, err := joiningUser(r, *invitation, form)
 	if err != nil {
 		return web.Fail(err)
@@ -615,7 +668,11 @@ func AcceptInvitation(r *web.Request) *web.Response {
 
 	notifications.Settle(r, notifications.MemberJoined(r, workspaceID, user, role, inviterID))
 
-	return web.Redirect("/w/" + slug)
+	if err := tenancy.SwitchTo(r, user.ID, workspaceID); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Redirect("/")
 }
 
 func joiningUser(r *web.Request, invitation models.Invitation, form Acceptance) (models.User, error) {

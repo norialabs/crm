@@ -53,7 +53,7 @@ export function useTenant() {
 
     if (!tenant) throw new Error('This page needs a workspace.');
 
-    return { ...tenant, path: (rest = '') => `/w/${tenant.slug}${rest}` };
+    return tenant;
 }
 
 export function AppLayout({ children }: { children: ReactNode }) {
@@ -65,14 +65,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
     if (!tenant) return <>{children}</>;
 
-    const base = `/w/${tenant.slug}`;
     const current = url.split('?')[0] ?? '';
 
     const isActive = (path: string) => {
-        const target = `${base}${path}`;
-        if (path === '') return current === base || current === `${base}/`;
-        if (path === '/settings') return current.startsWith(`${base}/settings`);
-        return current === target || current.startsWith(`${target}/`);
+        if (path === '') return current === '/' || current === '';
+        if (path === '/settings') return current.startsWith('/settings');
+        return current === path || current.startsWith(`${path}/`);
     };
 
     const sidebar = (
@@ -89,7 +87,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 {navigation.map(({ label, path, icon: Icon }) => (
                     <Link
                         key={label}
-                        href={`${base}${path}`}
+                        href={path || '/'}
                         prefetch
                         className={cx(
                             'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors',
@@ -105,7 +103,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </nav>
             <div className="flex items-center gap-2 border-t px-3 py-3">
                 <Link
-                    href={`${base}/account`}
+                    href="/account"
                     title="Your account"
                     className="-m-1 flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 hover:bg-accent"
                 >
@@ -190,7 +188,9 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
                     {seats.map((seat) => (
                         <Link
                             key={seat.slug}
-                            href={`/w/${seat.slug}`}
+                            href={`/workspaces/${seat.id}/switch`}
+                            method="post"
+                            as="button"
                             className={cx(
                                 'flex items-center justify-between px-3 py-2 text-sm hover:bg-accent',
                                 seat.slug === slug && 'font-medium',
@@ -472,13 +472,12 @@ export function PortalGuestLayout({ children }: { children: ReactNode }) {
 }
 
 export function SettingsTabs({ current }: { current: string }) {
-    const tenant = useTenant();
     const tabs = [
-        { key: 'workspace', label: 'Workspace and team', href: tenant.path('/settings') },
-        { key: 'pipelines', label: 'Pipelines', href: tenant.path('/settings/pipelines') },
-        { key: 'fields', label: 'Fields and tags', href: tenant.path('/settings/fields') },
-        { key: 'access', label: 'Access and integrations', href: tenant.path('/settings/access') },
-        { key: 'imports', label: 'Imports', href: tenant.path('/settings/imports') },
+        { key: 'workspace', label: 'Workspace and team', href: '/settings' },
+        { key: 'pipelines', label: 'Pipelines', href: '/settings/pipelines' },
+        { key: 'fields', label: 'Fields and tags', href: '/settings/fields' },
+        { key: 'access', label: 'Access and integrations', href: '/settings/access' },
+        { key: 'imports', label: 'Imports', href: '/settings/imports' },
     ];
 
     return (

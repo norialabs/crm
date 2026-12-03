@@ -36,6 +36,7 @@ from_stage_id = "pipeline_stages"
 to_stage_id = "pipeline_stages"
 stage_id = "pipeline_stages"
 option_id = "custom_field_options"
+current_workspace_id = "workspaces"
 
 [columns.widths]
 currency = { width = 3, standard = "ISO 4217" }

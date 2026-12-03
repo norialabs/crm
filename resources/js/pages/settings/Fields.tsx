@@ -14,7 +14,7 @@ import {
     Select,
     Textarea,
 } from '@/components/ui';
-import { SettingsTabs, useShared, useTenant } from '@/layouts';
+import { SettingsTabs, useShared } from '@/layouts';
 import type { CustomField, Entity, FieldKind, Tag } from '@/types';
 
 interface Props {
@@ -50,7 +50,6 @@ export default function FieldsSettings({ fields, tags, kinds, colors, can_manage
     const [editing, setEditing] = useState<CustomField | 'new' | null>(null);
     const [entity, setEntity] = useState<Entity>('deal');
     const [tagEditing, setTagEditing] = useState<Tag | 'new' | null>(null);
-    const tenant = useTenant();
 
     return (
         <>
@@ -117,7 +116,7 @@ export default function FieldsSettings({ fields, tags, kinds, colors, can_manage
                                                             icon={<Archive />}
                                                             confirmLabel="Archive"
                                                             onConfirm={() =>
-                                                                router.delete(tenant.path(`/fields/${field.id}`), {
+                                                                router.delete(`/fields/${field.id}`, {
                                                                     preserveScroll: true,
                                                                 })
                                                             }
@@ -164,7 +163,7 @@ export default function FieldsSettings({ fields, tags, kinds, colors, can_manage
                                                     icon={<Trash2 />}
                                                     aria-label={`Delete ${tag.name}`}
                                                     onConfirm={() =>
-                                                        router.delete(tenant.path(`/tags/${tag.id}`), {
+                                                        router.delete(`/tags/${tag.id}`, {
                                                             preserveScroll: true,
                                                         })
                                                     }
@@ -222,7 +221,6 @@ function FieldForm({
     kinds: FieldKind[];
     onDone: () => void;
 }) {
-    const tenant = useTenant();
     const { errors } = useShared();
     const [label, setLabel] = useState(field?.label ?? '');
     const [kind, setKind] = useState<FieldKind>(field?.kind ?? 'text');
@@ -242,12 +240,17 @@ function FieldForm({
                     onFinish: () => setProcessing(false),
                     onSuccess: onDone,
                 };
-                if (field) router.put(tenant.path(`/fields/${field.id}`), data, visit);
-                else router.post(tenant.path('/fields'), data, visit);
+                if (field) router.put(`/fields/${field.id}`, data, visit);
+                else router.post('/fields', data, visit);
             }}
         >
             <Field label="Label" error={errors.label}>
-                <Input autoFocus value={label} onChange={(event) => setLabel(event.target.value)} />
+                <Input
+                    placeholder="Industry"
+                    autoFocus
+                    value={label}
+                    onChange={(event) => setLabel(event.target.value)}
+                />
             </Field>
             <Field label="Type" error={errors.kind} hint={field ? 'The type is fixed once a field exists.' : undefined}>
                 <Select value={kind} disabled={!!field} onChange={(event) => setKind(event.target.value as FieldKind)}>
@@ -264,7 +267,12 @@ function FieldForm({
                     error={errors.options}
                     hint="One per line. Removing a choice keeps it on records that already have it."
                 >
-                    <Textarea rows={5} value={options} onChange={(event) => setOptions(event.target.value)} />
+                    <Textarea
+                        placeholder="One choice per line"
+                        rows={5}
+                        value={options}
+                        onChange={(event) => setOptions(event.target.value)}
+                    />
                 </Field>
             )}
             <div className="flex justify-end">
@@ -277,7 +285,6 @@ function FieldForm({
 }
 
 function TagForm({ tag, colors, onDone }: { tag: Tag | null; colors: string[]; onDone: () => void }) {
-    const tenant = useTenant();
     const { errors } = useShared();
     const [name, setName] = useState(tag?.name ?? '');
     const [color, setColor] = useState(tag?.color ?? 'slate');
@@ -288,12 +295,17 @@ function TagForm({ tag, colors, onDone }: { tag: Tag | null; colors: string[]; o
             onSubmit={(event) => {
                 event.preventDefault();
                 const visit = { preserveScroll: true, onSuccess: onDone };
-                if (tag) router.put(tenant.path(`/tags/${tag.id}`), { name, color }, visit);
-                else router.post(tenant.path('/tags'), { name, color }, visit);
+                if (tag) router.put(`/tags/${tag.id}`, { name, color }, visit);
+                else router.post('/tags', { name, color }, visit);
             }}
         >
             <Field label="Name" error={errors.name}>
-                <Input autoFocus value={name} onChange={(event) => setName(event.target.value)} />
+                <Input
+                    placeholder="Key account"
+                    autoFocus
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                />
             </Field>
             <Field label="Colour">
                 <div className="flex flex-wrap gap-2">

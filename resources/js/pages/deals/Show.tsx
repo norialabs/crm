@@ -63,7 +63,7 @@ export default function DealShow({
             <Head title={deal.title} />
             <PageHeader
                 eyebrow={
-                    <Link href={tenant.path(`/deals?pipeline=${deal.pipeline_id}`)} className="hover:text-foreground">
+                    <Link href={`/deals?pipeline=${deal.pipeline_id}`} className="hover:text-foreground">
                         {deal.pipeline?.name ?? 'Deals'}
                     </Link>
                 }
@@ -87,7 +87,7 @@ export default function DealShow({
                                     icon={<Trophy />}
                                     onClick={() =>
                                         router.post(
-                                            tenant.path(`/deals/${deal.id}/outcome`),
+                                            `/deals/${deal.id}/outcome`,
                                             { outcome: 'won' },
                                             { preserveScroll: true },
                                         )
@@ -102,9 +102,7 @@ export default function DealShow({
                         ) : (
                             <Button
                                 icon={<RotateCcw />}
-                                onClick={() =>
-                                    router.delete(tenant.path(`/deals/${deal.id}/outcome`), { preserveScroll: true })
-                                }
+                                onClick={() => router.delete(`/deals/${deal.id}/outcome`, { preserveScroll: true })}
                             >
                                 Reopen
                             </Button>
@@ -126,7 +124,7 @@ export default function DealShow({
                                     disabled={!open || current}
                                     onClick={() =>
                                         router.put(
-                                            tenant.path(`/deals/${deal.id}/stage`),
+                                            `/deals/${deal.id}/stage`,
                                             { pipeline_stage_id: stage.id },
                                             { preserveScroll: true },
                                         )
@@ -181,7 +179,7 @@ export default function DealShow({
                             <Detail label="Organization">
                                 {deal.organization ? (
                                     <Link
-                                        href={tenant.path(`/organizations/${deal.organization.id}`)}
+                                        href={`/organizations/${deal.organization.id}`}
                                         className="hover:text-primary"
                                     >
                                         {deal.organization.name}
@@ -192,10 +190,7 @@ export default function DealShow({
                             </Detail>
                             <Detail label="Contact">
                                 {deal.contact ? (
-                                    <Link
-                                        href={tenant.path(`/contacts/${deal.contact.id}`)}
-                                        className="hover:text-primary"
-                                    >
+                                    <Link href={`/contacts/${deal.contact.id}`} className="hover:text-primary">
                                         {fullName(deal.contact)}
                                     </Link>
                                 ) : (
@@ -204,10 +199,7 @@ export default function DealShow({
                             </Detail>
                             <Detail label="Source">
                                 {deal.partner ? (
-                                    <Link
-                                        href={tenant.path(`/partners/${deal.partner.id}`)}
-                                        className="hover:text-primary"
-                                    >
+                                    <Link href={`/partners/${deal.partner.id}`} className="hover:text-primary">
                                         {deal.partner.name}
                                     </Link>
                                 ) : (
@@ -288,10 +280,7 @@ export default function DealShow({
                     </Panel>
 
                     <div className="flex justify-end">
-                        <ConfirmButton
-                            icon={<Trash2 />}
-                            onConfirm={() => router.delete(tenant.path(`/deals/${deal.id}`))}
-                        >
+                        <ConfirmButton icon={<Trash2 />} onConfirm={() => router.delete(`/deals/${deal.id}`)}>
                             Delete
                         </ConfirmButton>
                     </div>
@@ -328,7 +317,6 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
 }
 
 function LoseDialog({ deal, open, onClose }: { deal: Deal; open: boolean; onClose: () => void }) {
-    const tenant = useTenant();
     const form = useForm({ outcome: 'lost', lost_reason: '' });
     const reasons = ['Price', 'Went with a competitor', 'No budget', 'No decision', 'Timing', 'Not a fit'];
 
@@ -338,7 +326,7 @@ function LoseDialog({ deal, open, onClose }: { deal: Deal; open: boolean; onClos
                 className="space-y-4"
                 onSubmit={(event) => {
                     event.preventDefault();
-                    form.post(tenant.path(`/deals/${deal.id}/outcome`), { preserveScroll: true, onSuccess: onClose });
+                    form.post(`/deals/${deal.id}/outcome`, { preserveScroll: true, onSuccess: onClose });
                 }}
             >
                 <div className="flex flex-wrap gap-1.5">
@@ -380,7 +368,6 @@ function LoseDialog({ deal, open, onClose }: { deal: Deal; open: boolean; onClos
 }
 
 function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookups: Lookups }) {
-    const tenant = useTenant();
     const [adding, setAdding] = useState(false);
     const form = useForm({ product_id: '', quantity: '1', unit_price: '', discount_percent: '' });
     const total = lines.reduce((sum, line) => sum + lineTotal(line), 0);
@@ -452,7 +439,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                                         icon={<X />}
                                         aria-label="Remove line"
                                         onConfirm={() =>
-                                            router.delete(tenant.path(`/deals/${deal.id}/products/${line.id}`), {
+                                            router.delete(`/deals/${deal.id}/products/${line.id}`, {
                                                 preserveScroll: true,
                                             })
                                         }
@@ -485,7 +472,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                             unit_price: data.unit_price || null,
                             discount_percent: data.discount_percent || null,
                         }));
-                        form.post(tenant.path(`/deals/${deal.id}/products`), {
+                        form.post(`/deals/${deal.id}/products`, {
                             preserveScroll: true,
                             onSuccess: () => {
                                 form.reset();
@@ -552,7 +539,6 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
 }
 
 function QuotesPanel({ deal, quotes }: { deal: Deal; quotes: Quote[] }) {
-    const tenant = useTenant();
     const forecastLabels = { pipeline: 'Pipeline', best_case: 'Best case', commit: 'Commit', omitted: 'Omitted' };
 
     return (
@@ -560,7 +546,7 @@ function QuotesPanel({ deal, quotes }: { deal: Deal; quotes: Quote[] }) {
             title="Quotes"
             flush
             actions={
-                <Button size="sm" icon={<Plus />} onClick={() => router.post(tenant.path(`/deals/${deal.id}/quotes`))}>
+                <Button size="sm" icon={<Plus />} onClick={() => router.post(`/deals/${deal.id}/quotes`)}>
                     New quote
                 </Button>
             }
@@ -574,10 +560,7 @@ function QuotesPanel({ deal, quotes }: { deal: Deal; quotes: Quote[] }) {
                             key={quote.id}
                             className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
                         >
-                            <Link
-                                href={tenant.path(`/quotes/${quote.id}`)}
-                                className="min-w-0 flex-1 text-sm hover:text-primary"
-                            >
+                            <Link href={`/quotes/${quote.id}`} className="min-w-0 flex-1 text-sm hover:text-primary">
                                 <span className="figure">Q-{String(quote.number).padStart(4, '0')}</span>{' '}
                                 <span className="text-muted-foreground">{quote.title}</span>
                             </Link>
@@ -598,7 +581,7 @@ function QuotesPanel({ deal, quotes }: { deal: Deal; quotes: Quote[] }) {
                             value={deal.forecast_category ?? ''}
                             onChange={(event) =>
                                 router.put(
-                                    tenant.path(`/deals/${deal.id}/forecast`),
+                                    `/deals/${deal.id}/forecast`,
                                     { category: event.target.value || null },
                                     { preserveScroll: true },
                                 )

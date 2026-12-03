@@ -1,4 +1,4 @@
-const SHELL = 'noria-shell-v1';
+const SHELL = 'noria-shell-v2';
 const ASSETS = 'noria-assets-v1';
 const SHELL_FILES = ['/capture.html', '/brand/favicon.svg', '/brand/icon-192.png'];
 const DB = 'noria-capture';
@@ -80,38 +80,45 @@ function transact(mode, work) {
 
 const queued = () => transact('readonly', (store) => store.getAll());
 
-async function sync(slug, token) {
-    const items = await queued();
-    if (items.length === 0) return { pending: 0, synced: 0 };
+async function sync(workspace, token) {
+    const all = await queued();
+    const items = all.filter((item) => !item.workspace || item.workspace === workspace);
+    const elsewhere = all.length > items.length;
+    if (items.length === 0) return { pending: all.length, synced: 0, elsewhere };
 
-    const response = await fetch(`/w/${slug}/captures`, {
+    const response = await fetch('/captures', {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-XSRF-TOKEN': token },
+        headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            'X-XSRF-TOKEN': token,
+            'X-Workspace': workspace,
+        },
         body: JSON.stringify({
             items: items.map(({ id, kind, text, due_at }) => ({ id, kind, text, due_at: due_at || null })),
         }),
     });
-    if (response.status === 401 || response.status === 419)
-        return { pending: items.length, synced: 0, signedOut: true };
-    if (!response.ok) return { pending: items.length, synced: 0, failed: true };
+    if (response.status === 401 || response.status === 419) return { pending: all.length, synced: 0, signedOut: true };
+    if (response.status === 409) return { pending: all.length, synced: 0, elsewhere: true };
+    if (!response.ok) return { pending: all.length, synced: 0, failed: true };
 
     const { saved } = await response.json();
     await transact('readwrite', (store) => saved.forEach((id) => store.delete(id)));
 
-    return { pending: items.length - saved.length, synced: saved.length };
+    return { pending: all.length - saved.length, synced: saved.length, elsewhere };
 }
 
 self.addEventListener('message', (event) => {
-    const { type, item, slug, token } = event.data || {};
+    const { type, item, workspace, token } = event.data || {};
     const reply = (value) => event.ports[0]?.postMessage(value);
     const task =
         type === 'queue'
             ? transact('readwrite', (store) => store.put(item))
                   .then(() => queued())
                   .then((items) => ({ pending: items.length }))
-            : type === 'sync' && slug
-              ? sync(slug, token)
+            : type === 'sync' && workspace
+              ? sync(workspace, token)
               : queued().then((items) => ({ pending: items.length, items }));
 
     event.waitUntil(task.then(reply, (error) => reply({ error: String(error) })));

@@ -151,13 +151,14 @@ export function ConfirmButton({
 const control =
     'w-full rounded-md border border-input bg-card px-3 text-sm text-foreground placeholder:text-muted-foreground/70 transition-[border-color,box-shadow] focus:border-ring focus:outline-none focus:ring-3 focus:ring-ring/15 disabled:opacity-60';
 
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { dense?: boolean }>(
-    function Input({ className, dense, ...props }, ref) {
-        return <input ref={ref} className={cx(control, dense ? 'h-8' : 'h-11 sm:h-10', className)} {...props} />;
-    },
-);
+export const Input = forwardRef<
+    HTMLInputElement,
+    InputHTMLAttributes<HTMLInputElement> & { dense?: boolean; placeholder: string }
+>(function Input({ className, dense, ...props }, ref) {
+    return <input ref={ref} className={cx(control, dense ? 'h-8' : 'h-11 sm:h-10', className)} {...props} />;
+});
 
-export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { placeholder: string }) {
     const [visible, setVisible] = useState(false);
 
     return (
@@ -175,10 +176,10 @@ export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>,
     );
 }
 
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(
-    { className, rows = 3, ...props },
-    ref,
-) {
+export const Textarea = forwardRef<
+    HTMLTextAreaElement,
+    TextareaHTMLAttributes<HTMLTextAreaElement> & { placeholder: string }
+>(function Textarea({ className, rows = 3, ...props }, ref) {
     return (
         <textarea
             ref={ref}

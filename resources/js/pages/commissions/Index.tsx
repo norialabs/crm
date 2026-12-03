@@ -19,7 +19,7 @@ export default function CommissionsIndex({ commissions, totals, partners, filter
     const navigate = (changes: Partial<Props['filters']>) => {
         const next = { ...filters, ...changes };
         const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get(tenant.path('/commissions'), query, { preserveState: true, replace: true });
+        router.get('/commissions', query, { preserveState: true, replace: true });
     };
 
     return (

@@ -112,7 +112,7 @@ func TestANewEmailConfirmedByCodeSetsUpAWorkspaceWithoutAPassword(t *testing.T) 
 		"workspace": {"Noria Technologies"},
 		"currency":  {"KES"},
 	}).
-		AssertRedirect("/w/noria-technologies").
+		AssertRedirect("/").
 		AssertAuthenticated()
 
 	user := userWithEmail(t, client, "wanjiku@example.com")
@@ -233,7 +233,7 @@ func TestANewGoogleUserFinishesSignUpWithTheirNameFilledIn(t *testing.T) {
 		"name":      {"Baraka Otieno"},
 		"workspace": {"Otieno Traders"},
 		"currency":  {"KES"},
-	}).AssertRedirect("/w/otieno-traders")
+	}).AssertRedirect("/")
 
 	user := userWithEmail(t, client, "baraka@example.com")
 	identity := identityWhere(t, client, "user_id", user.ID)

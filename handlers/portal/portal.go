@@ -451,7 +451,7 @@ func Register(r *web.Request) *web.Response {
 }
 
 func announce(ctx context.Context, visitor Visitor, registration models.DealRegistration) error {
-	url := urls.To(ctx, "/w/"+visitor.Workspace.Slug+"/partners/"+visitor.Partner.ID.String())
+	url := urls.To(ctx, tenancy.Link(visitor.Workspace.ID, "/partners/"+visitor.Partner.ID.String()))
 	value := ""
 	if registration.EstimatedValueMinor > 0 {
 		value = money.Display(registration.EstimatedValueMinor, registration.Currency)

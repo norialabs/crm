@@ -64,7 +64,7 @@ export function Composer({
             onSubmit={(event) => {
                 event.preventDefault();
                 form.transform((data) => ({ ...data, due_at: data.due_at || null }));
-                form.post(tenant.path('/activities'), {
+                form.post('/activities', {
                     preserveScroll: true,
                     onSuccess: () => form.reset('subject', 'body', 'due_at'),
                 });
@@ -168,7 +168,7 @@ export function Timeline({ activities }: { activities: Activity[] }) {
                                 <span className="text-sm font-medium">{activity.subject}</span>
                                 {activity.deal && (
                                     <Link
-                                        href={tenant.path(`/deals/${activity.deal.id}`)}
+                                        href={`/deals/${activity.deal.id}`}
                                         className="text-xs text-primary hover:underline"
                                     >
                                         {activity.deal.title}
@@ -191,9 +191,7 @@ export function Timeline({ activities }: { activities: Activity[] }) {
                             {activity.due_at && <CompleteToggle activity={activity} />}
                             <ConfirmButton
                                 icon={<Trash2 />}
-                                onConfirm={() =>
-                                    router.delete(tenant.path(`/activities/${activity.id}`), { preserveScroll: true })
-                                }
+                                onConfirm={() => router.delete(`/activities/${activity.id}`, { preserveScroll: true })}
                             >
                                 Delete
                             </ConfirmButton>
@@ -206,7 +204,6 @@ export function Timeline({ activities }: { activities: Activity[] }) {
 }
 
 export function CompleteToggle({ activity }: { activity: Activity }) {
-    const tenant = useTenant();
     const done = activity.completed_at !== null;
 
     return (
@@ -214,7 +211,7 @@ export function CompleteToggle({ activity }: { activity: Activity }) {
             type="button"
             title={done ? 'Mark as not done' : 'Mark as done'}
             onClick={() => {
-                const url = tenant.path(`/activities/${activity.id}/completion`);
+                const url = `/activities/${activity.id}/completion`;
                 if (done) router.delete(url, { preserveScroll: true });
                 else router.post(url, {}, { preserveScroll: true });
             }}
@@ -247,10 +244,7 @@ export function TaskRow({ task, overdue }: { task: Activity; overdue?: boolean }
             <div className="min-w-0 flex-1">
                 <p className={cx('truncate text-sm', done && 'text-muted-foreground line-through')}>{task.subject}</p>
                 {about && (
-                    <Link
-                        href={tenant.path(about.href)}
-                        className="truncate text-xs text-muted-foreground hover:text-primary"
-                    >
+                    <Link href={about.href} className="truncate text-xs text-muted-foreground hover:text-primary">
                         {about.label}
                     </Link>
                 )}

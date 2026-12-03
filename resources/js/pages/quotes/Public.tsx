@@ -176,6 +176,7 @@ function AnswerForm({
                     <p className="text-sm">Type your name to accept this quote on behalf of your organization.</p>
                     <Field label="Full name" error={form.errors.name}>
                         <Input
+                            placeholder="Your full name"
                             autoFocus
                             value={form.data.name}
                             onChange={(event) => form.setData('name', event.target.value)}
@@ -183,6 +184,7 @@ function AnswerForm({
                     </Field>
                     <Field label="Email" error={form.errors.email}>
                         <Input
+                            placeholder="you@company.co.ke"
                             type="email"
                             value={form.data.email}
                             onChange={(event) => form.setData('email', event.target.value)}
@@ -192,6 +194,7 @@ function AnswerForm({
             ) : (
                 <Field label="Anything we should know? (optional)" error={form.errors.reason}>
                     <Textarea
+                        placeholder="Optional"
                         value={form.data.reason}
                         onChange={(event) => form.setData('reason', event.target.value)}
                     />

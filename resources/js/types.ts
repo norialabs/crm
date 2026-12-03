@@ -26,6 +26,7 @@ export interface Tenant {
 }
 
 export interface Seat {
+    id: string;
     slug: string;
     name: string;
     role: Role;

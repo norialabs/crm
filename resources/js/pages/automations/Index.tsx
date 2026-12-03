@@ -16,7 +16,7 @@ import {
     cx,
 } from '@/components/ui';
 import { ago } from '@/lib/format';
-import { useShared, useTenant } from '@/layouts';
+import { useShared } from '@/layouts';
 import type { CustomField, Lookups, Tag } from '@/types';
 
 interface Condition {
@@ -162,7 +162,6 @@ const blankAction = (kind = 'create_task'): Action => ({
 });
 
 export default function Automations(props: Props) {
-    const tenant = useTenant();
     const [editing, setEditing] = useState<Automation | 'new' | null>(null);
     const [sequence, setSequence] = useState<Sequence | 'new' | null>(null);
     const names = new Map(props.automations.map((automation) => [automation.id, automation.name]));
@@ -241,7 +240,7 @@ export default function Automations(props: Props) {
                                                     icon={<Trash2 />}
                                                     aria-label={`Remove ${automation.name}`}
                                                     onConfirm={() =>
-                                                        router.delete(tenant.path(`/automations/${automation.id}`), {
+                                                        router.delete(`/automations/${automation.id}`, {
                                                             preserveScroll: true,
                                                         })
                                                     }
@@ -291,7 +290,7 @@ export default function Automations(props: Props) {
                                                     icon={<Trash2 />}
                                                     aria-label={`Remove ${item.name}`}
                                                     onConfirm={() =>
-                                                        router.delete(tenant.path(`/sequences/${item.id}`), {
+                                                        router.delete(`/sequences/${item.id}`, {
                                                             preserveScroll: true,
                                                         })
                                                     }
@@ -377,7 +376,6 @@ function AutomationForm({
     onDone,
     ...props
 }: Props & { automation: Automation | null; onDone: () => void }) {
-    const tenant = useTenant();
     const { errors } = useShared();
     const form = useForm({
         name: automation?.name ?? '',
@@ -438,6 +436,7 @@ function AutomationForm({
         }
         return (
             <Input
+                placeholder="Value to compare"
                 value={condition.value ?? ''}
                 onChange={(event) => setCondition(index, { value: event.target.value })}
             />
@@ -450,13 +449,14 @@ function AutomationForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (automation) form.put(tenant.path(`/automations/${automation.id}`), options);
-                else form.post(tenant.path('/automations'), options);
+                if (automation) form.put(`/automations/${automation.id}`, options);
+                else form.post('/automations', options);
             }}
         >
             <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
                 <Field label="Name" error={form.errors.name}>
                     <Input
+                        placeholder="Nudge owners on stalled deals"
                         autoFocus
                         value={form.data.name}
                         onChange={(event) => form.setData('name', event.target.value)}
@@ -667,6 +667,7 @@ function ActionFields({
                         Due in
                         <div className="w-16 shrink-0">
                             <Input
+                                placeholder="1"
                                 inputMode="numeric"
                                 aria-label="Due in days"
                                 className="text-center"
@@ -769,7 +770,6 @@ function ActionFields({
 }
 
 function SequenceForm({ sequence, onDone }: { sequence: Sequence | null; onDone: () => void }) {
-    const tenant = useTenant();
     const { errors } = useShared();
     const form = useForm({
         name: sequence?.name ?? '',
@@ -791,13 +791,14 @@ function SequenceForm({ sequence, onDone }: { sequence: Sequence | null; onDone:
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (sequence) form.put(tenant.path(`/sequences/${sequence.id}`), options);
-                else form.post(tenant.path('/sequences'), options);
+                if (sequence) form.put(`/sequences/${sequence.id}`, options);
+                else form.post('/sequences', options);
             }}
         >
             <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto]">
                 <Field label="Name" error={form.errors.name}>
                     <Input
+                        placeholder="New lead follow-up"
                         autoFocus
                         value={form.data.name}
                         onChange={(event) => form.setData('name', event.target.value)}
@@ -823,26 +824,31 @@ function SequenceForm({ sequence, onDone }: { sequence: Sequence | null; onDone:
             {form.data.steps.map((step, index) => (
                 <div key={index} className="space-y-2 rounded-md border p-3">
                     <div className="flex items-center gap-2">
-                        <span className="eyebrow w-14">Step {index + 1}</span>
-                        <Input
-                            className="w-28"
-                            inputMode="numeric"
-                            aria-label="Wait days"
-                            value={step.wait_days}
-                            onChange={(event) => setStep(index, { wait_days: Number(event.target.value) || 0 })}
-                        />
-                        <span className="text-xs text-muted-foreground">
+                        <span className="eyebrow shrink-0 whitespace-nowrap">Step {index + 1}</span>
+                        <div className="w-16 shrink-0">
+                            <Input
+                                placeholder="0"
+                                className="text-center"
+                                inputMode="numeric"
+                                aria-label="Wait days"
+                                value={step.wait_days}
+                                onChange={(event) => setStep(index, { wait_days: Number(event.target.value) || 0 })}
+                            />
+                        </div>
+                        <span className="min-w-0 flex-1 text-xs text-muted-foreground">
                             days {index === 0 ? 'after enrolling' : 'after the last step'}
                         </span>
-                        <Select
-                            value={step.channel}
-                            onChange={(event) => setStep(index, { channel: event.target.value as Step['channel'] })}
-                        >
-                            <option value="email">Email</option>
-                            <option value="whatsapp">WhatsApp</option>
-                            <option value="sms">SMS</option>
-                            <option value="task">Task for me</option>
-                        </Select>
+                        <div className="w-36 shrink-0">
+                            <Select
+                                value={step.channel}
+                                onChange={(event) => setStep(index, { channel: event.target.value as Step['channel'] })}
+                            >
+                                <option value="email">Email</option>
+                                <option value="whatsapp">WhatsApp</option>
+                                <option value="sms">SMS</option>
+                                <option value="task">Task for me</option>
+                            </Select>
+                        </div>
                         <Button
                             tone="ghost"
                             aria-label="Remove step"

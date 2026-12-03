@@ -2,7 +2,6 @@ import { Head, Link, router } from '@inertiajs/react';
 import { ArrowLeftRight, Merge } from 'lucide-react';
 import { useState } from 'react';
 import { Badge, Button, Empty, PageHeader, Segmented, Table, Td, Th } from '@/components/ui';
-import { useTenant } from '@/layouts';
 import type { Uuid } from '@/types';
 
 type Kind = 'contact' | 'organization' | 'partner';
@@ -21,7 +20,6 @@ interface Pair {
 const paths: Record<Kind, string> = { contact: '/contacts', organization: '/organizations', partner: '/partners' };
 
 export default function Duplicates({ entity, pairs }: { entity: Kind; pairs: Pair[] }) {
-    const tenant = useTenant();
     const [flipped, setFlipped] = useState<Record<string, boolean>>({});
 
     return (
@@ -30,7 +28,7 @@ export default function Duplicates({ entity, pairs }: { entity: Kind; pairs: Pai
             <PageHeader eyebrow="Data quality" title="Possible duplicates">
                 <Segmented
                     value={entity}
-                    onChange={(next) => router.get(tenant.path('/duplicates'), { entity: next })}
+                    onChange={(next) => router.get('/duplicates', { entity: next })}
                     options={[
                         { value: 'contact', label: 'Contacts' },
                         { value: 'organization', label: 'Organizations' },
@@ -77,7 +75,7 @@ export default function Duplicates({ entity, pairs }: { entity: Kind; pairs: Pai
                                         <tr key={key}>
                                             <Td>
                                                 <Link
-                                                    href={tenant.path(`${paths[entity]}/${keep.id}`)}
+                                                    href={`${paths[entity]}/${keep.id}`}
                                                     className="font-medium hover:text-primary"
                                                 >
                                                     {keep.name}
@@ -100,7 +98,7 @@ export default function Duplicates({ entity, pairs }: { entity: Kind; pairs: Pai
                                             </Td>
                                             <Td>
                                                 <Link
-                                                    href={tenant.path(`${paths[entity]}/${drop.id}`)}
+                                                    href={`${paths[entity]}/${drop.id}`}
                                                     className="hover:text-primary"
                                                 >
                                                     {drop.name}
@@ -122,7 +120,7 @@ export default function Duplicates({ entity, pairs }: { entity: Kind; pairs: Pai
                                                     icon={<Merge />}
                                                     onClick={() =>
                                                         router.post(
-                                                            tenant.path('/merges'),
+                                                            '/merges',
                                                             { entity, survivor_id: keep.id, duplicate_id: drop.id },
                                                             { preserveScroll: true },
                                                         )

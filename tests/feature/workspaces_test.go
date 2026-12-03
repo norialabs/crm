@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -29,7 +30,7 @@ func TestRegisteringCreatesAWorkspaceWithAnOwnerAndAPipeline(t *testing.T) {
 			"workspace": {"Noria Technologies"},
 			"currency":  {"kes"},
 		}).
-		AssertRedirect("/w/noria-technologies")
+		AssertRedirect("/")
 
 	user, err := model.Query[models.User]().WhereEq("email", "wanjiku@example.com").First(client.Context())
 	if err != nil {
@@ -107,7 +108,46 @@ func TestOutsidersCannotOpenAWorkspace(t *testing.T) {
 	_, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	outsider, _ := tests.OwnerWithWorkspace(t, client, "Globex")
 
-	client.ActingAs(&outsider).Get(tests.Path(workspace, "/settings")).AssertNotFound()
+	client.ActingAs(&outsider).Post("/workspaces/"+workspace.ID.String()+"/switch", nil).AssertNotFound()
+	client.ActingAs(&outsider).Get("/workspaces/" + workspace.ID.String() + "/open?to=/settings").AssertNotFound()
+	client.ActingAs(&outsider).Get("/settings").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("tenant.name", "Globex")
+	})
+}
+
+func TestTheCurrentWorkspaceFollowsThePersonAcrossSwitches(t *testing.T) {
+	client := tests.New(t)
+	owner, acme := tests.OwnerWithWorkspace(t, client, "Acme")
+	globex, err := actions.CreateWorkspace(client.Context(), owner, "Globex", "USD")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client.ActingAs(&owner).Get("/").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("tenant.name", "Acme").Count("seats", 2)
+	})
+
+	client.ActingAs(&owner).Post("/workspaces/"+globex.ID.String()+"/switch", nil).AssertRedirect("/")
+	client.ActingAs(&owner).Get("/deals").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("tenant.name", "Globex")
+	})
+
+	client.ActingAs(&owner).WithHeader("X-Workspace", acme.ID.String()).
+		PostJSON("/deals", map[string]string{"title": "Written from a stale tab"}).
+		AssertStatus(http.StatusConflict).AssertJSONPath("message", "You switched to Globex in another tab, so nothing was saved here.")
+
+	client.WithoutRedirects().ActingAs(&owner).Get("/workspaces/" + acme.ID.String() + "/open?to=/settings").AssertRedirect("/settings")
+	client.ActingAs(&owner).Get("/").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("tenant.name", "Acme")
+	})
+	client.WithoutRedirects().ActingAs(&owner).Get("/workspaces/" + acme.ID.String() + "/open?to=//evil.example.com").AssertRedirect("/")
+
+	deals := tests.Scoped(t, client, acme, func(ctx context.Context) (int, error) {
+		return model.Query[models.Deal]().WhereEq("workspace_id", acme.ID).WhereEq("title", "Written from a stale tab").Count(ctx)
+	})
+	if deals != 0 {
+		t.Error("a stale tab wrote into a workspace that is no longer current")
+	}
 }
 
 func TestRowsAreInvisibleWithoutAWorkspaceInScope(t *testing.T) {
@@ -248,7 +288,7 @@ func TestRemovingAMemberHandsTheirDealsToWhoeverRemovedThem(t *testing.T) {
 		t.Errorf("deal owner = %v, want %v", handedOver.OwnerID, owner.ID)
 	}
 
-	client.ActingAs(&seller).Get(tests.Path(workspace, "/deals")).AssertNotFound()
+	client.WithoutRedirects().ActingAs(&seller).Get("/deals").AssertRedirect("/workspaces")
 }
 
 func TestARemovedMemberKeepsTheirSeatAndGetsItBackWhenInvitedAgain(t *testing.T) {

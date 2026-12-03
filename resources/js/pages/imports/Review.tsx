@@ -322,6 +322,7 @@ export default function ReviewImport(props: Props) {
                                                     <td key={field.key} className="border-b border-rule px-1.5 py-1.5">
                                                         <input
                                                             aria-label={`${field.label}, row ${index + 1}`}
+                                                            placeholder={field.label}
                                                             title={issue}
                                                             disabled={isSkipped}
                                                             value={payload[index]?.[field.key] ?? ''}

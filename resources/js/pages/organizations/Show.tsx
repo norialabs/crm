@@ -38,7 +38,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
         <>
             <Head title={organization.name} />
             <PageHeader
-                eyebrow={<Link href={tenant.path('/organizations')}>Organizations</Link>}
+                eyebrow={<Link href={'/organizations'}>Organizations</Link>}
                 title={organization.name}
                 actions={
                     <>
@@ -54,7 +54,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                                 icon={<Sparkles />}
                                 onClick={() =>
                                     router.post(
-                                        tenant.path(`/organizations/${organization.id}/enrichment`),
+                                        `/organizations/${organization.id}/enrichment`,
                                         {},
                                         { preserveScroll: true },
                                     )
@@ -134,7 +134,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                                     >
                                         <div className="min-w-0 flex-1">
                                             <Link
-                                                href={tenant.path(`/deals/${deal.id}`)}
+                                                href={`/deals/${deal.id}`}
                                                 className="block truncate text-sm hover:text-primary"
                                             >
                                                 {deal.title}
@@ -169,10 +169,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                             <ul>
                                 {contacts.map((contact) => (
                                     <li key={contact.id} className="border-b border-rule px-4 py-2.5 last:border-0">
-                                        <Link
-                                            href={tenant.path(`/contacts/${contact.id}`)}
-                                            className="text-sm hover:text-primary"
-                                        >
+                                        <Link href={`/contacts/${contact.id}`} className="text-sm hover:text-primary">
                                             {fullName(contact)}
                                         </Link>
                                         <p className="text-xs text-muted-foreground">
@@ -193,7 +190,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                     <div className="flex justify-end">
                         <ConfirmButton
                             icon={<Trash2 />}
-                            onConfirm={() => router.delete(tenant.path(`/organizations/${organization.id}`))}
+                            onConfirm={() => router.delete(`/organizations/${organization.id}`)}
                         >
                             Delete
                         </ConfirmButton>

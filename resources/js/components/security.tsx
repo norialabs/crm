@@ -100,6 +100,7 @@ export function TwoFactorPanel({ security, path }: { security: Security; path: s
                         </p>
                         <Field label="Code from the app" error={confirm.errors.code}>
                             <Input
+                                placeholder="123456"
                                 inputMode="numeric"
                                 autoComplete="one-time-code"
                                 className="figure w-40 tracking-[0.3em]"
@@ -132,6 +133,7 @@ export function TwoFactorPanel({ security, path }: { security: Security; path: s
                     >
                         <Field label="Current code to turn off" error={disable.errors.code}>
                             <Input
+                                placeholder="123456"
                                 inputMode="numeric"
                                 className="figure w-36 tracking-[0.3em]"
                                 value={disable.data.code}

@@ -3,7 +3,6 @@ import { Inbox as InboxIcon, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { MessageRow } from '@/components/messages';
 import { Empty, Input, PageHeader, Pagination, Segmented } from '@/components/ui';
-import { useTenant } from '@/layouts';
 import type { Channel, MailboxConnection, Message, Paginated } from '@/types';
 
 interface Props {
@@ -13,11 +12,10 @@ interface Props {
 }
 
 export default function Inbox({ messages, filters, mailboxes }: Props) {
-    const tenant = useTenant();
     const [q, setQ] = useState(filters.q ?? '');
     const navigate = (changes: Partial<Props['filters']>) => {
         const next = { ...filters, ...changes };
-        router.get(tenant.path('/inbox'), Object.fromEntries(Object.entries(next).filter(([, value]) => value)), {
+        router.get('/inbox', Object.fromEntries(Object.entries(next).filter(([, value]) => value)), {
             preserveState: true,
             replace: true,
         });
@@ -71,7 +69,7 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
                     <p className="mb-3 text-sm text-muted-foreground">
                         <InboxIcon className="mr-1 inline size-4" />
                         Connect your mailbox on{' '}
-                        <Link href={tenant.path('/account')} className="text-primary hover:underline">
+                        <Link href={'/account'} className="text-primary hover:underline">
                             your account
                         </Link>{' '}
                         to bring in email and meetings with your contacts.

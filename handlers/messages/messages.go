@@ -411,7 +411,7 @@ func Callback(r *web.Request) *web.Response {
 	if !ok || query.Get("state") != saved.State {
 		return web.Redirect("/workspaces")
 	}
-	back := "/w/" + saved.Workspace + "/account"
+	back := "/account"
 	if query.Get("code") == "" {
 		inertia.Flash(r, "toast", "The mailbox wasn't connected.")
 		return web.Redirect(back)

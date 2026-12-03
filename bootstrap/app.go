@@ -86,6 +86,7 @@ func Options() laravel.Options {
 }
 
 type seat struct {
+	ID   uuid.UUID   `json:"id"`
 	Slug string      `json:"slug"`
 	Name string      `json:"name"`
 	Role models.Role `json:"role"`
@@ -123,7 +124,7 @@ func seats(ctx context.Context, user models.User) ([]seat, error) {
 
 	result := make([]seat, 0, len(memberships))
 	for _, membership := range memberships {
-		result = append(result, seat{Slug: membership.Workspace.Slug, Name: membership.Workspace.Name, Role: membership.Role})
+		result = append(result, seat{ID: membership.WorkspaceID, Slug: membership.Workspace.Slug, Name: membership.Workspace.Name, Role: membership.Role})
 	}
 
 	slices.SortStableFunc(result, func(a, b seat) int {

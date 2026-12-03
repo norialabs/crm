@@ -1,3 +1,13 @@
+let pageWorkspace: string | undefined;
+
+export function followWorkspace(id: string | undefined) {
+    pageWorkspace = id;
+}
+
+export function workspaceHeader(): Record<string, string> {
+    return pageWorkspace ? { 'X-Workspace': pageWorkspace } : {};
+}
+
 export function xsrfToken(): string {
     const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
     return match ? decodeURIComponent(match[1] ?? '') : '';
@@ -22,6 +32,7 @@ export async function postJSON<T>(url: string, body: unknown = {}, method = 'POS
             'Content-Type': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
             'X-XSRF-TOKEN': xsrfToken(),
+            ...workspaceHeader(),
         },
         body: JSON.stringify(body),
     });

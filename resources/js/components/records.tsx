@@ -29,7 +29,7 @@ import {
 } from '@/components/ui';
 import { AssistantPanel } from '@/components/assistant';
 import { MessagesPanel } from '@/components/messages';
-import { ago, dateTime, money } from '@/lib/format';
+import { ago, currencySymbol, dateTime, money } from '@/lib/format';
 import { useShared, useTenant } from '@/layouts';
 import type {
     Choice,
@@ -86,8 +86,8 @@ export function TagChips({ tags }: { tags?: Tag[] }) {
     );
 }
 
-function recordPath(tenantPath: (rest?: string) => string, entity: Entity, id: string, rest: string) {
-    return tenantPath(`/records/${entity}/${id}${rest}`);
+function recordPath(entity: Entity, id: string, rest: string) {
+    return `/records/${entity}/${id}${rest}`;
 }
 
 export function RecordPanels({
@@ -123,7 +123,7 @@ export function DetailsPanel({ entity, id, fields }: { entity: Entity; id: strin
             <Panel title="Details">
                 <p className="text-sm text-muted-foreground">
                     Track what matters to your business with{' '}
-                    <Link href={tenant.path('/settings/fields')} className="text-primary hover:underline">
+                    <Link href={'/settings/fields'} className="text-primary hover:underline">
                         custom fields
                     </Link>
                     .
@@ -200,7 +200,6 @@ function FieldEditor({
     fields: FieldEntry[];
     onDone: () => void;
 }) {
-    const tenant = useTenant();
     const { errors } = useShared();
     const [values, setValues] = useState<Record<string, string[]>>(() =>
         Object.fromEntries(fields.map((entry) => [entry.field.id, entry.values])),
@@ -215,7 +214,7 @@ function FieldEditor({
             onSubmit={(event) => {
                 event.preventDefault();
                 router.put(
-                    recordPath(tenant.path, entity, id, '/fields'),
+                    recordPath(entity, id, '/fields'),
                     { values },
                     {
                         preserveScroll: true,
@@ -258,20 +257,40 @@ export function FieldInput({
 
     switch (field.kind) {
         case 'long_text':
-            return <Textarea value={single} onChange={(event) => setSingle(event.target.value)} />;
+            return (
+                <Textarea
+                    placeholder={field.label}
+                    value={single}
+                    onChange={(event) => setSingle(event.target.value)}
+                />
+            );
         case 'number':
-            return <Input inputMode="decimal" value={single} onChange={(event) => setSingle(event.target.value)} />;
+            return (
+                <Input
+                    placeholder="0"
+                    inputMode="decimal"
+                    value={single}
+                    onChange={(event) => setSingle(event.target.value)}
+                />
+            );
         case 'money':
             return (
                 <Input
                     inputMode="decimal"
-                    placeholder={tenant.currency}
+                    placeholder={currencySymbol(tenant.currency)}
                     value={single}
                     onChange={(event) => setSingle(event.target.value)}
                 />
             );
         case 'date':
-            return <Input type="date" value={single} onChange={(event) => setSingle(event.target.value)} />;
+            return (
+                <Input
+                    placeholder="Pick a date"
+                    type="date"
+                    value={single}
+                    onChange={(event) => setSingle(event.target.value)}
+                />
+            );
         case 'boolean':
             return (
                 <Select value={single} onChange={(event) => setSingle(event.target.value)}>
@@ -322,19 +341,34 @@ export function FieldInput({
                 />
             );
         case 'email':
-            return <Input type="email" value={single} onChange={(event) => setSingle(event.target.value)} />;
+            return (
+                <Input
+                    placeholder="name@company.co.ke"
+                    type="email"
+                    value={single}
+                    onChange={(event) => setSingle(event.target.value)}
+                />
+            );
         case 'phone':
-            return <Input type="tel" value={single} onChange={(event) => setSingle(event.target.value)} />;
+            return (
+                <Input
+                    placeholder="+254 712 345 678"
+                    type="tel"
+                    value={single}
+                    onChange={(event) => setSingle(event.target.value)}
+                />
+            );
         default:
-            return <Input value={single} onChange={(event) => setSingle(event.target.value)} />;
+            return (
+                <Input placeholder={field.label} value={single} onChange={(event) => setSingle(event.target.value)} />
+            );
     }
 }
 
 export function TagsPanel({ entity, id, tags, allTags }: { entity: Entity; id: string; tags: Tag[]; allTags: Tag[] }) {
-    const tenant = useTenant();
     const [picking, setPicking] = useState(false);
     const [fresh, setFresh] = useState('');
-    const path = recordPath(tenant.path, entity, id, '/tags');
+    const path = recordPath(entity, id, '/tags');
 
     const save = (tagIds: string[], newTag?: string) =>
         router.put(
@@ -408,7 +442,6 @@ export function FilesPanel({
     id: string;
     attachments: Extras['attachments'];
 }) {
-    const tenant = useTenant();
     const input = useRef<HTMLInputElement>(null);
     const [uploading, setUploading] = useState(false);
     const { errors } = useShared();
@@ -427,7 +460,7 @@ export function FilesPanel({
                             const file = event.target.files?.[0];
                             if (!file) return;
                             router.post(
-                                recordPath(tenant.path, entity, id, '/attachments'),
+                                recordPath(entity, id, '/attachments'),
                                 { file },
                                 {
                                     forceFormData: true,
@@ -468,7 +501,7 @@ export function FilesPanel({
                             <FileText className="size-4 shrink-0 text-muted-foreground" />
                             <div className="min-w-0 flex-1">
                                 <a
-                                    href={tenant.path(`/attachments/${attachment.id}`)}
+                                    href={`/attachments/${attachment.id}`}
                                     className="block truncate text-sm hover:text-primary"
                                 >
                                     {attachment.file_name}
@@ -479,7 +512,7 @@ export function FilesPanel({
                                 </span>
                             </div>
                             <a
-                                href={tenant.path(`/attachments/${attachment.id}`)}
+                                href={`/attachments/${attachment.id}`}
                                 title="Download"
                                 className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                             >
@@ -489,7 +522,7 @@ export function FilesPanel({
                                 icon={<Trash2 />}
                                 aria-label="Remove file"
                                 onConfirm={() =>
-                                    router.delete(tenant.path(`/attachments/${attachment.id}`), {
+                                    router.delete(`/attachments/${attachment.id}`, {
                                         preserveScroll: true,
                                     })
                                 }
@@ -685,7 +718,6 @@ export function ListTools({
     filters: ListFilters;
     onChange: (changes: ListFilters) => void;
 }) {
-    const tenant = useTenant();
     const [saving, setSaving] = useState(false);
     const [name, setName] = useState('');
     const [shared, setShared] = useState(false);
@@ -765,7 +797,7 @@ export function ListTools({
                     onSubmit={(event) => {
                         event.preventDefault();
                         router.post(
-                            tenant.path('/views'),
+                            '/views',
                             { entity, name, query: current, shared },
                             {
                                 preserveScroll: true,
@@ -822,7 +854,7 @@ function ViewChip({ view, active, base }: { view: SavedView; active: boolean; ba
                     type="button"
                     aria-label={`Remove view ${view.name}`}
                     className="hover:text-destructive"
-                    onClick={() => router.delete(tenant.path(`/views/${view.id}`), { preserveScroll: true })}
+                    onClick={() => router.delete(`/views/${view.id}`, { preserveScroll: true })}
                 >
                     <X className="size-3" />
                 </button>
@@ -889,17 +921,12 @@ export function BulkBar({
     tags: Tag[];
     stages?: Array<{ id: string; label: string }>;
 }) {
-    const tenant = useTenant();
     const [tagId, setTagId] = useState('');
 
     if (selected.length === 0) return null;
 
     const apply = (action: string, extra: Record<string, string>) =>
-        router.post(
-            tenant.path('/bulk'),
-            { entity, action, ids: selected, ...extra },
-            { preserveScroll: true, onSuccess: onDone },
-        );
+        router.post('/bulk', { entity, action, ids: selected, ...extra }, { preserveScroll: true, onSuccess: onDone });
 
     return (
         <div className="sticky bottom-4 z-30 mx-auto mt-3 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 shadow-xl shadow-black/10">
@@ -1004,7 +1031,7 @@ export function CommandPalette() {
         }
         const controller = new AbortController();
         const timer = setTimeout(() => {
-            fetch(`/w/${tenant.slug}/search?q=${encodeURIComponent(query)}`, {
+            fetch(`/search?q=${encodeURIComponent(query)}`, {
                 headers: { Accept: 'application/json' },
                 signal: controller.signal,
             })

@@ -160,8 +160,6 @@ function Reveal({ title, value, note }: { title: string; value: string; note: st
 }
 
 function VisibilityPanel({ current }: { current: Visibility }) {
-    const tenant = useTenant();
-
     return (
         <Panel title="Who sees what" note="Owners and admins always see everything">
             <div className="grid gap-2 sm:grid-cols-3">
@@ -170,11 +168,7 @@ function VisibilityPanel({ current }: { current: Visibility }) {
                         key={option.value}
                         type="button"
                         onClick={() =>
-                            router.put(
-                                tenant.path('/visibility'),
-                                { visibility: option.value },
-                                { preserveScroll: true },
-                            )
+                            router.put('/visibility', { visibility: option.value }, { preserveScroll: true })
                         }
                         className={cx(
                             'rounded-md border p-3 text-left transition-colors',
@@ -191,7 +185,6 @@ function VisibilityPanel({ current }: { current: Visibility }) {
 }
 
 function TeamsPanel({ teams, members }: { teams: TeamView[]; members: Choice[] }) {
-    const tenant = useTenant();
     const [editing, setEditing] = useState<TeamView | 'new' | null>(null);
     const names = new Map(members.map((member) => [member.id, member.label]));
 
@@ -231,9 +224,7 @@ function TeamsPanel({ teams, members }: { teams: TeamView[]; members: Choice[] }
                             <ConfirmButton
                                 icon={<Trash2 />}
                                 aria-label={`Remove ${team.name}`}
-                                onConfirm={() =>
-                                    router.delete(tenant.path(`/teams/${team.id}`), { preserveScroll: true })
-                                }
+                                onConfirm={() => router.delete(`/teams/${team.id}`, { preserveScroll: true })}
                             />
                         </li>
                     ))}
@@ -257,7 +248,6 @@ function TeamsPanel({ teams, members }: { teams: TeamView[]; members: Choice[] }
 }
 
 function TeamForm({ team, members, onDone }: { team: TeamView | null; members: Choice[]; onDone: () => void }) {
-    const tenant = useTenant();
     const form = useForm({ name: team?.name ?? '', member_ids: team?.member_ids ?? [] });
 
     return (
@@ -266,12 +256,13 @@ function TeamForm({ team, members, onDone }: { team: TeamView | null; members: C
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (team) form.put(tenant.path(`/teams/${team.id}`), options);
-                else form.post(tenant.path('/teams'), options);
+                if (team) form.put(`/teams/${team.id}`, options);
+                else form.post('/teams', options);
             }}
         >
             <Field label="Name" error={form.errors.name}>
                 <Input
+                    placeholder="Sales East"
                     autoFocus
                     value={form.data.name}
                     onChange={(event) => form.setData('name', event.target.value)}
@@ -343,7 +334,7 @@ function TokensPanel({
                         ...data,
                         expires_in_days: data.expires_in_days ? Number(data.expires_in_days) : null,
                     }));
-                    form.post(tenant.path('/tokens'), { preserveScroll: true, onSuccess: () => form.reset() });
+                    form.post('/tokens', { preserveScroll: true, onSuccess: () => form.reset() });
                 }}
             >
                 <Field label="Name" error={form.errors.name}>
@@ -413,9 +404,7 @@ function TokensPanel({
                             <ConfirmButton
                                 icon={<Trash2 />}
                                 confirmLabel="Revoke"
-                                onConfirm={() =>
-                                    router.delete(tenant.path(`/tokens/${token.id}`), { preserveScroll: true })
-                                }
+                                onConfirm={() => router.delete(`/tokens/${token.id}`, { preserveScroll: true })}
                             >
                                 Revoke
                             </ConfirmButton>
@@ -428,7 +417,6 @@ function TokensPanel({
 }
 
 function WebhooksPanel({ webhooks, eventTypes }: { webhooks: WebhookView[]; eventTypes: string[] }) {
-    const tenant = useTenant();
     const [editing, setEditing] = useState<WebhookView | 'new' | null>(null);
     const [open, setOpen] = useState<string | null>(null);
 
@@ -476,7 +464,7 @@ function WebhooksPanel({ webhooks, eventTypes }: { webhooks: WebhookView[]; even
                                     aria-label={hook.disabled_at ? 'Resume' : 'Pause'}
                                     onClick={() =>
                                         router.put(
-                                            tenant.path(`/webhooks/${hook.id}`),
+                                            `/webhooks/${hook.id}`,
                                             {
                                                 url: hook.url,
                                                 description: hook.description,
@@ -495,9 +483,7 @@ function WebhooksPanel({ webhooks, eventTypes }: { webhooks: WebhookView[]; even
                                 <ConfirmButton
                                     icon={<Trash2 />}
                                     aria-label="Remove webhook"
-                                    onConfirm={() =>
-                                        router.delete(tenant.path(`/webhooks/${hook.id}`), { preserveScroll: true })
-                                    }
+                                    onConfirm={() => router.delete(`/webhooks/${hook.id}`, { preserveScroll: true })}
                                 />
                             </div>
                             {open === hook.id && (
@@ -549,9 +535,7 @@ function WebhooksPanel({ webhooks, eventTypes }: { webhooks: WebhookView[]; even
                                                                     icon={<RotateCcw />}
                                                                     onClick={() =>
                                                                         router.post(
-                                                                            tenant.path(
-                                                                                `/webhook-deliveries/${delivery.id}/retry`,
-                                                                            ),
+                                                                            `/webhook-deliveries/${delivery.id}/retry`,
                                                                             {},
                                                                             { preserveScroll: true },
                                                                         )
@@ -599,7 +583,6 @@ function WebhookForm({
     eventTypes: string[];
     onDone: () => void;
 }) {
-    const tenant = useTenant();
     const { errors } = useShared();
     const form = useForm({
         url: hook?.url ?? '',
@@ -621,8 +604,8 @@ function WebhookForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (hook) form.put(tenant.path(`/webhooks/${hook.id}`), options);
-                else form.post(tenant.path('/webhooks'), options);
+                if (hook) form.put(`/webhooks/${hook.id}`, options);
+                else form.post('/webhooks', options);
             }}
         >
             <Field label="Endpoint URL" error={form.errors.url}>
@@ -635,6 +618,7 @@ function WebhookForm({
             </Field>
             <Field label="Description" error={form.errors.description}>
                 <Input
+                    placeholder="What receives these events"
                     value={form.data.description}
                     onChange={(event) => form.setData('description', event.target.value)}
                 />
@@ -683,7 +667,6 @@ function WebhookForm({
 }
 
 function SSOPanel({ sso, scimUrl }: { sso: SSO | null; scimUrl: string }) {
-    const tenant = useTenant();
     const form = useForm({
         issuer: sso?.issuer ?? '',
         client_id: sso?.client_id ?? '',
@@ -701,14 +684,18 @@ function SSOPanel({ sso, scimUrl }: { sso: SSO | null; scimUrl: string }) {
                 onSubmit={(event) => {
                     event.preventDefault();
                     form.transform((data) => ({ ...data, client_secret: data.client_secret || null }));
-                    form.put(tenant.path('/sso'), {
+                    form.put('/sso', {
                         preserveScroll: true,
                         onSuccess: () => form.setData('client_secret', ''),
                     });
                 }}
             >
                 <Field label="Issuer URL" error={form.errors.issuer} hint="Such as https://your-org.okta.com">
-                    <Input value={form.data.issuer} onChange={(event) => form.setData('issuer', event.target.value)} />
+                    <Input
+                        placeholder="https://your-org.okta.com"
+                        value={form.data.issuer}
+                        onChange={(event) => form.setData('issuer', event.target.value)}
+                    />
                 </Field>
                 <Field label="Email domain" error={form.errors.email_domain}>
                     <Input
@@ -719,6 +706,7 @@ function SSOPanel({ sso, scimUrl }: { sso: SSO | null; scimUrl: string }) {
                 </Field>
                 <Field label="Client ID" error={form.errors.client_id}>
                     <Input
+                        placeholder="Client ID from your identity provider"
                         value={form.data.client_id}
                         onChange={(event) => form.setData('client_id', event.target.value)}
                     />
@@ -729,6 +717,7 @@ function SSOPanel({ sso, scimUrl }: { sso: SSO | null; scimUrl: string }) {
                     hint={sso ? 'Leave blank to keep the current secret.' : undefined}
                 >
                     <Input
+                        placeholder="Client secret"
                         type="password"
                         value={form.data.client_secret}
                         onChange={(event) => form.setData('client_secret', event.target.value)}
@@ -758,7 +747,7 @@ function SSOPanel({ sso, scimUrl }: { sso: SSO | null; scimUrl: string }) {
                     {sso ? (
                         <ConfirmButton
                             icon={<Trash2 />}
-                            onConfirm={() => router.delete(tenant.path('/sso'), { preserveScroll: true })}
+                            onConfirm={() => router.delete('/sso', { preserveScroll: true })}
                         >
                             Remove
                         </ConfirmButton>
@@ -779,11 +768,7 @@ function SSOPanel({ sso, scimUrl }: { sso: SSO | null; scimUrl: string }) {
                     size="sm"
                     icon={<KeyRound />}
                     onClick={() =>
-                        router.post(
-                            tenant.path('/tokens'),
-                            { name: 'SCIM provisioning', ability: 'scim' },
-                            { preserveScroll: true },
-                        )
+                        router.post('/tokens', { name: 'SCIM provisioning', ability: 'scim' }, { preserveScroll: true })
                     }
                 >
                     Create SCIM token

@@ -89,10 +89,10 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Get("/workspaces", workspaces.Index).Name("home")
 		route.Get("/mailboxes/callback", messages.Callback)
 		route.Post("/workspaces", workspaces.Store)
+		route.Post("/workspaces/{workspace}/switch", workspaces.Switch)
+		route.Get("/workspaces/{workspace}/open", workspaces.Open)
 
-		route.Prefix("/w/{workspace}").
-			Middleware(web.MiddlewareFunc(tenancy.Resolve)).
-			Group(workspaceRoutes)
+		route.Middleware(web.MiddlewareFunc(tenancy.Resolve)).Group(workspaceRoutes)
 	})
 
 	route.Fallback(func(*web.Request) *web.Response {

@@ -74,7 +74,13 @@ export default function Account({
                             />
                         </Field>
                         <Field label="Email">
-                            <Input value={account.email} disabled readOnly className="figure" />
+                            <Input
+                                placeholder="you@company.co.ke"
+                                value={account.email}
+                                disabled
+                                readOnly
+                                className="figure"
+                            />
                         </Field>
                         <FieldAction>
                             <Button

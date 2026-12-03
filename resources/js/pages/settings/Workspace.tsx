@@ -115,7 +115,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                         className="grid gap-4 sm:grid-cols-[1fr_16rem_auto] sm:items-start"
                         onSubmit={(event) => {
                             event.preventDefault();
-                            general.put(tenant.path('/settings'), { preserveScroll: true });
+                            general.put('/settings', { preserveScroll: true });
                         }}
                     >
                         <Field label="Name" error={general.errors.name}>
@@ -158,7 +158,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                         <span className="figure text-foreground">
                             {workspace.currency} ({currencySymbol(workspace.currency)})
                         </span>
-                        . Address <span className="figure text-foreground">/w/{workspace.slug}</span>.
+                        . Partner portal at <span className="figure text-foreground">/p/{workspace.slug}</span>.
                     </p>
                 </Panel>
 
@@ -168,7 +168,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                         onSubmit={(event) => {
                             event.preventDefault();
                             general.transform((data) => ({ ...data, telegram_chat: data.telegram_chat || null }));
-                            general.put(tenant.path('/settings'), { preserveScroll: true });
+                            general.put('/settings', { preserveScroll: true });
                         }}
                     >
                         <Field
@@ -198,9 +198,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                 <Button
                                     icon={<Send />}
                                     disabled={!workspace.telegram_chat || general.isDirty}
-                                    onClick={() =>
-                                        router.post(tenant.path('/telegram-test'), {}, { preserveScroll: true })
-                                    }
+                                    onClick={() => router.post('/telegram-test', {}, { preserveScroll: true })}
                                 >
                                     Send test
                                 </Button>
@@ -246,7 +244,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                                         value={member.role}
                                                         onChange={(event) =>
                                                             router.put(
-                                                                tenant.path(`/members/${member.id}`),
+                                                                `/members/${member.id}`,
                                                                 { role: event.target.value },
                                                                 { preserveScroll: true },
                                                             )
@@ -273,7 +271,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                                 <ConfirmButton
                                                     icon={isMe ? <LogOut /> : <UserMinus />}
                                                     onConfirm={() =>
-                                                        router.delete(tenant.path(`/members/${member.id}`), {
+                                                        router.delete(`/members/${member.id}`, {
                                                             preserveScroll: true,
                                                         })
                                                     }
@@ -298,7 +296,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                             className="grid gap-4 sm:grid-cols-[1fr_10rem_auto] sm:items-start"
                             onSubmit={(event) => {
                                 event.preventDefault();
-                                invite.post(tenant.path('/invitations'), {
+                                invite.post('/invitations', {
                                     preserveScroll: true,
                                     onSuccess: () => invite.reset('email'),
                                 });
@@ -371,7 +369,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                         <ConfirmButton
                                             icon={<X />}
                                             onConfirm={() =>
-                                                router.delete(tenant.path(`/invitations/${invitation.id}`), {
+                                                router.delete(`/invitations/${invitation.id}`, {
                                                     preserveScroll: true,
                                                 })
                                             }
@@ -390,7 +388,6 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
 }
 
 function QuoteDefaults({ workspace }: { workspace: Workspace }) {
-    const tenant = useTenant();
     const form = useForm({
         tax_percent: String((workspace.tax_bps ?? 0) / 100),
         quote_terms: workspace.quote_terms ?? '',
@@ -409,11 +406,12 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
                         tax_percent: data.tax_percent || '0',
                         quote_terms: data.quote_terms || null,
                     }));
-                    form.put(tenant.path('/settings'), { preserveScroll: true });
+                    form.put('/settings', { preserveScroll: true });
                 }}
             >
                 <Field label="Tax %" error={form.errors.tax_percent}>
                     <Input
+                        placeholder="16"
                         inputMode="decimal"
                         value={form.data.tax_percent}
                         onChange={(event) => form.setData('tax_percent', event.target.value)}
@@ -421,6 +419,7 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
                 </Field>
                 <Field label="Terms" error={form.errors.quote_terms}>
                     <Textarea
+                        placeholder="Payment due within 30 days"
                         rows={3}
                         value={form.data.quote_terms}
                         onChange={(event) => form.setData('quote_terms', event.target.value)}
@@ -443,7 +442,6 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
 }
 
 function Messaging({ messaging }: { messaging: { reach_hook: string; has_reach_secret: boolean } }) {
-    const tenant = useTenant();
     const form = useForm({ reach_signing_secret: '' });
 
     return (
@@ -454,7 +452,12 @@ function Messaging({ messaging }: { messaging: { reach_hook: string; has_reach_s
                     delivery events pointing at this address, then paste its signing secret here.
                 </p>
                 <div className="flex gap-2">
-                    <Input readOnly value={messaging.reach_hook} className="figure text-xs" />
+                    <Input
+                        placeholder="Webhook address"
+                        readOnly
+                        value={messaging.reach_hook}
+                        className="figure text-xs"
+                    />
                     <Button icon={<Copy />} onClick={() => navigator.clipboard?.writeText(messaging.reach_hook)}>
                         Copy
                     </Button>
@@ -463,7 +466,7 @@ function Messaging({ messaging }: { messaging: { reach_hook: string; has_reach_s
                     className="flex items-end gap-2"
                     onSubmit={(event) => {
                         event.preventDefault();
-                        form.put(tenant.path('/messaging'), { preserveScroll: true, onSuccess: () => form.reset() });
+                        form.put('/messaging', { preserveScroll: true, onSuccess: () => form.reset() });
                     }}
                 >
                     <Field
@@ -501,7 +504,6 @@ function Messaging({ messaging }: { messaging: { reach_hook: string; has_reach_s
 }
 
 function Assistant({ ai }: { ai: Props['ai'] }) {
-    const tenant = useTenant();
     const chosen = ai.models.find((option) => option.id === ai.model) ?? ai.models[0];
     const priceOf = (id: string) => ai.models.find((option) => option.id === id);
     const total = ai.usage.reduce((sum, row) => sum + row.input_tokens + row.output_tokens, 0);
@@ -527,7 +529,7 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                         disabled={!ai.configured}
                         checked={ai.enabled}
                         onChange={(event) =>
-                            router.put(tenant.path('/ai'), { enabled: event.target.checked }, { preserveScroll: true })
+                            router.put('/ai', { enabled: event.target.checked }, { preserveScroll: true })
                         }
                     />
                     <span>
@@ -543,9 +545,7 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                     <Select
                         disabled={!ai.configured}
                         value={ai.model ?? ''}
-                        onChange={(event) =>
-                            router.put(tenant.path('/ai'), { model: event.target.value }, { preserveScroll: true })
-                        }
+                        onChange={(event) => router.put('/ai', { model: event.target.value }, { preserveScroll: true })}
                     >
                         <option value="">Cheapest available{ai.models[0] ? ` (${ai.models[0].name})` : ''}</option>
                         {ai.models.map((option) => (
@@ -603,7 +603,6 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
 }
 
 function Privacy({ privacy }: { privacy: Props['privacy'] }) {
-    const tenant = useTenant();
     const form = useForm({
         message_retention_days: privacy.message_retention_days?.toString() ?? '',
         outreach_needs_consent: privacy.outreach_needs_consent,
@@ -621,7 +620,7 @@ function Privacy({ privacy }: { privacy: Props['privacy'] }) {
                             ? Number(data.message_retention_days)
                             : null,
                     }));
-                    form.put(tenant.path('/privacy'), { preserveScroll: true });
+                    form.put('/privacy', { preserveScroll: true });
                 }}
             >
                 <label className="flex items-start gap-2">

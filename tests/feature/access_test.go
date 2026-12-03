@@ -290,7 +290,7 @@ func TestSingleSignOnCreatesTheMemberAndSignsThemIn(t *testing.T) {
 	nonce = location.Query().Get("nonce")
 
 	neema := models.User{}
-	browser.Get("/sso/callback?code=abc&state=" + location.Query().Get("state")).AssertRedirect("/w/" + workspace.Slug)
+	browser.Get("/sso/callback?code=abc&state=" + location.Query().Get("state")).AssertRedirect("/")
 	neema = userWithEmail(t, client, "neema@acme.co.ke")
 	if neema.Name != "Neema Wairimu" {
 		t.Errorf("name = %q", neema.Name)

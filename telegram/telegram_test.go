@@ -21,17 +21,17 @@ func TestUserTextIsEscapedAndStructureIsKept(t *testing.T) {
 }
 
 func TestLocalLinksBecomeTextBecauseTelegramRefusesThemAsButtons(t *testing.T) {
-	local := Titled("🏆", "Deal won").Button("Open deal", "http://localhost:8600/w/acme/deals/1")
-	public := Titled("🏆", "Deal won").Button("Open deal", "https://crm.noria.co.ke/w/acme/deals/1")
+	local := Titled("🏆", "Deal won").Button("Open deal", "http://localhost:8600/deals/1")
+	public := Titled("🏆", "Deal won").Button("Open deal", "https://crm.noria.co.ke/deals/1")
 
 	if keyboard := local.Keyboard(); keyboard != nil {
 		t.Errorf("local keyboard = %v, want none", keyboard)
 	}
-	if !strings.HasSuffix(local.HTML(), `<a href="http://localhost:8600/w/acme/deals/1">Open deal</a>`) {
+	if !strings.HasSuffix(local.HTML(), `<a href="http://localhost:8600/deals/1">Open deal</a>`) {
 		t.Errorf("local HTML = %q, want it to end with the link", local.HTML())
 	}
 
-	want := map[string]any{"inline_keyboard": []any{[]any{map[string]any{"text": "Open deal", "url": "https://crm.noria.co.ke/w/acme/deals/1"}}}}
+	want := map[string]any{"inline_keyboard": []any{[]any{map[string]any{"text": "Open deal", "url": "https://crm.noria.co.ke/deals/1"}}}}
 	if got := public.Keyboard(); !reflect.DeepEqual(got, want) {
 		t.Errorf("public keyboard = %v, want %v", got, want)
 	}

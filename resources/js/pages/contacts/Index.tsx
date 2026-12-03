@@ -18,7 +18,6 @@ import {
     Th,
 } from '@/components/ui';
 import { fullName } from '@/lib/format';
-import { useTenant } from '@/layouts';
 import type { Contact, ListExtras, Lookups, Paginated } from '@/types';
 
 interface Props {
@@ -29,7 +28,6 @@ interface Props {
 }
 
 export default function ContactsIndex({ contacts, lookups, filters, extras }: Props) {
-    const tenant = useTenant();
     const selection = useSelection(contacts.data.map((contact) => contact.id));
     const [creating, setCreating] = useState(false);
     const [q, setQ] = useState(filters.q ?? '');
@@ -37,7 +35,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
     const navigate = (changes: Partial<Props['filters']>) => {
         const next = { ...filters, ...changes };
         const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get(tenant.path('/contacts'), query, { preserveState: true, replace: true });
+        router.get('/contacts', query, { preserveState: true, replace: true });
     };
 
     useEffect(() => {
@@ -54,7 +52,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                 title="Contacts"
                 actions={
                     <>
-                        <ButtonLink tone="ghost" icon={<Copy />} href={tenant.path('/duplicates?entity=contact')}>
+                        <ButtonLink tone="ghost" icon={<Copy />} href={'/duplicates?entity=contact'}>
                             Duplicates
                         </ButtonLink>
                         <ImportButton kind="contacts" />
@@ -128,7 +126,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                         </Td>
                                         <Td>
                                             <Link
-                                                href={tenant.path(`/contacts/${contact.id}`)}
+                                                href={`/contacts/${contact.id}`}
                                                 className="font-medium hover:text-primary"
                                             >
                                                 {fullName(contact)}

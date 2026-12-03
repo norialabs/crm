@@ -680,7 +680,7 @@ func containsUser(users []models.User, id uuid.UUID) bool {
 }
 
 func link(ctx context.Context, workspace models.Workspace, rest string) string {
-	return urls.To(ctx, "/w/"+workspace.Slug+rest)
+	return urls.To(ctx, tenancy.Link(workspace.ID, rest))
 }
 
 func day(moment time.Time, timezone string) string {

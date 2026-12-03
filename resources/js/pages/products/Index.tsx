@@ -22,7 +22,7 @@ export default function ProductsIndex({ products, filters }: Props) {
     const navigate = (changes: Partial<Props['filters']>) => {
         const next = { ...filters, ...changes };
         const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get(tenant.path('/products'), query, { preserveState: true, replace: true });
+        router.get('/products', query, { preserveState: true, replace: true });
     };
 
     useEffect(() => {
@@ -122,7 +122,7 @@ export default function ProductsIndex({ products, filters }: Props) {
                                                     <ConfirmButton
                                                         icon={product.archived_at ? <ArchiveRestore /> : <Archive />}
                                                         onConfirm={() =>
-                                                            router.delete(tenant.path(`/products/${product.id}`), {
+                                                            router.delete(`/products/${product.id}`, {
                                                                 preserveScroll: true,
                                                             })
                                                         }

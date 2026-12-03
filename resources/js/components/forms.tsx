@@ -92,8 +92,8 @@ export function DealForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (deal) form.put(tenant.path(`/deals/${deal.id}`), options);
-                else form.post(tenant.path('/deals'), options);
+                if (deal) form.put(`/deals/${deal.id}`, options);
+                else form.post('/deals', options);
             }}
         >
             <Field label="Title" error={form.errors.title}>
@@ -214,8 +214,8 @@ export function OrganizationForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (organization) form.put(tenant.path(`/organizations/${organization.id}`), options);
-                else form.post(tenant.path('/organizations'), options);
+                if (organization) form.put(`/organizations/${organization.id}`, options);
+                else form.post('/organizations', options);
             }}
         >
             <Field label="Name" error={form.errors.name}>
@@ -318,8 +318,8 @@ export function ContactForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (contact) form.put(tenant.path(`/contacts/${contact.id}`), options);
-                else form.post(tenant.path('/contacts'), options);
+                if (contact) form.put(`/contacts/${contact.id}`, options);
+                else form.post('/contacts', options);
             }}
         >
             <div className="grid gap-4 sm:grid-cols-2">
@@ -425,8 +425,8 @@ export function PartnerForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (partner) form.put(tenant.path(`/partners/${partner.id}`), options);
-                else form.post(tenant.path('/partners'), options);
+                if (partner) form.put(`/partners/${partner.id}`, options);
+                else form.post('/partners', options);
             }}
         >
             <Field label="Name" error={form.errors.name}>
@@ -548,8 +548,8 @@ export function ProductForm({ product, onDone }: { product?: Product; onDone: ()
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (product) form.put(tenant.path(`/products/${product.id}`), options);
-                else form.post(tenant.path('/products'), options);
+                if (product) form.put(`/products/${product.id}`, options);
+                else form.post('/products', options);
             }}
         >
             <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">

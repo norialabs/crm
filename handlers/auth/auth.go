@@ -284,8 +284,11 @@ func Register(r *web.Request) *web.Response {
 	if err := auth.Login(r, &user, true); err != nil {
 		return web.Fail(err)
 	}
+	if err := tenancy.SwitchTo(r, user.ID, workspace.ID); err != nil {
+		return web.Fail(err)
+	}
 
-	return web.Redirect("/w/" + workspace.Slug)
+	return web.Redirect("/")
 }
 
 func Logout(r *web.Request) *web.Response {
@@ -1511,16 +1514,14 @@ func SSOCallback(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	workspace, err := model.Find[models.Workspace](r, connection.WorkspaceID)
-	if err != nil {
-		return web.Fail(err)
-	}
-
 	if err := auth.Login(r, &user, true); err != nil {
 		return web.Fail(err)
 	}
+	if err := tenancy.SwitchTo(r, user.ID, connection.WorkspaceID); err != nil {
+		return web.Fail(err)
+	}
 
-	return web.Redirect("/w/" + workspace.Slug)
+	return web.Redirect("/")
 }
 
 func connectionFor(ctx context.Context, email string) (models.SSOConnection, bool, error) {

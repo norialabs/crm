@@ -2,7 +2,6 @@ import { usePage } from '@inertiajs/react';
 import { ChevronDown, Download, FileJson, FileSpreadsheet, FileText, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ButtonLink, cx } from '@/components/ui';
-import { useTenant } from '@/layouts';
 
 export type TransferKind = 'organizations' | 'contacts' | 'partners' | 'products' | 'deals' | 'activities';
 
@@ -23,17 +22,14 @@ export const formats = [
 ] as const;
 
 export function ImportButton({ kind }: { kind: TransferKind }) {
-    const tenant = useTenant();
-
     return (
-        <ButtonLink href={tenant.path(`/import/${kind}`)} icon={<Upload />}>
+        <ButtonLink href={`/import/${kind}`} icon={<Upload />}>
             Import
         </ButtonLink>
     );
 }
 
 export function ExportMenu({ list }: { list: string }) {
-    const tenant = useTenant();
     const { url } = usePage();
     const [open, setOpen] = useState(false);
     const menu = useRef<HTMLDivElement>(null);
@@ -53,7 +49,7 @@ export function ExportMenu({ list }: { list: string }) {
     const href = (format: string) => {
         const params = new URLSearchParams(query);
         params.set('format', format);
-        return `${tenant.path(`/${list}/export`)}?${params.toString()}`;
+        return `${`/${list}/export`}?${params.toString()}`;
     };
 
     return (

@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"testing"
 	"time"
@@ -117,7 +118,7 @@ func TestOfflineCapturesSyncOnceAsNotesAndTasks(t *testing.T) {
 
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/captures"), batch).AssertOK().AssertJSONPath("saved.1", "01938a6e-0000-7000-8000-000000000002")
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/captures"), batch).AssertOK()
-	client.ActingAs(&other).PostJSON(tests.Path(workspace, "/captures"), batch).AssertNotFound()
+	client.ActingAs(&other).WithHeader("X-Workspace", workspace.ID.String()).PostJSON("/captures", batch).AssertStatus(http.StatusConflict)
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/captures"), map[string]any{"items": []map[string]any{{"id": "nope", "kind": "call", "text": ""}}}).AssertUnprocessable()
 
 	captured := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Activity, error) {

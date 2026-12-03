@@ -250,6 +250,7 @@ function RegistrationForm({ slug, currency, onDone }: { slug: string; currency: 
         >
             <Field label="Company" error={form.errors.company_name} className="sm:col-span-2">
                 <Input
+                    placeholder="Company name"
                     autoFocus
                     value={form.data.company_name}
                     onChange={(event) => form.setData('company_name', event.target.value)}
@@ -257,12 +258,14 @@ function RegistrationForm({ slug, currency, onDone }: { slug: string; currency: 
             </Field>
             <Field label="Contact person" error={form.errors.contact_name}>
                 <Input
+                    placeholder="Grace Atieno"
                     value={form.data.contact_name}
                     onChange={(event) => form.setData('contact_name', event.target.value)}
                 />
             </Field>
             <Field label="Their email" error={form.errors.contact_email}>
                 <Input
+                    placeholder="grace@company.co.ke"
                     type="email"
                     value={form.data.contact_email}
                     onChange={(event) => form.setData('contact_email', event.target.value)}
@@ -270,6 +273,7 @@ function RegistrationForm({ slug, currency, onDone }: { slug: string; currency: 
             </Field>
             <Field label="Their phone" error={form.errors.contact_phone}>
                 <Input
+                    placeholder="+254 712 345 678"
                     type="tel"
                     value={form.data.contact_phone}
                     onChange={(event) => form.setData('contact_phone', event.target.value)}
@@ -277,6 +281,7 @@ function RegistrationForm({ slug, currency, onDone }: { slug: string; currency: 
             </Field>
             <Field label={`Estimated value (${currencySymbol(currency)})`} error={form.errors.estimated_value}>
                 <Input
+                    placeholder="300000"
                     inputMode="decimal"
                     value={form.data.estimated_value}
                     onChange={(event) => form.setData('estimated_value', event.target.value)}
@@ -284,13 +289,18 @@ function RegistrationForm({ slug, currency, onDone }: { slug: string; currency: 
             </Field>
             <Field label="Expected close" error={form.errors.expected_close_on}>
                 <Input
+                    placeholder="Pick a date"
                     type="date"
                     value={form.data.expected_close_on}
                     onChange={(event) => form.setData('expected_close_on', event.target.value)}
                 />
             </Field>
             <Field label="What do they need?" error={form.errors.notes} className="sm:col-span-2">
-                <Textarea value={form.data.notes} onChange={(event) => form.setData('notes', event.target.value)} />
+                <Textarea
+                    placeholder="What they want to buy, and when"
+                    value={form.data.notes}
+                    onChange={(event) => form.setData('notes', event.target.value)}
+                />
             </Field>
             <div className="flex justify-end sm:col-span-2">
                 <Button type="submit" tone="primary" loading={form.processing}>

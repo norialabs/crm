@@ -45,7 +45,7 @@ export default function QuoteShow({ quote, reference, link, expired, products, c
     const tenant = useTenant();
     const [sending, setSending] = useState(false);
     const draft = quote.status === 'draft';
-    const base = tenant.path(`/quotes/${quote.id}`);
+    const base = `/quotes/${quote.id}`;
     const lines = quote.lines ?? [];
 
     return (
@@ -53,7 +53,7 @@ export default function QuoteShow({ quote, reference, link, expired, products, c
             <Head title={`${reference} ${quote.title}`} />
             <PageHeader
                 eyebrow={
-                    <Link href={tenant.path(`/deals/${quote.deal_id}`)} className="hover:text-primary">
+                    <Link href={`/deals/${quote.deal_id}`} className="hover:text-primary">
                         {quote.deal?.title ?? 'Deal'}
                     </Link>
                 }
@@ -142,7 +142,13 @@ export default function QuoteShow({ quote, reference, link, expired, products, c
                     {link && (
                         <Panel title="Share link">
                             <div className="flex gap-2">
-                                <Input dense readOnly value={link} className="figure text-xs" />
+                                <Input
+                                    placeholder="Share link"
+                                    dense
+                                    readOnly
+                                    value={link}
+                                    className="figure text-xs"
+                                />
                                 <Button
                                     size="sm"
                                     aria-label="Copy link"
@@ -205,6 +211,7 @@ function LineRow({ line, quote, base, editable }: { line: QuoteLine; quote: Quot
             <tr>
                 <Td>
                     <Input
+                        placeholder="Line name"
                         dense
                         value={form.data.name}
                         onChange={(event) => form.setData('name', event.target.value)}
@@ -212,6 +219,7 @@ function LineRow({ line, quote, base, editable }: { line: QuoteLine; quote: Quot
                 </Td>
                 <Td align="right">
                     <Input
+                        placeholder="1"
                         dense
                         className="w-20 text-right"
                         value={form.data.quantity}
@@ -220,6 +228,7 @@ function LineRow({ line, quote, base, editable }: { line: QuoteLine; quote: Quot
                 </Td>
                 <Td align="right">
                     <Input
+                        placeholder="Price per unit"
                         dense
                         className="w-28 text-right"
                         value={form.data.unit_price}
@@ -228,6 +237,7 @@ function LineRow({ line, quote, base, editable }: { line: QuoteLine; quote: Quot
                 </Td>
                 <Td align="right">
                     <Input
+                        placeholder="0"
                         dense
                         className="w-20 text-right"
                         value={form.data.discount_percent}
@@ -325,6 +335,7 @@ function AddLine({ base, products, currency }: { base: string; products: Product
             {!form.data.product_id && (
                 <Field label="Name" error={form.errors.name}>
                     <Input
+                        placeholder="What you are selling"
                         className="w-48"
                         value={form.data.name}
                         onChange={(event) => form.setData('name', event.target.value)}
@@ -333,6 +344,7 @@ function AddLine({ base, products, currency }: { base: string; products: Product
             )}
             <Field label="Qty" error={form.errors.quantity}>
                 <Input
+                    placeholder="1"
                     className="w-16"
                     value={form.data.quantity}
                     onChange={(event) => form.setData('quantity', event.target.value)}
@@ -341,13 +353,14 @@ function AddLine({ base, products, currency }: { base: string; products: Product
             <Field label={`Unit price (${currencySymbol(currency)})`} error={form.errors.unit_price}>
                 <Input
                     className="w-28"
-                    placeholder={form.data.product_id ? 'List price' : ''}
+                    placeholder={form.data.product_id ? 'List price' : 'Price per unit'}
                     value={form.data.unit_price}
                     onChange={(event) => form.setData('unit_price', event.target.value)}
                 />
             </Field>
             <Field label="Discount %" error={form.errors.discount_percent}>
                 <Input
+                    placeholder="0"
                     className="w-20"
                     value={form.data.discount_percent}
                     onChange={(event) => form.setData('discount_percent', event.target.value)}
@@ -412,10 +425,15 @@ function DetailsForm({ quote, base }: { quote: Quote; base: string }) {
                 }}
             >
                 <Field label="Title" error={form.errors.title} className="sm:col-span-2">
-                    <Input value={form.data.title} onChange={(event) => form.setData('title', event.target.value)} />
+                    <Input
+                        placeholder="Quote title"
+                        value={form.data.title}
+                        onChange={(event) => form.setData('title', event.target.value)}
+                    />
                 </Field>
                 <Field label="Valid until" error={form.errors.valid_until}>
                     <Input
+                        placeholder="Pick a date"
                         type="date"
                         value={form.data.valid_until}
                         onChange={(event) => form.setData('valid_until', event.target.value)}
@@ -424,6 +442,7 @@ function DetailsForm({ quote, base }: { quote: Quote; base: string }) {
                 <div className="grid grid-cols-2 gap-3">
                     <Field label="Tax %" error={form.errors.tax_percent}>
                         <Input
+                            placeholder="16"
                             inputMode="decimal"
                             value={form.data.tax_percent}
                             onChange={(event) => form.setData('tax_percent', event.target.value)}
@@ -431,6 +450,7 @@ function DetailsForm({ quote, base }: { quote: Quote; base: string }) {
                     </Field>
                     <Field label={`Discount (${currencySymbol(quote.currency)})`} error={form.errors.discount}>
                         <Input
+                            placeholder="0"
                             inputMode="decimal"
                             value={form.data.discount}
                             onChange={(event) => form.setData('discount', event.target.value)}
@@ -438,10 +458,15 @@ function DetailsForm({ quote, base }: { quote: Quote; base: string }) {
                     </Field>
                 </div>
                 <Field label="Notes for the customer" error={form.errors.notes} className="sm:col-span-2">
-                    <Textarea value={form.data.notes} onChange={(event) => form.setData('notes', event.target.value)} />
+                    <Textarea
+                        placeholder="Anything the customer should know"
+                        value={form.data.notes}
+                        onChange={(event) => form.setData('notes', event.target.value)}
+                    />
                 </Field>
                 <Field label="Terms" error={form.errors.terms} className="sm:col-span-2">
                     <Textarea
+                        placeholder="Payment and delivery terms"
                         rows={4}
                         value={form.data.terms}
                         onChange={(event) => form.setData('terms', event.target.value)}
@@ -480,6 +505,7 @@ function SendForm({ base, contact, onDone }: { base: string; contact: Contact | 
                 }
             >
                 <Input
+                    placeholder="customer@company.co.ke"
                     type="email"
                     value={form.data.email}
                     onChange={(event) => form.setData('email', event.target.value)}

@@ -24,7 +24,6 @@ export function statusTone(status: Message['status']) {
 }
 
 export function MessagesPanel({ entity, id, messages }: { entity: Entity; id: string; messages: Message[] }) {
-    const tenant = useTenant();
     const [expanded, setExpanded] = useState<string | null>(null);
     const form = useForm({ channel: 'email' as Channel, to: '', subject: '', body: '' });
 
@@ -39,7 +38,7 @@ export function MessagesPanel({ entity, id, messages }: { entity: Entity; id: st
                         to: data.to || null,
                         subject: data.channel === 'email' ? data.subject : null,
                     }));
-                    form.post(tenant.path(`/records/${entity}/${id}/messages`), {
+                    form.post(`/records/${entity}/${id}/messages`, {
                         preserveScroll: true,
                         onSuccess: () => form.reset('body', 'subject'),
                     });
@@ -68,6 +67,7 @@ export function MessagesPanel({ entity, id, messages }: { entity: Entity; id: st
                 {form.data.channel === 'email' && (
                     <Field label="Subject" error={form.errors.subject}>
                         <Input
+                            placeholder="What it is about"
                             dense
                             value={form.data.subject}
                             onChange={(event) => form.setData('subject', event.target.value)}
@@ -189,16 +189,13 @@ export function MessageRow({ message }: { message: Message }) {
                             : `${message.user?.name ?? 'Sent'} to ${message.to_addresses ?? ''}`}
                     </span>
                     {message.contact && (
-                        <Link
-                            href={tenant.path(`/contacts/${message.contact.id}`)}
-                            className="text-xs text-primary hover:underline"
-                        >
+                        <Link href={`/contacts/${message.contact.id}`} className="text-xs text-primary hover:underline">
                             {fullName(message.contact)}
                         </Link>
                     )}
                     {message.deal && (
                         <Link
-                            href={tenant.path(`/deals/${message.deal.id}`)}
+                            href={`/deals/${message.deal.id}`}
                             className="text-xs text-muted-foreground hover:text-primary"
                         >
                             {message.deal.title}

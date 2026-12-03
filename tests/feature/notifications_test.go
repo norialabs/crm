@@ -314,7 +314,7 @@ func TestTelegramMessagesAreSentAsHTMLWithLinkButtons(t *testing.T) {
 	message := telegram.Titled("🏆", "Deal won").
 		Headline("Tills & printers").
 		Figure("Value", "Ksh 54,000").
-		Button("Open deal", "https://crm.noria.co.ke/w/acme/deals/1")
+		Button("Open deal", "https://crm.noria.co.ke/deals/1")
 
 	if err := telegram.DeliverDirect(client.Context(), "-1001234567890", message); err != nil {
 		t.Fatal(err)
@@ -365,7 +365,7 @@ func TestEmailGoesToReachWithAKeyThatSurvivesRetries(t *testing.T) {
 		Name:      "Wanjiku",
 		Email:     user.Email,
 		Workspace: "Noria Technologies",
-		URL:       "https://crm.noria.co.ke/w/noria",
+		URL:       "https://crm.noria.co.ke/",
 	}
 	if err := mail.Use("reach").To(mail.Addr(user.Email, user.Name)).Send(client.Context(), welcome); err != nil {
 		t.Fatal(err)
@@ -524,7 +524,7 @@ func TestWorkspaceAlertsGoToReachWithLinkButtons(t *testing.T) {
 
 	message := telegram.Titled("🏆", "Deal won").
 		Headline("Tills & printers").
-		Button("Open deal", "https://crm.noria.co.ke/w/acme/deals/1")
+		Button("Open deal", "https://crm.noria.co.ke/deals/1")
 	if err := notifications.Alert(client.Context(), workspace, message); err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +541,7 @@ func TestWorkspaceAlertsGoToReachWithLinkButtons(t *testing.T) {
 			body["disable_link_preview"] == true &&
 			strings.Contains(text, "<b>Tills &amp; printers</b>") &&
 			at(body, "buttons", 0, "text") == "Open deal" &&
-			at(body, "buttons", 0, "url") == "https://crm.noria.co.ke/w/acme/deals/1"
+			at(body, "buttons", 0, "url") == "https://crm.noria.co.ke/deals/1"
 	})
 }
 

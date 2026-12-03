@@ -31,7 +31,7 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
     const navigate = (changes: Partial<Props['filters']>) => {
         const next = { ...filters, ...changes };
         const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get(tenant.path('/partners'), query, { preserveState: true, replace: true });
+        router.get('/partners', query, { preserveState: true, replace: true });
     };
 
     useEffect(() => {
@@ -128,7 +128,7 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
                                         </Td>
                                         <Td>
                                             <Link
-                                                href={tenant.path(`/partners/${partner.id}`)}
+                                                href={`/partners/${partner.id}`}
                                                 className="font-medium hover:text-primary"
                                             >
                                                 {partner.name}

@@ -70,14 +70,13 @@ export default function ContactShow({
     consents,
     consent_history,
 }: Props) {
-    const tenant = useTenant();
     const [sheet, setSheet] = useState<'edit' | 'deal' | null>(null);
 
     return (
         <>
             <Head title={fullName(contact)} />
             <PageHeader
-                eyebrow={<Link href={tenant.path('/contacts')}>Contacts</Link>}
+                eyebrow={<Link href={'/contacts'}>Contacts</Link>}
                 title={fullName(contact)}
                 actions={
                     <>
@@ -94,7 +93,7 @@ export default function ContactShow({
                     {contact.job_title && <span>{contact.job_title}</span>}
                     {contact.organization && (
                         <Link
-                            href={tenant.path(`/organizations/${contact.organization.id}`)}
+                            href={`/organizations/${contact.organization.id}`}
                             className="flex items-center gap-1.5 hover:text-primary"
                         >
                             <Building2 className="size-3.5" /> {contact.organization.name}
@@ -102,7 +101,7 @@ export default function ContactShow({
                     )}
                     {contact.partner && (
                         <Link
-                            href={tenant.path(`/partners/${contact.partner.id}`)}
+                            href={`/partners/${contact.partner.id}`}
                             className="flex items-center gap-1.5 hover:text-primary"
                         >
                             <Handshake className="size-3.5" /> {contact.partner.name}
@@ -156,7 +155,7 @@ export default function ContactShow({
                                     >
                                         <div className="min-w-0 flex-1">
                                             <Link
-                                                href={tenant.path(`/deals/${deal.id}`)}
+                                                href={`/deals/${deal.id}`}
                                                 className="block truncate text-sm hover:text-primary"
                                             >
                                                 {deal.title}
@@ -182,10 +181,7 @@ export default function ContactShow({
                         </Panel>
                     )}
                     <div className="flex justify-end">
-                        <ConfirmButton
-                            icon={<Trash2 />}
-                            onConfirm={() => router.delete(tenant.path(`/contacts/${contact.id}`))}
-                        >
+                        <ConfirmButton icon={<Trash2 />} onConfirm={() => router.delete(`/contacts/${contact.id}`)}>
                             Delete
                         </ConfirmButton>
                     </div>
@@ -240,7 +236,7 @@ function SequencesPanel({
                         disabled={!chosen}
                         onClick={() =>
                             router.post(
-                                tenant.path(`/sequences/${chosen}/enrollments`),
+                                `/sequences/${chosen}/enrollments`,
                                 { contact_id: contactId },
                                 { preserveScroll: true, onSuccess: () => setChosen('') },
                             )
@@ -270,7 +266,7 @@ function SequencesPanel({
                                 size="sm"
                                 tone="ghost"
                                 onClick={() =>
-                                    router.delete(tenant.path(`/enrollments/${enrollment.id}`), {
+                                    router.delete(`/enrollments/${enrollment.id}`, {
                                         preserveScroll: true,
                                     })
                                 }
@@ -306,7 +302,7 @@ function ConsentPanel({
             flush
             actions={
                 <a
-                    href={tenant.path(`/contacts/${contactId}/personal-data`)}
+                    href={`/contacts/${contactId}/personal-data`}
                     className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium hover:bg-accent [&_svg]:size-3.5"
                     title="Download everything held about this person"
                 >
@@ -392,7 +388,6 @@ function ConsentPanel({
 }
 
 function ConsentForm({ contactId, channel, onDone }: { contactId: string; channel: string; onDone: () => void }) {
-    const tenant = useTenant();
     const form = useForm({ channel, status: 'granted', basis: 'consent', source: '', note: '' });
 
     return (
@@ -401,7 +396,7 @@ function ConsentForm({ contactId, channel, onDone }: { contactId: string; channe
             onSubmit={(event) => {
                 event.preventDefault();
                 form.transform((data) => ({ ...data, note: data.note || null }));
-                form.post(tenant.path(`/contacts/${contactId}/consents`), { preserveScroll: true, onSuccess: onDone });
+                form.post(`/contacts/${contactId}/consents`, { preserveScroll: true, onSuccess: onDone });
             }}
         >
             <div className="grid gap-3 sm:grid-cols-2">
@@ -430,7 +425,11 @@ function ConsentForm({ contactId, channel, onDone }: { contactId: string; channe
                 />
             </Field>
             <Field label="Note" error={form.errors.note}>
-                <Input value={form.data.note} onChange={(event) => form.setData('note', event.target.value)} />
+                <Input
+                    placeholder="Optional detail"
+                    value={form.data.note}
+                    onChange={(event) => form.setData('note', event.target.value)}
+                />
             </Field>
             <div className="flex justify-end">
                 <Button type="submit" tone="primary" icon={<ShieldCheck />} loading={form.processing}>
@@ -442,7 +441,6 @@ function ConsentForm({ contactId, channel, onDone }: { contactId: string; channe
 }
 
 function ErasureForm({ contactId }: { contactId: string }) {
-    const tenant = useTenant();
     const form = useForm({ confirm: '', note: '' });
 
     return (
@@ -451,7 +449,7 @@ function ErasureForm({ contactId }: { contactId: string }) {
             onSubmit={(event) => {
                 event.preventDefault();
                 form.transform((data) => ({ ...data, note: data.note || null }));
-                form.delete(tenant.path(`/contacts/${contactId}/personal-data`));
+                form.delete(`/contacts/${contactId}/personal-data`);
             }}
         >
             <p className="text-sm text-muted-foreground">
@@ -466,7 +464,11 @@ function ErasureForm({ contactId }: { contactId: string }) {
                 />
             </Field>
             <Field label="Type ERASE to confirm" error={form.errors.confirm}>
-                <Input value={form.data.confirm} onChange={(event) => form.setData('confirm', event.target.value)} />
+                <Input
+                    placeholder="ERASE"
+                    value={form.data.confirm}
+                    onChange={(event) => form.setData('confirm', event.target.value)}
+                />
             </Field>
             <div className="flex justify-end">
                 <Button type="submit" tone="danger" disabled={form.data.confirm !== 'ERASE'} loading={form.processing}>

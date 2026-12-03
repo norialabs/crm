@@ -8,7 +8,9 @@ the commission owed to them, the product catalogue, and the follow-ups that keep
 
 - `bootstrap/app.go` - application options: routes, middleware, migrations, mail, commands and services.
 - `tenancy/` - the `Tenant`, the workspace middleware and the scope functions.
-- `routes/web.go` - every route. Workspace routes live under `/w/{workspace}`.
+- `routes/web.go` - every route. Workspace routes carry no workspace in the URL: `tenancy.Resolve` reads the
+  person's `users.current_workspace_id`, switching changes it, and links read outside the app go through
+  `tenancy.Link`, which switches first. Each request sends `X-Workspace` so a stale tab cannot write elsewhere.
 - `handlers/` - one package per area, each a single file holding its sub-resources too.
 - `handlers/lookups/` - the choices forms pick from, and the reference checks every area shares.
 - `actions/` - multi-step domain operations: creating workspaces, invitations, the deal lifecycle.
@@ -28,6 +30,8 @@ the commission owed to them, the product catalogue, and the follow-ups that keep
 - `go test ./...` runs every test against isolated copies of the database in `.env`.
 - `go vet ./...` and `gofmt -l .`.
 - `npm run types:check`, `npm run check` and `npm run build` for the frontend.
+- `npm run verify` runs everything above. Run `git config core.hooksPath .githooks` once per clone and it
+  runs before every push; GitHub Actions only checks formatting, fast unit tests, types, lint and the build.
 - `laravel migrate`, or `go run . migrate`; `migrate:fresh` then `demo:seed` after changing a migration.
 
 ## Tenancy

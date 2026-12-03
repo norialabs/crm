@@ -18,7 +18,6 @@ import {
     Th,
 } from '@/components/ui';
 import { ago } from '@/lib/format';
-import { useTenant } from '@/layouts';
 import type { Choice, ListExtras, Organization, Paginated } from '@/types';
 
 interface Props {
@@ -29,7 +28,6 @@ interface Props {
 }
 
 export default function OrganizationsIndex({ organizations, members, filters, extras }: Props) {
-    const tenant = useTenant();
     const selection = useSelection(organizations.data.map((organization) => organization.id));
     const [creating, setCreating] = useState(false);
     const [q, setQ] = useState(filters.q ?? '');
@@ -37,7 +35,7 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
     const navigate = (changes: Partial<Props['filters']>) => {
         const next = { ...filters, ...changes };
         const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get(tenant.path('/organizations'), query, { preserveState: true, replace: true });
+        router.get('/organizations', query, { preserveState: true, replace: true });
     };
 
     useEffect(() => {
@@ -54,7 +52,7 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                 title="Organizations"
                 actions={
                     <>
-                        <ButtonLink tone="ghost" icon={<Copy />} href={tenant.path('/duplicates?entity=organization')}>
+                        <ButtonLink tone="ghost" icon={<Copy />} href={'/duplicates?entity=organization'}>
                             Duplicates
                         </ButtonLink>
                         <ImportButton kind="organizations" />
@@ -128,7 +126,7 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                         </Td>
                                         <Td>
                                             <Link
-                                                href={tenant.path(`/organizations/${organization.id}`)}
+                                                href={`/organizations/${organization.id}`}
                                                 className="font-medium hover:text-primary"
                                             >
                                                 {organization.name}

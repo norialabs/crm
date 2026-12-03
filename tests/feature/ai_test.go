@@ -213,11 +213,11 @@ func TestAskAnswersFromTheWorkspaceUsingTools(t *testing.T) {
 
 	fake.replies = []any{
 		fake.reply("", fake.call("call_1", "list_deals", map[string]any{"status": "open"})),
-		fake.reply("Your biggest open deal is [Fleet tracking](/w/acme/deals/x)."),
+		fake.reply("Your biggest open deal is [Fleet tracking](/deals/x)."),
 	}
 
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "What is our biggest open deal?"}).
-		AssertOK().AssertJSONPath("answer", "Your biggest open deal is [Fleet tracking](/w/acme/deals/x).")
+		AssertOK().AssertJSONPath("answer", "Your biggest open deal is [Fleet tracking](/deals/x).")
 
 	if len(fake.requests) != 2 {
 		t.Fatalf("made %d requests, want 2", len(fake.requests))

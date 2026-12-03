@@ -2,9 +2,12 @@ package tenancy
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/url"
 	"uuid"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -65,8 +68,15 @@ func (t Tenant) RequireManager() error {
 }
 
 func (t Tenant) Path(rest string) string {
-	return "/w/" + t.Slug + rest
+	return rest
 }
+
+// For links read outside the app: it makes the workspace current first, so the page opens in the right one.
+func Link(workspaceID uuid.UUID, rest string) string {
+	return "/workspaces/" + workspaceID.String() + "/open?to=" + url.QueryEscape(rest)
+}
+
+var ErrNoWorkspace = errors.New("the person belongs to no workspace")
 
 func Resolve(r *web.Request, next web.Next) *web.Response {
 	user := models.CurrentUser(r)
@@ -74,20 +84,16 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 
-	workspace, err := model.Query[models.Workspace]().WhereEq("slug", r.PathValue("workspace")).First(r)
+	workspace, membership, err := current(r, *user)
+	if errors.Is(err, ErrNoWorkspace) {
+		return web.Redirect("/workspaces")
+	}
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	membership, err := RunValue(r, workspace.ID, func(ctx context.Context) (models.Membership, error) {
-		return model.Query[models.Membership]().
-			WhereEq("workspace_id", workspace.ID).
-			WhereEq("user_id", user.ID).
-			Scope(models.LiveMemberships).
-			First(ctx)
-	})
-	if err != nil {
-		return web.Fail(err)
+	if expected := r.Header.Get("X-Workspace"); expected != "" && expected != workspace.ID.String() {
+		return elsewhere(r, workspace)
 	}
 
 	tenant := Tenant{
@@ -106,6 +112,83 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 	scoped := events.As(With(r.Context(), tenant), &user.ID, events.SourceWeb)
 
 	return next(r.WithContext(scoped))
+}
+
+// A page rendered for one workspace must not write into another that a different tab switched to.
+func elsewhere(r *web.Request, workspace models.Workspace) *web.Response {
+	message := "You switched to " + workspace.Name + " in another tab, so nothing was saved here."
+	if r.Header.Get("X-Inertia") == "" {
+		return web.JSON(map[string]string{"message": message}).WithStatus(http.StatusConflict)
+	}
+	inertia.Flash(r, "toast", message)
+
+	return inertia.Location("/")
+}
+
+func current(ctx context.Context, user models.User) (models.Workspace, models.Membership, error) {
+	chosen, err := Chosen(ctx, user.ID)
+	if err != nil {
+		return models.Workspace{}, models.Membership{}, err
+	}
+	if chosen != nil {
+		workspace, membership, err := seat(ctx, *chosen, user.ID)
+		if err == nil || !db.IsNotFound(err) {
+			return workspace, membership, err
+		}
+	}
+
+	memberships, err := AsUser(ctx, user.ID, func(ctx context.Context) ([]models.Membership, error) {
+		return model.Query[models.Membership]().
+			WhereEq("user_id", user.ID).
+			Scope(models.LiveMemberships).
+			OrderBy("created_at").
+			OrderBy("id").
+			Limit(1).
+			Get(ctx)
+	})
+	if err != nil {
+		return models.Workspace{}, models.Membership{}, err
+	}
+	if len(memberships) == 0 {
+		return models.Workspace{}, models.Membership{}, ErrNoWorkspace
+	}
+
+	if err := SwitchTo(ctx, user.ID, memberships[0].WorkspaceID); err != nil {
+		return models.Workspace{}, models.Membership{}, err
+	}
+
+	return seat(ctx, memberships[0].WorkspaceID, user.ID)
+}
+
+func Chosen(ctx context.Context, userID uuid.UUID) (*uuid.UUID, error) {
+	return db.SelectOne[*uuid.UUID](Without(ctx), "SELECT current_workspace_id FROM users WHERE id = ?", userID)
+}
+
+func seat(ctx context.Context, workspaceID, userID uuid.UUID) (models.Workspace, models.Membership, error) {
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return workspace, models.Membership{}, err
+	}
+
+	membership, err := RunValue(Without(ctx), workspaceID, func(ctx context.Context) (models.Membership, error) {
+		return model.Query[models.Membership]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("user_id", userID).
+			Scope(models.LiveMemberships).
+			First(ctx)
+	})
+
+	return workspace, membership, err
+}
+
+func SwitchTo(ctx context.Context, userID, workspaceID uuid.UUID) error {
+	if _, _, err := seat(ctx, workspaceID, userID); err != nil {
+		return err
+	}
+
+	_, err := db.Exec(Without(ctx), "UPDATE users SET current_workspace_id = ?, updated_at = ? WHERE id = ?", workspaceID, date.Now(ctx), userID)
+
+	return err
 }
 
 func Run(ctx context.Context, workspaceID uuid.UUID, work func(ctx context.Context) error) error {

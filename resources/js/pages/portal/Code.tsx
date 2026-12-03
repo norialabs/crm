@@ -26,6 +26,7 @@ export default function PortalCode({ workspace, slug, email }: { workspace: stri
                 >
                     <Field label="Code" error={form.errors.code}>
                         <Input
+                            placeholder="123456"
                             autoFocus
                             inputMode="numeric"
                             autoComplete="one-time-code"

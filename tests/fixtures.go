@@ -2,7 +2,6 @@ package tests
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"uuid"
 
@@ -41,8 +40,12 @@ func MemberOf(t testing.TB, client *laraveltest.Client, workspace models.Workspa
 	return user
 }
 
-func Path(workspace models.Workspace, rest string) string {
-	return fmt.Sprintf("/w/%s%s", workspace.Slug, rest)
+func Path(_ models.Workspace, rest string) string {
+	if rest == "" {
+		return "/"
+	}
+
+	return rest
 }
 
 func Stages(t testing.TB, client *laraveltest.Client, workspace models.Workspace) []models.PipelineStage {
