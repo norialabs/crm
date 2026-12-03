@@ -10,9 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -816,12 +816,7 @@ func writeXLSX(table Table) ([]byte, error) {
 	}
 
 	var cols strings.Builder
-	columns := make([]int, 0, len(widths))
-	for column := range widths {
-		columns = append(columns, column)
-	}
-	sort.Ints(columns)
-	for _, column := range columns {
+	for _, column := range slices.Sorted(maps.Keys(widths)) {
 		width := float64(widths[column]*256/7) / 256
 		fmt.Fprintf(&cols, `<col min="%d" max="%d" width="%s" bestFit="1" customWidth="1"/>`,
 			column+1, column+1, strconv.FormatFloat(width, 'f', -1, 64))

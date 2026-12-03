@@ -66,17 +66,18 @@ func (m Message) Button(label, url string) Message {
 }
 
 func (m Message) HTML() string {
-	text := strings.Join(m.Lines, "\n")
+	var text strings.Builder
+	text.WriteString(strings.Join(m.Lines, "\n"))
 
 	_, links := m.splitButtons()
 	if len(links) > 0 {
-		text += "\n"
+		text.WriteString("\n")
 		for _, button := range links {
-			text += fmt.Sprintf("\n<a href=\"%s\">%s</a>", Escape(button.URL), Escape(button.Label))
+			fmt.Fprintf(&text, "\n<a href=\"%s\">%s</a>", Escape(button.URL), Escape(button.Label))
 		}
 	}
 
-	return text
+	return text.String()
 }
 
 func (m Message) LinkButtons() []Button {

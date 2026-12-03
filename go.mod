@@ -1,6 +1,6 @@
 module app
 
-go 1.27
+go 1.27.4
 
 ignore ./node_modules
 

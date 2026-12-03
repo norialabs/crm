@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -449,10 +450,8 @@ func signInCodes(emails *mailtest.Fake) []string {
 func assertQueuedWhere(t *testing.T, emails *mailtest.Fake, match func(email mail.QueuedEmail) bool) {
 	t.Helper()
 
-	for _, email := range emails.QueuedEmails() {
-		if match(email) {
-			return
-		}
+	if slices.ContainsFunc(emails.QueuedEmails(), match) {
+		return
 	}
 	t.Error("no queued email matches")
 }

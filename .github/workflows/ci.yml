@@ -31,7 +31,8 @@ jobs:
 
             - uses: actions/setup-go@v7
               with:
-                  go-version-file: go.mod
+                  go-version: '1.27'
+                  check-latest: true
 
             - name: Check formatting
               run: test -z "$(gofmt -l $(git ls-files '*.go'))"
@@ -51,7 +52,8 @@ jobs:
 
             - uses: actions/setup-node@v7
               with:
-                  node-version: 24
+                  node-version: 26
+                  check-latest: true
                   cache: npm
 
             - name: Install dependencies

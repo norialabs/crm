@@ -8,7 +8,7 @@ The PHP version this replaces is archived at `norialabs/crm-legacy`.
 
 ## Running it locally
 
-You need Go 1.27 or later, Node 24, Postgres 18 or later, and the Laravel CLI 0.4 or later from
+You need Go 1.27 (latest patch), Node 26, Postgres 18 or later, and the Laravel CLI 0.4 or later from
 `curl -fsSL https://laravel.com/install.sh | sh`. The Composer-installed `laravel` command has the
 same name, so put `~/.laravel/bin` first on your `PATH` or call it by its full path.
 
