@@ -1,0 +1,184 @@
+package feature_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/mail"
+	"go.laravel.com/mailtest"
+	"go.laravel.com/model"
+
+	"app/automations"
+	"app/jobs"
+	"app/mails"
+	"app/models"
+	"app/tests"
+)
+
+func createAutomation(t *testing.T, client *laraveltest.Client, owner models.User, workspace models.Workspace, body map[string]any) models.Automation {
+	t.Helper()
+
+	client.ActingAs(&owner).From(tests.Path(workspace, "/automations")).
+		PostJSON(tests.Path(workspace, "/automations"), body).AssertRedirectBack()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Automation, error) {
+		return model.Query[models.Automation]().WhereEq("workspace_id", workspace.ID).OrderByDesc("created_at").First(ctx)
+	})
+}
+
+func runsOf(t *testing.T, client *laraveltest.Client, workspace models.Workspace) []models.AutomationRun {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AutomationRun, error) {
+		return model.Query[models.AutomationRun]().WhereEq("workspace_id", workspace.ID).OrderBy("ran_at").OrderBy("id").Get(ctx)
+	})
+}
+
+func TestAStageAutomationCreatesATaskAndTagsTheDeal(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	stages := tests.Stages(t, client, workspace)
+	tag := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Tag, error) {
+		tag := models.Tag{WorkspaceID: workspace.ID, Name: "Hot"}
+		return tag, model.Create(ctx, &tag)
+	})
+
+	createAutomation(t, client, owner, workspace, map[string]any{
+		"name": "Proposal follow-up", "trigger": "deal.stage_changed", "active": true,
+		"conditions": []map[string]any{{"field": "pipeline_stage_id", "operator": "changed_to", "value": stages[2].ID.String()}},
+		"actions": []map[string]any{
+			{"kind": "create_task", "subject": "Call {{contact.first_name}} about {{deal.title}}", "due_in_days": 2},
+			{"kind": "add_tag", "tag_id": tag.ID.String()},
+		},
+	})
+
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
+	page := tests.Path(workspace, "/deals/"+deal.ID.String())
+	client.ActingAs(&owner).From(page).Put(page+"/stage", map[string][]string{"pipeline_stage_id": {stages[1].ID.String()}}).AssertRedirectBack()
+	client.ActingAs(&owner).From(page).Put(page+"/stage", map[string][]string{"pipeline_stage_id": {stages[2].ID.String()}}).AssertRedirectBack()
+
+	runs := runsOf(t, client, workspace)
+	if len(runs) != 2 || runs[0].Status != "skipped" || runs[1].Status != "succeeded" {
+		t.Fatalf("runs = %+v", runs)
+	}
+
+	task := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("deal_id", deal.ID).First(ctx)
+	})
+	if task.Subject != "Call  about Payroll" || task.AssigneeID == nil || *task.AssigneeID != owner.ID {
+		t.Errorf("task = %q for %v", task.Subject, task.AssigneeID)
+	}
+
+	tagged := tests.Scoped(t, client, workspace, func(ctx context.Context) (bool, error) {
+		return db.SelectOne[bool](ctx, "SELECT EXISTS (SELECT 1 FROM taggings WHERE workspace_id = ? AND deal_id = ? AND tag_id = ?)", workspace.ID, deal.ID, tag.ID)
+	})
+	if !tagged {
+		t.Error("the deal should be tagged")
+	}
+
+	history := tests.Events(t, client, workspace, deal.ID)
+	last := history[len(history)-1]
+	if last.Type != "deal.tags_changed" || last.Source != "automation" {
+		t.Errorf("last event = %s from %s", last.Type, last.Source)
+	}
+}
+
+func TestOnlyManagersBuildAutomations(t *testing.T) {
+	client := tests.New(t)
+	_, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+
+	client.ActingAs(&member).PostJSON(tests.Path(workspace, "/automations"), map[string]any{
+		"name": "Nope", "trigger": "deal.won", "active": true, "actions": []map[string]any{{"kind": "notify_owner"}},
+	}).AssertForbidden()
+}
+
+func TestStalledDealsTriggerOnceAndNotifyTheOwner(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	stage := tests.Stages(t, client, workspace)[0]
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.PipelineStage, error) {
+		return stage, model.Update(ctx, &stage, db.Values{"rot_days": int16(3)})
+	})
+	createAutomation(t, client, owner, workspace, map[string]any{
+		"name": "Stale alert", "trigger": "deal.rotting", "active": true,
+		"actions": []map[string]any{{"kind": "notify_owner", "subject": "{{deal.title}} has gone quiet", "body": "Nothing moved in days."}},
+	})
+	tests.Deal(t, client, workspace, owner, "Quiet deal", 5_000, nil)
+
+	client.Travel(4 * 24 * time.Hour)
+	if err := automations.DetectStalled(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := automations.DetectStalled(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	emails.AssertQueued(func(m mails.AutomationEmail, email mail.QueuedEmail) bool {
+		return m.Subject == "Quiet deal has gone quiet" && email.HasTo(owner.Email)
+	})
+	emails.AssertQueuedTimes[mails.AutomationEmail](1)
+}
+
+func TestASequenceSendsItsStepsAndStopsWhenTheyReply(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	contact := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
+		email, phone := "amani@client.co.ke", "+254711000222"
+		contact := models.Contact{WorkspaceID: workspace.ID, FirstName: "Amani", Email: &email, Phone: &phone}
+		return contact, model.Create(ctx, &contact)
+	})
+	secret := reachSecret(t, client, workspace)
+
+	client.ActingAs(&owner).From(tests.Path(workspace, "/automations")).PostJSON(tests.Path(workspace, "/sequences"), map[string]any{
+		"name": "Onboarding", "active": true, "stop_on_reply": true,
+		"steps": []map[string]any{
+			{"wait_days": 0, "channel": "email", "subject": "Welcome {{contact.first_name}}", "body": "Glad to have you."},
+			{"wait_days": 2, "channel": "email", "subject": "Checking in", "body": "How is it going?"},
+		},
+	}).AssertRedirectBack()
+	sequence := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Sequence, error) {
+		return model.Query[models.Sequence]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+
+	contactPage := tests.Path(workspace, "/contacts/"+contact.ID.String())
+	client.ActingAs(&owner).From(contactPage).Post(tests.Path(workspace, "/sequences/"+sequence.ID.String()+"/enrollments"),
+		map[string][]string{"contact_id": {contact.ID.String()}}).AssertRedirectBack()
+	client.ActingAs(&owner).From(contactPage).Post(tests.Path(workspace, "/sequences/"+sequence.ID.String()+"/enrollments"),
+		map[string][]string{"contact_id": {contact.ID.String()}}).AssertInvalid("contact_id")
+
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	emails.AssertQueued(func(m mails.MessageEmail, email mail.QueuedEmail) bool {
+		return m.Subject == "Welcome Amani" && email.HasTo("amani@client.co.ke")
+	})
+
+	payload, _ := json.Marshal(map[string]any{
+		"id": "evt_r", "type": "message.received", "created_at": client.Now(),
+		"data": map[string]any{"id": "reply-1", "channel": "whatsapp", "direction": "inbound", "from": "0711 000 222", "text": "Thanks!"},
+	})
+	timestamp := fmt.Sprint(client.Now().Unix())
+	client.WithHeader("Reach-Signature", "t="+timestamp+",v1="+jobs.Sign(secret, timestamp, string(payload))).
+		PostBody("/hooks/reach/"+workspace.ID.String(), "application/json", payload).AssertNoContent()
+
+	enrollment := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.SequenceEnrollment, error) {
+		return model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+	if enrollment.Status != "stopped" || enrollment.StoppedReason == nil || *enrollment.StoppedReason != "They replied." {
+		t.Errorf("enrollment = %s (%v)", enrollment.Status, enrollment.StoppedReason)
+	}
+
+	client.Travel(3 * 24 * time.Hour)
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	emails.AssertQueuedTimes[mails.MessageEmail](1)
+}

@@ -166,6 +166,126 @@ func (m TaskDigestEmail) Build() mail.Message {
 	return message("Your tasks today in "+m.Workspace, "mail.task-digest", m)
 }
 
+type QuoteEmail struct {
+	Workspace string
+	Sender    string
+	Reference string
+	Title     string
+	Total     string
+	ValidOn   string
+	Message   string
+	URL       string
+	ReplyName string
+	ReplyTo   string
+}
+
+func (m QuoteEmail) Build() mail.Message {
+	built := message(m.Reference+" from "+m.Workspace+": "+m.Title, "mail.quote", m)
+	if m.ReplyTo != "" {
+		built.ReplyTo = []mail.Address{{Name: m.ReplyName, Email: m.ReplyTo}}
+	}
+
+	return built
+}
+
+type MessageEmail struct {
+	Subject   string
+	Body      string
+	Sender    string
+	Workspace string
+	ReplyName string
+	ReplyTo   string
+}
+
+func (m MessageEmail) Build() mail.Message {
+	built := message(m.Subject, "mail.message", m)
+	built.ReplyTo = []mail.Address{{Name: m.ReplyName, Email: m.ReplyTo}}
+
+	return built
+}
+
+type AutomationEmail struct {
+	Subject    string
+	Body       string
+	Automation string
+}
+
+func (m AutomationEmail) Build() mail.Message {
+	subject := m.Subject
+	if subject == "" {
+		subject = m.Automation
+	}
+
+	return message(subject, "mail.automation", m)
+}
+
+type PortalInvitationEmail struct {
+	Name      string
+	Partner   string
+	Workspace string
+	Inviter   string
+	URL       string
+}
+
+func (m PortalInvitationEmail) Build() mail.Message {
+	return message(m.Workspace+" invited you to its partner portal", "mail.portal-invitation", m)
+}
+
+type PortalCodeEmail struct {
+	Code      string
+	Minutes   int
+	Workspace string
+}
+
+func (m PortalCodeEmail) Build() mail.Message {
+	return message(m.Code+" is your "+m.Workspace+" partner portal code", "mail.portal-code", m)
+}
+
+type RegistrationDecisionEmail struct {
+	Name      string
+	Company   string
+	Approved  bool
+	Note      string
+	Workspace string
+	URL       string
+}
+
+func (m RegistrationDecisionEmail) Build() mail.Message {
+	verdict := "declined"
+	if m.Approved {
+		verdict = "approved"
+	}
+
+	return message("Your registration for "+m.Company+" was "+verdict, "mail.registration-decision", m)
+}
+
+type RegistrationReceivedEmail struct {
+	Name      string
+	Partner   string
+	Company   string
+	Value     string
+	Workspace string
+	URL       string
+}
+
+func (m RegistrationReceivedEmail) Build() mail.Message {
+	return message(m.Partner+" registered "+m.Company, "mail.registration-received", m)
+}
+
+type QuoteAcceptedEmail struct {
+	Name      string
+	Reference string
+	Deal      string
+	Total     string
+	Signer    string
+	Workspace string
+	URL       string
+}
+
+func (m QuoteAcceptedEmail) Build() mail.Message {
+	return message("Accepted: "+m.Reference+" for "+m.Deal, "mail.quote-accepted", m)
+}
+
 func message(subject, view string, data any) mail.Message {
 	return mail.Message{
 		Subject: subject,

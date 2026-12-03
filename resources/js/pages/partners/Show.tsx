@@ -25,7 +25,8 @@ import {
 } from '@/components/ui';
 import { date, fullName, money, percent, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import type { Activity, Commission, Contact, Deal, Lookups, Partner, PartnerFigures, Product } from '@/types';
+import { RecordPanels } from '@/components/records';
+import type { Extras, Activity, Commission, Contact, Deal, Lookups, Partner, PartnerFigures, Product } from '@/types';
 
 interface Authorisation {
     id: string;
@@ -35,6 +36,7 @@ interface Authorisation {
 }
 
 interface Props {
+    extras: Extras;
     partner: Partner;
     figures: PartnerFigures;
     authorised: Authorisation[];
@@ -43,10 +45,26 @@ interface Props {
     contacts: Contact[];
     activities: Activity[];
     lookups: Lookups;
+    portal_users: Array<{ id: string; name: string; email: string; last_signed_in_at: string | null }>;
+    registrations: Array<{
+        id: string;
+        company_name: string;
+        contact_name: string;
+        contact_email: string | null;
+        estimated_value_minor: number;
+        currency: string;
+        expected_close_on: string | null;
+        notes: string | null;
+        status: 'pending' | 'approved' | 'rejected';
+        decision_note: string | null;
+        deal_id: string | null;
+        created_at: string;
+        portal_user?: { name: string };
+    }>;
 }
 
 export default function PartnerShow(props: Props) {
-    const { partner, figures, deals, contacts, activities, lookups } = props;
+    const { partner, figures, deals, contacts, activities, lookups, extras } = props;
     const tenant = useTenant();
     const [sheet, setSheet] = useState<'edit' | 'deal' | 'contact' | null>(null);
 
@@ -176,6 +194,12 @@ export default function PartnerShow(props: Props) {
                         </Panel>
                     </div>
                     <aside className="space-y-4">
+                        <PortalPanel
+                            partnerId={partner.id}
+                            users={props.portal_users}
+                            registrations={props.registrations}
+                        />
+                        <RecordPanels entity="partner" id={partner.id} extras={extras} lookups={lookups} />
                         <Authorised partner={partner} authorised={props.authorised} lookups={lookups} />
                         <Panel
                             title="People"
@@ -338,6 +362,165 @@ function Authorised({
                     </FieldAction>
                 </form>
             )}
+        </Panel>
+    );
+}
+
+function PortalPanel({
+    partnerId,
+    users,
+    registrations,
+}: {
+    partnerId: string;
+    users: Props['portal_users'];
+    registrations: Props['registrations'];
+}) {
+    const tenant = useTenant();
+    const [inviting, setInviting] = useState(false);
+    const invite = useForm({ name: '', email: '' });
+    const pending = registrations.filter((registration) => registration.status === 'pending');
+
+    return (
+        <Panel
+            title="Partner portal"
+            flush
+            note={pending.length > 0 ? `${pending.length} to review` : undefined}
+            actions={
+                <Button size="sm" icon={<Plus />} onClick={() => setInviting(true)}>
+                    Invite
+                </Button>
+            }
+        >
+            {registrations.length > 0 && (
+                <ul className="border-b">
+                    {registrations.map((registration) => (
+                        <li key={registration.id} className="border-b border-rule px-4 py-2.5 last:border-0">
+                            <p className="flex items-center justify-between gap-2 text-sm">
+                                <span className="truncate font-medium">{registration.company_name}</span>
+                                <Badge
+                                    tone={
+                                        registration.status === 'approved'
+                                            ? 'success'
+                                            : registration.status === 'rejected'
+                                              ? 'destructive'
+                                              : 'primary'
+                                    }
+                                >
+                                    {registration.status}
+                                </Badge>
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                                {registration.contact_name}
+                                {registration.contact_email && ` - ${registration.contact_email}`}
+                                {registration.estimated_value_minor > 0 &&
+                                    ` - ${money(registration.estimated_value_minor, registration.currency)}`}
+                                {registration.portal_user && ` - from ${registration.portal_user.name}`}
+                            </p>
+                            {registration.notes && (
+                                <p className="mt-1 text-xs whitespace-pre-line">{registration.notes}</p>
+                            )}
+                            {registration.status === 'pending' && (
+                                <div className="mt-2 flex gap-2">
+                                    <Button
+                                        size="sm"
+                                        tone="primary"
+                                        onClick={() =>
+                                            router.put(
+                                                tenant.path(`/registrations/${registration.id}`),
+                                                { decision: 'approve' },
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                    >
+                                        Approve
+                                    </Button>
+                                    <ConfirmButton
+                                        confirmLabel="Decline"
+                                        onConfirm={() =>
+                                            router.put(
+                                                tenant.path(`/registrations/${registration.id}`),
+                                                { decision: 'reject' },
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                    >
+                                        Decline
+                                    </ConfirmButton>
+                                </div>
+                            )}
+                            {registration.deal_id && (
+                                <Link
+                                    href={tenant.path(`/deals/${registration.deal_id}`)}
+                                    className="text-xs text-primary hover:underline"
+                                >
+                                    Open the deal
+                                </Link>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {users.length === 0 ? (
+                <p className="px-4 py-3 text-sm text-muted-foreground">
+                    Invite the partner's people to register deals and see their commission.
+                </p>
+            ) : (
+                <ul>
+                    {users.map((user) => (
+                        <li
+                            key={user.id}
+                            className="flex items-center gap-2 border-b border-rule px-4 py-2.5 last:border-0"
+                        >
+                            <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm">{user.name}</p>
+                                <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                            </div>
+                            <ConfirmButton
+                                icon={<Trash2 />}
+                                aria-label={`Remove ${user.name}`}
+                                onConfirm={() =>
+                                    router.delete(tenant.path(`/portal-users/${user.id}`), { preserveScroll: true })
+                                }
+                            />
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <Dialog open={inviting} onClose={() => setInviting(false)} title="Invite to the partner portal">
+                <form
+                    className="space-y-3"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        invite.post(tenant.path(`/partners/${partnerId}/portal-users`), {
+                            preserveScroll: true,
+                            onSuccess: () => {
+                                invite.reset();
+                                setInviting(false);
+                            },
+                        });
+                    }}
+                >
+                    <Field label="Name" error={invite.errors.name}>
+                        <Input
+                            autoFocus
+                            value={invite.data.name}
+                            onChange={(event) => invite.setData('name', event.target.value)}
+                        />
+                    </Field>
+                    <Field label="Email" error={invite.errors.email}>
+                        <Input
+                            type="email"
+                            value={invite.data.email}
+                            onChange={(event) => invite.setData('email', event.target.value)}
+                        />
+                    </Field>
+                    <div className="flex justify-end">
+                        <Button type="submit" tone="primary" loading={invite.processing}>
+                            Send invitation
+                        </Button>
+                    </div>
+                </form>
+            </Dialog>
         </Panel>
     );
 }

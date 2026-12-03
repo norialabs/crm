@@ -1,0 +1,276 @@
+package models
+
+import (
+	"time"
+	"uuid"
+
+	"go.laravel.com/date"
+	"go.laravel.com/model"
+	"go.laravel.com/numeric"
+)
+
+type Entity string
+
+const (
+	EntityDeal         Entity = "deal"
+	EntityOrganization Entity = "organization"
+	EntityContact      Entity = "contact"
+	EntityPartner      Entity = "partner"
+	EntityProduct      Entity = "product"
+	EntityActivity     Entity = "activity"
+	EntityCommission   Entity = "commission"
+	EntityPipeline     Entity = "pipeline"
+	EntityMember       Entity = "member"
+	EntityWorkspace    Entity = "workspace"
+	EntityQuote        Entity = "quote"
+	EntityMessage      Entity = "message"
+)
+
+var LinkableEntities = []Entity{EntityDeal, EntityOrganization, EntityContact, EntityPartner}
+
+func (e Entity) Linkable() bool {
+	for _, linkable := range LinkableEntities {
+		if e == linkable {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (e Entity) Column() string {
+	return string(e) + "_id"
+}
+
+func (e Entity) Table() string {
+	switch e {
+	case EntityActivity:
+		return "activities"
+	case EntityMember:
+		return "memberships"
+	}
+
+	return string(e) + "s"
+}
+
+type RecordLink struct {
+	DealID         *uuid.UUID `json:"deal_id"`
+	OrganizationID *uuid.UUID `json:"organization_id"`
+	ContactID      *uuid.UUID `json:"contact_id"`
+	PartnerID      *uuid.UUID `json:"partner_id"`
+}
+
+func LinkTo(entity Entity, id uuid.UUID) RecordLink {
+	var link RecordLink
+	switch entity {
+	case EntityDeal:
+		link.DealID = &id
+	case EntityOrganization:
+		link.OrganizationID = &id
+	case EntityContact:
+		link.ContactID = &id
+	case EntityPartner:
+		link.PartnerID = &id
+	}
+
+	return link
+}
+
+type RecordEvent struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Entity      Entity     `json:"entity"`
+	RecordID    uuid.UUID  `json:"record_id"`
+	Type        string     `json:"type"`
+	ActorID     *uuid.UUID `json:"actor_id"`
+	Source      string     `json:"source"`
+	OccurredAt  time.Time  `json:"occurred_at"`
+
+	Actor   *User               `json:"actor,omitzero" model:"belongs_to,foreign_key=actor_id"`
+	Changes []RecordEventChange `json:"changes,omitzero" model:"has_many"`
+}
+
+type RecordEventChange struct {
+	ID            uuid.UUID `json:"id"`
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	RecordEventID uuid.UUID `json:"record_event_id"`
+	Field         string    `json:"field"`
+	BeforeValue   *string   `json:"before_value"`
+	AfterValue    *string   `json:"after_value"`
+}
+
+type FieldKind string
+
+const (
+	FieldText        FieldKind = "text"
+	FieldLongText    FieldKind = "long_text"
+	FieldNumber      FieldKind = "number"
+	FieldMoney       FieldKind = "money"
+	FieldDate        FieldKind = "date"
+	FieldBoolean     FieldKind = "boolean"
+	FieldChoice      FieldKind = "choice"
+	FieldMultiChoice FieldKind = "multi_choice"
+	FieldURL         FieldKind = "url"
+	FieldEmail       FieldKind = "email"
+	FieldPhone       FieldKind = "phone"
+)
+
+var FieldKinds = []FieldKind{
+	FieldText, FieldLongText, FieldNumber, FieldMoney, FieldDate, FieldBoolean,
+	FieldChoice, FieldMultiChoice, FieldURL, FieldEmail, FieldPhone,
+}
+
+func (k FieldKind) HasOptions() bool {
+	return k == FieldChoice || k == FieldMultiChoice
+}
+
+type CustomField struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Entity      Entity     `json:"entity"`
+	Key         string     `json:"key"`
+	Label       string     `json:"label"`
+	Kind        FieldKind  `json:"kind"`
+	Position    int32      `json:"position" db:",default"`
+	ArchivedAt  *time.Time `json:"archived_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+
+	Options []CustomFieldOption `json:"options,omitzero" model:"has_many"`
+}
+
+func ActiveFields(q *model.Builder[CustomField]) *model.Builder[CustomField] {
+	return q.WhereNull("archived_at")
+}
+
+type CustomFieldOption struct {
+	ID            uuid.UUID  `json:"id"`
+	WorkspaceID   uuid.UUID  `json:"workspace_id"`
+	CustomFieldID uuid.UUID  `json:"custom_field_id"`
+	Label         string     `json:"label"`
+	Position      int32      `json:"position" db:",default"`
+	ArchivedAt    *time.Time `json:"archived_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+func ActiveOptions(q *model.Builder[CustomFieldOption]) *model.Builder[CustomFieldOption] {
+	return q.WhereNull("archived_at")
+}
+
+type CustomFieldValue struct {
+	ID             uuid.UUID        `json:"id"`
+	WorkspaceID    uuid.UUID        `json:"workspace_id"`
+	CustomFieldID  uuid.UUID        `json:"custom_field_id"`
+	DealID         *uuid.UUID       `json:"deal_id"`
+	OrganizationID *uuid.UUID       `json:"organization_id"`
+	ContactID      *uuid.UUID       `json:"contact_id"`
+	PartnerID      *uuid.UUID       `json:"partner_id"`
+	TextValue      *string          `json:"text_value"`
+	NumberValue    *numeric.Decimal `json:"number_value"`
+	MinorValue     *int64           `json:"minor_value"`
+	DateValue      *date.Date       `json:"date_value"`
+	BooleanValue   *bool            `json:"boolean_value"`
+	OptionID       *uuid.UUID       `json:"option_id"`
+	CreatedAt      time.Time        `json:"created_at"`
+	UpdatedAt      time.Time        `json:"updated_at"`
+}
+
+type Tag struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Name        string     `json:"name"`
+	Color       string     `json:"color" db:",default"`
+	DeletedAt   *time.Time `json:"deleted_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+var TagColors = []string{"slate", "blue", "cyan", "green", "amber", "orange", "red", "violet"}
+
+func LiveTags(q *model.Builder[Tag]) *model.Builder[Tag] {
+	return q.WhereNull("deleted_at")
+}
+
+type Tagging struct {
+	ID             uuid.UUID  `json:"id"`
+	WorkspaceID    uuid.UUID  `json:"workspace_id"`
+	TagID          uuid.UUID  `json:"tag_id"`
+	DealID         *uuid.UUID `json:"deal_id"`
+	OrganizationID *uuid.UUID `json:"organization_id"`
+	ContactID      *uuid.UUID `json:"contact_id"`
+	PartnerID      *uuid.UUID `json:"partner_id"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+
+	Tag *Tag `json:"tag,omitzero" model:"belongs_to"`
+}
+
+type SavedView struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	OwnerID     uuid.UUID `json:"owner_id"`
+	Entity      Entity    `json:"entity"`
+	Name        string    `json:"name"`
+	Query       string    `json:"query"`
+	Shared      bool      `json:"shared" db:",default"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type Attachment struct {
+	ID             uuid.UUID  `json:"id"`
+	WorkspaceID    uuid.UUID  `json:"workspace_id"`
+	DealID         *uuid.UUID `json:"deal_id"`
+	OrganizationID *uuid.UUID `json:"organization_id"`
+	ContactID      *uuid.UUID `json:"contact_id"`
+	PartnerID      *uuid.UUID `json:"partner_id"`
+	FileName       string     `json:"file_name"`
+	ContentType    string     `json:"content_type"`
+	SizeBytes      int64      `json:"size_bytes"`
+	Path           string     `json:"-"`
+	UploaderID     uuid.UUID  `json:"uploader_id"`
+	DeletedAt      *time.Time `json:"deleted_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+
+	Uploader *User `json:"uploader,omitzero" model:"belongs_to,foreign_key=uploader_id"`
+}
+
+func LiveAttachments(q *model.Builder[Attachment]) *model.Builder[Attachment] {
+	return q.WhereNull("deleted_at")
+}
+
+type Insight struct {
+	ID             uuid.UUID  `json:"id"`
+	WorkspaceID    uuid.UUID  `json:"workspace_id"`
+	DealID         *uuid.UUID `json:"deal_id"`
+	OrganizationID *uuid.UUID `json:"organization_id"`
+	ContactID      *uuid.UUID `json:"contact_id"`
+	PartnerID      *uuid.UUID `json:"partner_id"`
+	Kind           string     `json:"kind"`
+	Content        string     `json:"content"`
+	Model          string     `json:"model"`
+	RequesterID    *uuid.UUID `json:"requester_id"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+func (Insight) TableName() string {
+	return "ai_insights"
+}
+
+type AIUsage struct {
+	ID           uuid.UUID  `json:"id"`
+	WorkspaceID  uuid.UUID  `json:"workspace_id"`
+	UserID       *uuid.UUID `json:"user_id"`
+	Feature      string     `json:"feature"`
+	Model        string     `json:"model"`
+	InputTokens  int32      `json:"input_tokens"`
+	OutputTokens int32      `json:"output_tokens"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+func (AIUsage) TableName() string {
+	return "ai_usage"
+}

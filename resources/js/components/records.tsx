@@ -1,0 +1,1097 @@
+import { Link, router } from '@inertiajs/react';
+import {
+    Bookmark,
+    Download,
+    FileText,
+    History,
+    Paperclip,
+    Pencil,
+    Plus,
+    Search,
+    Tag as TagIcon,
+    Trash2,
+    X,
+} from 'lucide-react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    Badge,
+    Button,
+    Combobox,
+    ConfirmButton,
+    Dialog,
+    Empty,
+    Field,
+    Input,
+    Panel,
+    Select,
+    Textarea,
+    cx,
+} from '@/components/ui';
+import { AssistantPanel } from '@/components/assistant';
+import { MessagesPanel } from '@/components/messages';
+import { ago, dateTime, money } from '@/lib/format';
+import { useShared, useTenant } from '@/layouts';
+import type {
+    Choice,
+    CustomField,
+    Entity,
+    Extras,
+    FieldEntry,
+    ListExtras,
+    Lookups,
+    RecordEvent,
+    SavedView,
+    SearchHit,
+    Tag,
+} from '@/types';
+
+const tagTones: Record<string, string> = {
+    slate: 'bg-slate-500/12 text-slate-700 dark:text-slate-300',
+    blue: 'bg-blue-500/12 text-blue-700 dark:text-blue-300',
+    cyan: 'bg-cyan-500/12 text-cyan-700 dark:text-cyan-300',
+    green: 'bg-green-500/12 text-green-700 dark:text-green-300',
+    amber: 'bg-amber-500/14 text-amber-700 dark:text-amber-300',
+    orange: 'bg-orange-500/12 text-orange-700 dark:text-orange-300',
+    red: 'bg-red-500/12 text-red-700 dark:text-red-300',
+    violet: 'bg-violet-500/12 text-violet-700 dark:text-violet-300',
+};
+
+export function TagChip({ tag, onRemove }: { tag: Tag; onRemove?: () => void }) {
+    return (
+        <span
+            className={cx(
+                'inline-flex h-5 items-center gap-1 rounded-sm px-1.5 text-[11px] font-medium whitespace-nowrap',
+                tagTones[tag.color] ?? tagTones.slate,
+            )}
+        >
+            {tag.name}
+            {onRemove && (
+                <button type="button" aria-label={`Remove ${tag.name}`} onClick={onRemove} className="hover:opacity-70">
+                    <X className="size-3" />
+                </button>
+            )}
+        </span>
+    );
+}
+
+export function TagChips({ tags }: { tags?: Tag[] }) {
+    if (!tags || tags.length === 0) return null;
+
+    return (
+        <span className="mt-0.5 flex flex-wrap gap-1">
+            {tags.map((tag) => (
+                <TagChip key={tag.id} tag={tag} />
+            ))}
+        </span>
+    );
+}
+
+function recordPath(tenantPath: (rest?: string) => string, entity: Entity, id: string, rest: string) {
+    return tenantPath(`/records/${entity}/${id}${rest}`);
+}
+
+export function RecordPanels({
+    entity,
+    id,
+    extras,
+    lookups,
+}: {
+    entity: Entity;
+    id: string;
+    extras: Extras;
+    lookups?: Lookups;
+}) {
+    return (
+        <>
+            <AssistantPanel entity={entity} id={id} summary={extras.summary} />
+            <MessagesPanel entity={entity} id={id} messages={extras.messages} />
+            <DetailsPanel entity={entity} id={id} fields={extras.fields} />
+            <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />
+            <FilesPanel entity={entity} id={id} attachments={extras.attachments} />
+            <HistoryPanel history={extras.history} fields={extras.fields} lookups={lookups} />
+        </>
+    );
+}
+
+export function DetailsPanel({ entity, id, fields }: { entity: Entity; id: string; fields: FieldEntry[] }) {
+    const tenant = useTenant();
+    const [editing, setEditing] = useState(false);
+
+    if (fields.length === 0) {
+        if (tenant.role === 'member') return null;
+        return (
+            <Panel title="Details">
+                <p className="text-sm text-muted-foreground">
+                    Track what matters to your business with{' '}
+                    <Link href={tenant.path('/settings/fields')} className="text-primary hover:underline">
+                        custom fields
+                    </Link>
+                    .
+                </p>
+            </Panel>
+        );
+    }
+
+    return (
+        <Panel
+            title="Details"
+            actions={
+                !editing && (
+                    <Button size="sm" tone="ghost" icon={<Pencil />} onClick={() => setEditing(true)}>
+                        Edit
+                    </Button>
+                )
+            }
+        >
+            {editing ? (
+                <FieldEditor entity={entity} id={id} fields={fields} onDone={() => setEditing(false)} />
+            ) : (
+                <dl className="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-3 gap-y-2 text-sm">
+                    {fields.map((entry) => (
+                        <div key={entry.field.id} className="contents">
+                            <dt className="truncate text-muted-foreground">{entry.field.label}</dt>
+                            <dd className={cx('min-w-0 break-words', !entry.display && 'text-muted-foreground')}>
+                                <FieldDisplay entry={entry} />
+                            </dd>
+                        </div>
+                    ))}
+                </dl>
+            )}
+        </Panel>
+    );
+}
+
+function FieldDisplay({ entry }: { entry: FieldEntry }) {
+    if (!entry.display) return <>-</>;
+    const value = entry.values[0] ?? '';
+
+    if (entry.field.kind === 'url') {
+        return (
+            <a href={value} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                {value.replace(/^https?:\/\//, '')}
+            </a>
+        );
+    }
+    if (entry.field.kind === 'email') {
+        return (
+            <a href={`mailto:${value}`} className="text-primary hover:underline">
+                {value}
+            </a>
+        );
+    }
+    if (entry.field.kind === 'money' || entry.field.kind === 'number') {
+        return <span className="figure">{entry.display}</span>;
+    }
+    if (entry.field.kind === 'long_text') {
+        return <span className="whitespace-pre-line">{entry.display}</span>;
+    }
+
+    return <>{entry.display}</>;
+}
+
+function FieldEditor({
+    entity,
+    id,
+    fields,
+    onDone,
+}: {
+    entity: Entity;
+    id: string;
+    fields: FieldEntry[];
+    onDone: () => void;
+}) {
+    const tenant = useTenant();
+    const { errors } = useShared();
+    const [values, setValues] = useState<Record<string, string[]>>(() =>
+        Object.fromEntries(fields.map((entry) => [entry.field.id, entry.values])),
+    );
+    const [processing, setProcessing] = useState(false);
+
+    const set = (fieldId: string, next: string[]) => setValues((current) => ({ ...current, [fieldId]: next }));
+
+    return (
+        <form
+            className="space-y-3"
+            onSubmit={(event) => {
+                event.preventDefault();
+                router.put(
+                    recordPath(tenant.path, entity, id, '/fields'),
+                    { values },
+                    {
+                        preserveScroll: true,
+                        onStart: () => setProcessing(true),
+                        onFinish: () => setProcessing(false),
+                        onSuccess: onDone,
+                    },
+                );
+            }}
+        >
+            {fields.map(({ field }) => (
+                <Field key={field.id} label={field.label} error={errors[`values.${field.id}`]}>
+                    <FieldInput field={field} value={values[field.id] ?? []} onChange={(next) => set(field.id, next)} />
+                </Field>
+            ))}
+            <div className="flex justify-end gap-2">
+                <Button tone="ghost" onClick={onDone}>
+                    Cancel
+                </Button>
+                <Button tone="primary" type="submit" loading={processing}>
+                    Save
+                </Button>
+            </div>
+        </form>
+    );
+}
+
+export function FieldInput({
+    field,
+    value,
+    onChange,
+}: {
+    field: CustomField;
+    value: string[];
+    onChange: (value: string[]) => void;
+}) {
+    const tenant = useTenant();
+    const single = value[0] ?? '';
+    const setSingle = (next: string) => onChange(next === '' ? [] : [next]);
+
+    switch (field.kind) {
+        case 'long_text':
+            return <Textarea value={single} onChange={(event) => setSingle(event.target.value)} />;
+        case 'number':
+            return <Input inputMode="decimal" value={single} onChange={(event) => setSingle(event.target.value)} />;
+        case 'money':
+            return (
+                <Input
+                    inputMode="decimal"
+                    placeholder={tenant.currency}
+                    value={single}
+                    onChange={(event) => setSingle(event.target.value)}
+                />
+            );
+        case 'date':
+            return <Input type="date" value={single} onChange={(event) => setSingle(event.target.value)} />;
+        case 'boolean':
+            return (
+                <Select value={single} onChange={(event) => setSingle(event.target.value)}>
+                    <option value="">Not set</option>
+                    <option value="true">Yes</option>
+                    <option value="false">No</option>
+                </Select>
+            );
+        case 'choice':
+            return (
+                <Select value={single} onChange={(event) => setSingle(event.target.value)}>
+                    <option value="">Not set</option>
+                    {(field.options ?? []).map((option) => (
+                        <option key={option.id} value={option.id}>
+                            {option.label}
+                        </option>
+                    ))}
+                </Select>
+            );
+        case 'multi_choice':
+            return (
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5 rounded-md border border-input px-3 py-2">
+                    {(field.options ?? []).map((option) => (
+                        <label key={option.id} className="flex items-center gap-2 text-sm">
+                            <input
+                                type="checkbox"
+                                checked={value.includes(option.id)}
+                                onChange={(event) =>
+                                    onChange(
+                                        event.target.checked
+                                            ? [...value, option.id]
+                                            : value.filter((chosen) => chosen !== option.id),
+                                    )
+                                }
+                            />
+                            {option.label}
+                        </label>
+                    ))}
+                </div>
+            );
+        case 'url':
+            return (
+                <Input
+                    type="url"
+                    placeholder="https://"
+                    value={single}
+                    onChange={(event) => setSingle(event.target.value)}
+                />
+            );
+        case 'email':
+            return <Input type="email" value={single} onChange={(event) => setSingle(event.target.value)} />;
+        case 'phone':
+            return <Input type="tel" value={single} onChange={(event) => setSingle(event.target.value)} />;
+        default:
+            return <Input value={single} onChange={(event) => setSingle(event.target.value)} />;
+    }
+}
+
+export function TagsPanel({ entity, id, tags, allTags }: { entity: Entity; id: string; tags: Tag[]; allTags: Tag[] }) {
+    const tenant = useTenant();
+    const [picking, setPicking] = useState(false);
+    const [fresh, setFresh] = useState('');
+    const path = recordPath(tenant.path, entity, id, '/tags');
+
+    const save = (tagIds: string[], newTag?: string) =>
+        router.put(
+            path,
+            { tag_ids: tagIds, new_tag: newTag ?? null },
+            { preserveScroll: true, onSuccess: () => setFresh('') },
+        );
+
+    const current = tags.map((tag) => tag.id);
+    const available = allTags.filter((tag) => !current.includes(tag.id));
+
+    return (
+        <Panel
+            title="Tags"
+            actions={
+                <Button size="sm" tone="ghost" icon={<Plus />} onClick={() => setPicking(!picking)}>
+                    Add
+                </Button>
+            }
+        >
+            {tags.length === 0 && !picking && <p className="text-sm text-muted-foreground">No tags.</p>}
+            <div className="flex flex-wrap gap-1.5">
+                {tags.map((tag) => (
+                    <TagChip
+                        key={tag.id}
+                        tag={tag}
+                        onRemove={() => save(current.filter((tagId) => tagId !== tag.id))}
+                    />
+                ))}
+            </div>
+            {picking && (
+                <div className="mt-3 space-y-2">
+                    {available.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                            {available.map((tag) => (
+                                <button key={tag.id} type="button" onClick={() => save([...current, tag.id])}>
+                                    <TagChip tag={tag} />
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    <form
+                        className="flex gap-2"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            if (fresh.trim()) save(current, fresh.trim());
+                        }}
+                    >
+                        <Input
+                            dense
+                            placeholder="New tag"
+                            value={fresh}
+                            onChange={(event) => setFresh(event.target.value)}
+                        />
+                        <Button size="sm" type="submit" disabled={!fresh.trim()}>
+                            Add
+                        </Button>
+                    </form>
+                </div>
+            )}
+        </Panel>
+    );
+}
+
+export function FilesPanel({
+    entity,
+    id,
+    attachments,
+}: {
+    entity: Entity;
+    id: string;
+    attachments: Extras['attachments'];
+}) {
+    const tenant = useTenant();
+    const input = useRef<HTMLInputElement>(null);
+    const [uploading, setUploading] = useState(false);
+    const { errors } = useShared();
+
+    return (
+        <Panel
+            title="Files"
+            flush
+            actions={
+                <>
+                    <input
+                        ref={input}
+                        type="file"
+                        className="hidden"
+                        onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            if (!file) return;
+                            router.post(
+                                recordPath(tenant.path, entity, id, '/attachments'),
+                                { file },
+                                {
+                                    forceFormData: true,
+                                    preserveScroll: true,
+                                    onStart: () => setUploading(true),
+                                    onFinish: () => {
+                                        setUploading(false);
+                                        if (input.current) input.current.value = '';
+                                    },
+                                },
+                            );
+                        }}
+                    />
+                    <Button
+                        size="sm"
+                        tone="ghost"
+                        icon={<Paperclip />}
+                        loading={uploading}
+                        onClick={() => input.current?.click()}
+                    >
+                        Attach
+                    </Button>
+                </>
+            }
+        >
+            {errors.file && <p className="px-4 pt-3 text-xs text-destructive">{errors.file}</p>}
+            {attachments.length === 0 ? (
+                <p className="px-4 py-3 text-sm text-muted-foreground">
+                    Proposals, contracts and anything else worth keeping.
+                </p>
+            ) : (
+                <ul>
+                    {attachments.map((attachment) => (
+                        <li
+                            key={attachment.id}
+                            className="group flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
+                        >
+                            <FileText className="size-4 shrink-0 text-muted-foreground" />
+                            <div className="min-w-0 flex-1">
+                                <a
+                                    href={tenant.path(`/attachments/${attachment.id}`)}
+                                    className="block truncate text-sm hover:text-primary"
+                                >
+                                    {attachment.file_name}
+                                </a>
+                                <span className="figure text-[11px] text-muted-foreground">
+                                    {fileSize(attachment.size_bytes)} - {attachment.uploader?.name} -{' '}
+                                    {ago(attachment.created_at)}
+                                </span>
+                            </div>
+                            <a
+                                href={tenant.path(`/attachments/${attachment.id}`)}
+                                title="Download"
+                                className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                            >
+                                <Download className="size-4" />
+                            </a>
+                            <ConfirmButton
+                                icon={<Trash2 />}
+                                aria-label="Remove file"
+                                onConfirm={() =>
+                                    router.delete(tenant.path(`/attachments/${attachment.id}`), {
+                                        preserveScroll: true,
+                                    })
+                                }
+                            />
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </Panel>
+    );
+}
+
+function fileSize(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+const verbs: Record<string, string> = {
+    created: 'created this',
+    updated: 'edited',
+    deleted: 'deleted this',
+    restored: 'restored this',
+    stage_changed: 'moved the stage',
+    won: 'marked it won',
+    lost: 'marked it lost',
+    reopened: 'reopened it',
+    reassigned: 'reassigned it',
+    completed: 'completed it',
+    archived: 'archived it',
+    fields_changed: 'updated details',
+    tags_changed: 'changed tags',
+    attachment_added: 'attached a file',
+    attachment_removed: 'removed a file',
+    line_added: 'added a product',
+    line_changed: 'changed a product line',
+    line_removed: 'removed a product',
+    product_added: 'authorised a product',
+    product_changed: 'changed a product rate',
+    product_removed: 'removed a product',
+    stage_added: 'added a stage',
+    stage_changed_pipeline: 'changed a stage',
+    stage_removed: 'removed a stage',
+    merged: 'merged a duplicate into this',
+    merged_into: 'merged this into another record',
+};
+
+const fieldNames: Record<string, string> = {
+    owner_id: 'Owner',
+    assignee_id: 'Assignee',
+    pipeline_stage_id: 'Stage',
+    pipeline_id: 'Pipeline',
+    organization_id: 'Organization',
+    contact_id: 'Contact',
+    partner_id: 'Partner',
+    product_id: 'Product',
+    value_minor: 'Value',
+    unit_price_minor: 'Unit price',
+    discount_bps: 'Discount',
+    commission_bps: 'Commission',
+    expected_close_on: 'Expected close',
+    closed_at: 'Closed',
+    lost_reason: 'Lost reason',
+    first_name: 'First name',
+    last_name: 'Last name',
+    job_title: 'Job title',
+    due_at: 'Due',
+    completed_at: 'Completed',
+    joined_on: 'Joined',
+};
+
+function humanize(field: string): string {
+    return fieldNames[field] ?? field.replace(/_/g, ' ').replace(/^./, (first) => first.toUpperCase());
+}
+
+function useResolver(lookups?: Lookups) {
+    return useMemo(() => {
+        const names = new Map<string, string>();
+        if (!lookups) return names;
+        const add = (choices: Choice[]) => choices.forEach((choice) => names.set(choice.id, choice.label));
+        add(lookups.members);
+        add(lookups.organizations);
+        add(lookups.contacts);
+        add(lookups.partners);
+        lookups.products.forEach((product) => names.set(product.id, product.label));
+        lookups.pipelines.forEach((pipeline) => {
+            names.set(pipeline.id, pipeline.name);
+            pipeline.stages.forEach((stage) => names.set(stage.id, stage.name));
+        });
+        return names;
+    }, [lookups]);
+}
+
+export function HistoryPanel({
+    history,
+    fields,
+    lookups,
+}: {
+    history: RecordEvent[];
+    fields?: FieldEntry[];
+    lookups?: Lookups;
+}) {
+    const tenant = useTenant();
+    const names = useResolver(lookups);
+    const [expanded, setExpanded] = useState(false);
+    const shown = expanded ? history : history.slice(0, 8);
+
+    const label = (field: string) => {
+        if (field.startsWith('field:')) {
+            const key = field.slice(6);
+            return fields?.find((entry) => entry.field.key === key)?.field.label ?? key;
+        }
+        return humanize(field);
+    };
+
+    const value = (field: string, raw: string | null) => {
+        if (raw === null || raw === '') return 'none';
+        if (names.has(raw)) return names.get(raw);
+        if (field.endsWith('_minor')) return money(Number(raw), tenant.currency);
+        if (field.endsWith('_bps')) return `${Number(raw) / 100}%`;
+        if (field.endsWith('_at')) return dateTime(raw, tenant.timezone);
+        if (raw.length > 80) return `${raw.slice(0, 80)}...`;
+        return raw;
+    };
+
+    return (
+        <Panel title="History" flush>
+            {history.length === 0 ? (
+                <Empty title="No changes recorded yet" />
+            ) : (
+                <ol>
+                    {shown.map((event) => {
+                        const kind = event.type.slice(event.type.indexOf('.') + 1);
+                        const snapshot = kind === 'line_added' || kind === 'product_added';
+                        const changes = snapshot ? [] : (event.changes ?? []);
+                        return (
+                            <li key={event.id} className="flex gap-3 border-b border-rule px-4 py-2.5 last:border-0">
+                                <History className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                    <p className="text-sm">
+                                        <span className="font-medium">{event.actor?.name ?? 'System'}</span>{' '}
+                                        {verbs[kind] ?? kind.replace(/_/g, ' ')}
+                                        {event.source !== 'web' && (
+                                            <span className="ml-1.5 align-middle">
+                                                <Badge>{event.source}</Badge>
+                                            </span>
+                                        )}
+                                    </p>
+                                    {changes.length > 0 && kind !== 'merged' && kind !== 'merged_into' && (
+                                        <ul className="space-y-0.5 text-xs text-muted-foreground">
+                                            {changes.map((change) => (
+                                                <li key={change.id} className="break-words">
+                                                    {label(change.field)}: {value(change.field, change.before_value)} to{' '}
+                                                    <span className="text-foreground">
+                                                        {value(change.field, change.after_value)}
+                                                    </span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                    <p className="figure text-[11px] text-muted-foreground">{ago(event.occurred_at)}</p>
+                                </div>
+                            </li>
+                        );
+                    })}
+                </ol>
+            )}
+            {history.length > 8 && (
+                <div className="border-t px-4 py-2">
+                    <Button size="sm" tone="ghost" onClick={() => setExpanded(!expanded)}>
+                        {expanded ? 'Show less' : `Show all ${history.length}`}
+                    </Button>
+                </div>
+            )}
+        </Panel>
+    );
+}
+
+export interface ListFilters {
+    tag?: string | null;
+    field?: string | null;
+    value?: string | null;
+}
+
+export function ListTools({
+    entity,
+    extras,
+    filters,
+    onChange,
+}: {
+    entity: Entity | 'activity';
+    extras: ListExtras;
+    filters: ListFilters;
+    onChange: (changes: ListFilters) => void;
+}) {
+    const tenant = useTenant();
+    const [saving, setSaving] = useState(false);
+    const [name, setName] = useState('');
+    const [shared, setShared] = useState(false);
+    const [value, setValue] = useState(filters.value ?? '');
+
+    useEffect(() => setValue(filters.value ?? ''), [filters.value]);
+
+    const current = typeof window === 'undefined' ? '' : window.location.search.replace(/^\?/, '');
+    const active = extras.views.find((view) => sameQuery(view.query, current));
+    const base = typeof window === 'undefined' ? '' : window.location.pathname;
+
+    return (
+        <>
+            {extras.tags.length > 0 && (
+                <div className="w-44">
+                    <Select
+                        value={filters.tag ?? ''}
+                        onChange={(event) => onChange({ tag: event.target.value || null })}
+                    >
+                        <option value="">Any tag</option>
+                        {extras.tags.map((tag) => (
+                            <option key={tag.id} value={tag.id}>
+                                {tag.name}
+                            </option>
+                        ))}
+                    </Select>
+                </div>
+            )}
+            {extras.fields.length > 0 && (
+                <div className="flex gap-1">
+                    <div className="w-40">
+                        <Select
+                            value={filters.field ?? ''}
+                            onChange={(event) =>
+                                onChange({
+                                    field: event.target.value || null,
+                                    value: event.target.value ? filters.value : null,
+                                })
+                            }
+                        >
+                            <option value="">Any field</option>
+                            {extras.fields.map((field) => (
+                                <option key={field.id} value={field.id}>
+                                    {field.label}
+                                </option>
+                            ))}
+                        </Select>
+                    </div>
+                    {filters.field && (
+                        <form
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                onChange({ value: value || null });
+                            }}
+                        >
+                            <Input
+                                className="w-36"
+                                placeholder="Is or contains"
+                                value={value}
+                                onChange={(event) => setValue(event.target.value)}
+                            />
+                        </form>
+                    )}
+                </div>
+            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+                {extras.views.map((view) => (
+                    <ViewChip key={view.id} view={view} active={view.id === active?.id} base={base} />
+                ))}
+                <Button size="sm" tone="ghost" icon={<Bookmark />} onClick={() => setSaving(true)}>
+                    Save view
+                </Button>
+            </div>
+            <Dialog open={saving} onClose={() => setSaving(false)} title="Save this view">
+                <form
+                    className="space-y-3"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        router.post(
+                            tenant.path('/views'),
+                            { entity, name, query: current, shared },
+                            {
+                                preserveScroll: true,
+                                onSuccess: () => {
+                                    setSaving(false);
+                                    setName('');
+                                },
+                            },
+                        );
+                    }}
+                >
+                    <Field label="Name">
+                        <Input
+                            autoFocus
+                            value={name}
+                            onChange={(event) => setName(event.target.value)}
+                            placeholder="My open deals"
+                        />
+                    </Field>
+                    <label className="flex items-center gap-2 text-sm">
+                        <input type="checkbox" checked={shared} onChange={(event) => setShared(event.target.checked)} />
+                        Share with the workspace
+                    </label>
+                    <p className="text-xs text-muted-foreground">Saves the filters you have applied now.</p>
+                    <div className="flex justify-end">
+                        <Button tone="primary" type="submit" disabled={!name.trim()}>
+                            Save
+                        </Button>
+                    </div>
+                </form>
+            </Dialog>
+        </>
+    );
+}
+
+function ViewChip({ view, active, base }: { view: SavedView; active: boolean; base: string }) {
+    const tenant = useTenant();
+    const mine = view.owner_id === tenant.user_id;
+
+    return (
+        <span
+            className={cx(
+                'inline-flex h-8 items-center gap-1 rounded-md border px-2.5 text-xs',
+                active
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'bg-card text-muted-foreground hover:text-foreground',
+            )}
+        >
+            <Link href={`${base}?${view.query}`} preserveState={false}>
+                {view.name}
+            </Link>
+            {(mine || tenant.role !== 'member') && (
+                <button
+                    type="button"
+                    aria-label={`Remove view ${view.name}`}
+                    className="hover:text-destructive"
+                    onClick={() => router.delete(tenant.path(`/views/${view.id}`), { preserveScroll: true })}
+                >
+                    <X className="size-3" />
+                </button>
+            )}
+        </span>
+    );
+}
+
+function sameQuery(a: string, b: string): boolean {
+    const normalize = (query: string) => {
+        const params = new URLSearchParams(query);
+        params.delete('page');
+        return [...params.entries()]
+            .sort(([x], [y]) => x.localeCompare(y))
+            .map(([key, value]) => `${key}=${value}`)
+            .join('&');
+    };
+    return normalize(a) === normalize(b);
+}
+
+export function useSelection(ids: string[]) {
+    const [selected, setSelected] = useState<string[]>([]);
+    const key = ids.join(',');
+
+    useEffect(() => setSelected((current) => current.filter((id) => ids.includes(id))), [key]);
+
+    return {
+        selected,
+        all: ids.length > 0 && selected.length === ids.length,
+        isSelected: (id: string) => selected.includes(id),
+        toggle: (id: string) =>
+            setSelected((current) =>
+                current.includes(id) ? current.filter((chosen) => chosen !== id) : [...current, id],
+            ),
+        toggleAll: () => setSelected((current) => (current.length === ids.length ? [] : ids)),
+        clear: () => setSelected([]),
+    };
+}
+
+export function SelectBox({ checked, onChange, label }: { checked: boolean; onChange: () => void; label: string }) {
+    return (
+        <input
+            type="checkbox"
+            aria-label={label}
+            className="size-4 align-middle"
+            checked={checked}
+            onChange={onChange}
+        />
+    );
+}
+
+export function BulkBar({
+    entity,
+    selected,
+    onDone,
+    members,
+    tags,
+    stages,
+}: {
+    entity: Entity;
+    selected: string[];
+    onDone: () => void;
+    members: Choice[];
+    tags: Tag[];
+    stages?: Array<{ id: string; label: string }>;
+}) {
+    const tenant = useTenant();
+    const [tagId, setTagId] = useState('');
+
+    if (selected.length === 0) return null;
+
+    const apply = (action: string, extra: Record<string, string>) =>
+        router.post(
+            tenant.path('/bulk'),
+            { entity, action, ids: selected, ...extra },
+            { preserveScroll: true, onSuccess: onDone },
+        );
+
+    return (
+        <div className="sticky bottom-4 z-30 mx-auto mt-3 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 shadow-xl shadow-black/10">
+            <span className="figure text-xs font-medium">{selected.length} selected</span>
+            <div className="w-48">
+                <Combobox
+                    choices={members}
+                    value={null}
+                    placeholder="Assign owner"
+                    allowEmpty={false}
+                    onChange={(owner) => owner && apply('owner', { owner_id: owner })}
+                />
+            </div>
+            {stages && stages.length > 0 && (
+                <div className="w-44">
+                    <Select
+                        value=""
+                        onChange={(event) => event.target.value && apply('stage', { stage_id: event.target.value })}
+                    >
+                        <option value="">Move to stage</option>
+                        {stages.map((stage) => (
+                            <option key={stage.id} value={stage.id}>
+                                {stage.label}
+                            </option>
+                        ))}
+                    </Select>
+                </div>
+            )}
+            {tags.length > 0 && (
+                <div className="flex items-center gap-1">
+                    <div className="w-36">
+                        <Select value={tagId} onChange={(event) => setTagId(event.target.value)}>
+                            <option value="">Tag</option>
+                            {tags.map((tag) => (
+                                <option key={tag.id} value={tag.id}>
+                                    {tag.name}
+                                </option>
+                            ))}
+                        </Select>
+                    </div>
+                    <Button
+                        size="sm"
+                        icon={<TagIcon />}
+                        disabled={!tagId}
+                        onClick={() => apply('tag', { tag_id: tagId })}
+                    >
+                        Add
+                    </Button>
+                    <Button size="sm" tone="ghost" disabled={!tagId} onClick={() => apply('untag', { tag_id: tagId })}>
+                        Remove
+                    </Button>
+                </div>
+            )}
+            <ConfirmButton icon={<Trash2 />} onConfirm={() => apply('delete', {})}>
+                Delete
+            </ConfirmButton>
+            <Button size="sm" tone="ghost" onClick={onDone} aria-label="Clear selection">
+                <X className="size-4" />
+            </Button>
+        </div>
+    );
+}
+
+const hitLabels: Record<string, string> = {
+    organization: 'Organization',
+    contact: 'Contact',
+    deal: 'Deal',
+    partner: 'Partner',
+    product: 'Product',
+    activity: 'Activity',
+};
+
+export function CommandPalette() {
+    const { tenant } = useShared();
+    const [open, setOpen] = useState(false);
+    const [query, setQuery] = useState('');
+    const [hits, setHits] = useState<SearchHit[]>([]);
+    const [cursor, setCursor] = useState(0);
+
+    useEffect(() => {
+        const listen = (event: KeyboardEvent) => {
+            if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+                event.preventDefault();
+                setOpen((value) => !value);
+            }
+        };
+        const opener = () => setOpen(true);
+        window.addEventListener('keydown', listen);
+        window.addEventListener('open-search', opener);
+        return () => {
+            window.removeEventListener('keydown', listen);
+            window.removeEventListener('open-search', opener);
+        };
+    }, []);
+
+    useEffect(() => router.on('navigate', () => setOpen(false)), []);
+
+    useEffect(() => {
+        if (!tenant || query.trim().length < 2) {
+            setHits([]);
+            return;
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            fetch(`/w/${tenant.slug}/search?q=${encodeURIComponent(query)}`, {
+                headers: { Accept: 'application/json' },
+                signal: controller.signal,
+            })
+                .then((response) => (response.ok ? response.json() : { results: [] }))
+                .then((body: { results: SearchHit[] }) => {
+                    setHits(body.results);
+                    setCursor(0);
+                })
+                .catch(() => undefined);
+        }, 150);
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [query, tenant]);
+
+    if (!tenant) return null;
+
+    return (
+        <Dialog open={open} onClose={() => setOpen(false)} title="Search">
+            <div className="-m-4">
+                <div className="flex items-center gap-2 border-b px-4">
+                    <Search className="size-4 text-muted-foreground" />
+                    <input
+                        autoFocus
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key === 'ArrowDown') {
+                                event.preventDefault();
+                                setCursor((position) => Math.min(position + 1, hits.length - 1));
+                            } else if (event.key === 'ArrowUp') {
+                                event.preventDefault();
+                                setCursor((position) => Math.max(position - 1, 0));
+                            } else if (event.key === 'Enter' && hits[cursor]) {
+                                event.preventDefault();
+                                router.visit(hits[cursor].url);
+                            }
+                        }}
+                        placeholder="Deals, people, organizations, partners, products"
+                        className="h-12 w-full bg-transparent text-sm outline-none"
+                    />
+                </div>
+                <ul className="max-h-[60vh] overflow-y-auto py-1">
+                    {query.trim().length >= 2 && hits.length === 0 && (
+                        <li className="px-4 py-6 text-center text-sm text-muted-foreground">No matches</li>
+                    )}
+                    {hits.map((hit, index) => (
+                        <li key={`${hit.entity}-${hit.id}`}>
+                            <Link
+                                href={hit.url}
+                                onMouseEnter={() => setCursor(index)}
+                                className={cx(
+                                    'flex items-center justify-between gap-3 px-4 py-2',
+                                    index === cursor && 'bg-accent',
+                                )}
+                            >
+                                <span className="min-w-0">
+                                    <span className="block truncate text-sm">{hit.title}</span>
+                                    {hit.subtitle && (
+                                        <span className="block truncate text-xs text-muted-foreground">
+                                            {hit.subtitle}
+                                        </span>
+                                    )}
+                                </span>
+                                <span className="shrink-0 text-[11px] text-muted-foreground">
+                                    {hitLabels[hit.entity]}
+                                </span>
+                            </Link>
+                        </li>
+                    ))}
+                </ul>
+            </div>
+        </Dialog>
+    );
+}
+
+export function SearchButton({ children }: { children?: ReactNode }) {
+    return (
+        <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event('open-search'))}
+            className="flex h-9 w-full items-center gap-2 rounded-md border bg-background px-2.5 text-sm text-muted-foreground hover:text-foreground"
+        >
+            <Search className="size-4" />
+            <span className="flex-1 text-left">{children ?? 'Search'}</span>
+            <kbd className="figure rounded border px-1 text-[10px]">Ctrl K</kbd>
+        </button>
+    );
+}

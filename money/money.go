@@ -41,6 +41,22 @@ func FromDecimal(amount numeric.Decimal, currency string) (Money, bool) {
 	return New(minor, currency), true
 }
 
+func Major(minor int64, currency string) string {
+	exponent := Exponent(currency)
+	text := new(big.Int).Abs(big.NewInt(minor)).String()
+	for len(text) <= exponent {
+		text = "0" + text
+	}
+	if exponent > 0 {
+		text = text[:len(text)-exponent] + "." + text[len(text)-exponent:]
+	}
+	if minor < 0 {
+		text = "-" + text
+	}
+
+	return text
+}
+
 func BpsFromPercent(percent numeric.Decimal) (int32, bool) {
 	bps, ok := scaled(percent, 2)
 	if !ok || bps < 0 || bps > 10_000 {

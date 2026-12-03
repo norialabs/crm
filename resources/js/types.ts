@@ -53,6 +53,8 @@ export interface Workspace {
     currency: string;
     timezone: string;
     telegram_chat: string | null;
+    tax_bps?: number;
+    quote_terms?: string | null;
 }
 
 export interface PipelineStage {
@@ -141,6 +143,9 @@ export interface Deal {
     closed_at: Instant | null;
     lost_reason: string | null;
     description: string | null;
+    forecast_category?: ForecastCategory | null;
+    health_score?: number | null;
+    health_reasons?: string | null;
     created_at: Instant;
     updated_at: Instant;
     organization?: Organization | null;
@@ -260,4 +265,196 @@ export interface PartnerFigures {
     won_value_minor: number;
     unpaid_commission_minor: number;
     paid_commission_minor: number;
+}
+
+export type Entity = 'deal' | 'organization' | 'contact' | 'partner';
+export type FieldKind =
+    | 'text'
+    | 'long_text'
+    | 'number'
+    | 'money'
+    | 'date'
+    | 'boolean'
+    | 'choice'
+    | 'multi_choice'
+    | 'url'
+    | 'email'
+    | 'phone';
+
+export interface FieldOption {
+    id: Uuid;
+    label: string;
+    position: number;
+}
+
+export interface CustomField {
+    id: Uuid;
+    entity: Entity;
+    key: string;
+    label: string;
+    kind: FieldKind;
+    position: number;
+    options?: FieldOption[];
+}
+
+export interface FieldEntry {
+    field: CustomField;
+    values: string[];
+    display: string | null;
+}
+
+export interface Tag {
+    id: Uuid;
+    name: string;
+    color: string;
+}
+
+export interface Attachment {
+    id: Uuid;
+    file_name: string;
+    content_type: string;
+    size_bytes: number;
+    created_at: Instant;
+    uploader?: User;
+}
+
+export interface RecordChange {
+    id: Uuid;
+    field: string;
+    before_value: string | null;
+    after_value: string | null;
+}
+
+export interface RecordEvent {
+    id: Uuid;
+    entity: string;
+    record_id: Uuid;
+    type: string;
+    source: string;
+    occurred_at: Instant;
+    actor?: User | null;
+    changes?: RecordChange[];
+}
+
+export interface SavedView {
+    id: Uuid;
+    owner_id: Uuid;
+    entity: string;
+    name: string;
+    query: string;
+    shared: boolean;
+}
+
+export interface Extras {
+    fields: FieldEntry[];
+    tags: Tag[];
+    all_tags: Tag[];
+    attachments: Attachment[];
+    history: RecordEvent[];
+    messages: Message[];
+    summary: Insight | null;
+}
+
+export interface Insight {
+    id: Uuid;
+    kind: string;
+    content: string;
+    created_at: Instant;
+}
+
+export interface AISuggestion {
+    subject: string;
+    due_in_days: number;
+    why: string;
+}
+
+export interface ListExtras {
+    views: SavedView[];
+    tags: Tag[];
+    fields: CustomField[];
+    row_tags: Record<Uuid, Tag[]>;
+}
+
+export interface SearchHit {
+    entity: string;
+    id: Uuid;
+    title: string;
+    subtitle: string | null;
+    url: string;
+}
+
+export type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'declined';
+export type ForecastCategory = 'pipeline' | 'best_case' | 'commit' | 'omitted';
+
+export interface QuoteLine {
+    id: Uuid;
+    product_id: Uuid | null;
+    name: string;
+    description: string | null;
+    quantity: number;
+    unit_price_minor: number;
+    discount_bps: number;
+    total_minor: number;
+    position: number;
+}
+
+export interface Quote {
+    id: Uuid;
+    deal_id: Uuid;
+    number: number;
+    title: string;
+    status: QuoteStatus;
+    currency: string;
+    subtotal_minor: number;
+    discount_minor: number;
+    tax_bps: number;
+    tax_minor: number;
+    total_minor: number;
+    valid_until: CalendarDate;
+    notes: string | null;
+    terms: string | null;
+    sent_at: Instant | null;
+    viewed_at: Instant | null;
+    accepted_at: Instant | null;
+    accepted_name: string | null;
+    accepted_email: string | null;
+    declined_at: Instant | null;
+    declined_reason: string | null;
+    created_at: Instant;
+    deal?: Deal;
+    creator?: User;
+    lines?: QuoteLine[];
+}
+
+export type Channel = 'email' | 'whatsapp' | 'sms';
+
+export interface Message {
+    id: Uuid;
+    channel: Channel;
+    direction: 'inbound' | 'outbound';
+    provider: string;
+    from_address: string | null;
+    from_name: string | null;
+    to_addresses: string | null;
+    subject: string | null;
+    body_text: string | null;
+    snippet: string | null;
+    status: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'received';
+    error: string | null;
+    sent_at: Instant;
+    contact_id: Uuid | null;
+    deal_id: Uuid | null;
+    contact?: Contact | null;
+    deal?: Deal | null;
+    user?: User | null;
+}
+
+export interface MailboxConnection {
+    id: Uuid;
+    provider: 'google' | 'microsoft';
+    email: string;
+    status: 'active' | 'error';
+    last_error: string | null;
+    mail_synced_until: Instant | null;
+    calendar_synced_at: Instant | null;
 }

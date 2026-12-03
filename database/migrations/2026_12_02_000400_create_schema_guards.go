@@ -1,0 +1,72 @@
+package migrations
+
+import (
+	"context"
+	"fmt"
+)
+
+var amountColumns = map[string][]string{
+	"products":            {"price_minor"},
+	"deals":               {"value_minor"},
+	"deal_products":       {"unit_price_minor"},
+	"commissions":         {"base_minor", "amount_minor"},
+	"quotes":              {"subtotal_minor", "discount_minor", "tax_minor", "total_minor"},
+	"quote_lines":         {"unit_price_minor", "total_minor"},
+	"quotas":              {"amount_minor"},
+	"deal_registrations":  {"estimated_value_minor"},
+	"custom_field_values": {"minor_value"},
+}
+
+var appendOnlyTables = []string{
+	"deal_stage_changes", "record_events", "automation_runs", "ai_usage", "contact_consents", "data_requests",
+}
+
+var searchIndexes = map[string]string{
+	"organizations": `name || ' ' || coalesce(website, '') || ' ' || coalesce(email, '')`,
+	"contacts":      `first_name || ' ' || coalesce(last_name, '') || ' ' || coalesce(email, '') || ' ' || coalesce(phone, '')`,
+	"deals":         `title`,
+	"partners":      `name`,
+	"products":      `name || ' ' || code`,
+	"activities":    `subject`,
+	"messages":      `coalesce(subject, '') || ' ' || coalesce(snippet, '')`,
+}
+
+func createSchemaGuards(ctx context.Context) error {
+	statements := []string{
+		`CREATE EXTENSION IF NOT EXISTS pg_trgm`,
+		`CREATE EXTENSION IF NOT EXISTS btree_gin`,
+		`CREATE FUNCTION reject_append_only_change() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = 'restrict_violation';
+        END
+    $$`,
+		`CREATE FUNCTION reject_settled_amount_change() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF (NEW.base_minor, NEW.rate_bps, NEW.amount_minor, NEW.currency)
+                IS DISTINCT FROM (OLD.base_minor, OLD.rate_bps, OLD.amount_minor, OLD.currency) THEN
+                RAISE EXCEPTION 'commission amounts are immutable; void it and accrue a new one'
+                    USING ERRCODE = 'restrict_violation';
+            END IF;
+            RETURN NEW;
+        END
+    $$`,
+		`CREATE TRIGGER commissions_amounts_immutable BEFORE UPDATE ON commissions
+        FOR EACH ROW EXECUTE FUNCTION reject_settled_amount_change()`,
+	}
+
+	for table, columns := range amountColumns {
+		for _, column := range columns {
+			statements = append(statements, fmt.Sprintf(
+				`ALTER TABLE %[1]s ADD CONSTRAINT %[1]s_%[2]s_bounds CHECK (%[2]s BETWEEN 0 AND 1000000000000000)`, table, column))
+		}
+	}
+	for _, table := range appendOnlyTables {
+		statements = append(statements, fmt.Sprintf(
+			`CREATE TRIGGER %[1]s_append_only BEFORE UPDATE OR DELETE ON %[1]s FOR EACH ROW EXECUTE FUNCTION reject_append_only_change()`, table))
+	}
+	for table, expression := range searchIndexes {
+		statements = append(statements, fmt.Sprintf(`CREATE INDEX %[1]s_search_index ON %[1]s USING gin (workspace_id, (%[2]s) gin_trgm_ops)`, table, expression))
+	}
+
+	return run(ctx, statements)
+}

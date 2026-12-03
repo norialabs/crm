@@ -23,6 +23,7 @@ func MoveToStage(ctx context.Context, deal models.Deal, stage models.PipelineSta
 		"pipeline_id":       stage.PipelineID,
 		"pipeline_stage_id": stage.ID,
 		"stage_entered_at":  date.Now(ctx),
+		"rot_alerted_at":    nil,
 	})
 	if err != nil {
 		return deal, err

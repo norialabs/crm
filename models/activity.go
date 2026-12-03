@@ -20,23 +20,26 @@ const (
 var ActivityKinds = []ActivityKind{ActivityNote, ActivityCall, ActivityMeeting, ActivityEmail, ActivityTask}
 
 type Activity struct {
-	ID             uuid.UUID    `json:"id"`
-	WorkspaceID    uuid.UUID    `json:"workspace_id"`
-	Kind           ActivityKind `json:"kind"`
-	Subject        string       `json:"subject"`
-	Body           *string      `json:"body"`
-	DueAt          *time.Time   `json:"due_at"`
-	CompletedAt    *time.Time   `json:"completed_at"`
-	AssigneeID     *uuid.UUID   `json:"assignee_id"`
-	CreatorID      uuid.UUID    `json:"creator_id"`
-	DealID         *uuid.UUID   `json:"deal_id"`
-	OrganizationID *uuid.UUID   `json:"organization_id"`
-	ContactID      *uuid.UUID   `json:"contact_id"`
-	PartnerID      *uuid.UUID   `json:"partner_id"`
-	ImportID       *uuid.UUID   `json:"import_id"`
-	DeletedAt      *time.Time   `json:"deleted_at"`
-	CreatedAt      time.Time    `json:"created_at"`
-	UpdatedAt      time.Time    `json:"updated_at"`
+	ID               uuid.UUID    `json:"id"`
+	WorkspaceID      uuid.UUID    `json:"workspace_id"`
+	Kind             ActivityKind `json:"kind"`
+	Subject          string       `json:"subject"`
+	Body             *string      `json:"body"`
+	DueAt            *time.Time   `json:"due_at"`
+	CompletedAt      *time.Time   `json:"completed_at"`
+	AssigneeID       *uuid.UUID   `json:"assignee_id"`
+	CreatorID        uuid.UUID    `json:"creator_id"`
+	DealID           *uuid.UUID   `json:"deal_id"`
+	OrganizationID   *uuid.UUID   `json:"organization_id"`
+	ContactID        *uuid.UUID   `json:"contact_id"`
+	PartnerID        *uuid.UUID   `json:"partner_id"`
+	ImportID         *uuid.UUID   `json:"import_id"`
+	Source           *string      `json:"source"`
+	ExternalID       *string      `json:"-"`
+	OverdueAlertedAt *time.Time   `json:"-"`
+	DeletedAt        *time.Time   `json:"deleted_at"`
+	CreatedAt        time.Time    `json:"created_at"`
+	UpdatedAt        time.Time    `json:"updated_at"`
 
 	Assignee     *User         `json:"assignee,omitzero" model:"belongs_to,foreign_key=assignee_id"`
 	Creator      *User         `json:"creator,omitzero" model:"belongs_to,foreign_key=creator_id"`

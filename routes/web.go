@@ -9,17 +9,31 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/events"
+	"app/handlers/access"
 	"app/handlers/accounts"
 	"app/handlers/activities"
+	"app/handlers/api"
+	"app/handlers/assistant"
 	authhandlers "app/handlers/auth"
+	automationhandlers "app/handlers/automations"
 	"app/handlers/dashboard"
 	"app/handlers/deals"
+	"app/handlers/forecast"
 	"app/handlers/imports"
 	"app/handlers/mailpreviews"
+	"app/handlers/mcp"
+	"app/handlers/messages"
 	"app/handlers/partners"
 	"app/handlers/pipelines"
+	"app/handlers/portal"
+	"app/handlers/privacy"
 	"app/handlers/products"
+	"app/handlers/quotes"
+	"app/handlers/records"
+	"app/handlers/scim"
 	"app/handlers/workspaces"
+	"app/models"
 	"app/tenancy"
 )
 
@@ -38,6 +52,13 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/forgot-password", authhandlers.SendResetLink)
 		route.Get("/reset-password/{token}", authhandlers.ShowResetPassword).Name("password.reset")
 		route.Post("/reset-password", authhandlers.ResetPassword)
+		route.Get("/login/two-factor", authhandlers.ShowChallenge)
+		route.Post("/login/two-factor", authhandlers.VerifyChallenge)
+		route.Post("/login/passkey/options", authhandlers.PasskeyOptions)
+		route.Post("/login/passkey", authhandlers.PasskeySignIn)
+		route.Get("/sso", authhandlers.ShowSSO)
+		route.Post("/sso", authhandlers.StartSSO)
+		route.Get("/sso/callback", authhandlers.SSOCallback)
 	})
 
 	route.Get("/dev/mail", mailpreviews.Index)
@@ -46,12 +67,27 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/auth/{provider}/redirect", authhandlers.SocialRedirect)
 	route.Get("/auth/{provider}/callback", authhandlers.SocialCallback)
 
+	route.Get("/p/{workspace}/login", portal.ShowLogin)
+	route.Post("/p/{workspace}/login", portal.SendCode)
+	route.Get("/p/{workspace}/login/code", portal.ShowCode)
+	route.Post("/p/{workspace}/login/code", portal.VerifyCode)
+	route.Post("/p/{workspace}/logout", portal.Logout)
+	route.Prefix("/p/{workspace}").Middleware(web.MiddlewareFunc(portal.Resolve)).Group(func(route *routing.Router) {
+		route.Get("/", portal.Home)
+		route.Get("/statement", portal.Statement)
+		route.Post("/registrations", portal.Register)
+	})
+
+	route.Get("/q/{token}", quotes.ShowPublic)
+	route.Post("/q/{token}", quotes.AnswerPublic)
+
 	route.Get("/invitations/{token}", workspaces.ShowInvitation)
 	route.Post("/invitations/{token}", workspaces.AcceptInvitation)
 
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Post("/logout", authhandlers.Logout)
 		route.Get("/workspaces", workspaces.Index).Name("home")
+		route.Get("/mailboxes/callback", messages.Callback)
 		route.Post("/workspaces", workspaces.Store)
 
 		route.Prefix("/w/{workspace}").
@@ -79,6 +115,19 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/deals/{deal}/products", deals.StoreLine)
 	route.Put("/deals/{deal}/products/{line}", deals.UpdateLine)
 	route.Delete("/deals/{deal}/products/{line}", deals.DestroyLine)
+	route.Put("/deals/{deal}/forecast", forecast.UpdateCategory)
+	route.Post("/deals/{deal}/quotes", quotes.Store)
+	route.Get("/quotes/{quote}", quotes.Show)
+	route.Get("/quotes/{quote}/print", quotes.Print)
+	route.Put("/quotes/{quote}", quotes.Update)
+	route.Delete("/quotes/{quote}", quotes.Destroy)
+	route.Post("/quotes/{quote}/lines", quotes.StoreLine)
+	route.Put("/quotes/{quote}/lines/{line}", quotes.UpdateLine)
+	route.Delete("/quotes/{quote}/lines/{line}", quotes.DestroyLine)
+	route.Post("/quotes/{quote}/sending", quotes.Send)
+	route.Post("/quotes/{quote}/revision", quotes.Revise)
+	route.Get("/forecast", forecast.Show)
+	route.Put("/quotas", forecast.UpdateQuota)
 
 	route.Get("/organizations", accounts.IndexOrganizations)
 	route.Get("/organizations/export", accounts.ExportOrganizations)
@@ -117,6 +166,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Get("/activities", activities.Index)
 	route.Get("/activities/export", activities.Export)
 	route.Post("/activities", activities.Store)
+	route.Post("/captures", activities.Capture)
 	route.Put("/activities/{activity}", activities.Update)
 	route.Delete("/activities/{activity}", activities.Destroy)
 	route.Post("/activities/{activity}/completion", activities.StoreCompletion)
@@ -127,6 +177,15 @@ func workspaceRoutes(route *routing.Router) {
 	route.Put("/account/password", authhandlers.SetPassword)
 	route.Delete("/account/password", authhandlers.RemovePassword)
 	route.Delete("/account/identities/{identity}", authhandlers.UnlinkIdentity)
+	route.Post("/account/two-factor", authhandlers.StoreTwoFactor)
+	route.Put("/account/two-factor", authhandlers.ConfirmTwoFactor)
+	route.Delete("/account/two-factor", authhandlers.DestroyTwoFactor)
+	route.Post("/account/recovery-codes", authhandlers.StoreRecoveryCodes)
+	route.Post("/account/passkeys/options", authhandlers.PasskeyRegistrationOptions)
+	route.Post("/account/passkeys", authhandlers.StorePasskey)
+	route.Delete("/account/passkeys/{passkey}", authhandlers.DestroyPasskey)
+	route.Delete("/account/sessions", authhandlers.DestroyOtherSessions)
+	route.Delete("/account/sessions/{session}", authhandlers.DestroySession)
 
 	route.Get("/settings", workspaces.ShowSettings)
 	route.Put("/settings", workspaces.UpdateSettings)
@@ -135,6 +194,67 @@ func workspaceRoutes(route *routing.Router) {
 	route.Delete("/members/{member}", workspaces.DestroyMember)
 	route.Post("/invitations", workspaces.StoreInvitation)
 	route.Delete("/invitations/{invitation}", workspaces.DestroyInvitation)
+
+	route.Get("/automations", automationhandlers.Index)
+	route.Post("/automations", automationhandlers.Store)
+	route.Put("/automations/{automation}", automationhandlers.Update)
+	route.Delete("/automations/{automation}", automationhandlers.Destroy)
+	route.Post("/sequences", automationhandlers.StoreSequence)
+	route.Put("/sequences/{sequence}", automationhandlers.UpdateSequence)
+	route.Delete("/sequences/{sequence}", automationhandlers.DestroySequence)
+	route.Post("/sequences/{sequence}/enrollments", automationhandlers.StoreEnrollment)
+	route.Delete("/enrollments/{enrollment}", automationhandlers.DestroyEnrollment)
+	route.Post("/records/{entity}/{record}/ai/summary", assistant.Summarize)
+	route.Post("/records/{entity}/{record}/ai/draft", assistant.Draft)
+	route.Post("/records/{entity}/{record}/ai/notes", assistant.Notes)
+	route.Post("/organizations/{organization}/enrichment", assistant.Enrich)
+	route.Post("/ask", assistant.Ask).Timeout(3 * time.Minute)
+	route.Put("/ai", assistant.UpdateSettings)
+	route.Post("/contacts/{contact}/consents", privacy.StoreConsent)
+	route.Get("/contacts/{contact}/personal-data", privacy.Export)
+	route.Delete("/contacts/{contact}/personal-data", privacy.Erase)
+	route.Put("/privacy", privacy.UpdateSettings)
+	route.Post("/partners/{partner}/portal-users", portal.Invite)
+	route.Delete("/portal-users/{portal_user}", portal.Revoke)
+	route.Put("/registrations/{registration}", portal.Decide)
+	route.Get("/inbox", messages.Inbox)
+	route.Post("/records/{entity}/{record}/messages", messages.Store)
+	route.Get("/mailboxes/{provider}/connect", messages.Connect)
+	route.Post("/mailboxes/{mailbox}/sync", messages.SyncNow)
+	route.Delete("/mailboxes/{mailbox}", messages.Disconnect)
+	route.Put("/messaging", messages.UpdateSettings)
+	route.Get("/search", records.Search)
+	route.Get("/duplicates", records.ShowDuplicates)
+	route.Post("/merges", records.StoreMerge)
+	route.Post("/bulk", records.StoreBulk)
+	route.Post("/views", records.StoreView)
+	route.Delete("/views/{view}", records.DestroyView)
+	route.Put("/records/{entity}/{record}/fields", records.UpdateValues)
+	route.Put("/records/{entity}/{record}/tags", records.UpdateTags)
+	route.Post("/records/{entity}/{record}/attachments", records.StoreAttachment).Limits(web.Limits{Uploads: 26 << 20})
+	route.Get("/attachments/{attachment}", records.ShowAttachment)
+	route.Delete("/attachments/{attachment}", records.DestroyAttachment)
+	route.Get("/settings/fields", records.ShowFields)
+	route.Post("/fields", records.StoreField)
+	route.Put("/fields/{field}", records.UpdateField)
+	route.Delete("/fields/{field}", records.DestroyField)
+	route.Post("/tags", records.StoreTag)
+	route.Put("/tags/{tag}", records.UpdateTag)
+	route.Delete("/tags/{tag}", records.DestroyTag)
+
+	route.Get("/settings/access", access.Show)
+	route.Put("/visibility", access.UpdateVisibility)
+	route.Post("/teams", access.StoreTeam)
+	route.Put("/teams/{team}", access.UpdateTeam)
+	route.Delete("/teams/{team}", access.DestroyTeam)
+	route.Post("/tokens", access.StoreToken)
+	route.Delete("/tokens/{token}", access.DestroyToken)
+	route.Post("/webhooks", access.StoreWebhook)
+	route.Put("/webhooks/{webhook}", access.UpdateWebhook)
+	route.Delete("/webhooks/{webhook}", access.DestroyWebhook)
+	route.Post("/webhook-deliveries/{delivery}/retry", access.RetryDelivery)
+	route.Put("/sso", access.UpdateSSO)
+	route.Delete("/sso", access.DestroySSO)
 
 	route.Get("/settings/pipelines", pipelines.Index)
 	route.Get("/settings/imports", imports.History)
@@ -153,4 +273,28 @@ func workspaceRoutes(route *routing.Router) {
 	route.Put("/pipelines/{pipeline}/stage-order", pipelines.ReorderStages)
 	route.Put("/stages/{stage}", pipelines.UpdateStage)
 	route.Delete("/stages/{stage}", pipelines.DestroyStage)
+}
+
+func Bare(route *routing.Router, cfg *config.Config) {
+	route.Post("/hooks/reach/{workspace}", messages.ReachHook)
+	route.Get("/mcp", mcp.Refuse)
+	route.Middleware(api.Authenticate(events.SourceMCP, models.AbilityRead, models.AbilityWrite)).Post("/mcp", mcp.Handle)
+
+	route.Prefix("/scim/v2").
+		Middleware(api.Authenticate(events.SourceSCIM, models.AbilitySCIM)).
+		Group(func(route *routing.Router) {
+			route.Get("/ServiceProviderConfig", scim.ServiceProviderConfig)
+			route.Get("/ResourceTypes", scim.ResourceTypes)
+			route.Get("/Users", scim.ListUsers)
+			route.Post("/Users", scim.CreateUser)
+			route.Get("/Users/{user}", scim.ShowUser)
+			route.Put("/Users/{user}", scim.ReplaceUser)
+			route.Patch("/Users/{user}", scim.PatchUser)
+			route.Delete("/Users/{user}", scim.DeleteUser)
+			route.Get("/Groups", scim.ListGroups)
+			route.Post("/Groups", scim.CreateGroup)
+			route.Get("/Groups/{group}", scim.ShowGroup)
+			route.Patch("/Groups/{group}", scim.PatchGroup)
+			route.Delete("/Groups/{group}", scim.DeleteGroup)
+		})
 }

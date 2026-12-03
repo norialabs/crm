@@ -1,0 +1,12 @@
+{{template "mail.layout" . -}}
+
+{{define "preheader"}}{{.Workspace}} has answered your registration for {{.Company}}.{{end -}}
+
+{{define "content"}}
+{{template "title" (print "Registration for " .Company)}}
+<p>Hi {{.Name}}, {{.Workspace}} {{if .Approved}}approved{{else}}declined{{end}} your registration for <strong>{{.Company}}</strong>.</p>
+{{if .Note}}<p style="white-space:pre-line">{{.Note}}</p>{{end}}
+{{template "button" (dict "Label" "Open the portal" "URL" .URL)}}
+{{end -}}
+
+{{define "footer_note"}}Sent to partners of {{.Workspace}} when a registration is decided.{{end -}}

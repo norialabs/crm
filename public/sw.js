@@ -1,0 +1,118 @@
+const SHELL = 'noria-shell-v1';
+const ASSETS = 'noria-assets-v1';
+const SHELL_FILES = ['/capture.html', '/brand/favicon.svg', '/brand/icon-192.png'];
+const DB = 'noria-capture';
+const STORE = 'items';
+
+self.addEventListener('install', (event) => {
+    event.waitUntil(
+        caches
+            .open(SHELL)
+            .then((cache) => cache.addAll(SHELL_FILES))
+            .then(() => self.skipWaiting()),
+    );
+});
+
+self.addEventListener('activate', (event) => {
+    event.waitUntil(
+        caches
+            .keys()
+            .then((keys) =>
+                Promise.all(keys.filter((key) => key !== SHELL && key !== ASSETS).map((key) => caches.delete(key))),
+            )
+            .then(() => self.clients.claim()),
+    );
+});
+
+self.addEventListener('fetch', (event) => {
+    const request = event.request;
+    if (request.method !== 'GET') return;
+    const url = new URL(request.url);
+    if (url.origin !== self.location.origin) return;
+
+    if (url.pathname.startsWith('/build/')) {
+        event.respondWith(
+            caches.match(request).then(
+                (hit) =>
+                    hit ||
+                    fetch(request).then((response) => {
+                        if (response.ok) {
+                            const copy = response.clone();
+                            caches.open(ASSETS).then((cache) => cache.put(request, copy));
+                        }
+                        return response;
+                    }),
+            ),
+        );
+        return;
+    }
+
+    if (url.pathname === '/capture.html') {
+        event.respondWith(fetch(request).catch(() => caches.match('/capture.html')));
+        return;
+    }
+
+    if (request.mode === 'navigate') {
+        event.respondWith(fetch(request).catch(() => caches.match('/capture.html')));
+    }
+});
+
+function open() {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open(DB, 1);
+        request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: 'id' });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+function transact(mode, work) {
+    return open().then(
+        (db) =>
+            new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, mode);
+                const result = work(tx.objectStore(STORE));
+                tx.oncomplete = () => resolve(result.result ?? result);
+                tx.onerror = () => reject(tx.error);
+            }),
+    );
+}
+
+const queued = () => transact('readonly', (store) => store.getAll());
+
+async function sync(slug, token) {
+    const items = await queued();
+    if (items.length === 0) return { pending: 0, synced: 0 };
+
+    const response = await fetch(`/w/${slug}/captures`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-XSRF-TOKEN': token },
+        body: JSON.stringify({
+            items: items.map(({ id, kind, text, due_at }) => ({ id, kind, text, due_at: due_at || null })),
+        }),
+    });
+    if (response.status === 401 || response.status === 419)
+        return { pending: items.length, synced: 0, signedOut: true };
+    if (!response.ok) return { pending: items.length, synced: 0, failed: true };
+
+    const { saved } = await response.json();
+    await transact('readwrite', (store) => saved.forEach((id) => store.delete(id)));
+
+    return { pending: items.length - saved.length, synced: saved.length };
+}
+
+self.addEventListener('message', (event) => {
+    const { type, item, slug, token } = event.data || {};
+    const reply = (value) => event.ports[0]?.postMessage(value);
+    const task =
+        type === 'queue'
+            ? transact('readwrite', (store) => store.put(item))
+                  .then(() => queued())
+                  .then((items) => ({ pending: items.length }))
+            : type === 'sync' && slug
+              ? sync(slug, token)
+              : queued().then((items) => ({ pending: items.length, items }));
+
+    event.waitUntil(task.then(reply, (error) => reply({ error: String(error) })));
+});

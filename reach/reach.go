@@ -111,6 +111,10 @@ func Telegram(ctx context.Context, chat, key, html string, buttons []Button) Out
 	return outgoing.set("buttons", buttons)
 }
 
+func WhatsAppText(ctx context.Context, to, text, key string) Outgoing {
+	return newOutgoing(ctx, ChannelWhatsApp, key, to).set("text", text)
+}
+
 func WhatsAppTemplate(ctx context.Context, to, template, language string, parameters []string, key string) Outgoing {
 	definition := map[string]any{"name": template, "language": map[string]any{"code": language}}
 	if len(parameters) > 0 {

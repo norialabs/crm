@@ -4,4 +4,6 @@ import "app/reach"
 
 var All = []any{
 	reach.Outbox{},
+	DeliverWebhook{},
+	SyncMailbox{},
 }

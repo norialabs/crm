@@ -1,14 +1,30 @@
-import { Head, Link, useForm } from '@inertiajs/react';
-import { ArrowRight, KeyRound, Mail } from 'lucide-react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import { ArrowRight, Building, Fingerprint, KeyRound, Mail } from 'lucide-react';
 import { useState } from 'react';
 import { OrDivider, ProviderButtons, type SignInProvider, StatusNote } from '@/components/auth';
-import { Button, Field, Input, PasswordInput } from '@/components/ui';
+import { Button, ButtonLink, Field, Input, PasswordInput } from '@/components/ui';
+import { passkeysSupported, authenticateWithPasskey } from '@/lib/passkeys';
 
 const linkClass = 'font-medium text-primary underline-offset-4 hover:underline';
 
 export default function Login({ providers }: { providers: SignInProvider[] }) {
     const [usePassword, setUsePassword] = useState(false);
+    const [passkeyError, setPasskeyError] = useState<string | null>(null);
+    const [signingIn, setSigningIn] = useState(false);
     const form = useForm({ email: '', password: '' });
+
+    const signInWithPasskey = async () => {
+        setPasskeyError(null);
+        setSigningIn(true);
+        try {
+            const redirect = await authenticateWithPasskey('/login/passkey/options', '/login/passkey');
+            router.visit(redirect);
+        } catch (error) {
+            setPasskeyError(error instanceof Error ? error.message : 'The passkey did not work.');
+        } finally {
+            setSigningIn(false);
+        }
+    };
 
     return (
         <>
@@ -23,7 +39,18 @@ export default function Login({ providers }: { providers: SignInProvider[] }) {
 
                 <div className="space-y-6">
                     <ProviderButtons providers={providers} />
-                    {providers.length > 0 && <OrDivider />}
+                    <div className="grid gap-2 sm:grid-cols-2">
+                        {passkeysSupported() && (
+                            <Button icon={<Fingerprint />} loading={signingIn} onClick={signInWithPasskey}>
+                                Passkey
+                            </Button>
+                        )}
+                        <ButtonLink href="/sso" icon={<Building />}>
+                            Company SSO
+                        </ButtonLink>
+                    </div>
+                    {passkeyError && <p className="text-sm text-destructive">{passkeyError}</p>}
+                    <OrDivider />
 
                     <form
                         className="space-y-5"

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"go.laravel.com/auth/social"
 	"go.laravel.com/db"
@@ -20,6 +21,7 @@ import (
 
 	"app/actions"
 	"app/database/factories"
+	"app/factors"
 	"app/models"
 	"app/tests"
 )
@@ -502,4 +504,88 @@ func identityWhere(t *testing.T, client *laraveltest.Client, column string, valu
 	}
 
 	return identity
+}
+
+func enableTwoFactor(t *testing.T, client *laraveltest.Client, user models.User, workspace models.Workspace) (models.User, []string) {
+	t.Helper()
+	account := tests.Path(workspace, "/account")
+
+	client.NewBrowser().ActingAs(&user).From(account).Post(tests.Path(workspace, "/account/two-factor"), nil).AssertRedirectBack()
+	pending := findUser(t, client, user)
+	if pending.TwoFactorSecret == nil || pending.TwoFactorConfirmedAt != nil {
+		t.Fatal("setting up should store an unconfirmed secret")
+	}
+
+	code, err := factors.Code(pending.TwoFactorSecret.Value, factors.Step(client.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.NewBrowser().ActingAs(&user).From(account).Put(tests.Path(workspace, "/account/two-factor"), url.Values{"code": {"000000"}}).
+		AssertInvalid("code")
+	client.NewBrowser().ActingAs(&user).From(account).Put(tests.Path(workspace, "/account/two-factor"), url.Values{"code": {code}}).
+		AssertRedirectBack()
+
+	confirmed := findUser(t, client, user)
+	if !confirmed.HasTwoFactor() || len(confirmed.TwoFactorRecoveryCodes.Value) != 10 {
+		t.Fatal("confirming should turn two-factor on with ten recovery codes")
+	}
+
+	return confirmed, confirmed.TwoFactorRecoveryCodes.Value
+}
+
+func TestTwoFactorAsksForACodeAfterThePassword(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	owner, _ = enableTwoFactor(t, client, owner, workspace)
+
+	browser := client.NewBrowser()
+	browser.Post("/login", url.Values{"email": {owner.Email}, "password": {"password"}}).AssertRedirect("/login/two-factor")
+	browser.Get("/workspaces").AssertRedirect("/login")
+
+	browser.From("/login/two-factor").Post("/login/two-factor", url.Values{"code": {"123456"}}).AssertInvalid("code")
+
+	client.Travel(31 * time.Second)
+	code, _ := factors.Code(owner.TwoFactorSecret.Value, factors.Step(client.Now()))
+	browser.From("/login/two-factor").Post("/login/two-factor", url.Values{"code": {code}}).AssertAuthenticatedAs(&owner)
+
+	second := client.NewBrowser()
+	second.Post("/login", url.Values{"email": {owner.Email}, "password": {"password"}}).AssertRedirect("/login/two-factor")
+	second.From("/login/two-factor").Post("/login/two-factor", url.Values{"code": {code}}).AssertInvalid("code")
+}
+
+func TestARecoveryCodeSignsInOnce(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	owner, codes := enableTwoFactor(t, client, owner, workspace)
+
+	first := client.NewBrowser()
+	first.Post("/login", url.Values{"email": {owner.Email}, "password": {"password"}})
+	first.From("/login/two-factor").Post("/login/two-factor", url.Values{"recovery_code": {codes[0]}}).AssertAuthenticatedAs(&owner)
+
+	again := client.NewBrowser()
+	again.Post("/login", url.Values{"email": {owner.Email}, "password": {"password"}})
+	again.From("/login/two-factor").Post("/login/two-factor", url.Values{"recovery_code": {codes[0]}}).AssertInvalid("recovery_code")
+
+	if left := findUser(t, client, owner).TwoFactorRecoveryCodes.Value; len(left) != 9 {
+		t.Errorf("%d recovery codes left, want 9", len(left))
+	}
+}
+
+func TestTurningTwoFactorOffNeedsACurrentCode(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	owner, _ = enableTwoFactor(t, client, owner, workspace)
+	account := tests.Path(workspace, "/account")
+
+	client.NewBrowser().ActingAs(&owner).From(account).Delete(tests.Path(workspace, "/account/two-factor")).AssertInvalid("code")
+
+	client.Travel(31 * time.Second)
+	code, _ := factors.Code(owner.TwoFactorSecret.Value, factors.Step(client.Now()))
+	client.NewBrowser().ActingAs(&owner).From(account).
+		DeleteJSON(tests.Path(workspace, "/account/two-factor"), map[string]string{"code": code}).
+		AssertRedirectBack()
+
+	if findUser(t, client, owner).HasTwoFactor() {
+		t.Error("two-factor should be off")
+	}
 }

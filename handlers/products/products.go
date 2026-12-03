@@ -97,35 +97,39 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := tenant.RequireManager(); err != nil {
-		return web.Fail(err)
-	}
-
-	price, err := priceOf(form, tenant)
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	err = tenant.Scope(r, func(ctx context.Context) error {
-		product := models.Product{
-			WorkspaceID:   tenant.WorkspaceID,
-			Name:          form.Name,
-			Code:          form.Code,
-			Description:   form.Description,
-			PriceMinor:    price.Minor,
-			Currency:      price.Currency,
-			BillingPeriod: form.BillingPeriod,
-		}
-
-		return model.Create(ctx, &product)
-	})
-	if err := rejectTakenCode(err); err != nil {
+	if _, err := Create(r, tenant, form); err != nil {
 		return web.Fail(err)
 	}
 
 	inertia.Flash(r, "toast", form.Name+" added to the catalogue.")
 
 	return web.Back()
+}
+
+func Create(ctx context.Context, tenant tenancy.Tenant, form ProductForm) (models.Product, error) {
+	if err := tenant.RequireManager(); err != nil {
+		return models.Product{}, err
+	}
+
+	price, err := priceOf(form, tenant)
+	if err != nil {
+		return models.Product{}, err
+	}
+
+	product := models.Product{
+		WorkspaceID:   tenant.WorkspaceID,
+		Name:          form.Name,
+		Code:          form.Code,
+		Description:   form.Description,
+		PriceMinor:    price.Minor,
+		Currency:      price.Currency,
+		BillingPeriod: form.BillingPeriod,
+	}
+	err = tenant.Scope(ctx, func(ctx context.Context) error {
+		return model.Create(ctx, &product)
+	})
+
+	return product, rejectTakenCode(err)
 }
 
 func Update(r *web.Request) *web.Response {
@@ -144,22 +148,32 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := tenant.RequireManager(); err != nil {
+	if _, err := Edit(r, tenant, id, form); err != nil {
 		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Product saved.")
+
+	return web.Back()
+}
+
+func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form ProductForm) (models.Product, error) {
+	if err := tenant.RequireManager(); err != nil {
+		return models.Product{}, err
 	}
 
 	price, err := priceOf(form, tenant)
 	if err != nil {
-		return web.Fail(err)
+		return models.Product{}, err
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	product, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Product, error) {
 		product, err := find(ctx, tenant, id)
 		if err != nil {
-			return err
+			return product, err
 		}
 
-		return model.Update(ctx, &product, db.Values{
+		return product, model.Update(ctx, &product, db.Values{
 			"name":           form.Name,
 			"code":           form.Code,
 			"description":    form.Description,
@@ -167,13 +181,14 @@ func Update(r *web.Request) *web.Response {
 			"billing_period": form.BillingPeriod,
 		})
 	})
-	if err := rejectTakenCode(err); err != nil {
-		return web.Fail(err)
-	}
 
-	inertia.Flash(r, "toast", "Product saved.")
+	return product, rejectTakenCode(err)
+}
 
-	return web.Back()
+func Find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Product, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Product, error) {
+		return find(ctx, tenant, id)
+	})
 }
 
 func Destroy(r *web.Request) *web.Response {

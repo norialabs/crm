@@ -2,20 +2,29 @@ import { Head, Link, router } from '@inertiajs/react';
 import { Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PartnerForm, partnerStatuses, partnerTone } from '@/components/forms';
+import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import { Badge, Button, Dialog, Empty, Input, PageHeader, Select, Table, Td, Th } from '@/components/ui';
 import { money, percent, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import type { Choice, Partner, PartnerFigures, PartnerStatus } from '@/types';
+import type { Choice, ListExtras, Partner, PartnerFigures, PartnerStatus } from '@/types';
 
 interface Props {
     partners: Array<Partner & { figures: PartnerFigures }>;
     members: Choice[];
-    filters: { q: string | null; status: PartnerStatus | null };
+    filters: {
+        q: string | null;
+        status: PartnerStatus | null;
+        tag: string | null;
+        field: string | null;
+        value: string | null;
+    };
+    extras: ListExtras;
 }
 
-export default function PartnersIndex({ partners, members, filters }: Props) {
+export default function PartnersIndex({ partners, members, filters, extras }: Props) {
     const tenant = useTenant();
+    const selection = useSelection(partners.map((partner) => partner.id));
     const [creating, setCreating] = useState(false);
     const [q, setQ] = useState(filters.q ?? '');
 
@@ -72,18 +81,32 @@ export default function PartnersIndex({ partners, members, filters }: Props) {
                             ))}
                         </Select>
                     </div>
+                    <ListTools entity="partner" extras={extras} filters={filters} onChange={navigate} />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">
                 <div className="rounded-lg border bg-card">
                     {partners.length === 0 ? (
-                        <Empty title={filters.q || filters.status ? 'No partners match' : 'No partners yet'}>
+                        <Empty
+                            title={
+                                filters.q || filters.status || filters.tag || filters.field
+                                    ? 'No partners match'
+                                    : 'No partners yet'
+                            }
+                        >
                             Resellers who sell your products. Track what they bring in and what you owe them.
                         </Empty>
                     ) : (
                         <Table>
                             <thead>
                                 <tr>
+                                    <Th>
+                                        <SelectBox
+                                            label="Select all"
+                                            checked={selection.all}
+                                            onChange={selection.toggleAll}
+                                        />
+                                    </Th>
                                     <Th>Partner</Th>
                                     <Th>Status</Th>
                                     <Th align="right">Rate</Th>
@@ -96,6 +119,13 @@ export default function PartnersIndex({ partners, members, filters }: Props) {
                             <tbody>
                                 {partners.map((partner) => (
                                     <tr key={partner.id} className="hover:bg-accent/60">
+                                        <Td className="w-10">
+                                            <SelectBox
+                                                label={`Select ${partner.name}`}
+                                                checked={selection.isSelected(partner.id)}
+                                                onChange={() => selection.toggle(partner.id)}
+                                            />
+                                        </Td>
                                         <Td>
                                             <Link
                                                 href={tenant.path(`/partners/${partner.id}`)}
@@ -106,6 +136,7 @@ export default function PartnersIndex({ partners, members, filters }: Props) {
                                             <span className="block text-xs text-muted-foreground">
                                                 {[partner.city, partner.country].filter(Boolean).join(', ') || '-'}
                                             </span>
+                                            <TagChips tags={extras.row_tags[partner.id]} />
                                         </Td>
                                         <Td>
                                             <Badge tone={partnerTone(partner.status)}>{partner.status}</Badge>
@@ -143,6 +174,13 @@ export default function PartnersIndex({ partners, members, filters }: Props) {
                         </Table>
                     )}
                 </div>
+                <BulkBar
+                    entity="partner"
+                    selected={selection.selected}
+                    onDone={selection.clear}
+                    members={members}
+                    tags={extras.tags}
+                />
             </div>
             <Dialog open={creating} onClose={() => setCreating(false)} title="New partner" side>
                 {creating && <PartnerForm members={members} onDone={() => setCreating(false)} />}

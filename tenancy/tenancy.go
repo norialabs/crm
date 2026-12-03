@@ -10,17 +10,35 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"app/events"
 	"app/models"
 )
 
 type Tenant struct {
-	WorkspaceID uuid.UUID   `json:"workspace_id"`
-	Slug        string      `json:"slug"`
-	Name        string      `json:"name"`
-	Currency    string      `json:"currency"`
-	Timezone    string      `json:"timezone"`
-	UserID      uuid.UUID   `json:"user_id"`
-	Role        models.Role `json:"role"`
+	WorkspaceID uuid.UUID         `json:"workspace_id"`
+	Slug        string            `json:"slug"`
+	Name        string            `json:"name"`
+	Currency    string            `json:"currency"`
+	Timezone    string            `json:"timezone"`
+	UserID      uuid.UUID         `json:"user_id"`
+	Role        models.Role       `json:"role"`
+	Visibility  models.Visibility `json:"visibility"`
+}
+
+func (t Tenant) ViewScope() models.Visibility {
+	if t.Role.CanManageWorkspace() || t.Visibility == "" {
+		return models.VisibleToEveryone
+	}
+
+	return t.Visibility
+}
+
+func With(ctx context.Context, tenant Tenant) context.Context {
+	return context.WithValue(ctx, contextKey{}, tenant)
+}
+
+func Without(ctx context.Context) context.Context {
+	return context.WithValue(ctx, contextKey{}, nil)
 }
 
 type contextKey struct{}
@@ -80,19 +98,35 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 		Timezone:    workspace.Timezone,
 		UserID:      user.ID,
 		Role:        membership.Role,
+		Visibility:  workspace.Visibility,
 	}
 
 	inertia.Share(r, "tenant", tenant)
 
-	return next(r.WithContext(context.WithValue(r.Context(), contextKey{}, tenant)))
+	scoped := events.As(With(r.Context(), tenant), &user.ID, events.SourceWeb)
+
+	return next(r.WithContext(scoped))
 }
 
 func Run(ctx context.Context, workspaceID uuid.UUID, work func(ctx context.Context) error) error {
-	return withSetting(ctx, "app.workspace_id", workspaceID.String(), work)
+	_, err := RunValue(ctx, workspaceID, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, work(ctx)
+	})
+
+	return err
 }
 
 func RunValue[T any](ctx context.Context, workspaceID uuid.UUID, work func(ctx context.Context) (T, error)) (T, error) {
-	return withSettingValue(ctx, "app.workspace_id", workspaceID.String(), work)
+	return withSettingValue(ctx, "app.workspace_id", workspaceID.String(), func(ctx context.Context) (T, error) {
+		tenant, ok := ctx.Value(contextKey{}).(Tenant)
+		if !ok || tenant.WorkspaceID != workspaceID || tenant.ViewScope() == models.VisibleToEveryone {
+			return work(ctx)
+		}
+
+		return withSettingValue(ctx, "app.viewer_id", tenant.UserID.String(), func(ctx context.Context) (T, error) {
+			return withSettingValue(ctx, "app.viewer_scope", string(tenant.ViewScope()), work)
+		})
+	})
 }
 
 func AsUser[T any](ctx context.Context, userID uuid.UUID, work func(ctx context.Context) (T, error)) (T, error) {
@@ -135,4 +169,42 @@ func withSettingValue[T any](ctx context.Context, name, value string, work func(
 
 		return result, nil
 	})
+}
+
+func ByTokenHash[T any](ctx context.Context, tokenHash string, work func(ctx context.Context) (T, error)) (T, error) {
+	return withSettingValue(ctx, "app.token_hash", tokenHash, work)
+}
+
+func BySSODomain[T any](ctx context.Context, domain string, work func(ctx context.Context) (T, error)) (T, error) {
+	return withSettingValue(ctx, "app.sso_domain", domain, work)
+}
+
+func System(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, error) {
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return Tenant{}, err
+	}
+
+	role, err := RunValue(Without(ctx), workspaceID, func(ctx context.Context) (models.Role, error) {
+		membership, err := model.Query[models.Membership]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("user_id", userID).
+			First(ctx)
+
+		return membership.Role, err
+	})
+	if err != nil {
+		return Tenant{}, err
+	}
+
+	return Tenant{
+		WorkspaceID: workspace.ID,
+		Slug:        workspace.Slug,
+		Name:        workspace.Name,
+		Currency:    workspace.Currency,
+		Timezone:    workspace.Timezone,
+		UserID:      userID,
+		Role:        role,
+		Visibility:  models.VisibleToEveryone,
+	}, nil
 }

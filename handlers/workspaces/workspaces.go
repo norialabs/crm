@@ -7,17 +7,22 @@ import (
 	"uuid"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/config"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/numeric"
 	"go.laravel.com/urls"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/ai"
+	"app/handlers/assistant"
 	"app/handlers/lookups"
+	"app/handlers/privacy"
 	"app/models"
 	"app/money"
 	"app/notifications"
@@ -42,9 +47,11 @@ type HomeQuery struct {
 }
 
 type WorkspaceSettings struct {
-	Name         string  `json:"name"`
-	Timezone     string  `json:"timezone"`
-	TelegramChat *string `json:"telegram_chat"`
+	Name         string                                 `json:"name"`
+	Timezone     string                                 `json:"timezone"`
+	TelegramChat *string                                `json:"telegram_chat"`
+	TaxPercent   validation.Sometimes[*numeric.Decimal] `json:"tax_percent"`
+	QuoteTerms   validation.Sometimes[*string]          `json:"quote_terms"`
 }
 
 func (f *WorkspaceSettings) Rules() validation.Rules {
@@ -52,6 +59,8 @@ func (f *WorkspaceSettings) Rules() validation.Rules {
 		rule.Field(&f.Name, rule.Required, rule.Max(128)),
 		rule.Field(&f.Timezone, rule.Required, rule.Timezone, rule.Max(64)),
 		rule.Field(&f.TelegramChat, rule.Max(64), rule.Regex(`\A(-?[0-9]{5,20}|@[A-Za-z0-9_]{5,32})\z`)).Label("Telegram chat"),
+		rule.Field(&f.TaxPercent, rule.Min(0), rule.Max(100)),
+		rule.Field(&f.QuoteTerms, rule.Max(20000)),
 	)
 }
 
@@ -218,7 +227,35 @@ func ShowSettings(r *web.Request) *web.Response {
 		invitations = []models.Invitation{}
 	}
 
+	usage, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]assistant.Usage, error) {
+		return assistant.MonthUsage(ctx, tenant)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	requests, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.DataRequest, error) {
+		return privacy.Requests(ctx, tenant)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("settings/Workspace", inertia.Props{
+		"privacy": map[string]any{
+			"message_retention_days": workspace.MessageRetentionDays,
+			"outreach_needs_consent": workspace.OutreachNeedsConsent,
+			"requests":               requests,
+		},
+		"ai": map[string]any{
+			"configured": ai.Configured(r),
+			"enabled":    workspace.AIEnabled,
+			"usage":      usage,
+		},
+		"messaging": map[string]any{
+			"reach_hook":       config.From(r).App.URL + "/hooks/reach/" + workspace.ID.String(),
+			"has_reach_secret": workspace.ReachSigningSecret != nil,
+		},
 		"workspace":   workspace,
 		"members":     members,
 		"invitations": invitations,
@@ -246,11 +283,21 @@ func UpdateSettings(r *web.Request) *web.Response {
 			return err
 		}
 
-		return model.Update(ctx, &workspace, db.Values{
+		change := db.Values{
 			"name":          form.Name,
 			"timezone":      form.Timezone,
 			"telegram_chat": form.TelegramChat,
-		})
+			"quote_terms":   form.QuoteTerms,
+		}
+		if percent, sent := form.TaxPercent.Get(); sent && percent != nil {
+			bps, ok := money.BpsFromPercent(*percent)
+			if !ok {
+				return lookups.Invalid("tax_percent", "Enter a tax rate between 0 and 100.")
+			}
+			change["tax_bps"] = bps
+		}
+
+		return model.Update(ctx, &workspace, change)
 	})
 	if err != nil {
 		return web.Fail(err)

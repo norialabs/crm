@@ -5,33 +5,42 @@ import {
     CalendarClock,
     ChevronsUpDown,
     Handshake,
+    Inbox,
     KanbanSquare,
     LayoutDashboard,
     ListChecks,
     LogOut,
+    NotebookPen,
     Menu,
     Moon,
     Package,
     Plus,
     Settings,
     Sun,
+    Target,
     Trophy,
     Users,
+    Zap,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { BrandMark, Logo } from '@/components/brand';
+import { AskButton, AskDrawer } from '@/components/assistant';
+import { CommandPalette, SearchButton } from '@/components/records';
 import { Avatar, cx } from '@/components/ui';
 import type { SharedProps } from '@/types';
 
 const navigation = [
     { label: 'Dashboard', path: '', icon: LayoutDashboard },
     { label: 'Deals', path: '/deals', icon: KanbanSquare },
+    { label: 'Forecast', path: '/forecast', icon: Target },
+    { label: 'Inbox', path: '/inbox', icon: Inbox },
     { label: 'Tasks', path: '/activities', icon: ListChecks },
     { label: 'Organizations', path: '/organizations', icon: Building2 },
     { label: 'Contacts', path: '/contacts', icon: Users },
     { label: 'Partners', path: '/partners', icon: Handshake },
     { label: 'Commissions', path: '/commissions', icon: BadgePercent },
     { label: 'Products', path: '/products', icon: Package },
+    { label: 'Automations', path: '/automations', icon: Zap },
     { label: 'Settings', path: '/settings', icon: Settings },
 ];
 
@@ -72,6 +81,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <Logo className="h-7" />
             </div>
             <WorkspaceSwitcher current={tenant.name} slug={tenant.slug} seats={seats} />
+            <div className="space-y-1.5 px-2 pt-3">
+                <SearchButton />
+                <AskButton />
+            </div>
             <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
                 {navigation.map(({ label, path, icon: Icon }) => (
                     <Link
@@ -102,6 +115,13 @@ export function AppLayout({ children }: { children: ReactNode }) {
                         <p className="truncate text-xs text-muted-foreground capitalize">{tenant.role}</p>
                     </div>
                 </Link>
+                <a
+                    href="/capture.html"
+                    title="Quick capture, works offline"
+                    className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                    <NotebookPen className="size-4" />
+                </a>
                 <ThemeToggle />
                 <Link
                     href="/logout"
@@ -136,6 +156,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <main className="flex-1">{children}</main>
             </div>
             <Toasts />
+            <CommandPalette />
+            <AskDrawer />
         </div>
     );
 }
@@ -435,16 +457,18 @@ export function GuestLayout({ children }: { children: ReactNode }) {
     );
 }
 
-export function SettingsTabs({ current }: { current: 'workspace' | 'pipelines' | 'imports' }) {
+export function SettingsTabs({ current }: { current: string }) {
     const tenant = useTenant();
     const tabs = [
         { key: 'workspace', label: 'Workspace and team', href: tenant.path('/settings') },
         { key: 'pipelines', label: 'Pipelines', href: tenant.path('/settings/pipelines') },
+        { key: 'fields', label: 'Fields and tags', href: tenant.path('/settings/fields') },
+        { key: 'access', label: 'Access and integrations', href: tenant.path('/settings/access') },
         { key: 'imports', label: 'Imports', href: tenant.path('/settings/imports') },
     ];
 
     return (
-        <nav className="flex gap-1">
+        <nav className="flex gap-1 overflow-x-auto">
             {tabs.map((tab) => (
                 <Link
                     key={tab.key}
@@ -460,5 +484,41 @@ export function SettingsTabs({ current }: { current: 'workspace' | 'pipelines' |
                 </Link>
             ))}
         </nav>
+    );
+}
+
+export function PortalLayout({ children }: { children: ReactNode }) {
+    const portal = usePage().props.portal as
+        | { workspace: string; slug: string; partner: string; name: string }
+        | undefined;
+
+    return (
+        <div className="min-h-dvh bg-background">
+            <header className="border-b bg-card">
+                <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
+                    <BrandMark className="size-6" />
+                    <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold">{portal?.workspace} partner portal</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                            {portal?.partner} - {portal?.name}
+                        </p>
+                    </div>
+                    <ThemeToggle />
+                    {portal && (
+                        <Link
+                            href={`/p/${portal.slug}/logout`}
+                            method="post"
+                            as="button"
+                            title="Sign out"
+                            className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                            <LogOut className="size-4" />
+                        </Link>
+                    )}
+                </div>
+            </header>
+            <main className="mx-auto max-w-6xl">{children}</main>
+            <Toasts />
+        </div>
     );
 }

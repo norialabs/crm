@@ -10,6 +10,14 @@ func createWorkspaceTables(ctx context.Context) error {
         AS $$ SELECT nullif(current_setting('app.user_id', true), '')::uuid $$`,
 		`CREATE FUNCTION app_invitation_token() RETURNS text LANGUAGE sql STABLE
         AS $$ SELECT nullif(current_setting('app.invitation_token', true), '') $$`,
+		`CREATE FUNCTION app_viewer_id() RETURNS uuid LANGUAGE sql STABLE
+        AS $$ SELECT nullif(current_setting('app.viewer_id', true), '')::uuid $$`,
+		`CREATE FUNCTION app_viewer_scope() RETURNS text LANGUAGE sql STABLE
+        AS $$ SELECT coalesce(nullif(current_setting('app.viewer_scope', true), ''), 'everyone') $$`,
+		`CREATE FUNCTION app_token_hash() RETURNS text LANGUAGE sql STABLE
+        AS $$ SELECT nullif(current_setting('app.token_hash', true), '') $$`,
+		`CREATE FUNCTION app_sso_domain() RETURNS text LANGUAGE sql STABLE
+        AS $$ SELECT nullif(current_setting('app.sso_domain', true), '') $$`,
 		`CREATE TABLE users (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         name varchar(128) NOT NULL,
@@ -17,6 +25,10 @@ func createWorkspaceTables(ctx context.Context) error {
         email_verified_at timestamptz,
         password varchar(256),
         remember_token varchar(128),
+        two_factor_secret text,
+        two_factor_recovery_codes text,
+        two_factor_confirmed_at timestamptz,
+        two_factor_last_step bigint,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL
     )`,
@@ -32,6 +44,20 @@ func createWorkspaceTables(ctx context.Context) error {
     )`,
 		`CREATE UNIQUE INDEX user_identities_provider_subject_unique ON user_identities (provider, subject)`,
 		`CREATE INDEX user_identities_user_id_index ON user_identities (user_id)`,
+		`CREATE TABLE passkeys (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        name varchar(64) NOT NULL,
+        credential_id varchar(512) NOT NULL,
+        public_key text NOT NULL,
+        algorithm integer NOT NULL,
+        sign_count bigint NOT NULL DEFAULT 0,
+        last_used_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL
+    )`,
+		`CREATE UNIQUE INDEX passkeys_credential_id_unique ON passkeys (credential_id)`,
+		`CREATE INDEX passkeys_user_id_index ON passkeys (user_id)`,
 		`CREATE TABLE sessions (
         id varchar(128) PRIMARY KEY,
         user_id uuid REFERENCES users (id) ON DELETE CASCADE,
@@ -49,8 +75,17 @@ func createWorkspaceTables(ctx context.Context) error {
         currency varchar(3) NOT NULL,
         timezone varchar(64) NOT NULL DEFAULT 'Africa/Nairobi',
         telegram_chat varchar(64),
+        member_visibility varchar(16) NOT NULL DEFAULT 'everyone',
+        tax_bps integer NOT NULL DEFAULT 0,
+        quote_terms text,
+        reach_signing_secret text,
+        ai_enabled boolean NOT NULL DEFAULT false,
+        message_retention_days integer,
+        outreach_needs_consent boolean NOT NULL DEFAULT false,
         created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT workspaces_tax_bps_range CHECK (tax_bps BETWEEN 0 AND 10000),
+        CONSTRAINT workspaces_message_retention_days_range CHECK (message_retention_days BETWEEN 30 AND 3650)
     )`,
 		`CREATE UNIQUE INDEX workspaces_slug_unique ON workspaces (slug)`,
 		`CREATE TABLE memberships (
@@ -85,6 +120,90 @@ func createWorkspaceTables(ctx context.Context) error {
 		`CREATE INDEX invitations_workspace_id_inviter_id_index ON invitations (workspace_id, inviter_id)`,
 		`CREATE POLICY invitations_by_token ON invitations FOR SELECT
         USING (token_hash = app_invitation_token() AND deleted_at IS NULL)`,
+		`CREATE TABLE teams (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        name varchar(64) NOT NULL,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT teams_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE UNIQUE INDEX teams_workspace_id_name_live_unique ON teams (workspace_id, lower(name)) WHERE deleted_at IS NULL`,
+		`CREATE TABLE team_members (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        team_id uuid NOT NULL,
+        user_id uuid NOT NULL,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT team_members_team_id_foreign FOREIGN KEY (workspace_id, team_id)
+            REFERENCES teams (workspace_id, id) ON DELETE CASCADE,
+        CONSTRAINT team_members_user_id_foreign FOREIGN KEY (workspace_id, user_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
+    )`,
+		`CREATE UNIQUE INDEX team_members_workspace_id_team_id_user_id_unique ON team_members (workspace_id, team_id, user_id)`,
+		`CREATE INDEX team_members_workspace_id_user_id_index ON team_members (workspace_id, user_id)`,
+		`CREATE FUNCTION app_can_see(owner uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+        SELECT CASE app_viewer_scope()
+            WHEN 'own' THEN owner IS NULL OR owner = app_viewer_id()
+            WHEN 'team' THEN owner IS NULL OR owner = app_viewer_id() OR EXISTS (
+                SELECT 1 FROM team_members mine JOIN team_members theirs
+                    ON theirs.workspace_id = mine.workspace_id AND theirs.team_id = mine.team_id
+                WHERE mine.workspace_id = app_workspace_id() AND mine.user_id = app_viewer_id() AND theirs.user_id = owner)
+            ELSE true
+        END
+    $$`,
+		`CREATE TABLE api_tokens (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        user_id uuid NOT NULL,
+        name varchar(64) NOT NULL,
+        prefix varchar(16) NOT NULL,
+        token_hash varchar(64) NOT NULL,
+        ability varchar(16) NOT NULL,
+        last_used_at timestamptz,
+        expires_at timestamptz,
+        revoked_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT api_tokens_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT api_tokens_user_id_foreign FOREIGN KEY (workspace_id, user_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
+    )`,
+		`CREATE UNIQUE INDEX api_tokens_token_hash_unique ON api_tokens (token_hash)`,
+		`CREATE INDEX api_tokens_workspace_id_user_id_index ON api_tokens (workspace_id, user_id)`,
+		`CREATE POLICY api_tokens_by_hash ON api_tokens FOR SELECT USING (token_hash = app_token_hash())`,
+		`CREATE TABLE webhook_endpoints (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        url varchar(1024) NOT NULL,
+        description varchar(256),
+        events varchar(2048) NOT NULL,
+        secret text NOT NULL,
+        creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        disabled_at timestamptz,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT webhook_endpoints_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX webhook_endpoints_workspace_id_creator_id_index ON webhook_endpoints (workspace_id, creator_id)`,
+		`CREATE TABLE sso_connections (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        issuer varchar(512) NOT NULL,
+        client_id varchar(256) NOT NULL,
+        client_secret text NOT NULL,
+        email_domain varchar(256) NOT NULL,
+        default_role varchar(16) NOT NULL DEFAULT 'member',
+        enforced boolean NOT NULL DEFAULT false,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL
+    )`,
+		`CREATE UNIQUE INDEX sso_connections_workspace_id_unique ON sso_connections (workspace_id)`,
+		`CREATE UNIQUE INDEX sso_connections_email_domain_unique ON sso_connections (lower(email_domain))`,
+		`CREATE POLICY sso_connections_by_domain ON sso_connections FOR SELECT USING (lower(email_domain) = app_sso_domain())`,
 		`CREATE TABLE imports (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -101,5 +220,5 @@ func createWorkspaceTables(ctx context.Context) error {
     )`,
 		`CREATE INDEX imports_workspace_id_created_at_index ON imports (workspace_id, created_at)`,
 		`CREATE INDEX imports_workspace_id_importer_id_index ON imports (workspace_id, importer_id)`,
-	}, "memberships", "invitations", "imports")
+	}, "memberships", "invitations", "teams", "team_members", "api_tokens", "webhook_endpoints", "sso_connections", "imports")
 }

@@ -1,0 +1,12 @@
+{{template "mail.layout" . -}}
+
+{{define "preheader"}}Your code is {{.Code}}.{{end -}}
+
+{{define "content"}}
+{{template "title" "Your sign-in code"}}
+<p>Enter this code to open the {{.Workspace}} partner portal. It works for {{.Minutes}} minutes.</p>
+{{template "figure" (dict "Label" "Code" "Value" .Code "Note" "" "Tone" "")}}
+<p>If you didn't ask for it, ignore this email.</p>
+{{end -}}
+
+{{define "footer_note"}}Sent because someone asked to sign in to the {{.Workspace}} partner portal with this address.{{end -}}

@@ -1,0 +1,13 @@
+{{template "mail.layout" . -}}
+
+{{define "preheader"}}{{.Inviter}} gave {{.Partner}} access to the {{.Workspace}} partner portal.{{end -}}
+
+{{define "content"}}
+{{template "title" "Your partner portal"}}
+<p>Hi {{.Name}}, {{.Inviter}} at <strong>{{.Workspace}}</strong> invited you to the partner portal for <strong>{{.Partner}}</strong>.</p>
+<p>Register new deals, follow the ones you brought in, and see the commission you have earned.</p>
+{{template "button" (dict "Label" "Open the portal" "URL" .URL)}}
+<p>You sign in with a code sent to this address, so there is no password to remember.</p>
+{{end -}}
+
+{{define "footer_note"}}Sent because {{.Workspace}} added this address to its partner portal.{{end -}}

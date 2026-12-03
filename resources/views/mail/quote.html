@@ -1,0 +1,13 @@
+{{template "mail.layout" . -}}
+
+{{define "preheader"}}{{.Sender}} sent you {{.Reference}} for {{.Total}}.{{end -}}
+
+{{define "content"}}
+{{template "title" (print .Reference ": " .Title)}}
+<p>{{.Sender}} at <strong>{{.Workspace}}</strong> has sent you a quote.</p>
+{{if .Message}}<p style="white-space:pre-line">{{.Message}}</p>{{end}}
+{{template "figure" (dict "Label" "Total" "Value" .Total "Note" (print "Valid until " .ValidOn) "Tone" "")}}
+{{template "button" (dict "Label" "View and respond" "URL" .URL)}}
+{{end -}}
+
+{{define "footer_note"}}Reply to this email to reach {{.Sender}}.{{end -}}

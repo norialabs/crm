@@ -9,6 +9,7 @@ import (
 	"strings"
 	"uuid"
 
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
@@ -223,6 +224,29 @@ func EnsureMember(ctx context.Context, tenant tenancy.Tenant, userID *uuid.UUID,
 	}
 	if !seated {
 		return Invalid(field, "Pick someone in this workspace.")
+	}
+
+	return nil
+}
+
+func EnsureOwner(ctx context.Context, tenant tenancy.Tenant, userID *uuid.UUID, field string) error {
+	if err := EnsureMember(ctx, tenant, userID, field); err != nil || userID == nil || *userID == tenant.UserID {
+		return err
+	}
+
+	switch tenant.ViewScope() {
+	case models.VisibleToOwner:
+		return Invalid(field, "In this workspace you can only own records yourself.")
+	case models.VisibleToTeam:
+		shared, err := db.SelectOne[bool](ctx, `SELECT EXISTS (SELECT 1 FROM team_members mine JOIN team_members theirs
+            ON theirs.workspace_id = mine.workspace_id AND theirs.team_id = mine.team_id
+            WHERE mine.workspace_id = ? AND mine.user_id = ? AND theirs.user_id = ?)`, tenant.WorkspaceID, tenant.UserID, *userID)
+		if err != nil {
+			return err
+		}
+		if !shared {
+			return Invalid(field, "Pick yourself or someone on your team.")
+		}
 	}
 
 	return nil

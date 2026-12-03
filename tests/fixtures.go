@@ -134,3 +134,27 @@ func Scoped[T any](t testing.TB, client *laraveltest.Client, workspace models.Wo
 
 	return result
 }
+
+func Contact(t testing.TB, client *laraveltest.Client, workspace models.Workspace, firstName string, email *string) models.Contact {
+	t.Helper()
+
+	return Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
+		contact := models.Contact{WorkspaceID: workspace.ID, FirstName: firstName, Email: email}
+
+		return contact, model.Create(ctx, &contact)
+	})
+}
+
+func Events(t testing.TB, client *laraveltest.Client, workspace models.Workspace, recordID uuid.UUID) []models.RecordEvent {
+	t.Helper()
+
+	return Scoped(t, client, workspace, func(ctx context.Context) ([]models.RecordEvent, error) {
+		return model.Query[models.RecordEvent]().
+			With("changes").
+			WhereEq("workspace_id", workspace.ID).
+			WhereEq("record_id", recordID).
+			OrderBy("occurred_at").
+			OrderBy("id").
+			Get(ctx)
+	})
+}

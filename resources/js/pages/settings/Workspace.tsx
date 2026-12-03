@@ -13,6 +13,7 @@ import {
     Select,
     Table,
     Td,
+    Textarea,
     Th,
 } from '@/components/ui';
 import { ago, currencySymbol, date } from '@/lib/format';
@@ -41,11 +42,29 @@ interface Props {
     workspace: Workspace;
     members: Member[];
     invitations: Invitation[];
+    messaging: { reach_hook: string; has_reach_secret: boolean };
+    ai: {
+        configured: boolean;
+        enabled: boolean;
+        usage: Array<{ feature: string; calls: number; input_tokens: number; output_tokens: number }>;
+    };
+    privacy: {
+        message_retention_days: number | null;
+        outreach_needs_consent: boolean;
+        requests: Array<{
+            id: string;
+            contact_id: string;
+            kind: 'access' | 'erasure';
+            note: string | null;
+            completed_at: string;
+            handler?: { name: string };
+        }>;
+    };
 }
 
 const roles: Role[] = ['owner', 'admin', 'member'];
 
-export default function WorkspaceSettings({ workspace, members, invitations }: Props) {
+export default function WorkspaceSettings({ workspace, members, invitations, messaging, ai, privacy }: Props) {
     const tenant = useTenant();
     const canManage = tenant.role !== 'member';
     const page = usePage();
@@ -167,6 +186,11 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                         )}
                     </form>
                 </Panel>
+
+                {canManage && <QuoteDefaults workspace={workspace} />}
+                {canManage && <Messaging messaging={messaging} />}
+                {canManage && <Assistant ai={ai} />}
+                {canManage && <Privacy privacy={privacy} />}
 
                 <Panel title="Team" note={`${members.length} members`} flush>
                     <Table>
@@ -340,5 +364,260 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                 )}
             </div>
         </>
+    );
+}
+
+function QuoteDefaults({ workspace }: { workspace: Workspace }) {
+    const tenant = useTenant();
+    const form = useForm({
+        tax_percent: String((workspace.tax_bps ?? 0) / 100),
+        quote_terms: workspace.quote_terms ?? '',
+    });
+
+    return (
+        <Panel title="Quotes" note="Defaults for new quotes">
+            <form
+                className="grid gap-4 sm:grid-cols-[10rem_1fr_auto] sm:items-start"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    form.transform((data) => ({
+                        name: workspace.name,
+                        timezone: workspace.timezone,
+                        telegram_chat: workspace.telegram_chat,
+                        tax_percent: data.tax_percent || '0',
+                        quote_terms: data.quote_terms || null,
+                    }));
+                    form.put(tenant.path('/settings'), { preserveScroll: true });
+                }}
+            >
+                <Field label="Tax %" error={form.errors.tax_percent}>
+                    <Input
+                        inputMode="decimal"
+                        value={form.data.tax_percent}
+                        onChange={(event) => form.setData('tax_percent', event.target.value)}
+                    />
+                </Field>
+                <Field label="Terms" error={form.errors.quote_terms}>
+                    <Textarea
+                        rows={3}
+                        value={form.data.quote_terms}
+                        onChange={(event) => form.setData('quote_terms', event.target.value)}
+                    />
+                </Field>
+                <FieldAction>
+                    <Button
+                        type="submit"
+                        tone="primary"
+                        icon={<Check />}
+                        loading={form.processing}
+                        disabled={!form.isDirty}
+                    >
+                        Save
+                    </Button>
+                </FieldAction>
+            </form>
+        </Panel>
+    );
+}
+
+function Messaging({ messaging }: { messaging: { reach_hook: string; has_reach_secret: boolean } }) {
+    const tenant = useTenant();
+    const form = useForm({ reach_signing_secret: '' });
+
+    return (
+        <Panel title="WhatsApp and SMS" note="Two-way messages through Reach">
+            <div className="space-y-3 text-sm">
+                <p className="text-muted-foreground">
+                    In Reach, add a webhook for <code className="figure text-foreground">message.received</code> and the
+                    delivery events pointing at this address, then paste its signing secret here.
+                </p>
+                <div className="flex gap-2">
+                    <Input readOnly value={messaging.reach_hook} className="figure text-xs" />
+                    <Button icon={<Copy />} onClick={() => navigator.clipboard?.writeText(messaging.reach_hook)}>
+                        Copy
+                    </Button>
+                </div>
+                <form
+                    className="flex items-end gap-2"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        form.put(tenant.path('/messaging'), { preserveScroll: true, onSuccess: () => form.reset() });
+                    }}
+                >
+                    <Field
+                        label="Reach signing secret"
+                        error={form.errors.reach_signing_secret}
+                        hint={
+                            messaging.has_reach_secret
+                                ? 'A secret is saved. Enter a new one to replace it.'
+                                : 'Not set: incoming messages are refused.'
+                        }
+                        className="flex-1"
+                    >
+                        <Input
+                            type="password"
+                            placeholder="whsec_..."
+                            value={form.data.reach_signing_secret}
+                            onChange={(event) => form.setData('reach_signing_secret', event.target.value)}
+                        />
+                    </Field>
+                    <FieldAction>
+                        <Button
+                            type="submit"
+                            tone="primary"
+                            icon={<Check />}
+                            loading={form.processing}
+                            disabled={!form.data.reach_signing_secret}
+                        >
+                            Save
+                        </Button>
+                    </FieldAction>
+                </form>
+            </div>
+        </Panel>
+    );
+}
+
+function Assistant({ ai }: { ai: Props['ai'] }) {
+    const tenant = useTenant();
+    const total = ai.usage.reduce((sum, row) => sum + row.input_tokens + row.output_tokens, 0);
+
+    return (
+        <Panel title="AI assistant" note="Summaries, drafts, notes, enrichment, triage and Ask">
+            <div className="space-y-3 text-sm">
+                {!ai.configured && (
+                    <p className="text-muted-foreground">
+                        AI isn't set up on this server yet: it needs an Anthropic API key.
+                    </p>
+                )}
+                <label className="flex items-start gap-2">
+                    <input
+                        type="checkbox"
+                        className="mt-1"
+                        disabled={!ai.configured}
+                        checked={ai.enabled}
+                        onChange={(event) =>
+                            router.put(tenant.path('/ai'), { enabled: event.target.checked }, { preserveScroll: true })
+                        }
+                    />
+                    <span>
+                        Turn on AI features for this workspace
+                        <span className="block text-xs text-muted-foreground">
+                            When on, the record, its activity and its messages are sent to Anthropic's Claude to write
+                            summaries, drafts and notes, and incoming messages are classified. Nothing is sent while
+                            this is off.
+                        </span>
+                    </span>
+                </label>
+                {ai.usage.length > 0 && (
+                    <table className="w-full text-xs">
+                        <thead>
+                            <tr className="text-left text-muted-foreground">
+                                <th className="py-1 font-medium">This month</th>
+                                <th className="py-1 text-right font-medium">Requests</th>
+                                <th className="py-1 text-right font-medium">Tokens</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {ai.usage.map((row) => (
+                                <tr key={row.feature} className="border-t border-rule">
+                                    <td className="py-1 capitalize">{row.feature}</td>
+                                    <td className="figure py-1 text-right">{row.calls}</td>
+                                    <td className="figure py-1 text-right">
+                                        {(row.input_tokens + row.output_tokens).toLocaleString()}
+                                    </td>
+                                </tr>
+                            ))}
+                            <tr className="border-t font-medium">
+                                <td className="py-1">Total</td>
+                                <td />
+                                <td className="figure py-1 text-right">{total.toLocaleString()}</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                )}
+            </div>
+        </Panel>
+    );
+}
+
+function Privacy({ privacy }: { privacy: Props['privacy'] }) {
+    const tenant = useTenant();
+    const form = useForm({
+        message_retention_days: privacy.message_retention_days?.toString() ?? '',
+        outreach_needs_consent: privacy.outreach_needs_consent,
+    });
+
+    return (
+        <Panel title="Privacy" note="Consent, retention and data requests">
+            <form
+                className="space-y-3 text-sm"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    form.transform((data) => ({
+                        ...data,
+                        message_retention_days: data.message_retention_days
+                            ? Number(data.message_retention_days)
+                            : null,
+                    }));
+                    form.put(tenant.path('/privacy'), { preserveScroll: true });
+                }}
+            >
+                <label className="flex items-start gap-2">
+                    <input
+                        type="checkbox"
+                        className="mt-1"
+                        checked={form.data.outreach_needs_consent}
+                        onChange={(event) => form.setData('outreach_needs_consent', event.target.checked)}
+                    />
+                    <span>
+                        Automations and sequences only reach people with recorded consent
+                        <span className="block text-xs text-muted-foreground">
+                            Opt-outs are always respected, including STOP replies. With this on, outreach also skips
+                            anyone with no consent on record for that channel.
+                        </span>
+                    </span>
+                </label>
+                <Field label="Delete message bodies after (days)" error={form.errors.message_retention_days}>
+                    <Input
+                        inputMode="numeric"
+                        placeholder="Keep forever"
+                        className="figure max-w-40"
+                        value={form.data.message_retention_days}
+                        onChange={(event) =>
+                            form.setData('message_retention_days', event.target.value.replace(/\D/g, ''))
+                        }
+                    />
+                </Field>
+                <div className="flex justify-end">
+                    <Button type="submit" loading={form.processing} disabled={!form.isDirty}>
+                        Save
+                    </Button>
+                </div>
+            </form>
+            {privacy.requests.length > 0 && (
+                <table className="mt-3 w-full text-xs">
+                    <thead>
+                        <tr className="text-left text-muted-foreground">
+                            <th className="py-1 font-medium">Data requests</th>
+                            <th className="py-1 font-medium">Handled by</th>
+                            <th className="py-1 text-right font-medium">When</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {privacy.requests.map((request) => (
+                            <tr key={request.id} className="border-t border-rule">
+                                <td className="py-1">
+                                    {request.kind === 'access' ? 'Export' : 'Erasure'}
+                                    {request.note && <span className="text-muted-foreground"> - {request.note}</span>}
+                                </td>
+                                <td className="py-1">{request.handler?.name}</td>
+                                <td className="figure py-1 text-right">{date(request.completed_at)}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
+        </Panel>
     );
 }

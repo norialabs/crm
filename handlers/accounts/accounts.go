@@ -15,7 +15,10 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/handlers/automations"
 	"app/handlers/lookups"
+	"app/handlers/privacy"
+	"app/handlers/records"
 	"app/models"
 	"app/tenancy"
 	"app/transfer"
@@ -24,12 +27,16 @@ import (
 type AccountFilters struct {
 	Q     *string    `json:"q"`
 	Owner *uuid.UUID `json:"owner"`
+	Tag   *uuid.UUID `json:"tag"`
+	Field *uuid.UUID `json:"field"`
+	Value *string    `json:"value"`
 	Page  int        `json:"page"`
 }
 
 func (f *AccountFilters) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Q, rule.Max(128)),
+		rule.Field(&f.Value, rule.Max(128)),
 		rule.Field(&f.Page, rule.Min(1)),
 	)
 }
@@ -41,6 +48,13 @@ func (f AccountFilters) appended() url.Values {
 	}
 	if f.Owner != nil {
 		values.Set("owner", f.Owner.String())
+	}
+	if f.Tag != nil {
+		values.Set("tag", f.Tag.String())
+	}
+	if f.Field != nil && f.Value != nil {
+		values.Set("field", f.Field.String())
+		values.Set("value", *f.Value)
 	}
 
 	return values
@@ -127,6 +141,7 @@ func IndexOrganizations(r *web.Request) *web.Response {
 
 	var organizations *pagination.Paginator[models.Organization]
 	var members []lookups.Choice
+	var extras records.ListExtras
 	err = tenant.Scope(r, func(ctx context.Context) error {
 		page, err := organizationListing(tenant, filters).With("owner").Paginate(ctx, r.Page(50))
 		if err != nil {
@@ -134,7 +149,11 @@ func IndexOrganizations(r *web.Request) *web.Response {
 		}
 		organizations = page.Appends(filters.appended())
 
-		members, err = lookups.Members(ctx, tenant)
+		if members, err = lookups.Members(ctx, tenant); err != nil {
+			return err
+		}
+
+		extras, err = records.LoadList(ctx, tenant, models.EntityOrganization, ids(organizations.Items(), func(o models.Organization) uuid.UUID { return o.ID }))
 
 		return err
 	})
@@ -146,6 +165,7 @@ func IndexOrganizations(r *web.Request) *web.Response {
 		"organizations": organizations,
 		"members":       members,
 		"filters":       filters,
+		"extras":        extras,
 	})
 }
 
@@ -242,7 +262,13 @@ func ShowOrganization(r *web.Request) *web.Response {
 			return err
 		}
 
+		extras, err := records.Load(ctx, tenant, models.EntityOrganization, organization.ID)
+		if err != nil {
+			return err
+		}
+
 		props["organization"] = organization
+		props["extras"] = extras
 		props["contacts"] = contacts
 		props["deals"] = deals
 		props["activities"] = activities
@@ -268,6 +294,17 @@ func StoreOrganization(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	organization, err := CreateOrganization(r, tenant, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", organization.Name+" added.")
+
+	return web.Redirect(tenant.Path("/organizations/" + organization.ID.String()))
+}
+
+func CreateOrganization(ctx context.Context, tenant tenancy.Tenant, form OrganizationForm) (models.Organization, error) {
 	organization := models.Organization{
 		WorkspaceID: tenant.WorkspaceID,
 		Name:        form.Name,
@@ -279,20 +316,14 @@ func StoreOrganization(r *web.Request) *web.Response {
 		OwnerID:     form.OwnerID,
 		Notes:       form.Notes,
 	}
-	err = tenant.Scope(r, func(ctx context.Context) error {
-		if err := lookups.EnsureMember(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
+
+	return organization, tenant.Scope(ctx, func(ctx context.Context) error {
+		if err := lookups.EnsureOwner(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
 			return err
 		}
 
 		return model.Create(ctx, &organization)
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", organization.Name+" added.")
-
-	return web.Redirect(tenant.Path("/organizations/" + organization.ID.String()))
 }
 
 func UpdateOrganization(r *web.Request) *web.Response {
@@ -311,25 +342,38 @@ func UpdateOrganization(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
-		if err := lookups.EnsureMember(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
-			return err
-		}
-
-		organization, err := findOrganization(ctx, tenant, id)
-		if err != nil {
-			return err
-		}
-
-		return model.Update(ctx, &organization, form.values())
-	})
-	if err != nil {
+	if _, err := EditOrganization(r, tenant, id, form); err != nil {
 		return web.Fail(err)
 	}
 
 	inertia.Flash(r, "toast", "Organization saved.")
 
 	return web.Back()
+}
+
+func EditOrganization(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form OrganizationForm) (models.Organization, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Organization, error) {
+		if err := lookups.EnsureOwner(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
+			return models.Organization{}, err
+		}
+
+		organization, err := findOrganization(ctx, tenant, id)
+		if err != nil {
+			return organization, err
+		}
+
+		return organization, model.Update(ctx, &organization, form.values())
+	})
+}
+
+func FindOrganization(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Organization, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Organization, error) {
+		return findOrganization(ctx, tenant, id)
+	})
+}
+
+func OrganizationListing(tenant tenancy.Tenant, filters AccountFilters) *model.Builder[models.Organization] {
+	return organizationListing(tenant, filters)
 }
 
 func DestroyOrganization(r *web.Request) *web.Response {
@@ -343,7 +387,17 @@ func DestroyOrganization(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	if err := RemoveOrganization(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Organization deleted.")
+
+	return web.Redirect(tenant.Path("/organizations"))
+}
+
+func RemoveOrganization(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) error {
+	return tenant.Scope(ctx, func(ctx context.Context) error {
 		organization, err := findOrganization(ctx, tenant, id)
 		if err != nil {
 			return err
@@ -363,13 +417,6 @@ func DestroyOrganization(r *web.Request) *web.Response {
 
 		return model.Update(ctx, &organization, db.Values{"deleted_at": date.Now(ctx)})
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", "Organization deleted.")
-
-	return web.Redirect(tenant.Path("/organizations"))
 }
 
 func IndexContacts(r *web.Request) *web.Response {
@@ -380,6 +427,7 @@ func IndexContacts(r *web.Request) *web.Response {
 
 	var contacts *pagination.Paginator[models.Contact]
 	var choices lookups.Lookups
+	var extras records.ListExtras
 	err = tenant.Scope(r, func(ctx context.Context) error {
 		page, err := contactListing(tenant, filters).With("organization", "partner", "owner").Paginate(ctx, r.Page(50))
 		if err != nil {
@@ -387,7 +435,11 @@ func IndexContacts(r *web.Request) *web.Response {
 		}
 		contacts = page.Appends(filters.appended())
 
-		choices, err = lookups.Load(ctx, tenant)
+		if choices, err = lookups.Load(ctx, tenant); err != nil {
+			return err
+		}
+
+		extras, err = records.LoadList(ctx, tenant, models.EntityContact, ids(contacts.Items(), func(c models.Contact) uuid.UUID { return c.ID }))
 
 		return err
 	})
@@ -399,6 +451,7 @@ func IndexContacts(r *web.Request) *web.Response {
 		"contacts": contacts,
 		"lookups":  choices,
 		"filters":  filters,
+		"extras":   extras,
 	})
 }
 
@@ -477,7 +530,27 @@ func ShowContact(r *web.Request) *web.Response {
 			return err
 		}
 
+		extras, err := records.Load(ctx, tenant, models.EntityContact, contact.ID)
+		if err != nil {
+			return err
+		}
+
+		sequences, enrollments, err := automations.ForContact(ctx, tenant, contact.ID)
+		if err != nil {
+			return err
+		}
+
 		props["contact"] = contact
+		props["extras"] = extras
+		consents, consentHistory, err := privacy.ForContact(ctx, tenant, contact.ID)
+		if err != nil {
+			return err
+		}
+
+		props["sequences"] = sequences
+		props["enrollments"] = enrollments
+		props["consents"] = consents
+		props["consent_history"] = consentHistory
 		props["deals"] = deals
 		props["activities"] = activities
 		props["lookups"] = choices
@@ -502,6 +575,17 @@ func StoreContact(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	contact, err := CreateContact(r, tenant, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", contact.FullName()+" added.")
+
+	return web.Back()
+}
+
+func CreateContact(ctx context.Context, tenant tenancy.Tenant, form ContactForm) (models.Contact, error) {
 	contact := models.Contact{
 		WorkspaceID:    tenant.WorkspaceID,
 		OrganizationID: form.OrganizationID,
@@ -514,20 +598,14 @@ func StoreContact(r *web.Request) *web.Response {
 		OwnerID:        form.OwnerID,
 		Notes:          form.Notes,
 	}
-	err = tenant.Scope(r, func(ctx context.Context) error {
+
+	return contact, tenant.Scope(ctx, func(ctx context.Context) error {
 		if err := ensureContactReferences(ctx, tenant, form); err != nil {
 			return err
 		}
 
 		return model.Create(ctx, &contact)
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", contact.FullName()+" added.")
-
-	return web.Back()
 }
 
 func UpdateContact(r *web.Request) *web.Response {
@@ -546,25 +624,43 @@ func UpdateContact(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
-		if err := ensureContactReferences(ctx, tenant, form); err != nil {
-			return err
-		}
-
-		contact, err := findContact(ctx, tenant, id)
-		if err != nil {
-			return err
-		}
-
-		return model.Update(ctx, &contact, form.values())
-	})
-	if err != nil {
+	if _, err := EditContact(r, tenant, id, form); err != nil {
 		return web.Fail(err)
 	}
 
 	inertia.Flash(r, "toast", "Contact saved.")
 
 	return web.Back()
+}
+
+func EditContact(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form ContactForm) (models.Contact, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Contact, error) {
+		if err := ensureContactReferences(ctx, tenant, form); err != nil {
+			return models.Contact{}, err
+		}
+
+		contact, err := findContact(ctx, tenant, id)
+		if err != nil {
+			return contact, err
+		}
+
+		return contact, model.Update(ctx, &contact, form.values())
+	})
+}
+
+func FindContact(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Contact, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Contact, error) {
+		contact, err := findContact(ctx, tenant, id)
+		if err != nil {
+			return contact, err
+		}
+
+		return contact, model.Load(ctx, &contact, "organization", "partner", "owner")
+	})
+}
+
+func ContactListing(tenant tenancy.Tenant, filters AccountFilters) *model.Builder[models.Contact] {
+	return contactListing(tenant, filters)
 }
 
 func DestroyContact(r *web.Request) *web.Response {
@@ -578,7 +674,17 @@ func DestroyContact(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	if err := RemoveContact(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Contact deleted.")
+
+	return web.Redirect(tenant.Path("/contacts"))
+}
+
+func RemoveContact(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) error {
+	return tenant.Scope(ctx, func(ctx context.Context) error {
 		contact, err := findContact(ctx, tenant, id)
 		if err != nil {
 			return err
@@ -598,13 +704,6 @@ func DestroyContact(r *web.Request) *web.Response {
 
 		return model.Update(ctx, &contact, db.Values{"deleted_at": date.Now(ctx)})
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", "Contact deleted.")
-
-	return web.Redirect(tenant.Path("/contacts"))
 }
 
 func tenantAndFilters(r *web.Request) (tenancy.Tenant, AccountFilters, error) {
@@ -635,6 +734,7 @@ func organizationListing(tenant tenancy.Tenant, filters AccountFilters) *model.B
 		When(filters.Owner != nil, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
 			return q.WhereEq("owner_id", *filters.Owner)
 		}).
+		Scope(records.Narrowed[models.Organization](models.EntityOrganization, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value)).
 		OrderBy("name").
 		OrderBy("id")
 }
@@ -656,12 +756,13 @@ func contactListing(tenant tenancy.Tenant, filters AccountFilters) *model.Builde
 		When(filters.Owner != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
 			return q.WhereEq("owner_id", *filters.Owner)
 		}).
+		Scope(records.Narrowed[models.Contact](models.EntityContact, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value)).
 		OrderBy("first_name").
 		OrderBy("id")
 }
 
 func ensureContactReferences(ctx context.Context, tenant tenancy.Tenant, form ContactForm) error {
-	if err := lookups.EnsureMember(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
+	if err := lookups.EnsureOwner(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
 		return err
 	}
 	if err := lookups.EnsureOrganization(ctx, tenant, form.OrganizationID); err != nil {
@@ -685,4 +786,13 @@ func findContact(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (mode
 		WhereEq("id", id).
 		Scope(models.LiveContacts).
 		First(ctx)
+}
+
+func ids[T any](rows []T, key func(T) uuid.UUID) []uuid.UUID {
+	keys := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		keys = append(keys, key(row))
+	}
+
+	return keys
 }

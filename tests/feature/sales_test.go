@@ -1,0 +1,180 @@
+package feature_test
+
+import (
+	"context"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/mail"
+	"go.laravel.com/mailtest"
+	"go.laravel.com/model"
+	"go.laravel.com/webtest"
+
+	"app/mails"
+	"app/models"
+	"app/tests"
+)
+
+func draftQuote(t *testing.T, client *laraveltest.Client, owner models.User, workspace models.Workspace, deal models.Deal) models.Quote {
+	t.Helper()
+
+	client.ActingAs(&owner).Post(tests.Path(workspace, "/deals/"+deal.ID.String()+"/quotes"), nil).
+		AssertRedirectContains(tests.Path(workspace, "/quotes/"))
+
+	return latestQuote(t, client, workspace)
+}
+
+func latestQuote(t *testing.T, client *laraveltest.Client, workspace models.Workspace) models.Quote {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Quote, error) {
+		return model.Query[models.Quote]().With("lines").WhereEq("workspace_id", workspace.ID).OrderByDesc("number").First(ctx)
+	})
+}
+
+func TestAQuoteIsDraftedFromTheDealsProductsAndTotalled(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 0, nil)
+	product := tests.Product(t, client, workspace, "PAY", 10_000)
+	page := tests.Path(workspace, "/deals/"+deal.ID.String())
+	client.ActingAs(&owner).From(page).Post(page+"/products", url.Values{
+		"product_id": {product.ID.String()}, "quantity": {"3"}, "discount_percent": {"10"},
+	}).AssertRedirectBack()
+
+	quote := draftQuote(t, client, owner, workspace, deal)
+	if quote.Number != 1 || len(quote.Lines) != 1 || quote.Lines[0].TotalMinor != 27_000 || quote.SubtotalMinor != 27_000 {
+		t.Fatalf("quote = #%d %d lines subtotal %d", quote.Number, len(quote.Lines), quote.SubtotalMinor)
+	}
+
+	editor := tests.Path(workspace, "/quotes/"+quote.ID.String())
+	client.ActingAs(&owner).From(editor).Put(editor, url.Values{
+		"title": {"Payroll for Acme"}, "valid_until": {"2027-01-31"}, "tax_percent": {"16"}, "discount": {"2000"},
+	}).AssertRedirectBack()
+	client.ActingAs(&owner).From(editor).Post(editor+"/lines", url.Values{
+		"name": {"Setup"}, "quantity": {"1"}, "unit_price": {"5000"},
+	}).AssertRedirectBack()
+
+	quote = latestQuote(t, client, workspace)
+	if quote.SubtotalMinor != 32_000 || quote.DiscountMinor != 2_000 || quote.TaxMinor != 4_800 || quote.TotalMinor != 34_800 {
+		t.Errorf("totals = %d - %d + %d = %d", quote.SubtotalMinor, quote.DiscountMinor, quote.TaxMinor, quote.TotalMinor)
+	}
+
+	second := draftQuote(t, client, owner, workspace, deal)
+	if second.Number != 2 {
+		t.Errorf("second quote number = %d, want 2", second.Number)
+	}
+}
+
+func TestASentQuoteIsAnsweredOnItsPublicPage(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"APP_URL": "https://crm.example.com"}))
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 15_000, nil)
+	quote := draftQuote(t, client, owner, workspace, deal)
+	editor := tests.Path(workspace, "/quotes/"+quote.ID.String())
+
+	client.ActingAs(&owner).From(editor).Post(editor+"/sending", url.Values{"email": {"buyer@client.co.ke"}}).AssertRedirectBack()
+
+	var link string
+	emails.AssertQueued(func(m mails.QuoteEmail, email mail.QueuedEmail) bool {
+		link = m.URL
+		return email.HasTo("buyer@client.co.ke") && m.Total == "Ksh 15,000"
+	})
+	path := strings.TrimPrefix(link, "https://crm.example.com")
+	if !strings.HasPrefix(path, "/q/") {
+		t.Fatalf("link = %q", link)
+	}
+
+	client.ActingAs(&owner).From(editor).Put(editor, url.Values{"title": {"Changed"}, "valid_until": {"2027-01-31"}}).AssertInvalid("quote")
+
+	visitor := client.NewBrowser()
+	visitor.Get(path).AssertOK().AssertInertia("quotes/Public").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("document.reference", "Q-0001").Equals("document.workspace", "Acme").Count("document.quote.lines", 1)
+	})
+	visitor.Get("/q/not-a-real-token").AssertNotFound()
+
+	visitor.From(path).Post(path, url.Values{"decision": {"accept"}}).AssertInvalid("name", "email")
+	visitor.From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Jane Buyer"}, "email": {"jane@client.co.ke"}}).AssertRedirectBack()
+	visitor.From(path).Post(path, url.Values{"decision": {"decline"}}).AssertInvalid("decision")
+
+	accepted := latestQuote(t, client, workspace)
+	if accepted.Status != models.QuoteAccepted || accepted.AcceptedName == nil || *accepted.AcceptedName != "Jane Buyer" || accepted.ViewedAt == nil {
+		t.Errorf("quote = %s by %v viewed %v", accepted.Status, accepted.AcceptedName, accepted.ViewedAt)
+	}
+	emails.AssertQueued(func(m mails.QuoteAcceptedEmail, email mail.QueuedEmail) bool {
+		return email.HasTo(owner.Email) && m.Signer == "Jane Buyer"
+	})
+
+	history := tests.Events(t, client, workspace, quote.ID)
+	if history[len(history)-1].Type != "quote.accepted" {
+		t.Errorf("last event = %s, want quote.accepted", history[len(history)-1].Type)
+	}
+}
+
+func TestAnExpiredQuoteCannotBeAccepted(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"APP_URL": "https://crm.example.com"}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 15_000, nil)
+	quote := draftQuote(t, client, owner, workspace, deal)
+	editor := tests.Path(workspace, "/quotes/"+quote.ID.String())
+	client.ActingAs(&owner).From(editor).Post(editor+"/sending", nil).AssertRedirectBack()
+
+	sent := latestQuote(t, client, workspace)
+	path := "/q/" + sent.PublicToken.Value
+	client.Travel(31 * 24 * time.Hour)
+
+	client.NewBrowser().From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Late"}, "email": {"late@client.co.ke"}}).
+		AssertInvalid("decision")
+
+	client.ActingAs(&owner).Post(editor+"/revision", nil).AssertRedirectContains(tests.Path(workspace, "/quotes/"))
+	revised := latestQuote(t, client, workspace)
+	if revised.Number != 2 || revised.Status != models.QuoteDraft || len(revised.Lines) != 1 {
+		t.Errorf("revision = #%d %s with %d lines", revised.Number, revised.Status, len(revised.Lines))
+	}
+}
+
+func TestTheForecastCountsWinsCategoriesAndQuotas(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	month := date.Today(client.Context())
+	monthText := month.Format("2006-01")
+	close := func(deal models.Deal) {
+		tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+			return deal, model.Update(ctx, &deal, db.Values{"expected_close_on": month})
+		})
+	}
+
+	committed := tests.Deal(t, client, workspace, owner, "Committed", 10_000, nil)
+	close(committed)
+	pipeline := tests.Deal(t, client, workspace, owner, "Early", 4_000, nil)
+	close(pipeline)
+	won := tests.Deal(t, client, workspace, owner, "Won", 7_000, nil)
+	page := tests.Path(workspace, "/deals/"+won.ID.String())
+	client.ActingAs(&owner).From(page).Post(page+"/outcome", url.Values{"outcome": {"won"}}).AssertRedirectBack()
+
+	client.ActingAs(&owner).From(tests.Path(workspace, "/forecast")).
+		Put(tests.Path(workspace, "/deals/"+committed.ID.String()+"/forecast"), url.Values{"category": {"commit"}}).AssertRedirectBack()
+	client.ActingAs(&member).Put(tests.Path(workspace, "/quotas"), url.Values{"user_id": {owner.ID.String()}, "month": {monthText}, "amount": {"50000"}}).
+		AssertForbidden()
+	client.ActingAs(&owner).From(tests.Path(workspace, "/forecast")).
+		Put(tests.Path(workspace, "/quotas"), url.Values{"user_id": {owner.ID.String()}, "month": {monthText}, "amount": {"50000"}}).AssertRedirectBack()
+
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/forecast?month="+monthText)).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Where("rows", func(rows []map[string]any) bool {
+			for _, row := range rows {
+				if row["user_id"] == owner.ID.String() {
+					return row["quota_minor"] == float64(50_000) && row["won_minor"] == float64(7_000) &&
+						row["commit_minor"] == float64(10_000) && row["pipeline_minor"] == float64(4_000)
+				}
+			}
+			return false
+		})
+	})
+}

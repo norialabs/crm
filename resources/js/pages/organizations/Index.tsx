@@ -1,21 +1,36 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Plus, Search } from 'lucide-react';
+import { Copy, Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { OrganizationForm } from '@/components/forms';
+import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
-import { Button, Combobox, Dialog, Empty, Input, PageHeader, Pagination, Table, Td, Th } from '@/components/ui';
+import {
+    Button,
+    ButtonLink,
+    Combobox,
+    Dialog,
+    Empty,
+    Input,
+    PageHeader,
+    Pagination,
+    Table,
+    Td,
+    Th,
+} from '@/components/ui';
 import { ago } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import type { Choice, Organization, Paginated } from '@/types';
+import type { Choice, ListExtras, Organization, Paginated } from '@/types';
 
 interface Props {
     organizations: Paginated<Organization>;
     members: Choice[];
-    filters: { q: string | null; owner: string | null };
+    filters: { q: string | null; owner: string | null; tag: string | null; field: string | null; value: string | null };
+    extras: ListExtras;
 }
 
-export default function OrganizationsIndex({ organizations, members, filters }: Props) {
+export default function OrganizationsIndex({ organizations, members, filters, extras }: Props) {
     const tenant = useTenant();
+    const selection = useSelection(organizations.data.map((organization) => organization.id));
     const [creating, setCreating] = useState(false);
     const [q, setQ] = useState(filters.q ?? '');
 
@@ -39,6 +54,9 @@ export default function OrganizationsIndex({ organizations, members, filters }: 
                 title="Organizations"
                 actions={
                     <>
+                        <ButtonLink tone="ghost" icon={<Copy />} href={tenant.path('/duplicates?entity=organization')}>
+                            Duplicates
+                        </ButtonLink>
                         <ImportButton kind="organizations" />
                         <ExportMenu list="organizations" />
                         <Button tone="primary" icon={<Plus />} onClick={() => setCreating(true)}>
@@ -65,18 +83,32 @@ export default function OrganizationsIndex({ organizations, members, filters }: 
                             onChange={(owner) => navigate({ owner })}
                         />
                     </div>
+                    <ListTools entity="organization" extras={extras} filters={filters} onChange={navigate} />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">
                 <div className="rounded-lg border bg-card">
                     {organizations.data.length === 0 ? (
-                        <Empty title={filters.q || filters.owner ? 'No organizations match' : 'No organizations yet'}>
+                        <Empty
+                            title={
+                                filters.q || filters.owner || filters.tag || filters.field
+                                    ? 'No organizations match'
+                                    : 'No organizations yet'
+                            }
+                        >
                             The companies you sell to. Add one, then hang its people and deals off it.
                         </Empty>
                     ) : (
                         <Table>
                             <thead>
                                 <tr>
+                                    <Th>
+                                        <SelectBox
+                                            label="Select all"
+                                            checked={selection.all}
+                                            onChange={selection.toggleAll}
+                                        />
+                                    </Th>
                                     <Th>Name</Th>
                                     <Th>Location</Th>
                                     <Th>Contact</Th>
@@ -87,6 +119,13 @@ export default function OrganizationsIndex({ organizations, members, filters }: 
                             <tbody>
                                 {organizations.data.map((organization) => (
                                     <tr key={organization.id} className="hover:bg-accent/60">
+                                        <Td className="w-10">
+                                            <SelectBox
+                                                label={`Select ${organization.name}`}
+                                                checked={selection.isSelected(organization.id)}
+                                                onChange={() => selection.toggle(organization.id)}
+                                            />
+                                        </Td>
                                         <Td>
                                             <Link
                                                 href={tenant.path(`/organizations/${organization.id}`)}
@@ -94,6 +133,7 @@ export default function OrganizationsIndex({ organizations, members, filters }: 
                                             >
                                                 {organization.name}
                                             </Link>
+                                            <TagChips tags={extras.row_tags[organization.id]} />
                                         </Td>
                                         <Td className="text-muted-foreground">
                                             {[organization.city, organization.country].filter(Boolean).join(', ') ||
@@ -113,6 +153,13 @@ export default function OrganizationsIndex({ organizations, members, filters }: 
                     )}
                     <Pagination page={organizations} />
                 </div>
+                <BulkBar
+                    entity="organization"
+                    selected={selection.selected}
+                    onDone={selection.clear}
+                    members={members}
+                    tags={extras.tags}
+                />
             </div>
             <Dialog open={creating} onClose={() => setCreating(false)} title="New organization" side>
                 <OrganizationForm members={members} onDone={() => setCreating(false)} />

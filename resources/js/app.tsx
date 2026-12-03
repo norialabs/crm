@@ -1,7 +1,8 @@
 import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
-import { AppLayout, GuestLayout } from '@/layouts';
+import { AppLayout, GuestLayout, PortalLayout } from '@/layouts';
 import { registerCurrencies } from '@/lib/format';
+import { registerOffline } from '@/lib/offline';
 import type { SharedProps } from '@/types';
 
 const guestPages = ['auth/', 'invitations/', 'workspaces/'];
@@ -16,10 +17,14 @@ void createInertiaApp({
         return app;
     },
     layout: (name) => {
-        if (name === 'Error') return undefined;
+        if (name === 'Error' || name === 'quotes/Public') return undefined;
+        if (name === 'portal/Login' || name === 'portal/Code') return GuestLayout;
+        if (name.startsWith('portal/')) return PortalLayout;
         return guestPages.some((prefix) => name.startsWith(prefix)) ? GuestLayout : AppLayout;
     },
 });
+
+registerOffline();
 
 if (import.meta.env.DEV && typeof document !== 'undefined') {
     document.addEventListener('laravel:restarted', (event) => {

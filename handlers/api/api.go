@@ -1,0 +1,1081 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+	"uuid"
+
+	"go.laravel.com/auth"
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+	"go.laravel.com/numeric"
+	"go.laravel.com/rate"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/events"
+	"app/handlers/access"
+	"app/handlers/accounts"
+	"app/handlers/activities"
+	"app/handlers/deals"
+	"app/handlers/lookups"
+	"app/handlers/partners"
+	"app/handlers/products"
+	"app/handlers/records"
+	"app/models"
+	"app/money"
+	"app/tenancy"
+)
+
+type tokenKey struct{}
+
+func Token(ctx context.Context) (models.APIToken, bool) {
+	token, ok := ctx.Value(tokenKey{}).(models.APIToken)
+
+	return token, ok
+}
+
+func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Middleware {
+	return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
+		plain := r.BearerToken()
+		if plain == "" {
+			return unauthorized()
+		}
+
+		token, err := tenancy.ByTokenHash(r, access.HashToken(plain), func(ctx context.Context) (models.APIToken, error) {
+			return model.Query[models.APIToken]().
+				WhereEq("token_hash", access.HashToken(plain)).
+				Scope(models.LiveTokens).
+				First(ctx)
+		})
+		if db.IsNotFound(err) {
+			return unauthorized()
+		}
+		if err != nil {
+			return web.Fail(err)
+		}
+		if token.ExpiresAt != nil && token.ExpiresAt.Before(date.Now(r)) {
+			return unauthorized()
+		}
+		if !containsAbility(abilities, token.Ability) {
+			return web.Abort(http.StatusForbidden)
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && token.Ability == models.AbilityRead && source != events.SourceMCP {
+			return web.Abort(http.StatusForbidden)
+		}
+
+		limit := rate.PerMinute(600)
+		if _, err := rate.Attempt(r, "api:"+token.ID.String(), limit); err != nil {
+			return web.Fail(err)
+		}
+
+		tenant, user, err := tenantOf(r, token)
+		if err != nil {
+			return unauthorized()
+		}
+
+		if token.LastUsedAt == nil || token.LastUsedAt.Before(date.Now(r).Add(-time.Minute)) {
+			_ = tenancy.Run(r, token.WorkspaceID, func(ctx context.Context) error {
+				return model.Update(ctx, &token, db.Values{"last_used_at": date.Now(ctx)})
+			})
+		}
+
+		ctx := tenancy.With(r.Context(), tenant)
+		ctx = events.As(ctx, &user.ID, source)
+		ctx = auth.WithUser(ctx, &user)
+		ctx = context.WithValue(ctx, tokenKey{}, token)
+
+		return next(r.WithContext(ctx))
+	})
+}
+
+func tenantOf(ctx context.Context, token models.APIToken) (tenancy.Tenant, models.User, error) {
+	workspace, err := model.Find[models.Workspace](ctx, token.WorkspaceID)
+	if err != nil {
+		return tenancy.Tenant{}, models.User{}, err
+	}
+
+	membership, err := tenancy.RunValue(ctx, token.WorkspaceID, func(ctx context.Context) (models.Membership, error) {
+		return model.Query[models.Membership]().
+			With("user").
+			WhereEq("workspace_id", token.WorkspaceID).
+			WhereEq("user_id", token.UserID).
+			Scope(models.LiveMemberships).
+			First(ctx)
+	})
+	if err != nil {
+		return tenancy.Tenant{}, models.User{}, err
+	}
+
+	return tenancy.Tenant{
+		WorkspaceID: workspace.ID,
+		Slug:        workspace.Slug,
+		Name:        workspace.Name,
+		Currency:    workspace.Currency,
+		Timezone:    workspace.Timezone,
+		UserID:      membership.UserID,
+		Role:        membership.Role,
+		Visibility:  workspace.Visibility,
+	}, *membership.User, nil
+}
+
+func containsAbility(abilities []models.TokenAbility, ability models.TokenAbility) bool {
+	for _, allowed := range abilities {
+		if allowed == ability {
+			return true
+		}
+	}
+
+	return false
+}
+
+func unauthorized() *web.Response {
+	return web.JSON(map[string]string{"message": "Send a valid API token as a Bearer token."}).WithStatus(http.StatusUnauthorized)
+}
+
+func Me(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	token, _ := Token(r)
+
+	return web.JSON(map[string]any{
+		"workspace": map[string]string{"id": tenant.WorkspaceID.String(), "slug": tenant.Slug, "name": tenant.Name, "currency": tenant.Currency, "timezone": tenant.Timezone},
+		"user":      models.CurrentUser(r),
+		"role":      tenant.Role,
+		"ability":   token.Ability,
+	})
+}
+
+type Page struct {
+	Page          int        `json:"page"`
+	PerPage       int        `json:"per_page"`
+	UpdatedSince  *time.Time `json:"updated_since"`
+	Q             *string    `json:"q"`
+	Owner         *uuid.UUID `json:"owner_id"`
+	Status        *string    `json:"status"`
+	Pipeline      *uuid.UUID `json:"pipeline_id"`
+	Organization  *uuid.UUID `json:"organization_id"`
+	Contact       *uuid.UUID `json:"contact_id"`
+	Partner       *uuid.UUID `json:"partner_id"`
+	Deal          *uuid.UUID `json:"deal_id"`
+	Tag           *uuid.UUID `json:"tag_id"`
+	Open          *bool      `json:"open"`
+	IncludeClosed bool       `json:"include_archived"`
+}
+
+func (f *Page) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Page, rule.Min(1)),
+		rule.Field(&f.PerPage, rule.Min(1), rule.Max(100)),
+		rule.Field(&f.Q, rule.Max(128)),
+		rule.Field(&f.Status, rule.Max(16)),
+	)
+}
+
+func page(r *web.Request) (tenancy.Tenant, Page, error) {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return tenant, Page{}, err
+	}
+
+	query := Page{Page: 1, PerPage: 50}
+	err = r.QueryInto(&query)
+
+	return tenant, query, err
+}
+
+func since[T any](q *model.Builder[T], query Page) *model.Builder[T] {
+	if query.UpdatedSince == nil {
+		return q
+	}
+
+	return q.WhereGt("updated_at", *query.UpdatedSince)
+}
+
+func ListDeals(r *web.Request) *web.Response {
+	tenant, query, err := page(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	filters := deals.DealFilters{Q: query.Q, Owner: query.Owner, Partner: query.Partner, Pipeline: query.Pipeline, Tag: query.Tag}
+	if query.Status != nil {
+		status := models.DealStatus(*query.Status)
+		filters.Status = &status
+	}
+
+	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
+		return since(deals.Listing(tenant, filters), query).
+			When(query.Organization != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+				return q.WhereEq("organization_id", *query.Organization)
+			}).
+			When(query.Contact != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+				return q.WhereEq("contact_id", *query.Contact)
+			}).
+			OrderByDesc("updated_at").
+			OrderByDesc("id").
+			Paginate(ctx, r.Page(query.PerPage))
+	})
+}
+
+type DealInput struct {
+	deals.NewDeal
+	Fields map[string][]string `json:"fields"`
+	Tags   []string            `json:"tags"`
+}
+
+func (f *DealInput) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Fields, rule.Max(200)),
+		rule.Field(&f.Tags, rule.Max(50), rule.Each(rule.Max(64))),
+	)
+}
+
+func CreateDeal(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[DealInput]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	deal, err := deals.Create(r, tenant, form.NewDeal)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := decorate(r, tenant, models.EntityDeal, deal.ID, form.Fields, form.Tags); err != nil {
+		return web.Fail(err)
+	}
+
+	return showDeal(r, tenant, deal.ID, http.StatusCreated)
+}
+
+func ShowDeal(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return showDeal(r, tenant, id, http.StatusOK)
+}
+
+func showDeal(r *web.Request, tenant tenancy.Tenant, id uuid.UUID, status int) *web.Response {
+	deal, err := deals.Find(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return withExtras(r, tenant, models.EntityDeal, id, deal, status)
+}
+
+type DealPatch struct {
+	deals.DealDetails
+	Fields map[string][]string `json:"fields"`
+	Tags   []string            `json:"tags"`
+}
+
+func (f *DealPatch) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Fields, rule.Max(200)),
+		rule.Field(&f.Tags, rule.Max(50), rule.Each(rule.Max(64))),
+	)
+}
+
+func UpdateDeal(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	current, err := deals.Find(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form := DealPatch{DealDetails: deals.DealDetails{
+		Title: current.Title, OrganizationID: current.OrganizationID, ContactID: current.ContactID,
+		PartnerID: current.PartnerID, OwnerID: current.OwnerID, ExpectedCloseOn: current.ExpectedCloseOn,
+		Description: current.Description,
+	}}
+	value := majorOf(current.ValueMinor, current.Currency)
+	form.Value = &value
+	form, sentTags, err := merged(r, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !sentTags {
+		form.Tags = nil
+	}
+
+	if _, err := deals.Edit(r, tenant, id, form.DealDetails); err != nil {
+		return web.Fail(err)
+	}
+	if err := decorate(r, tenant, models.EntityDeal, id, form.Fields, form.Tags); err != nil {
+		return web.Fail(err)
+	}
+
+	return showDeal(r, tenant, id, http.StatusOK)
+}
+
+func DeleteDeal(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := deals.Remove(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+func MoveDeal(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[deals.StageMove]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if _, err := deals.Move(r, tenant, id, form.PipelineStageID); err != nil {
+		return web.Fail(err)
+	}
+
+	return showDeal(r, tenant, id, http.StatusOK)
+}
+
+type Outcome struct {
+	Outcome    string  `json:"outcome"`
+	LostReason *string `json:"lost_reason"`
+}
+
+func (f *Outcome) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Outcome, rule.Required, rule.In("won", "lost", "open")),
+		rule.Field(&f.LostReason, rule.Max(256)),
+	)
+}
+
+func CloseDeal(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[Outcome]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if form.Outcome == "open" {
+		_, err = deals.Reopen(r, tenant, id)
+	} else {
+		_, err = deals.Close(r, tenant, id, deals.Closing{Outcome: deals.Outcome(form.Outcome), LostReason: form.LostReason})
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return showDeal(r, tenant, id, http.StatusOK)
+}
+
+func ListOrganizations(r *web.Request) *web.Response {
+	tenant, query, err := page(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	filters := accounts.AccountFilters{Q: query.Q, Owner: query.Owner, Tag: query.Tag}
+
+	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
+		return since(accounts.OrganizationListing(tenant, filters), query).Paginate(ctx, r.Page(query.PerPage))
+	})
+}
+
+type OrganizationInput struct {
+	accounts.OrganizationForm
+	Fields map[string][]string `json:"fields"`
+	Tags   []string            `json:"tags"`
+}
+
+func (f *OrganizationInput) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Fields, rule.Max(200)), rule.Field(&f.Tags, rule.Max(50), rule.Each(rule.Max(64))))
+}
+
+func CreateOrganization(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[OrganizationInput]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	organization, err := accounts.CreateOrganization(r, tenant, form.OrganizationForm)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := decorate(r, tenant, models.EntityOrganization, organization.ID, form.Fields, form.Tags); err != nil {
+		return web.Fail(err)
+	}
+
+	return showOrganization(r, tenant, organization.ID, http.StatusCreated)
+}
+
+func ShowOrganization(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "organization")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return showOrganization(r, tenant, id, http.StatusOK)
+}
+
+func showOrganization(r *web.Request, tenant tenancy.Tenant, id uuid.UUID, status int) *web.Response {
+	organization, err := accounts.FindOrganization(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return withExtras(r, tenant, models.EntityOrganization, id, organization, status)
+}
+
+func UpdateOrganization(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "organization")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	current, err := accounts.FindOrganization(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form := OrganizationInput{OrganizationForm: accounts.OrganizationForm{
+		Name: current.Name, Website: current.Website, Email: current.Email, Phone: current.Phone,
+		City: current.City, Country: current.Country, OwnerID: current.OwnerID, Notes: current.Notes,
+	}}
+	form, sentTags, err := merged(r, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !sentTags {
+		form.Tags = nil
+	}
+
+	if _, err := accounts.EditOrganization(r, tenant, id, form.OrganizationForm); err != nil {
+		return web.Fail(err)
+	}
+	if err := decorate(r, tenant, models.EntityOrganization, id, form.Fields, form.Tags); err != nil {
+		return web.Fail(err)
+	}
+
+	return showOrganization(r, tenant, id, http.StatusOK)
+}
+
+func DeleteOrganization(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "organization")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := accounts.RemoveOrganization(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+func ListContacts(r *web.Request) *web.Response {
+	tenant, query, err := page(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	filters := accounts.AccountFilters{Q: query.Q, Owner: query.Owner, Tag: query.Tag}
+
+	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
+		return since(accounts.ContactListing(tenant, filters), query).
+			When(query.Organization != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
+				return q.WhereEq("organization_id", *query.Organization)
+			}).
+			Paginate(ctx, r.Page(query.PerPage))
+	})
+}
+
+type ContactInput struct {
+	accounts.ContactForm
+	Fields map[string][]string `json:"fields"`
+	Tags   []string            `json:"tags"`
+}
+
+func (f *ContactInput) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Fields, rule.Max(200)), rule.Field(&f.Tags, rule.Max(50), rule.Each(rule.Max(64))))
+}
+
+func CreateContact(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[ContactInput]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	contact, err := accounts.CreateContact(r, tenant, form.ContactForm)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := decorate(r, tenant, models.EntityContact, contact.ID, form.Fields, form.Tags); err != nil {
+		return web.Fail(err)
+	}
+
+	return showContact(r, tenant, contact.ID, http.StatusCreated)
+}
+
+func ShowContact(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "contact")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return showContact(r, tenant, id, http.StatusOK)
+}
+
+func showContact(r *web.Request, tenant tenancy.Tenant, id uuid.UUID, status int) *web.Response {
+	contact, err := accounts.FindContact(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return withExtras(r, tenant, models.EntityContact, id, contact, status)
+}
+
+func UpdateContact(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "contact")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	current, err := accounts.FindContact(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form := ContactInput{ContactForm: accounts.ContactForm{
+		FirstName: current.FirstName, LastName: current.LastName, JobTitle: current.JobTitle, Email: current.Email,
+		Phone: current.Phone, OrganizationID: current.OrganizationID, PartnerID: current.PartnerID,
+		OwnerID: current.OwnerID, Notes: current.Notes,
+	}}
+	form, sentTags, err := merged(r, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !sentTags {
+		form.Tags = nil
+	}
+
+	if _, err := accounts.EditContact(r, tenant, id, form.ContactForm); err != nil {
+		return web.Fail(err)
+	}
+	if err := decorate(r, tenant, models.EntityContact, id, form.Fields, form.Tags); err != nil {
+		return web.Fail(err)
+	}
+
+	return showContact(r, tenant, id, http.StatusOK)
+}
+
+func DeleteContact(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "contact")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := accounts.RemoveContact(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+func ListPartners(r *web.Request) *web.Response {
+	tenant, query, err := page(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	filters := partners.PartnerFilters{Q: query.Q, Tag: query.Tag}
+	if query.Status != nil {
+		status := models.PartnerStatus(*query.Status)
+		filters.Status = &status
+	}
+
+	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
+		return since(partners.Listing(tenant, filters), query).Paginate(ctx, r.Page(query.PerPage))
+	})
+}
+
+func CreatePartner(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[partners.PartnerForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	partner, err := partners.Create(r, tenant, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return withExtras(r, tenant, models.EntityPartner, partner.ID, partner, http.StatusCreated)
+}
+
+func ShowPartner(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "partner")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	partner, err := partners.Find(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return withExtras(r, tenant, models.EntityPartner, id, partner, http.StatusOK)
+}
+
+func UpdatePartner(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "partner")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	current, err := partners.Find(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form := partners.PartnerForm{
+		Name: current.Name, Status: current.Status, CommissionPercent: percentOf(current.CommissionBps),
+		Website: current.Website, Email: current.Email, Phone: current.Phone, City: current.City,
+		Country: current.Country, OwnerID: current.OwnerID, JoinedOn: current.JoinedOn, Notes: current.Notes,
+	}
+	form, _, err = merged(r, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	partner, err := partners.Edit(r, tenant, id, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return withExtras(r, tenant, models.EntityPartner, id, partner, http.StatusOK)
+}
+
+func DeletePartner(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "partner")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := partners.Remove(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+func ListProducts(r *web.Request) *web.Response {
+	tenant, query, err := page(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
+		return since(model.Query[models.Product]().WhereEq("workspace_id", tenant.WorkspaceID), query).
+			When(!query.IncludeClosed, func(q *model.Builder[models.Product]) *model.Builder[models.Product] {
+				return q.Scope(models.ActiveProducts)
+			}).
+			When(query.Q != nil, func(q *model.Builder[models.Product]) *model.Builder[models.Product] {
+				return q.WhereRaw("(name || ' ' || code) ILIKE ?", lookups.Containing(*query.Q))
+			}).
+			OrderBy("name").
+			OrderBy("id").
+			Paginate(ctx, r.Page(query.PerPage))
+	})
+}
+
+func CreateProduct(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[products.ProductForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	product, err := products.Create(r, tenant, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": product}).WithStatus(http.StatusCreated)
+}
+
+func ShowProduct(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "product")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	product, err := products.Find(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": product})
+}
+
+func UpdateProduct(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "product")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	current, err := products.Find(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form := products.ProductForm{
+		Name: current.Name, Code: current.Code, Description: current.Description,
+		Price: majorOf(current.PriceMinor, current.Currency), BillingPeriod: current.BillingPeriod,
+	}
+	form, _, err = merged(r, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	product, err := products.Edit(r, tenant, id, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": product})
+}
+
+func ListActivities(r *web.Request) *web.Response {
+	tenant, query, err := page(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
+		return since(model.Query[models.Activity]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveActivities), query).
+			When(query.Deal != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+				return q.WhereEq("deal_id", *query.Deal)
+			}).
+			When(query.Organization != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+				return q.WhereEq("organization_id", *query.Organization)
+			}).
+			When(query.Contact != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+				return q.WhereEq("contact_id", *query.Contact)
+			}).
+			When(query.Partner != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+				return q.WhereEq("partner_id", *query.Partner)
+			}).
+			When(query.Owner != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+				return q.WhereEq("assignee_id", *query.Owner)
+			}).
+			When(query.Open != nil && *query.Open, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+				return q.Scope(models.OpenTasks)
+			}).
+			OrderByDesc("created_at").
+			OrderByDesc("id").
+			Paginate(ctx, r.Page(query.PerPage))
+	})
+}
+
+func CreateActivity(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[activities.ActivityForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	activity, err := activities.Create(r, tenant, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": activity}).WithStatus(http.StatusCreated)
+}
+
+func ShowActivity(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "activity")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	activity, err := activities.Find(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": activity})
+}
+
+func CompleteActivity(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "activity")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	activity, err := activities.Complete(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": activity})
+}
+
+func DeleteActivity(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "activity")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := activities.Remove(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+func ListPipelines(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	pipelines, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]lookups.PipelineChoice, error) {
+		return lookups.Pipelines(ctx, tenant)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": pipelines})
+}
+
+func ListMembers(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	members, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]lookups.Choice, error) {
+		return lookups.Members(ctx, tenant)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": members})
+}
+
+func ListFields(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	fields, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.CustomField, error) {
+		all := []models.CustomField{}
+		for _, entity := range models.LinkableEntities {
+			found, err := records.ActiveFields(ctx, tenant, entity)
+			if err != nil {
+				return nil, err
+			}
+			all = append(all, found...)
+		}
+
+		return all, nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": fields})
+}
+
+func Search(r *web.Request) *web.Response {
+	return records.Search(r)
+}
+
+func merged[T any](r *web.Request, current T) (T, bool, error) {
+	sent, err := r.JSON[map[string]json.RawMessage]()
+	if err != nil {
+		return current, false, err
+	}
+
+	base, err := json.Marshal(current)
+	if err != nil {
+		return current, false, err
+	}
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(base, &fields); err != nil {
+		return current, false, err
+	}
+	for key, value := range sent {
+		fields[key] = value
+	}
+
+	combined, err := json.Marshal(fields)
+	if err != nil {
+		return current, false, err
+	}
+	var form T
+	if err := json.Unmarshal(combined, &form); err != nil {
+		return form, false, &web.Error{Status: http.StatusBadRequest, Message: "The body could not be read: " + err.Error()}
+	}
+	_, sentTags := sent["tags"]
+
+	failed, err := validation.Validate(r, &form)
+	if err != nil {
+		return form, sentTags, err
+	}
+	if len(failed) > 0 {
+		return form, sentTags, &web.InputError{Fields: failed}
+	}
+
+	return form, sentTags, nil
+}
+
+func subject(r *web.Request, name string) (tenancy.Tenant, uuid.UUID, error) {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return tenant, uuid.UUID{}, err
+	}
+
+	id, err := lookups.RouteID(r, name)
+
+	return tenant, id, err
+}
+
+func majorOf(minor int64, currency string) numeric.Decimal {
+	parsed, _ := numeric.Parse(money.Major(minor, currency))
+
+	return parsed
+}
+
+func percentOf(bps int32) numeric.Decimal {
+	return numeric.New(int64(bps), 2)
+}
+
+func paginate(r *web.Request, tenant tenancy.Tenant, query Page, list func(ctx context.Context) (any, error)) *web.Response {
+	result, err := tenancy.RunValue(r, tenant.WorkspaceID, list)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(result)
+}
+
+type withFields struct {
+	Data   any                  `json:"data"`
+	Fields []records.FieldEntry `json:"fields"`
+	Tags   []models.Tag         `json:"tags"`
+}
+
+func withExtras(r *web.Request, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, record any, status int) *web.Response {
+	extras, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (records.Extras, error) {
+		return records.Load(ctx, tenant, entity, id)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(withFields{Data: record, Fields: extras.Fields, Tags: extras.Tags}).WithStatus(status)
+}
+
+func decorate(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, fields map[string][]string, tags []string) error {
+	if len(fields) == 0 && tags == nil {
+		return nil
+	}
+
+	return tenant.Scope(ctx, func(ctx context.Context) error {
+		if len(fields) > 0 {
+			keyed, err := fieldIDs(ctx, tenant, entity, fields)
+			if err != nil {
+				return err
+			}
+			if err := records.SaveValues(ctx, tenant, entity, id, keyed); err != nil {
+				return err
+			}
+		}
+		if tags == nil {
+			return nil
+		}
+
+		wanted := make([]uuid.UUID, 0, len(tags))
+		for _, name := range tags {
+			if strings.TrimSpace(name) == "" {
+				continue
+			}
+			tag, err := records.EnsureTag(ctx, tenant, name)
+			if err != nil {
+				return err
+			}
+			wanted = append(wanted, tag.ID)
+		}
+
+		return records.SetTags(ctx, tenant, entity, id, wanted)
+	})
+}
+
+func fieldIDs(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, fields map[string][]string) (map[string][]string, error) {
+	active, err := records.ActiveFields(ctx, tenant, entity)
+	if err != nil {
+		return nil, err
+	}
+
+	keyed := make(map[string][]string, len(fields))
+	for key, values := range fields {
+		matched := false
+		for _, field := range active {
+			if field.Key == key || field.ID.String() == key {
+				keyed[field.ID.String()] = values
+				matched = true
+			}
+		}
+		if !matched {
+			return nil, lookups.Invalid("fields."+key, "There is no field with this key.")
+		}
+	}
+
+	return keyed, nil
+}

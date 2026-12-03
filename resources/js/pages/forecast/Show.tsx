@@ -1,0 +1,299 @@
+import { Head, Link, router } from '@inertiajs/react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useState } from 'react';
+import {
+    Button,
+    Empty,
+    Input,
+    PageHeader,
+    Panel,
+    Readout,
+    ReadoutGrid,
+    Segmented,
+    Select,
+    Table,
+    Td,
+    Th,
+    cx,
+} from '@/components/ui';
+import { date, money, toMajor } from '@/lib/format';
+import { useTenant } from '@/layouts';
+import type { ForecastCategory } from '@/types';
+
+interface Row {
+    user_id: string;
+    name: string;
+    quota_minor: number;
+    month_quota_minor: number;
+    won_minor: number;
+    commit_minor: number;
+    best_case_minor: number;
+    pipeline_minor: number;
+    weighted_minor: number;
+}
+
+interface Line {
+    id: string;
+    title: string;
+    owner_id: string;
+    value_minor: number;
+    expected_close_on: string | null;
+    stage: string;
+    probability: number;
+    category: ForecastCategory;
+    chosen: boolean;
+}
+
+interface Props {
+    period: { start: string; end: string; month: string; span: 'month' | 'quarter'; label: string };
+    rows: Row[];
+    deals: Line[];
+    categories: ForecastCategory[];
+    can_manage: boolean;
+}
+
+const labels: Record<ForecastCategory, string> = {
+    commit: 'Commit',
+    best_case: 'Best case',
+    pipeline: 'Pipeline',
+    omitted: 'Omitted',
+};
+
+function shift(month: string, by: number): string {
+    const [year, number] = month.split('-').map(Number) as [number, number];
+    const moved = new Date(Date.UTC(year, number - 1 + by, 1));
+    return `${moved.getUTCFullYear()}-${String(moved.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+export default function Forecast({ period, rows, deals, categories, can_manage }: Props) {
+    const tenant = useTenant();
+    const currency = tenant.currency;
+    const go = (month: string, span = period.span) =>
+        router.get(tenant.path('/forecast'), { month, span }, { preserveScroll: true });
+    const total = (key: keyof Row) => rows.reduce((sum, row) => sum + (row[key] as number), 0);
+    const quota = total('quota_minor');
+    const won = total('won_minor');
+    const commit = total('commit_minor');
+    const names = new Map(rows.map((row) => [row.user_id, row.name]));
+    const step = period.span === 'quarter' ? 3 : 1;
+
+    return (
+        <>
+            <Head title="Forecast" />
+            <PageHeader
+                eyebrow="Sales"
+                title="Forecast"
+                actions={
+                    <div className="flex items-center gap-2">
+                        <Segmented
+                            value={period.span}
+                            onChange={(span) => go(period.month, span)}
+                            options={[
+                                { value: 'month', label: 'Month' },
+                                { value: 'quarter', label: 'Quarter' },
+                            ]}
+                        />
+                        <Button tone="ghost" aria-label="Earlier" onClick={() => go(shift(period.month, -step))}>
+                            <ChevronLeft className="size-4" />
+                        </Button>
+                        <span className="w-32 text-center text-sm font-medium">{period.label}</span>
+                        <Button tone="ghost" aria-label="Later" onClick={() => go(shift(period.month, step))}>
+                            <ChevronRight className="size-4" />
+                        </Button>
+                    </div>
+                }
+            />
+            <div className="space-y-4 p-4 sm:p-6">
+                <ReadoutGrid columns={5}>
+                    <Readout label="Quota" value={money(quota, currency, { compact: true })} />
+                    <Readout
+                        label="Won"
+                        value={money(won, currency, { compact: true })}
+                        tone="success"
+                        detail={quota ? `${Math.round((won / quota) * 100)}% of quota` : undefined}
+                    />
+                    <Readout
+                        label="Won + commit"
+                        value={money(won + commit, currency, { compact: true })}
+                        detail={quota ? `${Math.round(((won + commit) / quota) * 100)}% of quota` : undefined}
+                    />
+                    <Readout
+                        label="Best case"
+                        value={money(won + commit + total('best_case_minor'), currency, { compact: true })}
+                    />
+                    <Readout
+                        label="Weighted open"
+                        value={money(total('weighted_minor'), currency, { compact: true })}
+                    />
+                </ReadoutGrid>
+
+                <Panel title="By person" flush note={`${date(period.start)} to ${date(period.end)}`}>
+                    <Table>
+                        <thead>
+                            <tr>
+                                <Th>Person</Th>
+                                <Th align="right">Quota</Th>
+                                <Th align="right">Won</Th>
+                                <Th align="right">Attainment</Th>
+                                <Th align="right">Commit</Th>
+                                <Th align="right">Best case</Th>
+                                <Th align="right">Pipeline</Th>
+                                <Th align="right">Gap to quota</Th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows.map((row) => {
+                                const attainment = row.quota_minor
+                                    ? Math.round((row.won_minor / row.quota_minor) * 100)
+                                    : null;
+                                const gap = Math.max(row.quota_minor - row.won_minor - row.commit_minor, 0);
+                                return (
+                                    <tr key={row.user_id}>
+                                        <Td>{row.name}</Td>
+                                        <Td align="right">
+                                            {can_manage && period.span === 'month' ? (
+                                                <QuotaInput row={row} month={period.month} currency={currency} />
+                                            ) : (
+                                                <span className="figure">
+                                                    {row.quota_minor ? money(row.quota_minor, currency) : '-'}
+                                                </span>
+                                            )}
+                                        </Td>
+                                        <Td align="right" className="figure text-success">
+                                            {money(row.won_minor, currency)}
+                                        </Td>
+                                        <Td align="right" className="figure">
+                                            {attainment === null ? (
+                                                '-'
+                                            ) : (
+                                                <span
+                                                    className={cx(
+                                                        attainment >= 100
+                                                            ? 'text-success'
+                                                            : attainment < 50
+                                                              ? 'text-warning'
+                                                              : '',
+                                                    )}
+                                                >
+                                                    {attainment}%
+                                                </span>
+                                            )}
+                                        </Td>
+                                        <Td align="right" className="figure">
+                                            {money(row.commit_minor, currency)}
+                                        </Td>
+                                        <Td align="right" className="figure">
+                                            {money(row.best_case_minor, currency)}
+                                        </Td>
+                                        <Td align="right" className="figure text-muted-foreground">
+                                            {money(row.pipeline_minor, currency)}
+                                        </Td>
+                                        <Td align="right" className="figure">
+                                            {row.quota_minor ? money(gap, currency) : '-'}
+                                        </Td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </Table>
+                </Panel>
+
+                <Panel
+                    title="Open deals closing in this period"
+                    flush
+                    note="Change a deal's category to move it in the forecast"
+                >
+                    {deals.length === 0 ? (
+                        <Empty title="No open deals expected to close in this period" />
+                    ) : (
+                        <Table>
+                            <thead>
+                                <tr>
+                                    <Th>Deal</Th>
+                                    <Th>Owner</Th>
+                                    <Th>Stage</Th>
+                                    <Th>Expected close</Th>
+                                    <Th align="right">Value</Th>
+                                    <Th>Category</Th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {deals.map((deal) => (
+                                    <tr key={deal.id}>
+                                        <Td>
+                                            <Link
+                                                href={tenant.path(`/deals/${deal.id}`)}
+                                                className="font-medium hover:text-primary"
+                                            >
+                                                {deal.title}
+                                            </Link>
+                                        </Td>
+                                        <Td>{names.get(deal.owner_id) ?? '-'}</Td>
+                                        <Td className="text-muted-foreground">
+                                            {deal.stage} <span className="figure text-xs">{deal.probability}%</span>
+                                        </Td>
+                                        <Td className="figure text-xs">{date(deal.expected_close_on)}</Td>
+                                        <Td align="right" className="figure">
+                                            {money(deal.value_minor, currency)}
+                                        </Td>
+                                        <Td>
+                                            <div className="w-36">
+                                                <Select
+                                                    className="h-8"
+                                                    value={deal.chosen ? deal.category : ''}
+                                                    onChange={(event) =>
+                                                        router.put(
+                                                            tenant.path(`/deals/${deal.id}/forecast`),
+                                                            { category: event.target.value || null },
+                                                            { preserveScroll: true },
+                                                        )
+                                                    }
+                                                >
+                                                    <option value="">Auto: {labels[deal.category]}</option>
+                                                    {categories.map((category) => (
+                                                        <option key={category} value={category}>
+                                                            {labels[category]}
+                                                        </option>
+                                                    ))}
+                                                </Select>
+                                            </div>
+                                        </Td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </Table>
+                    )}
+                </Panel>
+            </div>
+        </>
+    );
+}
+
+function QuotaInput({ row, month, currency }: { row: Row; month: string; currency: string }) {
+    const tenant = useTenant();
+    const [value, setValue] = useState(row.month_quota_minor ? toMajor(row.month_quota_minor, currency) : '');
+
+    return (
+        <form
+            onSubmit={(event) => {
+                event.preventDefault();
+                router.put(
+                    tenant.path('/quotas'),
+                    { user_id: row.user_id, month, amount: value || '0' },
+                    { preserveScroll: true },
+                );
+            }}
+        >
+            <Input
+                dense
+                inputMode="decimal"
+                aria-label={`Quota for ${row.name}`}
+                placeholder={currency}
+                className="figure ml-auto w-28 text-right"
+                value={value}
+                onChange={(event) => setValue(event.target.value)}
+                onBlur={(event) => event.currentTarget.form?.requestSubmit()}
+            />
+        </form>
+    );
+}

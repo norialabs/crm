@@ -100,3 +100,54 @@ func LiveCommissions(q *model.Builder[Commission]) *model.Builder[Commission] {
 func UnpaidCommissions(q *model.Builder[Commission]) *model.Builder[Commission] {
 	return q.WhereIn("status", []CommissionStatus{CommissionAccrued, CommissionApproved})
 }
+
+type PortalUser struct {
+	ID             uuid.UUID  `json:"id"`
+	WorkspaceID    uuid.UUID  `json:"workspace_id"`
+	PartnerID      uuid.UUID  `json:"partner_id"`
+	Email          string     `json:"email"`
+	Name           string     `json:"name"`
+	InviterID      uuid.UUID  `json:"inviter_id"`
+	LastSignedInAt *time.Time `json:"last_signed_in_at"`
+	DeletedAt      *time.Time `json:"deleted_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+
+	Partner *Partner `json:"partner,omitzero" model:"belongs_to"`
+}
+
+func LivePortalUsers(q *model.Builder[PortalUser]) *model.Builder[PortalUser] {
+	return q.WhereNull("deleted_at")
+}
+
+type RegistrationStatus string
+
+const (
+	RegistrationPending  RegistrationStatus = "pending"
+	RegistrationApproved RegistrationStatus = "approved"
+	RegistrationRejected RegistrationStatus = "rejected"
+)
+
+type DealRegistration struct {
+	ID                  uuid.UUID          `json:"id"`
+	WorkspaceID         uuid.UUID          `json:"workspace_id"`
+	PartnerID           uuid.UUID          `json:"partner_id"`
+	PortalUserID        uuid.UUID          `json:"portal_user_id"`
+	CompanyName         string             `json:"company_name"`
+	ContactName         string             `json:"contact_name"`
+	ContactEmail        *string            `json:"contact_email"`
+	ContactPhone        *string            `json:"contact_phone"`
+	EstimatedValueMinor int64              `json:"estimated_value_minor" db:",default"`
+	Currency            string             `json:"currency"`
+	ExpectedCloseOn     *date.Date         `json:"expected_close_on"`
+	Notes               *string            `json:"notes"`
+	Status              RegistrationStatus `json:"status" db:",default"`
+	DeciderID           *uuid.UUID         `json:"decider_id"`
+	DecidedAt           *time.Time         `json:"decided_at"`
+	DecisionNote        *string            `json:"decision_note"`
+	DealID              *uuid.UUID         `json:"deal_id"`
+	CreatedAt           time.Time          `json:"created_at"`
+	UpdatedAt           time.Time          `json:"updated_at"`
+
+	PortalUser *PortalUser `json:"portal_user,omitzero" model:"belongs_to"`
+}
