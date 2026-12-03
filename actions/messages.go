@@ -176,11 +176,18 @@ func RecordMeeting(ctx context.Context, connection models.MailboxConnection, eve
 		subject = "Meeting"
 	}
 
+	var ends *time.Time
+	if event.End.After(start) {
+		end := event.End
+		ends = &end
+	}
+
 	if found {
 		return true, model.Update(ctx, &existing, db.Values{
 			"subject":      subject,
 			"body":         optional(clipText(event.Description, 10000)),
 			"due_at":       start,
+			"ends_at":      ends,
 			"completed_at": completed,
 			"deleted_at":   nil,
 		})
@@ -192,6 +199,7 @@ func RecordMeeting(ctx context.Context, connection models.MailboxConnection, eve
 		Subject:        subject,
 		Body:           optional(clipText(event.Description, 10000)),
 		DueAt:          &start,
+		EndsAt:         ends,
 		CompletedAt:    completed,
 		AssigneeID:     &connection.UserID,
 		CreatorID:      connection.UserID,

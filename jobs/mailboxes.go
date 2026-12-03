@@ -247,7 +247,7 @@ func (j PushMeeting) Handle(ctx context.Context) error {
 	}
 
 	if gone {
-		err := mailboxes.DeleteEvent(ctx, connection.Provider, token, *activity.ExternalID)
+		err := mailboxes.DeleteEvent(ctx, connection.Provider, token, *activity.ExternalID, activity.InviteContact)
 		if errors.Is(err, mailboxes.ErrCalendarAccess) {
 			return fail(ctx, connection, err)
 		}
@@ -289,12 +289,21 @@ func meetingEvent(activity models.Activity) mailboxes.Event {
 		lines = append(lines, "With "+with)
 	}
 
-	return mailboxes.Event{
+	end := activity.DueAt.Add(meetingMinutes * time.Minute)
+	if activity.EndsAt != nil {
+		end = *activity.EndsAt
+	}
+	event := mailboxes.Event{
 		Subject:     activity.Subject,
 		Description: strings.Join(lines, "\n\n"),
 		Start:       *activity.DueAt,
-		End:         activity.DueAt.Add(meetingMinutes * time.Minute),
+		End:         end,
 	}
+	if contact := activity.Contact; activity.InviteContact && contact != nil && contact.Email != nil {
+		event.Invite = []mailboxes.Address{{Name: strings.TrimSpace(contact.FirstName + " " + valueOr(contact.LastName)), Email: *contact.Email}}
+	}
+
+	return event
 }
 
 func valueOr(text *string) string {

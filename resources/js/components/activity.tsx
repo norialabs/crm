@@ -49,6 +49,8 @@ export function Composer({
         subject: '',
         body: '',
         due_at: '',
+        ends_at: '',
+        invite_contact: false,
         assignee_id: tenant.user_id as string | null,
         deal_id: links.deal_id ?? null,
         organization_id: links.organization_id ?? null,
@@ -57,16 +59,22 @@ export function Composer({
     });
 
     const isTask = form.data.kind === 'task';
+    const isMeeting = form.data.kind === 'meeting';
 
     return (
         <form
             className="space-y-3"
             onSubmit={(event) => {
                 event.preventDefault();
-                form.transform((data) => ({ ...data, due_at: data.due_at || null }));
+                form.transform((data) => ({
+                    ...data,
+                    due_at: data.due_at || null,
+                    ends_at: data.kind === 'meeting' ? data.ends_at || null : null,
+                    invite_contact: data.kind === 'meeting' && data.invite_contact,
+                }));
                 form.post('/activities', {
                     preserveScroll: true,
-                    onSuccess: () => form.reset('subject', 'body', 'due_at'),
+                    onSuccess: () => form.reset('subject', 'body', 'due_at', 'ends_at', 'invite_contact'),
                 });
             }}
         >
@@ -102,6 +110,43 @@ export function Composer({
                 value={form.data.body}
                 onChange={(event) => form.setData('body', event.target.value)}
             />
+            {isMeeting && (
+                <div className="space-y-2">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-1">
+                            <Input
+                                placeholder="Starts"
+                                aria-label="Starts"
+                                type="datetime-local"
+                                value={form.data.due_at}
+                                onChange={(event) => form.setData('due_at', event.target.value)}
+                            />
+                            {form.errors.due_at && <p className="text-xs text-destructive">{form.errors.due_at}</p>}
+                        </div>
+                        <div className="space-y-1">
+                            <Input
+                                placeholder="Ends"
+                                aria-label="Ends"
+                                type="datetime-local"
+                                value={form.data.ends_at}
+                                min={form.data.due_at || undefined}
+                                onChange={(event) => form.setData('ends_at', event.target.value)}
+                            />
+                            {form.errors.ends_at && <p className="text-xs text-destructive">{form.errors.ends_at}</p>}
+                        </div>
+                    </div>
+                    {form.data.contact_id && (
+                        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                            <input
+                                type="checkbox"
+                                checked={form.data.invite_contact}
+                                onChange={(event) => form.setData('invite_contact', event.target.checked)}
+                            />
+                            Send the contact a calendar invitation
+                        </label>
+                    )}
+                </div>
+            )}
             {isTask && (
                 <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1">
@@ -181,6 +226,12 @@ export function Timeline({ activities }: { activities: Activity[] }) {
                             <p className="figure text-[11px] text-muted-foreground">
                                 {activity.creator?.name} - {ago(activity.created_at)}
                                 {activity.due_at &&
+                                    activity.kind === 'meeting' &&
+                                    ` - ${dateTime(activity.due_at, tenant.timezone)}${
+                                        activity.ends_at ? ` to ${dateTime(activity.ends_at, tenant.timezone)}` : ''
+                                    }${activity.invite_contact ? ', contact invited' : ''}`}
+                                {activity.due_at &&
+                                    activity.kind !== 'meeting' &&
                                     ` - due ${dateTime(activity.due_at, tenant.timezone)}${
                                         activity.assignee ? ` for ${activity.assignee.name}` : ''
                                     }`}

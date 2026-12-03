@@ -42,7 +42,7 @@ func NotifyPeople(ctx context.Context, e events.Happened) error {
 	return nil
 }
 
-var calendarFields = []string{"subject", "body", "due_at", "kind", "deleted_at", "assignee_id"}
+var calendarFields = []string{"subject", "body", "due_at", "ends_at", "invite_contact", "contact_id", "kind", "deleted_at", "assignee_id"}
 
 func QueueCalendarPush(ctx context.Context, e events.Happened) error {
 	if e.Entity != models.EntityActivity || e.Source == events.SourceSync {

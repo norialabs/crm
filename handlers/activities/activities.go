@@ -104,6 +104,8 @@ type ActivityForm struct {
 	Subject        string              `json:"subject"`
 	Body           *string             `json:"body"`
 	DueAt          *LocalDateTime      `json:"due_at"`
+	EndsAt         *LocalDateTime      `json:"ends_at"`
+	InviteContact  bool                `json:"invite_contact"`
 	AssigneeID     *uuid.UUID          `json:"assignee_id"`
 	DealID         *uuid.UUID          `json:"deal_id"`
 	OrganizationID *uuid.UUID          `json:"organization_id"`
@@ -260,6 +262,10 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 	if err != nil {
 		return models.Activity{}, err
 	}
+	endsAt, err := endsAtOf(form, tenant, dueAt)
+	if err != nil {
+		return models.Activity{}, err
+	}
 
 	isTask := form.Kind == models.ActivityTask || dueAt != nil
 
@@ -278,6 +284,15 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 			now := date.Now(ctx)
 			completedAt = &now
 		}
+		if form.Kind == models.ActivityMeeting && dueAt != nil && completedAt == nil {
+			finish := *dueAt
+			if endsAt != nil {
+				finish = *endsAt
+			}
+			if finish.Before(date.Now(ctx)) {
+				completedAt = &finish
+			}
+		}
 
 		activity := models.Activity{
 			WorkspaceID:    tenant.WorkspaceID,
@@ -285,6 +300,8 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 			Subject:        form.Subject,
 			Body:           form.Body,
 			DueAt:          dueAt,
+			EndsAt:         endsAt,
+			InviteContact:  form.InviteContact && form.Kind == models.ActivityMeeting,
 			CompletedAt:    completedAt,
 			AssigneeID:     assigneeID,
 			CreatorID:      tenant.UserID,
@@ -335,6 +352,10 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 	if err != nil {
 		return models.Activity{}, err
 	}
+	endsAt, err := endsAtOf(form, tenant, dueAt)
+	if err != nil {
+		return models.Activity{}, err
+	}
 
 	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Activity, error) {
 		if err := ensureLinks(ctx, tenant, form); err != nil {
@@ -352,6 +373,8 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 			"subject":         form.Subject,
 			"body":            form.Body,
 			"due_at":          dueAt,
+			"ends_at":         endsAt,
+			"invite_contact":  form.InviteContact && form.Kind == models.ActivityMeeting,
 			"assignee_id":     form.AssigneeID,
 			"deal_id":         form.DealID,
 			"organization_id": form.OrganizationID,
@@ -584,6 +607,27 @@ func ensureLinks(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) 
 	}
 
 	return nil
+}
+
+func endsAtOf(form ActivityForm, tenant tenancy.Tenant, dueAt *time.Time) (*time.Time, error) {
+	if form.EndsAt == nil || form.Kind != models.ActivityMeeting {
+		return nil, nil
+	}
+	if dueAt == nil {
+		return nil, lookups.Invalid("due_at", "Give the meeting a start time.")
+	}
+
+	zone, err := time.LoadLocation(tenant.Timezone)
+	if err != nil {
+		return nil, err
+	}
+	wall := form.EndsAt.wall
+	endsAt := inZone(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), zone)
+	if !endsAt.After(*dueAt) {
+		return nil, lookups.Invalid("ends_at", "End the meeting after it starts.")
+	}
+
+	return &endsAt, nil
 }
 
 func dueAtOf(form ActivityForm, tenant tenancy.Tenant) (*time.Time, error) {

@@ -185,6 +185,8 @@ export interface Activity {
     subject: string;
     body: string | null;
     due_at: Instant | null;
+    ends_at?: Instant | null;
+    invite_contact?: boolean;
     completed_at: Instant | null;
     assignee_id: Uuid | null;
     creator_id: Uuid;

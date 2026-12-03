@@ -67,6 +67,7 @@ type Event struct {
 	Start       time.Time
 	End         time.Time
 	Attendees   []string
+	Invite      []Address
 	Cancelled   bool
 }
 
@@ -409,19 +410,34 @@ func SaveEvent(ctx context.Context, provider, accessToken, externalID string, ev
 
 	if provider == Google {
 		endpoint = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+		attendees := make([]map[string]string, 0, len(event.Invite))
+		for _, guest := range event.Invite {
+			attendees = append(attendees, map[string]string{"email": guest.Email, "displayName": guest.Name})
+		}
 		body = map[string]any{
 			"summary":     event.Subject,
 			"description": event.Description,
 			"start":       map[string]string{"dateTime": event.Start.UTC().Format(time.RFC3339)},
 			"end":         map[string]string{"dateTime": event.End.UTC().Format(time.RFC3339)},
+			"attendees":   attendees,
 		}
+		updates := "none"
+		if len(event.Invite) > 0 {
+			updates = "all"
+		}
+		request = request.QueryParam("sendUpdates", updates)
 	} else {
 		endpoint = "https://graph.microsoft.com/v1.0/me/events"
+		attendees := make([]map[string]any, 0, len(event.Invite))
+		for _, guest := range event.Invite {
+			attendees = append(attendees, map[string]any{"emailAddress": map[string]string{"address": guest.Email, "name": guest.Name}, "type": "required"})
+		}
 		body = map[string]any{
-			"subject": event.Subject,
-			"body":    map[string]string{"contentType": "Text", "content": event.Description},
-			"start":   map[string]string{"dateTime": event.Start.UTC().Format("2006-01-02T15:04:05"), "timeZone": "UTC"},
-			"end":     map[string]string{"dateTime": event.End.UTC().Format("2006-01-02T15:04:05"), "timeZone": "UTC"},
+			"subject":   event.Subject,
+			"body":      map[string]string{"contentType": "Text", "content": event.Description},
+			"start":     map[string]string{"dateTime": event.Start.UTC().Format("2006-01-02T15:04:05"), "timeZone": "UTC"},
+			"end":       map[string]string{"dateTime": event.End.UTC().Format("2006-01-02T15:04:05"), "timeZone": "UTC"},
+			"attendees": attendees,
 		}
 	}
 
@@ -455,13 +471,23 @@ func SaveEvent(ctx context.Context, provider, accessToken, externalID string, ev
 	return saved.ID, nil
 }
 
-func DeleteEvent(ctx context.Context, provider, accessToken, externalID string) error {
-	endpoint := "https://graph.microsoft.com/v1.0/me/events/"
-	if provider == Google {
-		endpoint = "https://www.googleapis.com/calendar/v3/calendars/primary/events/"
+func DeleteEvent(ctx context.Context, provider, accessToken, externalID string, guests bool) error {
+	var response *httpclient.Response
+	var err error
+	switch {
+	case provider == Google:
+		updates := "none"
+		if guests {
+			updates = "all"
+		}
+		response, err = httpclient.Token(accessToken).QueryParam("sendUpdates", updates).
+			Delete(ctx, "https://www.googleapis.com/calendar/v3/calendars/primary/events/"+url.PathEscape(externalID))
+	case guests:
+		response, err = httpclient.Token(accessToken).JSON(map[string]string{"comment": "This meeting was cancelled."}).
+			Post(ctx, "https://graph.microsoft.com/v1.0/me/events/"+url.PathEscape(externalID)+"/cancel")
+	default:
+		response, err = httpclient.Token(accessToken).Delete(ctx, "https://graph.microsoft.com/v1.0/me/events/"+url.PathEscape(externalID))
 	}
-
-	response, err := httpclient.Token(accessToken).Delete(ctx, endpoint+url.PathEscape(externalID))
 	if err != nil {
 		return err
 	}
