@@ -16,7 +16,7 @@ import {
     Th,
     cx,
 } from '@/components/ui';
-import { date, money, toMajor } from '@/lib/format';
+import { currencySymbol, date, money, toMajor } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import type { ForecastCategory } from '@/types';
 
@@ -128,7 +128,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                 </ReadoutGrid>
 
                 <Panel title="By person" flush note={`${date(period.start)} to ${date(period.end)}`}>
-                    <Table>
+                    <Table nowrap>
                         <thead>
                             <tr>
                                 <Th>Person</Th>
@@ -206,7 +206,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                     {deals.length === 0 ? (
                         <Empty title="No open deals expected to close in this period" />
                     ) : (
-                        <Table>
+                        <Table nowrap>
                             <thead>
                                 <tr>
                                     <Th>Deal</Th>
@@ -237,9 +237,10 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                             {money(deal.value_minor, currency)}
                                         </Td>
                                         <Td>
-                                            <div className="w-36">
+                                            <div className="w-44">
                                                 <Select
-                                                    className="h-8"
+                                                    dense
+                                                    className="text-xs"
                                                     value={deal.chosen ? deal.category : ''}
                                                     onChange={(event) =>
                                                         router.put(
@@ -275,6 +276,7 @@ function QuotaInput({ row, month, currency }: { row: Row; month: string; currenc
 
     return (
         <form
+            className="ml-auto w-28"
             onSubmit={(event) => {
                 event.preventDefault();
                 router.put(
@@ -288,8 +290,8 @@ function QuotaInput({ row, month, currency }: { row: Row; month: string; currenc
                 dense
                 inputMode="decimal"
                 aria-label={`Quota for ${row.name}`}
-                placeholder={currency}
-                className="figure ml-auto w-28 text-right"
+                placeholder={currencySymbol(currency)}
+                className="figure text-right"
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
                 onBlur={(event) => event.currentTarget.form?.requestSubmit()}

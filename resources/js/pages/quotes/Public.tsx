@@ -66,11 +66,13 @@ export default function PublicQuote({ document: view, printing }: { document: Do
                                         </span>
                                     )}
                                 </td>
-                                <td className="figure py-3 text-right">{line.quantity}</td>
-                                <td className="figure py-3 text-right">
+                                <td className="figure py-3 text-right whitespace-nowrap">{line.quantity}</td>
+                                <td className="figure py-3 text-right whitespace-nowrap">
                                     {money(line.unit_price_minor, quote.currency)}
                                 </td>
-                                <td className="figure py-3 text-right">{money(line.total_minor, quote.currency)}</td>
+                                <td className="figure py-3 text-right whitespace-nowrap">
+                                    {money(line.total_minor, quote.currency)}
+                                </td>
                             </tr>
                         ))}
                     </tbody>
@@ -107,6 +109,13 @@ export default function PublicQuote({ document: view, printing }: { document: Do
                     </section>
                 )}
 
+                {(quote.status === 'accepted' || quote.status === 'declined') && (
+                    <section className="mt-8 border-t pt-6 text-sm print:hidden">
+                        {quote.status === 'accepted'
+                            ? `Thank you. ${quote.accepted_name} accepted this quote, and ${view.workspace} has been told. Keep this page for your records.`
+                            : `This quote was declined. ${view.workspace} has been told.`}
+                    </section>
+                )}
                 {open && (
                     <section className="mt-8 border-t pt-6 print:hidden">
                         {answer === null && (

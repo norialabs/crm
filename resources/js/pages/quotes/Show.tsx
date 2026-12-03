@@ -17,7 +17,7 @@ import {
     Textarea,
     Th,
 } from '@/components/ui';
-import { date, dateTime, fullName, money, percent, toMajor } from '@/lib/format';
+import { currencySymbol, date, dateTime, fullName, money, percent, toMajor } from '@/lib/format';
 import { useShared, useTenant } from '@/layouts';
 import type { Contact, ProductChoice, Quote, QuoteLine, QuoteStatus } from '@/types';
 
@@ -58,7 +58,7 @@ export default function QuoteShow({ quote, reference, link, expired, products, c
                     </Link>
                 }
                 title={
-                    <span className="flex items-center gap-3">
+                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                         {reference} {quote.title}
                         <Badge tone={quoteTone(quote.status, expired)}>{expired ? 'expired' : quote.status}</Badge>
                     </span>
@@ -260,16 +260,16 @@ function LineRow({ line, quote, base, editable }: { line: QuoteLine; quote: Quot
                 <span className="font-medium">{line.name}</span>
                 {line.description && <span className="block text-xs text-muted-foreground">{line.description}</span>}
             </Td>
-            <Td align="right" className="figure">
+            <Td align="right" className="figure whitespace-nowrap">
                 {line.quantity}
             </Td>
-            <Td align="right" className="figure">
+            <Td align="right" className="figure whitespace-nowrap">
                 {money(line.unit_price_minor, quote.currency)}
             </Td>
             <Td align="right" className="figure text-muted-foreground">
                 {line.discount_bps ? percent(line.discount_bps) : '-'}
             </Td>
-            <Td align="right" className="figure">
+            <Td align="right" className="figure whitespace-nowrap">
                 {money(line.total_minor, quote.currency)}
             </Td>
             {editable && (
@@ -310,7 +310,7 @@ function AddLine({ base, products, currency }: { base: string; products: Product
         >
             <Field label="Product" error={form.errors.product_id}>
                 <Select
-                    className="h-8 w-48"
+                    className="w-48"
                     value={form.data.product_id}
                     onChange={(event) => form.setData('product_id', event.target.value)}
                 >
@@ -325,7 +325,6 @@ function AddLine({ base, products, currency }: { base: string; products: Product
             {!form.data.product_id && (
                 <Field label="Name" error={form.errors.name}>
                     <Input
-                        dense
                         className="w-48"
                         value={form.data.name}
                         onChange={(event) => form.setData('name', event.target.value)}
@@ -334,15 +333,13 @@ function AddLine({ base, products, currency }: { base: string; products: Product
             )}
             <Field label="Qty" error={form.errors.quantity}>
                 <Input
-                    dense
                     className="w-16"
                     value={form.data.quantity}
                     onChange={(event) => form.setData('quantity', event.target.value)}
                 />
             </Field>
-            <Field label={`Unit price (${currency})`} error={form.errors.unit_price}>
+            <Field label={`Unit price (${currencySymbol(currency)})`} error={form.errors.unit_price}>
                 <Input
-                    dense
                     className="w-28"
                     placeholder={form.data.product_id ? 'List price' : ''}
                     value={form.data.unit_price}
@@ -351,13 +348,12 @@ function AddLine({ base, products, currency }: { base: string; products: Product
             </Field>
             <Field label="Discount %" error={form.errors.discount_percent}>
                 <Input
-                    dense
                     className="w-20"
                     value={form.data.discount_percent}
                     onChange={(event) => form.setData('discount_percent', event.target.value)}
                 />
             </Field>
-            <Button size="sm" type="submit" icon={<Plus />} loading={form.processing}>
+            <Button type="submit" icon={<Plus />} loading={form.processing}>
                 Add line
             </Button>
         </form>
@@ -433,7 +429,7 @@ function DetailsForm({ quote, base }: { quote: Quote; base: string }) {
                             onChange={(event) => form.setData('tax_percent', event.target.value)}
                         />
                     </Field>
-                    <Field label={`Discount (${quote.currency})`} error={form.errors.discount}>
+                    <Field label={`Discount (${currencySymbol(quote.currency)})`} error={form.errors.discount}>
                         <Input
                             inputMode="decimal"
                             value={form.data.discount}

@@ -117,9 +117,17 @@ export default function AccessSettings(props: Props) {
                 <SettingsTabs current="access" />
             </PageHeader>
             <div className="grid max-w-5xl gap-4 p-4 sm:p-6">
+                {props.can_manage && <VisibilityPanel current={props.visibility} />}
+                {props.can_manage && <TeamsPanel teams={props.teams} members={props.members} />}
                 {typeof newToken === 'string' && (
                     <Reveal title="Your new token" value={newToken} note="Copy it now. It won't be shown again." />
                 )}
+                <TokensPanel
+                    tokens={props.tokens}
+                    apiUrl={props.api_url}
+                    mcpUrl={props.mcp_url}
+                    canManage={props.can_manage}
+                />
                 {typeof secret === 'string' && (
                     <Reveal
                         title="Webhook signing secret"
@@ -127,14 +135,6 @@ export default function AccessSettings(props: Props) {
                         note="Verify the Noria-Signature header with it. It won't be shown again."
                     />
                 )}
-                {props.can_manage && <VisibilityPanel current={props.visibility} />}
-                {props.can_manage && <TeamsPanel teams={props.teams} members={props.members} />}
-                <TokensPanel
-                    tokens={props.tokens}
-                    apiUrl={props.api_url}
-                    mcpUrl={props.mcp_url}
-                    canManage={props.can_manage}
-                />
                 {props.can_manage && <WebhooksPanel webhooks={props.webhooks} eventTypes={props.event_types} />}
                 {props.can_manage && <SSOPanel sso={props.sso} scimUrl={props.scim_url} />}
             </div>
@@ -357,7 +357,7 @@ function TokensPanel({
                 </Field>
                 <Field label="Access">
                     <Select
-                        className="h-8"
+                        dense
                         value={form.data.ability}
                         onChange={(event) => form.setData('ability', event.target.value)}
                     >
@@ -367,7 +367,7 @@ function TokensPanel({
                 </Field>
                 <Field label="Expires">
                     <Select
-                        className="h-8"
+                        dense
                         value={form.data.expires_in_days}
                         onChange={(event) => form.setData('expires_in_days', event.target.value)}
                     >
@@ -527,8 +527,10 @@ function WebhooksPanel({ webhooks, eventTypes }: { webhooks: WebhookView[]; even
                                                             </Badge>
                                                         </td>
                                                         <td className="figure py-1.5 pr-3 text-muted-foreground">
-                                                            {delivery.response_status ?? '-'} after {delivery.attempts}{' '}
-                                                            tries
+                                                            {delivery.response_status ?? '-'} after{' '}
+                                                            {delivery.attempts === 1
+                                                                ? '1 try'
+                                                                : `${delivery.attempts} tries`}
                                                         </td>
                                                         <td
                                                             className="max-w-64 truncate py-1.5 pr-3 text-muted-foreground"

@@ -457,6 +457,20 @@ export function GuestLayout({ children }: { children: ReactNode }) {
     );
 }
 
+export function PortalGuestLayout({ children }: { children: ReactNode }) {
+    return (
+        <main className="flex min-h-dvh flex-col bg-background px-6 py-8">
+            <Logo className="mx-auto h-8" />
+            <div className="flex flex-1 items-center">
+                <div className="mx-auto w-full max-w-sm rounded-lg border bg-card p-6 shadow-sm sm:p-8">{children}</div>
+            </div>
+            <p className="text-center text-xs text-muted-foreground">
+                &copy; {new Date().getFullYear()} Noria Technologies
+            </p>
+        </main>
+    );
+}
+
 export function SettingsTabs({ current }: { current: string }) {
     const tenant = useTenant();
     const tabs = [

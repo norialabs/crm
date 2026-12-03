@@ -64,7 +64,7 @@ func (f *ConsentForm) Rules() validation.Rules {
 		rule.Field(&f.Channel, rule.Required, rule.In(models.ConsentChannels...)),
 		rule.Field(&f.Status, rule.Required, rule.In("granted", "withdrawn")),
 		rule.Field(&f.Basis, rule.Required, rule.In(models.ConsentBases...)),
-		rule.Field(&f.Source, rule.Required, rule.Max(64)),
+		rule.Field(&f.Source, rule.Required, rule.Max(64)).Label("how you know"),
 		rule.Field(&f.Note, rule.Max(512)),
 	)
 }

@@ -47,7 +47,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", quote.Reference()+" drafted from the deal's products.")
+	inertia.Flash(r, "toast", quote.Reference()+" drafted. Check the lines, then send it.")
 
 	return web.Redirect(tenant.Path("/quotes/" + quote.ID.String()))
 }

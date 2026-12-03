@@ -660,17 +660,26 @@ function ActionFields({
     switch (action.kind) {
         case 'create_task':
             return (
-                <div className="grid gap-2 sm:grid-cols-[1fr_12rem_7rem]">
+                <div className="grid gap-2 sm:grid-cols-[1fr_12rem_9rem]">
                     {subject('Task')}
                     {member('The record owner')}
-                    <Input
-                        inputMode="numeric"
-                        placeholder="Due in days"
-                        value={action.due_in_days ?? ''}
-                        onChange={(event) =>
-                            onChange({ due_in_days: event.target.value === '' ? null : Number(event.target.value) })
-                        }
-                    />
+                    <label className="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
+                        Due in
+                        <div className="w-16 shrink-0">
+                            <Input
+                                inputMode="numeric"
+                                aria-label="Due in days"
+                                className="text-center"
+                                value={action.due_in_days ?? ''}
+                                onChange={(event) =>
+                                    onChange({
+                                        due_in_days: event.target.value === '' ? null : Number(event.target.value),
+                                    })
+                                }
+                            />
+                        </div>
+                        days
+                    </label>
                     <div className="sm:col-span-3">{body('Notes')}</div>
                 </div>
             );

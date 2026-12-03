@@ -315,7 +315,9 @@ export function AskDrawer() {
         return () => window.removeEventListener('open-ask', opener);
     }, []);
 
-    useEffect(() => end.current?.scrollIntoView({ behavior: 'smooth' }), [turns, busy]);
+    useEffect(() => {
+        end.current?.scrollIntoView({ behavior: 'smooth' });
+    }, [turns, busy]);
 
     if (!tenant) return null;
 

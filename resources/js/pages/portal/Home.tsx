@@ -17,7 +17,7 @@ import {
     Textarea,
     Th,
 } from '@/components/ui';
-import { date, money, percent } from '@/lib/format';
+import { currencySymbol, date, money, percent, plural } from '@/lib/format';
 import type { DealStatus } from '@/types';
 
 interface Props {
@@ -80,7 +80,7 @@ export default function PortalHome({ deals, commissions, totals, registrations }
                             currency,
                             { compact: true },
                         )}
-                        detail={`${open.length} deals`}
+                        detail={plural(open.length, 'deal')}
                     />
                     <Readout label="Commission accrued" value={money(totals.accrued ?? 0, currency)} />
                     <Readout
@@ -275,7 +275,7 @@ function RegistrationForm({ slug, currency, onDone }: { slug: string; currency: 
                     onChange={(event) => form.setData('contact_phone', event.target.value)}
                 />
             </Field>
-            <Field label={`Estimated value (${currency})`} error={form.errors.estimated_value}>
+            <Field label={`Estimated value (${currencySymbol(currency)})`} error={form.errors.estimated_value}>
                 <Input
                     inputMode="decimal"
                     value={form.data.estimated_value}

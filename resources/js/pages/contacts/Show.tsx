@@ -227,7 +227,7 @@ function SequencesPanel({
         <Panel title="Sequences" flush>
             {sequences.length > 0 && (
                 <div className="flex gap-2 border-b px-4 py-3">
-                    <Select className="h-8" value={chosen} onChange={(event) => setChosen(event.target.value)}>
+                    <Select dense value={chosen} onChange={(event) => setChosen(event.target.value)}>
                         <option value="">Pick a sequence</option>
                         {sequences.map((sequence) => (
                             <option key={sequence.id} value={sequence.id}>

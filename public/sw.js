@@ -72,7 +72,7 @@ function transact(mode, work) {
             new Promise((resolve, reject) => {
                 const tx = db.transaction(STORE, mode);
                 const result = work(tx.objectStore(STORE));
-                tx.oncomplete = () => resolve(result.result ?? result);
+                tx.oncomplete = () => resolve(result instanceof IDBRequest ? result.result : result);
                 tx.onerror = () => reject(tx.error);
             }),
     );

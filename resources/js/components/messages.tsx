@@ -63,6 +63,7 @@ export function MessagesPanel({ entity, id, messages }: { entity: Entity; id: st
                         onChange={(event) => form.setData('to', event.target.value)}
                     />
                 </div>
+                {form.errors.channel && <p className="text-xs text-destructive">{form.errors.channel}</p>}
                 {form.errors.to && <p className="text-xs text-destructive">{form.errors.to}</p>}
                 {form.data.channel === 'email' && (
                     <Field label="Subject" error={form.errors.subject}>

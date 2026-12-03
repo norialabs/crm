@@ -599,7 +599,7 @@ func Capture(r *web.Request) *web.Response {
 					return web.Fail(err)
 				}
 				local := date.Now(r).In(zone)
-				form.DueAt = &LocalDateTime{wall: time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)}
+				form.DueAt = &LocalDateTime{wall: time.Date(local.Year(), local.Month(), local.Day(), 23, 59, 0, 0, time.UTC)}
 			}
 			if _, err := Create(r, tenant, form); err != nil {
 				return web.Fail(err)

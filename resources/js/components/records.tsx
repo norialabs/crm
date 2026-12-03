@@ -632,7 +632,7 @@ export function HistoryPanel({
                                     <p className="text-sm">
                                         <span className="font-medium">{event.actor?.name ?? 'System'}</span>{' '}
                                         {verbs[kind] ?? kind.replace(/_/g, ' ')}
-                                        {event.source !== 'web' && (
+                                        {event.source !== 'web' && (event.actor || event.source !== 'system') && (
                                             <span className="ml-1.5 align-middle">
                                                 <Badge>{event.source}</Badge>
                                             </span>

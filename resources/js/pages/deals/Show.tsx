@@ -594,7 +594,7 @@ function QuotesPanel({ deal, quotes }: { deal: Deal; quotes: Quote[] }) {
                     <span className="text-xs text-muted-foreground">Forecast</span>
                     <div className="w-36">
                         <Select
-                            className="h-8"
+                            dense
                             value={deal.forecast_category ?? ''}
                             onChange={(event) =>
                                 router.put(

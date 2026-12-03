@@ -241,7 +241,8 @@
                 }
                 const result = await ask({ type: 'sync', slug, token: token() });
                 if (result.signedOut) $('message').textContent = 'Sign in to the CRM to sync what you captured.';
-                else if (result.failed) $('message').textContent = 'Sync failed. It will try again.';
+                else if (result.failed || result.error)
+                    $('message').textContent = 'Saved on this device. It syncs when the CRM is reachable.';
                 else if (result.synced) $('message').textContent = `${result.synced} synced to your activities.`;
                 await refresh();
             }
