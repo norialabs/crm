@@ -86,16 +86,10 @@ Done when each feature works once against the real service.
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
 
-## Paused until a client asks
+## Sign-in
 
-Only single sign-on is paused. Sign-in is Google (then Microsoft) first, an emailed one-time code second, and a
-password last. A password never signs in alone: it is followed by the authenticator app, a passkey,
-or an emailed code.
-
-- **Single sign-on (OIDC) and SCIM provisioning.** Built and tested, then removed because nobody
-  needs them yet. Restore from commit `67fb673`: `sso/`, `handlers/scim/`, the SSO parts of
-  `handlers/auth` and `handlers/access`, the `sso_connections` table, and their tests.
-- **SAML.** Needs a vetted XML-signature library. Decide on the dependency first.
+Google (then Microsoft) first, an emailed one-time code second, and a password last. A password never
+signs in alone: it is followed by the authenticator app, a passkey, or an emailed code.
 
 ## Outside this repo
 
