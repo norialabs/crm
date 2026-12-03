@@ -946,9 +946,9 @@ func ScoreDeals(ctx context.Context) error {
 const nightlyAssessments = 100
 
 type Assessment struct {
-	Score   int      `json:"score" jsonschema:"description=How likely this deal is to close as planned\, 0 to 100"`
+	Score   int      `json:"score" jsonschema:"description=How likely this deal is to close as planned\\, 0 to 100"`
 	Verdict string   `json:"verdict" jsonschema:"description=One sentence on the state of the deal"`
-	Reasons []string `json:"reasons" jsonschema:"description=The evidence behind the score\, at most four\, each one sentence"`
+	Reasons []string `json:"reasons" jsonschema:"description=The evidence behind the score\\, at most four\\, each one sentence"`
 	Advice  string   `json:"advice" jsonschema:"description=The single most useful thing the owner can do this week"`
 }
 
