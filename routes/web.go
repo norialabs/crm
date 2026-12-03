@@ -209,6 +209,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/records/{entity}/{record}/ai/summary", assistant.Summarize)
 	route.Post("/records/{entity}/{record}/ai/draft", assistant.Draft)
 	route.Post("/records/{entity}/{record}/ai/notes", assistant.Notes)
+	route.Post("/deals/{deal}/ai/health", assistant.AssessHealth)
 	route.Post("/organizations/{organization}/enrichment", assistant.Enrich)
 	route.Post("/ask", assistant.Ask).Timeout(3 * time.Minute)
 	route.Put("/ai", assistant.UpdateSettings)

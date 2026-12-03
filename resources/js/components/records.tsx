@@ -103,7 +103,7 @@ export function RecordPanels({
 }) {
     return (
         <>
-            <AssistantPanel entity={entity} id={id} summary={extras.summary} />
+            <AssistantPanel entity={entity} id={id} summary={extras.summary} health={extras.health} />
             <MessagesPanel entity={entity} id={id} messages={extras.messages} />
             <DetailsPanel entity={entity} id={id} fields={extras.fields} />
             <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />

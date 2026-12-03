@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -487,7 +488,7 @@ func Summarize(ctx context.Context, tenant tenancy.Tenant, entity models.Entity,
 
 	encoded, _ := json.Marshal(summary)
 	err = tenancy.Run(ctx, tenant.WorkspaceID, func(ctx context.Context) error {
-		return saveInsight(ctx, tenant, entity, id, "summary", string(encoded), answeredBy)
+		return saveInsight(ctx, tenant, entity, id, "summary", string(encoded), answeredBy, &tenant.UserID)
 	})
 
 	return summary, err
@@ -640,7 +641,7 @@ func TriageMessage(ctx context.Context, workspaceID uuid.UUID, message models.Me
 	})
 }
 
-func saveInsight(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, kind, content, answeredBy string) error {
+func saveInsight(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, kind, content, answeredBy string, requester *uuid.UUID) error {
 	if _, err := db.Exec(ctx, "DELETE FROM ai_insights WHERE workspace_id = ? AND kind = ? AND "+entity.Column()+" = ?", tenant.WorkspaceID, kind, id); err != nil {
 		return err
 	}
@@ -649,7 +650,7 @@ func saveInsight(ctx context.Context, tenant tenancy.Tenant, entity models.Entit
 	insight := models.Insight{
 		WorkspaceID: tenant.WorkspaceID, DealID: link.DealID, OrganizationID: link.OrganizationID,
 		ContactID: link.ContactID, PartnerID: link.PartnerID, Kind: kind, Content: content,
-		Model: answeredBy, RequesterID: &tenant.UserID,
+		Model: answeredBy, RequesterID: requester,
 	}
 
 	return model.Create(ctx, &insight)
@@ -930,6 +931,88 @@ func ScoreDeals(ctx context.Context) error {
 			return nil
 		})
 		if err != nil {
+			return err
+		}
+		if Ready(ctx, workspaceID) == nil {
+			if err := AssessChangedDeals(ctx, workspaceID); err != nil {
+				slog.WarnContext(ctx, "the nightly deal assessment stopped early", "workspace", workspaceID, "error", err)
+			}
+		}
+	}
+
+	return nil
+}
+
+const nightlyAssessments = 100
+
+type Assessment struct {
+	Score   int      `json:"score" jsonschema:"description=How likely this deal is to close as planned\, 0 to 100"`
+	Verdict string   `json:"verdict" jsonschema:"description=One sentence on the state of the deal"`
+	Reasons []string `json:"reasons" jsonschema:"description=The evidence behind the score\, at most four\, each one sentence"`
+	Advice  string   `json:"advice" jsonschema:"description=The single most useful thing the owner can do this week"`
+}
+
+func AssessDeal(ctx context.Context, tenant tenancy.Tenant, dealID uuid.UUID, requester *uuid.UUID) (Assessment, error) {
+	rules, err := ScoreDeal(ctx, tenant.WorkspaceID, dealID)
+	if err != nil {
+		return Assessment{}, err
+	}
+	briefing, err := Brief(ctx, tenant, models.EntityDeal, dealID)
+	if err != nil {
+		return Assessment{}, err
+	}
+
+	signals := "none"
+	if len(rules.Reasons) > 0 {
+		signals = strings.Join(rules.Reasons, "; ")
+	}
+	assessment, answeredBy, err := structured[Assessment](ctx, Call{
+		WorkspaceID: tenant.WorkspaceID,
+		UserID:      requester,
+		Feature:     "health",
+		System: "Judge how healthy this deal is from its record. Weigh momentum, engagement from the buyer, open commitments, " +
+			"the close date and anything said in messages. Be specific and only use what the record shows.",
+		Prompt: fmt.Sprintf("Today is %s.\n\nThe rule-based score is %d. Its warning signs: %s.\n\n%s", today(ctx, tenant), rules.Score, signals, briefing),
+	})
+	if err != nil {
+		return assessment, err
+	}
+	assessment.Score = min(max(assessment.Score, 0), 100)
+	if len(assessment.Reasons) > 4 {
+		assessment.Reasons = assessment.Reasons[:4]
+	}
+
+	encoded, _ := json.Marshal(assessment)
+	err = tenancy.Run(ctx, tenant.WorkspaceID, func(ctx context.Context) error {
+		return saveInsight(ctx, tenant, models.EntityDeal, dealID, "health", string(encoded), answeredBy, requester)
+	})
+
+	return assessment, err
+}
+
+func AssessChangedDeals(ctx context.Context, workspaceID uuid.UUID) error {
+	ctx = tenancy.Without(ctx)
+	due, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) ([]uuid.UUID, error) {
+		return db.Select[uuid.UUID](ctx, `SELECT d.id FROM deals d
+            LEFT JOIN ai_insights i ON i.workspace_id = d.workspace_id AND i.deal_id = d.id AND i.kind = 'health'
+            WHERE d.workspace_id = ? AND d.status = 'open' AND d.deleted_at IS NULL
+              AND (i.id IS NULL
+                OR d.updated_at > i.created_at
+                OR EXISTS (SELECT 1 FROM activities a WHERE a.workspace_id = d.workspace_id AND a.deal_id = d.id AND a.updated_at > i.created_at)
+                OR EXISTS (SELECT 1 FROM messages m WHERE m.workspace_id = d.workspace_id AND m.deal_id = d.id AND m.created_at > i.created_at))
+            ORDER BY i.created_at NULLS FIRST, d.id
+            LIMIT ?`, workspaceID, nightlyAssessments)
+	})
+	if err != nil {
+		return err
+	}
+
+	tenant := tenancy.Tenant{WorkspaceID: workspaceID}
+	if workspace, err := model.Find[models.Workspace](ctx, workspaceID); err == nil {
+		tenant.Name, tenant.Currency, tenant.Timezone = workspace.Name, workspace.Currency, workspace.Timezone
+	}
+	for _, id := range due {
+		if _, err := AssessDeal(ctx, tenant, id, nil); err != nil {
 			return err
 		}
 	}

@@ -43,6 +43,7 @@ type Extras struct {
 	History     []models.RecordEvent `json:"history"`
 	Messages    []models.Message     `json:"messages"`
 	Summary     *models.Insight      `json:"summary"`
+	Health      *models.Insight      `json:"health"`
 }
 
 func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) (Extras, error) {
@@ -84,15 +85,17 @@ func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		return extras, err
 	}
 
-	summary, err := model.Query[models.Insight]().
-		WhereEq("workspace_id", tenant.WorkspaceID).
-		WhereEq("kind", "summary").
-		WhereEq(entity.Column(), id).
-		First(ctx)
-	if err == nil {
-		extras.Summary = &summary
-	} else if !db.IsNotFound(err) {
-		return extras, err
+	for kind, into := range map[string]**models.Insight{"summary": &extras.Summary, "health": &extras.Health} {
+		insight, err := model.Query[models.Insight]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("kind", kind).
+			WhereEq(entity.Column(), id).
+			First(ctx)
+		if err == nil {
+			*into = &insight
+		} else if !db.IsNotFound(err) {
+			return extras, err
+		}
 	}
 
 	extras.History, err = model.Query[models.RecordEvent]().

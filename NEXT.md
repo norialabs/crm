@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-03, after Microsoft sign-in.
+Last updated 2026-12-03, after AI deal assessments.
 
 ## Where things stand
 
@@ -27,7 +27,8 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   @mentions in notes. Each person chooses per kind and channel under Your account. Read ones are
   pruned after 90 days.
 - AI through OpenRouter: summaries, next steps, drafts, transcript to notes, Ask, enrichment, inbound
-  triage. Offered models live in `ai.Offered` in `ai/ai.go`, cheapest first.
+  triage, and a deal assessment (score, verdict, reasons, advice) beside the free rule-based health
+  score, on demand and nightly for deals that changed, at most 100 per workspace a night. Offered models live in `ai.Offered` in `ai/ai.go`, cheapest first.
 - REST API under `/api/v1`: deals and their products, organizations, contacts, partners, products,
   activities, quotes and their lines (draft, send, revise), commissions, messages, tags and restore.
   The MCP tools cover the same ground.
@@ -74,23 +75,17 @@ Done when each feature works once against the real service.
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
 
-### 2. AI-written deal health
-
-`ai.ScoreDeal` is a free, instant rule-based score. Add an AI assessment on top through OpenRouter,
-run on demand and on the nightly `deals:health` pass when AI is on, with its reasons stored beside
-the rule-based ones and its cost recorded in `ai_usage`.
-
-### 3. Generated quote PDFs
+### 2. Generated quote PDFs
 
 Today the quote's print page is printed to PDF from the browser. Generate the PDF on the server, so
 a sent quote carries it as an attachment and the public page offers a download.
 
-### 4. Semantic search
+### 3. Semantic search
 
 Search is trigram matching, and Ask answers questions through tool use. Add embeddings for records,
 notes and messages so search and Ask find by meaning, not only by spelling.
 
-### 5. Show the new data on the dashboard
+### 4. Show the new data on the dashboard
 
 `resources/js/pages/Dashboard.tsx` predates forecast, deal health, the inbox and AI. Add, from data
 that already exists: the month's forecast against quota, the deals at risk with their reasons

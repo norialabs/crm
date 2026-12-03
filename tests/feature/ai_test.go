@@ -380,3 +380,85 @@ func TestOpenRouterFailuresReadPlainly(t *testing.T) {
 	client.ActingAs(&owner).PostJSON(draft, map[string]string{"channel": "email"}).AssertUnprocessable().
 		AssertJSONPath("errors.ai.0", "The assistant declined this one.")
 }
+
+func healthReply(fake *fakeRouter, score int, verdict string) map[string]any {
+	return fake.text(map[string]any{
+		"score": score, "verdict": verdict, "reasons": []string{"The buyer has gone quiet"}, "advice": "Call the finance lead",
+	})
+}
+
+func TestTheAssistantAssessesADealBesideTheRuleBasedScore(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
+	page := "/deals/" + deal.ID.String()
+
+	client.ActingAs(&owner).From(page).Post(page+"/ai/health", nil).AssertInvalid("ai")
+	enableAI(t, client, workspace)
+	fake.replies = []any{healthReply(fake, 140, "Stalled after the first call.")}
+
+	client.ActingAs(&owner).From(page).Post(page+"/ai/health", nil).AssertRedirectBack().AssertValid()
+
+	prompt := fmt.Sprint(fake.requests[0]["messages"])
+	if !strings.Contains(prompt, "The rule-based score is") || !strings.Contains(prompt, "Payroll") {
+		t.Errorf("the prompt should carry the deal and its rule-based score: %s", prompt)
+	}
+	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Where("extras.health.content", func(content string) bool {
+			var assessment ai.Assessment
+			_ = json.Unmarshal([]byte(content), &assessment)
+			return assessment.Score == 100 && assessment.Verdict == "Stalled after the first call." && assessment.Advice == "Call the finance lead"
+		})
+	})
+	if scored := findDeal(t, client, workspace, deal); scored.HealthScore == nil {
+		t.Error("the rule-based score should still be written")
+	}
+	usage := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AIUsage, error) {
+		return model.Query[models.AIUsage]().WhereEq("workspace_id", workspace.ID).WhereEq("feature", "health").Get(ctx)
+	})
+	if len(usage) != 1 || usage[0].UserID == nil || *usage[0].UserID != owner.ID {
+		t.Errorf("usage = %+v", usage)
+	}
+}
+
+func TestTheNightlyPassAssessesOnlyDealsThatChanged(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	quiet := tests.Deal(t, client, workspace, owner, "Quiet", 5_000, nil)
+	busy := tests.Deal(t, client, workspace, owner, "Busy", 5_000, nil)
+
+	if err := ai.ScoreDeals(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 0 {
+		t.Fatal("the nightly pass called the AI while it was off")
+	}
+
+	enableAI(t, client, workspace)
+	fake.replies = []any{healthReply(fake, 60, "First."), healthReply(fake, 60, "Second.")}
+	if err := ai.ScoreDeals(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 2 {
+		t.Fatalf("the first night assessed %d deals, want 2", len(fake.requests))
+	}
+
+	client.Travel(24 * time.Hour)
+	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+		"kind": {"note"}, "subject": {"Called them"}, "deal_id": {busy.ID.String()},
+	}).AssertRedirectBackWithoutErrors()
+	fake.replies = []any{healthReply(fake, 70, "Moving again.")}
+	if err := ai.ScoreDeals(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 3 || !strings.Contains(fmt.Sprint(fake.requests[2]["messages"]), "Busy") {
+		t.Errorf("the second night made %d requests; it should assess only the deal that changed", len(fake.requests)-2)
+	}
+
+	nightly := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Insight, error) {
+		return model.Query[models.Insight]().WhereEq("workspace_id", workspace.ID).WhereEq("kind", "health").WhereEq("deal_id", quiet.ID).First(ctx)
+	})
+	if nightly.RequesterID != nil {
+		t.Errorf("a nightly assessment names requester %v", nightly.RequesterID)
+	}
+}

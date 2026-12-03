@@ -355,6 +355,7 @@ export interface Extras {
     history: RecordEvent[];
     messages: Message[];
     summary: Insight | null;
+    health: Insight | null;
 }
 
 export interface Insight {
