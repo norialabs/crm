@@ -1082,6 +1082,9 @@ export function CommandPalette() {
                     )}
                     {hits.map((hit, index) => (
                         <li key={`${hit.entity}-${hit.id}`}>
+                            {hit.match === 'meaning' && hits[index - 1]?.match !== 'meaning' && (
+                                <p className="eyebrow border-t px-4 pt-2.5 pb-1">By meaning</p>
+                            )}
                             <Link
                                 href={hit.url}
                                 onMouseEnter={() => setCursor(index)}
@@ -1098,9 +1101,13 @@ export function CommandPalette() {
                                         </span>
                                     )}
                                 </span>
-                                <span className="shrink-0 text-[11px] text-muted-foreground">
+                                <span className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
                                     {hitLabels[hit.entity]}
-                                    {hit.match === 'meaning' && ' - by meaning'}
+                                    {hit.match === 'meaning' && (
+                                        <span className="figure w-14 text-right" title="How close in meaning">
+                                            {Math.round(Math.max(0, Math.min(1, hit.score)) * 100)}% close
+                                        </span>
+                                    )}
                                 </span>
                             </Link>
                         </li>

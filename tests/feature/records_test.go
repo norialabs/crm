@@ -702,6 +702,9 @@ func TestSearchFindsByMeaningAfterTheWordMatches(t *testing.T) {
 	if len(meaning) < 2 || meaning[0]["match"] != "meaning" {
 		t.Fatalf("a search for salaries found %v", meaning)
 	}
+	if closest, farthest := meaning[0]["score"].(float64), meaning[len(meaning)-1]["score"].(float64); closest <= farthest || closest > 1 {
+		t.Errorf("meaning matches should carry a closeness from 0 to 1, nearest first: %v then %v", closest, farthest)
+	}
 	top := []string{fmt.Sprint(meaning[0]["title"]), fmt.Sprint(meaning[1]["title"])}
 	if !slices.Contains(top, "Payroll rollout") || !slices.Contains(top, "Call notes") {
 		t.Errorf("the closest meanings should be the payroll deal and note, got %v", top)

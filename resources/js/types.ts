@@ -386,6 +386,7 @@ export interface SearchHit {
     title: string;
     subtitle: string | null;
     url: string;
+    score: number;
     match: 'words' | 'meaning';
 }
 
