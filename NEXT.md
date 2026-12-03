@@ -99,8 +99,9 @@ or an emailed code.
 
 ## Outside this repo
 
-- The schema checker fix is on branch `fix/composite-key-shapes` in `~/code/claude-standards`
-  (version 1.2.2). Push it, merge it, then update the installed `schema` plugin, which is still 1.1.0.
+- The schema checker fix (version 1.2.2) waits as https://github.com/thekiharani/claude-standards/pull/2.
+  Its `main` is protected, so it needs approving or merging by hand. Then update the installed
+  `schema` plugin, which is still 1.1.0.
 
 ## Working locally
 
