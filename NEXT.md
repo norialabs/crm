@@ -22,7 +22,9 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   API tokens with a REST API, webhooks.
 - Sales: quotes with a public accept page and a server-made PDF (downloaded from the quote and its
   public page, and attached when a quote is emailed), forecast categories, quotas, forecast page. The
-  PDF comes from the dependency-free writer in `pdf/`, with the standard Helvetica fonts.
+  PDF comes from the dependency-free writer in `pdf/`, which embeds Noto Sans (SIL Open Font
+  License, `pdf/fonts/OFL.txt`) subset to the glyphs used, so Latin, Greek and Cyrillic text prints
+  and copies correctly. Scripts outside those, such as Chinese or Arabic, print as question marks.
 - Messages: Gmail and Outlook sync and sending, two-way WhatsApp and SMS through Reach, inbox.
 - Calendars: meetings import from Google and Outlook, and a meeting logged in the CRM is written to
   the assignee's calendar, updated and deleted with it (`jobs.PushMeeting`). No invitation goes to

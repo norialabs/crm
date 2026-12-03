@@ -18,6 +18,7 @@ import (
 
 	"app/mails"
 	"app/models"
+	"app/pdf"
 	"app/tests"
 )
 
@@ -201,9 +202,9 @@ func assertWellFormedPDF(t *testing.T, body string) {
 			t.Fatalf("object %d is not at offset %d", number, offset)
 		}
 	}
-	for index := strings.Index(body, "1 0 obj"); index < len(body); index++ {
-		if body[index] > 0x7F {
-			t.Fatalf("a raw non-ASCII byte reached the PDF at %d instead of an escape", index)
+	for _, part := range []string{"/Subtype /Type0", "/Encoding /Identity-H", "/FontFile2", "/ToUnicode"} {
+		if !strings.Contains(body, part) {
+			t.Errorf("the PDF does not embed its fonts: no %s", part)
 		}
 	}
 }
@@ -220,7 +221,7 @@ func TestAQuoteDownloadsAsAPDFAndTravelsWithItsEmail(t *testing.T) {
 	quote := draftQuote(t, client, owner, workspace, deal)
 	editor := "/quotes/" + quote.ID.String()
 	client.ActingAs(&owner).From(editor).Put(editor, url.Values{
-		"title": {"Payroll for Café Kilimo"}, "valid_until": {"2027-01-31"}, "tax_percent": {"16"}, "terms": {"Paid within 30 days (net)."},
+		"title": {"Payroll for Café Kilimo, Пейролл «Привет»"}, "valid_until": {"2027-01-31"}, "tax_percent": {"16"}, "terms": {"Paid within 30 days (net). 中文 falls back."},
 	}).AssertRedirectBack()
 	client.ActingAs(&owner).From(editor).Post(editor+"/lines", url.Values{
 		"name": {"Setup – onsite"}, "description": {"Two days of configuration and training"}, "quantity": {"2"}, "unit_price": {"25000"},
@@ -228,10 +229,14 @@ func TestAQuoteDownloadsAsAPDFAndTravelsWithItsEmail(t *testing.T) {
 
 	download := client.ActingAs(&owner).Get(editor + "/pdf").AssertOK().AssertDownload("Q-0001.pdf")
 	assertWellFormedPDF(t, download.Body)
-	for _, text := range []string{"(Quote Q-0001)", "(Ksh 58,000)", "(Setup \\226 onsite)", "(Caf\\351 Kilimo)", "(Paid within 30 days \\(net\\).)", "(Tax 16%)"} {
-		if !strings.Contains(download.Body, text) {
-			t.Errorf("the PDF is missing %s", text)
+	text := pdf.Text([]byte(download.Body))
+	for _, want := range []string{"Quote Q-0001", "Ksh 58,000", "Setup – onsite", "Café Kilimo", "Пейролл «Привет»", "Paid within 30 days (net).", "Tax 16%"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the PDF is missing %q in:\n%s", want, text)
 		}
+	}
+	if !strings.Contains(text, "?? falls back") {
+		t.Errorf("text outside the fonts should print as question marks:\n%s", text)
 	}
 	client.ActingAs(&owner).Get(editor + "/print").AssertOK()
 
@@ -239,7 +244,7 @@ func TestAQuoteDownloadsAsAPDFAndTravelsWithItsEmail(t *testing.T) {
 	var link string
 	emails.AssertQueued(func(m mails.QuoteEmail, email mail.QueuedEmail) bool {
 		link = m.URL
-		return strings.HasPrefix(string(m.PDF), "%PDF-1.4") && strings.Contains(string(m.PDF), "Accept or decline online")
+		return strings.HasPrefix(string(m.PDF), "%PDF-1.4") && strings.Contains(pdf.Text(m.PDF), "Accept or decline online")
 	})
 	path := strings.TrimPrefix(link, "https://crm.example.com")
 	public := client.NewBrowser().Get(path + "/pdf").AssertOK().AssertDownload("Q-0001.pdf")
@@ -268,7 +273,7 @@ func TestALongQuoteRunsOntoMorePages(t *testing.T) {
 	if !strings.Contains(body, "/Count 2") && !strings.Contains(body, "/Count 3") {
 		t.Errorf("60 lines should take more than one page")
 	}
-	if !strings.Contains(body, "(Vehicle tracker 60)") || !strings.Contains(body, "(Ksh 60,000)") {
+	if text := pdf.Text([]byte(body)); !strings.Contains(text, "Vehicle tracker 60") || !strings.Contains(text, "Ksh 60,000") {
 		t.Error("the last line or the total is missing")
 	}
 }
