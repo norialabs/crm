@@ -204,10 +204,6 @@
                 <ul id="items"></ul>
                 <button type="button" class="quiet" id="sync">Sync now</button>
             </section>
-            <p class="message" id="unreachable" hidden>
-                Noria CRM can't be reached right now. Notes and tasks you save here wait on this device and sync once it
-                answers again.
-            </p>
             <p class="message" id="message"></p>
             <p class="message"><a href="/workspaces">Open Noria CRM</a></p>
         </main>
@@ -260,7 +256,6 @@
                       ? 'CRM unreachable'
                       : 'Offline';
                 $('status').classList.toggle('online', reachable);
-                $('unreachable').hidden = reachable || !new URLSearchParams(location.search).has('unreachable');
                 return reachable;
             }
 

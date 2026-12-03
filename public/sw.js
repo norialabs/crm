@@ -1,4 +1,4 @@
-const SHELL = 'noria-shell-v3';
+const SHELL = 'noria-shell-v4';
 const ASSETS = 'noria-assets-v1';
 const SHELL_FILES = ['/capture.html', '/brand/favicon.svg', '/brand/icon-192.png'];
 const DB = 'noria-capture';
@@ -55,10 +55,6 @@ self.addEventListener('fetch', (event) => {
     if (SHELL_FILES.includes(url.pathname)) {
         event.respondWith(fetch(request).catch(() => caches.match(url.pathname)));
         return;
-    }
-
-    if (request.mode === 'navigate') {
-        event.respondWith(fetch(request).catch(() => Response.redirect('/capture.html?unreachable=1', 302)));
     }
 });
 
