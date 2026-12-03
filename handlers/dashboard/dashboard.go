@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"app/handlers/forecast"
 	"app/models"
 	"app/tenancy"
 )
@@ -57,6 +58,52 @@ type PartnerTotal struct {
 	WonValueMinor  int64     `json:"won_value_minor"`
 	OpenValueMinor int64     `json:"open_value_minor"`
 }
+
+type ForecastTotal struct {
+	Label         string `json:"label"`
+	QuotaMinor    int64  `json:"quota_minor"`
+	WonMinor      int64  `json:"won_minor"`
+	CommitMinor   int64  `json:"commit_minor"`
+	BestCaseMinor int64  `json:"best_case_minor"`
+	PipelineMinor int64  `json:"pipeline_minor"`
+}
+
+type AtRisk struct {
+	ID           uuid.UUID `json:"id"`
+	Title        string    `json:"title"`
+	Organization *string   `json:"organization"`
+	Owner        string    `json:"owner"`
+	ValueMinor   int64     `json:"value_minor"`
+	HealthScore  int16     `json:"health_score"`
+	Reasons      *string   `json:"reasons"`
+}
+
+type Waiting struct {
+	MessageID uuid.UUID  `json:"message_id"`
+	ContactID uuid.UUID  `json:"contact_id"`
+	Contact   string     `json:"contact"`
+	Channel   string     `json:"channel"`
+	Preview   *string    `json:"preview"`
+	Intent    *string    `json:"intent"`
+	SentAt    time.Time  `json:"sent_at"`
+	DealID    *uuid.UUID `json:"deal_id"`
+}
+
+type InboxTotal struct {
+	Awaiting int64     `json:"awaiting"`
+	Buying   int64     `json:"buying"`
+	Oldest   []Waiting `json:"oldest"`
+}
+
+const awaitingReply = `FROM (
+        SELECT DISTINCT ON (m.contact_id) m.id, m.contact_id, m.channel, m.direction, coalesce(m.subject, m.snippet) AS preview,
+            m.ai_intent, m.sent_at, m.deal_id
+        FROM messages m
+        WHERE m.workspace_id = ? AND m.deleted_at IS NULL AND m.contact_id IS NOT NULL AND m.sent_at >= ?
+        ORDER BY m.contact_id, m.sent_at DESC, m.id DESC
+    ) latest
+    JOIN contacts c ON c.workspace_id = ? AND c.id = latest.contact_id AND c.deleted_at IS NULL
+    WHERE latest.direction = 'inbound'`
 
 type Periods struct {
 	MonthStart   time.Time `json:"month_start"`
@@ -237,7 +284,53 @@ func Show(r *web.Request) *web.Response {
 			return nil, err
 		}
 
+		rows, _, err := forecast.Build(ctx, tenant, forecast.PeriodFor(ctx, tenant, "", "month"))
+		if err != nil {
+			return nil, err
+		}
+		month := ForecastTotal{Label: forecast.PeriodFor(ctx, tenant, "", "month").Label}
+		for _, row := range rows {
+			month.QuotaMinor += row.QuotaMinor
+			month.WonMinor += row.WonMinor
+			month.CommitMinor += row.CommitMinor
+			month.BestCaseMinor += row.BestCaseMinor
+			month.PipelineMinor += row.PipelineMinor
+		}
+
+		atRisk, err := db.Select[AtRisk](ctx,
+			`SELECT d.id, d.title, o.name AS organization, u.name AS owner, d.value_minor, d.health_score, d.health_reasons AS reasons
+			 FROM deals d
+			 JOIN users u ON u.id = d.owner_id
+			 LEFT JOIN organizations o ON o.workspace_id = d.workspace_id AND o.id = d.organization_id
+			 WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = 'open' AND d.health_score IS NOT NULL AND d.health_score < 60
+			 ORDER BY d.health_score, d.value_minor DESC, d.id
+			 LIMIT 6`,
+			workspaceID)
+		if err != nil {
+			return nil, err
+		}
+
+		since := now.AddDate(0, 0, -30)
+		inbox, err := db.SelectOne[InboxTotal](ctx,
+			`SELECT count(*)::bigint AS awaiting, count(*) FILTER (WHERE latest.ai_intent = 'buying')::bigint AS buying `+awaitingReply,
+			workspaceID, since, workspaceID)
+		if err != nil {
+			return nil, err
+		}
+		inbox.Oldest, err = db.Select[Waiting](ctx,
+			`SELECT latest.id AS message_id, latest.contact_id, c.first_name || coalesce(' ' || c.last_name, '') AS contact,
+			        latest.channel, latest.preview, latest.ai_intent AS intent, latest.sent_at, latest.deal_id `+awaitingReply+`
+			 ORDER BY (latest.ai_intent = 'buying') DESC NULLS LAST, latest.sent_at, latest.id
+			 LIMIT 6`,
+			workspaceID, since, workspaceID)
+		if err != nil {
+			return nil, err
+		}
+
 		return inertia.Props{
+			"forecast":        month,
+			"at_risk":         atRisk,
+			"inbox":           inbox,
 			"pipeline":        pipeline,
 			"this_month":      thisMonth,
 			"this_quarter":    thisQuarter,

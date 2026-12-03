@@ -1,11 +1,17 @@
 package feature_test
 
 import (
+	"context"
 	"net/url"
 	"testing"
+	"time"
 
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
+	"app/models"
 	"app/tests"
 )
 
@@ -89,4 +95,70 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 				props.Count("seats", 1)
 			})
 	}
+}
+
+func TestTheDashboardShowsTheMonthsForecastDealsAtRiskAndWhoAwaitsAReply(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	month := date.Today(client.Context())
+
+	committed := tests.Deal(t, client, workspace, owner, "Committed", 10_000, nil)
+	shaky := tests.Deal(t, client, workspace, owner, "Shaky", 8_000, nil)
+	healthy := tests.Deal(t, client, workspace, owner, "Healthy", 3_000, nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		for deal, change := range map[*models.Deal]db.Values{
+			&committed: {"expected_close_on": month},
+			&shaky:     {"health_score": int16(35), "health_reasons": "No reply in 3 weeks"},
+			&healthy:   {"health_score": int16(85)},
+		} {
+			if err := model.Update(ctx, deal, change); err != nil {
+				return 0, err
+			}
+		}
+		return 0, nil
+	})
+	won := tests.Deal(t, client, workspace, owner, "Won", 7_000, nil)
+	page := "/deals/" + won.ID.String()
+	client.ActingAs(&owner).From(page).Post(page+"/outcome", url.Values{"outcome": {"won"}}).AssertRedirectBack()
+	client.ActingAs(&owner).From("/forecast").Put("/deals/"+committed.ID.String()+"/forecast", url.Values{"category": {"commit"}}).AssertRedirectBack()
+	client.ActingAs(&owner).From("/forecast").Put("/quotas", url.Values{"user_id": {owner.ID.String()}, "month": {month.Format("2006-01")}, "amount": {"50000"}}).
+		AssertRedirectBack()
+
+	waiting := tests.Contact(t, client, workspace, "Achieng", nil)
+	answered := tests.Contact(t, client, workspace, "Baraka", nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
+		return waiting, model.Update(ctx, &waiting, db.Values{"owner_id": owner.ID})
+	})
+	message := func(contact models.Contact, direction string, intent *string, at time.Time) {
+		tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
+			subject := "About the proposal"
+			row := models.Message{
+				WorkspaceID: workspace.ID, Channel: models.ChannelEmail, Direction: direction, Provider: "test", Subject: &subject,
+				Status: models.MessageDelivered, SentAt: at, ContactID: &contact.ID, AIIntent: intent,
+			}
+			return row, model.Create(ctx, &row)
+		})
+	}
+	buying := "buying"
+	message(waiting, "inbound", &buying, client.Now().Add(-2*time.Hour))
+	message(answered, "inbound", nil, client.Now().Add(-3*time.Hour))
+	message(answered, "outbound", nil, client.Now().Add(-time.Hour))
+
+	client.ActingAs(&owner).Get("/").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("forecast.quota_minor", float64(50_000)).
+			Equals("forecast.won_minor", float64(7_000)).
+			Equals("forecast.commit_minor", float64(10_000)).
+			Count("at_risk", 1).
+			Equals("at_risk.0.title", "Shaky").
+			Equals("at_risk.0.reasons", "No reply in 3 weeks").
+			Equals("inbox.awaiting", float64(1)).
+			Equals("inbox.buying", float64(1)).
+			Equals("inbox.oldest.0.contact", "Achieng")
+	})
+
+	setVisibility(t, client, workspace, models.VisibleToOwner)
+	client.ActingAs(&member).Get("/").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("at_risk", 0).Equals("inbox.awaiting", float64(0))
+	})
 }

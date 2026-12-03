@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-03, after search by meaning.
+Last updated 2026-12-03, after the dashboard. Every code item is done; what remains needs real keys.
 
 ## Where things stand
 
@@ -27,6 +27,9 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
 - Calendars: meetings import from Google and Outlook, and a meeting logged in the CRM is written to
   the assignee's calendar, updated and deleted with it (`jobs.PushMeeting`). No invitation goes to
   the contact. Mailboxes connected before calendar writes must be connected again.
+- Dashboard: pipeline, wins, win rate and commission readouts, the month's forecast against quota,
+  deals at risk by health score, contacts awaiting a reply with buying signals first, tasks, stale and
+  closing deals, partners.
 - Automations, sequences, stalled-deal and overdue alerts.
 - Notifications: in the app (with an unread count in the sidebar) and by email for deals handed over,
   wins, stalled deals, overdue tasks, quote answers, commission to approve, new members and
@@ -80,13 +83,6 @@ Done when each feature works once against the real service.
 
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
-
-### 2. Show the new data on the dashboard
-
-`resources/js/pages/Dashboard.tsx` predates forecast, deal health, the inbox and AI. Add, from data
-that already exists: the month's forecast against quota, the deals at risk with their reasons
-(`deals.health_score`, `health_reasons`), and unanswered and buying inbound messages
-(`messages.ai_intent`). Keep it an instrument panel.
 
 ## Paused until a client asks
 
