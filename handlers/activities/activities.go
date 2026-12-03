@@ -401,7 +401,7 @@ func mentionedIn(text *string, members []models.Membership, author uuid.UUID) []
 		if member.User == nil || member.UserID == author {
 			continue
 		}
-		names := strings.Fields(strings.ToLower(member.User.Name))
+		names := handleParts(member.User.Name)
 		local, _, _ := strings.Cut(strings.ToLower(member.User.Email), "@")
 		for _, handle := range []string{strings.Join(names, "."), strings.Join(names, ""), local, first(names)} {
 			if handle != "" && !slices.Contains(handles[handle], member.UserID) {
@@ -419,6 +419,19 @@ func mentionedIn(text *string, members []models.Membership, author uuid.UUID) []
 	}
 
 	return found
+}
+
+var outsideHandle = regexp.MustCompile(`[^\p{L}\p{N}._-]`)
+
+func handleParts(name string) []string {
+	var parts []string
+	for _, part := range strings.Fields(strings.ToLower(name)) {
+		if cleaned := outsideHandle.ReplaceAllString(part, ""); cleaned != "" {
+			parts = append(parts, cleaned)
+		}
+	}
+
+	return parts
 }
 
 func first(names []string) string {

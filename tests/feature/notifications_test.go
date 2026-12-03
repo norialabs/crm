@@ -857,3 +857,20 @@ func TestNotificationsFromEveryWorkspaceReachThePersonWhereverTheyAre(t *testing
 	client.ActingAs(&owner).From("/notifications").Post("/notifications/reading", nil).AssertRedirectBack()
 	client.ActingAs(&owner).Get("/activities").AssertProp("unread", float64(0))
 }
+
+func TestAMentionHandleDropsPunctuationFromTheName(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	brian := tests.MemberOf(t, client, workspace, models.RoleMember)
+	if err := model.Update(client.Context(), &brian, db.Values{"name": "Brian O'Neill"}); err != nil {
+		t.Fatal(err)
+	}
+
+	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+		"kind": {"note"}, "subject": {"Renewal"}, "body": {"Over to @brian.oneill for the renewal."},
+	}).AssertRedirectBackWithoutErrors()
+
+	if got := inAppNotices(t, client, workspace, brian); len(got) != 1 || got[0].Kind != "mention" {
+		t.Errorf("Brian O'Neill got %+v", got)
+	}
+}
