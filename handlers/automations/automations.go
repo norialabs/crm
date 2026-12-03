@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/actions"
 	engine "app/automations"
 	"app/handlers/lookups"
 	"app/handlers/records"
@@ -246,13 +247,13 @@ func Destroy(r *web.Request) *web.Response {
 			return err
 		}
 
-		return model.Update(ctx, &automation, db.Values{"deleted_at": date.Now(ctx), "active": false})
+		return model.Update(ctx, &automation, db.Values{"deleted_at": date.Now(ctx)})
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Automation removed.")
+	lookups.Deleted(r, models.EntityAutomation, id, "Automation removed.")
 
 	return web.Back()
 }
@@ -359,18 +360,18 @@ func DestroySequence(r *web.Request) *web.Response {
 			return err
 		}
 		if _, err := db.Exec(ctx, `UPDATE sequence_enrollments SET status = 'stopped', next_run_at = NULL,
-            stopped_reason = 'The sequence was deleted.', updated_at = ? WHERE workspace_id = ? AND sequence_id = ? AND status = 'active'`,
-			date.Now(ctx), tenant.WorkspaceID, sequence.ID); err != nil {
+            stopped_reason = ?, updated_at = ? WHERE workspace_id = ? AND sequence_id = ? AND status = 'active'`,
+			actions.StoppedByDeletion, date.Now(ctx), tenant.WorkspaceID, sequence.ID); err != nil {
 			return err
 		}
 
-		return model.Update(ctx, &sequence, db.Values{"deleted_at": date.Now(ctx), "active": false})
+		return model.Update(ctx, &sequence, db.Values{"deleted_at": date.Now(ctx)})
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Sequence removed.")
+	lookups.Deleted(r, models.EntitySequence, id, "Sequence removed.")
 
 	return web.Back()
 }

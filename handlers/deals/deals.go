@@ -580,7 +580,7 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Deal deleted.")
+	lookups.Deleted(r, models.EntityDeal, id, "Deal deleted.")
 
 	return web.Redirect(tenant.Path("/deals"))
 }
@@ -592,11 +592,12 @@ func Remove(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) error {
 			return err
 		}
 
-		if err := actions.VoidUnpaidCommissions(ctx, deal); err != nil {
+		now := date.Now(ctx)
+		if err := actions.VoidUnpaidCommissions(ctx, deal, now); err != nil {
 			return err
 		}
 
-		return model.Update(ctx, &deal, db.Values{"deleted_at": date.Now(ctx)})
+		return model.Update(ctx, &deal, db.Values{"deleted_at": now})
 	})
 }
 

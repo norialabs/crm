@@ -10,6 +10,7 @@ import (
 	"uuid"
 
 	"go.laravel.com/db"
+	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
@@ -240,6 +241,7 @@ func EnsureOwner(ctx context.Context, tenant tenancy.Tenant, userID *uuid.UUID, 
 	case models.VisibleToTeam:
 		shared, err := db.SelectOne[bool](ctx, `SELECT EXISTS (SELECT 1 FROM team_members mine JOIN team_members theirs
             ON theirs.workspace_id = mine.workspace_id AND theirs.team_id = mine.team_id
+            JOIN teams t ON t.workspace_id = mine.workspace_id AND t.id = mine.team_id AND t.deleted_at IS NULL
             WHERE mine.workspace_id = ? AND mine.user_id = ? AND theirs.user_id = ?)`, tenant.WorkspaceID, tenant.UserID, *userID)
 		if err != nil {
 			return err
@@ -290,4 +292,9 @@ func EnsurePartner(ctx context.Context, tenant tenancy.Tenant, id *uuid.UUID) er
 	}
 
 	return nil
+}
+
+func Deleted(r *web.Request, entity models.Entity, id uuid.UUID, toast string) {
+	inertia.Flash(r, "toast", toast)
+	inertia.Flash(r, "undo", "/records/"+string(entity)+"/"+id.String()+"/restoration")
 }

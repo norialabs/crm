@@ -356,7 +356,7 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Deleted.")
+	lookups.Deleted(r, models.EntityActivity, id, "Task deleted.")
 
 	return web.Back()
 }

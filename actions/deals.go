@@ -3,6 +3,7 @@ package actions
 import (
 	"context"
 	"math/big"
+	"time"
 	"uuid"
 
 	"go.laravel.com/date"
@@ -73,7 +74,7 @@ func Lose(ctx context.Context, deal models.Deal, reason *string, changerID uuid.
 		return deal, err
 	}
 
-	return deal, VoidUnpaidCommissions(ctx, deal)
+	return deal, VoidUnpaidCommissions(ctx, deal, date.Now(ctx))
 }
 
 func Reopen(ctx context.Context, deal models.Deal, changerID uuid.UUID) (models.Deal, error) {
@@ -94,7 +95,7 @@ func Reopen(ctx context.Context, deal models.Deal, changerID uuid.UUID) (models.
 		return deal, err
 	}
 
-	return deal, VoidUnpaidCommissions(ctx, deal)
+	return deal, VoidUnpaidCommissions(ctx, deal, date.Now(ctx))
 }
 
 func RecordOpening(ctx context.Context, deal models.Deal, changerID uuid.UUID) error {
@@ -168,12 +169,12 @@ func AccrueCommission(ctx context.Context, deal models.Deal) (*models.Commission
 	return &commission, nil
 }
 
-func VoidUnpaidCommissions(ctx context.Context, deal models.Deal) error {
+func VoidUnpaidCommissions(ctx context.Context, deal models.Deal, at time.Time) error {
 	_, err := model.Query[models.Commission]().
 		WhereEq("workspace_id", deal.WorkspaceID).
 		WhereEq("deal_id", deal.ID).
 		Scope(models.UnpaidCommissions).
-		Update(ctx, db.Values{"status": models.CommissionVoid, "voided_at": date.Now(ctx)})
+		Update(ctx, db.Values{"status": models.CommissionVoid, "voided_at": at})
 
 	return err
 }

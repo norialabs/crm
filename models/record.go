@@ -24,6 +24,9 @@ const (
 	EntityWorkspace    Entity = "workspace"
 	EntityQuote        Entity = "quote"
 	EntityMessage      Entity = "message"
+	EntityTeam         Entity = "team"
+	EntityAutomation   Entity = "automation"
+	EntitySequence     Entity = "sequence"
 )
 
 var LinkableEntities = []Entity{EntityDeal, EntityOrganization, EntityContact, EntityPartner}

@@ -122,6 +122,9 @@ func audits() []laravel.Listener {
 		auditAs(models.EntityPipeline, "stage", func(m models.PipelineStage) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.PipelineID }),
 		audit(models.EntityMember, func(m models.Membership) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.UserID }, lifecycleKind),
 		audit(models.EntityQuote, func(m models.Quote) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.ID }, quoteKind),
+		audit(models.EntityTeam, func(m models.Team) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.ID }, lifecycleKind),
+		audit(models.EntityAutomation, func(m models.Automation) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.ID }, lifecycleKind),
+		audit(models.EntitySequence, func(m models.Sequence) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.ID }, lifecycleKind),
 	)
 }
 

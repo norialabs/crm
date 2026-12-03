@@ -1763,3 +1763,49 @@ func sameText(a, b *string) bool {
 
 	return *a == *b
 }
+
+func ShowTrash(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	manager := tenant.Role.CanManageWorkspace()
+	var deleter *uuid.UUID
+	if !manager {
+		deleter = &tenant.UserID
+	}
+
+	trashed, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]actions.Trashed, error) {
+		return actions.Trash(ctx, tenant.WorkspaceID, deleter)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("settings/Trash", inertia.Props{"trashed": trashed, "everyone": manager})
+}
+
+func Restore(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	entity := models.Entity(r.PathValue("entity"))
+	id, err := lookups.RouteID(r, "record")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		return actions.Restore(ctx, tenant.WorkspaceID, entity, id, tenant.UserID, tenant.Role.CanManageWorkspace())
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Restored.")
+
+	return web.Back()
+}

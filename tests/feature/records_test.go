@@ -340,3 +340,273 @@ func TestBulkReassignAndBulkDeleteSkipWhatCannotGo(t *testing.T) {
 		t.Errorf("live organizations = %v, want only %s", live, busy.ID)
 	}
 }
+
+func restore(client *laraveltest.Client, user models.User, entity string, id uuid.UUID) *webtest.Response {
+	return client.ActingAs(&user).From("/settings/trash").Post("/records/"+entity+"/"+id.String()+"/restoration", nil)
+}
+
+func trashed(client *laraveltest.Client, user models.User, n int) {
+	client.ActingAs(&user).Get("/settings/trash").AssertOK().AssertInertia("settings/Trash").
+		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("trashed", n) })
+}
+
+func TestADeletedWonDealComesBackWithItsApprovedCommission(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	reseller := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 100_000, &reseller.ID)
+	page := "/deals/" + deal.ID.String()
+	client.ActingAs(&owner).From(page).Post(page+"/outcome", url.Values{"outcome": {"won"}}).AssertRedirectBack()
+	commission := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Commission, error) {
+		return model.Query[models.Commission]().WhereEq("workspace_id", workspace.ID).WhereEq("deal_id", deal.ID).First(ctx)
+	})
+	client.ActingAs(&owner).From("/commissions").Put("/commissions/"+commission.ID.String(), url.Values{"status": {"approved"}}).
+		AssertRedirectBackWithoutErrors()
+
+	client.ActingAs(&owner).Delete(page).AssertRedirect("/deals")
+	client.ActingAs(&owner).Get(page).AssertNotFound()
+	client.ActingAs(&owner).Get("/settings/trash").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("trashed", 1).
+			Equals("trashed.0.entity", "deal").
+			Equals("trashed.0.name", "Payroll").
+			Equals("trashed.0.deleter_name", owner.Name)
+	})
+	voided := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Commission, error) {
+		return model.Find[models.Commission](ctx, commission.ID)
+	})
+	if voided.Status != models.CommissionVoid {
+		t.Fatalf("deleting the deal left its commission %s", voided.Status)
+	}
+
+	restore(client, owner, "deal", deal.ID).AssertRedirectBack().AssertValid()
+
+	client.ActingAs(&owner).Get(page).AssertOK()
+	trashed(client, owner, 0)
+	back := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Commission, error) {
+		return model.Find[models.Commission](ctx, commission.ID)
+	})
+	if back.Status != models.CommissionApproved || back.VoidedAt != nil || back.AmountMinor != voided.AmountMinor {
+		t.Errorf("restored commission = %s, voided %v, amount %d", back.Status, back.VoidedAt, back.AmountMinor)
+	}
+	if last := tests.Events(t, client, workspace, deal.ID); last[len(last)-1].Type != "deal.restored" {
+		t.Errorf("the last deal event is %s, want deal.restored", last[len(last)-1].Type)
+	}
+	restore(client, owner, "deal", deal.ID).AssertNotFound()
+}
+
+func TestARestoredOpenDealWhoseStageWentMovesToALiveStage(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	stages := tests.Stages(t, client, workspace)
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 1_000, nil)
+
+	client.ActingAs(&owner).Delete("/deals/" + deal.ID.String()).AssertRedirect("/deals")
+	client.ActingAs(&owner).From("/settings/pipelines").Delete("/stages/" + stages[0].ID.String()).AssertRedirectBack().AssertValid()
+
+	restore(client, owner, "deal", deal.ID).AssertRedirectBack().AssertValid()
+
+	if moved := findDeal(t, client, workspace, deal); moved.PipelineStageID != stages[1].ID {
+		t.Errorf("restored deal sits in stage %s, want %s", moved.PipelineStageID, stages[1].ID)
+	}
+}
+
+func TestARecordComesBackOnlyAfterWhatItBelongsTo(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	organization := tests.Organization(t, client, workspace, "Kilimo Traders")
+	contact := tests.Contact(t, client, workspace, "Achieng", nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
+		return contact, model.Update(ctx, &contact, db.Values{"organization_id": organization.ID})
+	})
+
+	client.ActingAs(&owner).Delete("/contacts/" + contact.ID.String()).AssertRedirect("/contacts")
+	client.ActingAs(&owner).Delete("/organizations/" + organization.ID.String()).AssertRedirect("/organizations")
+	trashed(client, owner, 2)
+
+	restore(client, owner, "contact", contact.ID).AssertInvalidMessage("record", "Restore the organization Kilimo Traders first.")
+	restore(client, owner, "organization", organization.ID).AssertRedirectBack().AssertValid()
+	restore(client, owner, "contact", contact.ID).AssertRedirectBack().AssertValid()
+	client.ActingAs(&owner).Get("/contacts/"+contact.ID.String()).AssertOK().AssertProp("contact.organization_id", organization.ID.String())
+}
+
+func TestMembersRestoreOnlyWhatTheyDeleted(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	outsider, _ := tests.OwnerWithWorkspace(t, client, "Other")
+	mine := tests.Deal(t, client, workspace, member, "Mine", 1_000, nil)
+	theirs := tests.Deal(t, client, workspace, member, "Theirs", 1_000, nil)
+	client.ActingAs(&member).Delete("/deals/" + mine.ID.String()).AssertRedirect("/deals")
+	client.ActingAs(&owner).Delete("/deals/" + theirs.ID.String()).AssertRedirect("/deals")
+
+	trashed(client, member, 1)
+	trashed(client, owner, 2)
+	restore(client, member, "deal", theirs.ID).AssertNotFound()
+	restore(client, outsider, "deal", mine.ID).AssertNotFound()
+	restore(client, member, "deal", mine.ID).AssertRedirectBack().AssertValid()
+	restore(client, owner, "deal", theirs.ID).AssertRedirectBack().AssertValid()
+	restore(client, owner, "pipeline", theirs.ID).AssertNotFound()
+}
+
+func TestARecordWhoseOwnerLeftComesBackToWhoeverRestoresIt(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	seller := tests.MemberOf(t, client, workspace, models.RoleMember)
+	deal := tests.Deal(t, client, workspace, seller, "Payroll", 1_000, nil)
+	client.ActingAs(&owner).Delete("/deals/" + deal.ID.String()).AssertRedirect("/deals")
+	seat := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Membership, error) {
+		return model.Query[models.Membership]().WhereEq("workspace_id", workspace.ID).WhereEq("user_id", seller.ID).First(ctx)
+	})
+	client.WithoutRedirects().ActingAs(&owner).Delete("/members/" + seat.ID.String()).AssertRedirectContains("/")
+
+	restore(client, owner, "deal", deal.ID).AssertRedirectBack().AssertValid()
+
+	if back := findDeal(t, client, workspace, deal); back.OwnerID != owner.ID {
+		t.Errorf("the restored deal belongs to %s, want the person who restored it", back.OwnerID)
+	}
+}
+
+func TestMergedErasedAndUndoneImportRecordsStayGone(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	kept := tests.Contact(t, client, workspace, "Achieng", new("achieng@client.co.ke"))
+	twin := tests.Contact(t, client, workspace, "Achieng", new("achieng@client.co.ke"))
+	erased := tests.Contact(t, client, workspace, "Neema", nil)
+	imported := tests.Organization(t, client, workspace, "Imported Ltd")
+
+	client.ActingAs(&owner).From("/duplicates").Post("/merges", url.Values{
+		"entity": {"contact"}, "survivor_id": {kept.ID.String()}, "duplicate_id": {twin.ID.String()},
+	}).AssertRedirectBack()
+	client.ActingAs(&owner).DeleteJSON("/contacts/"+erased.ID.String()+"/personal-data", map[string]string{"confirm": "ERASE"}).
+		AssertRedirect("/contacts")
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Import, error) {
+		undone := models.Import{WorkspaceID: workspace.ID, Kind: "organizations", FileName: "orgs.csv", ImporterID: owner.ID}
+		if err := model.Create(ctx, &undone); err != nil {
+			return undone, err
+		}
+		if err := model.Update(ctx, &undone, db.Values{"undone_at": client.Now()}); err != nil {
+			return undone, err
+		}
+		return undone, model.Update(ctx, &imported, db.Values{"import_id": undone.ID, "deleted_at": client.Now()})
+	})
+
+	trashed(client, owner, 0)
+	restore(client, owner, "contact", twin.ID).AssertNotFound()
+	restore(client, owner, "contact", erased.ID).AssertNotFound()
+	restore(client, owner, "organization", imported.ID).AssertNotFound()
+}
+
+func TestDeletingOffersUndoAndATaskWaitsForItsDeal(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 1_000, nil)
+	reseller := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
+	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+		"kind": {"task"}, "subject": {"Call the finance lead"}, "due_at": {"2026-12-10T09:00"}, "deal_id": {deal.ID.String()},
+	}).AssertRedirectBackWithoutErrors()
+	task := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("subject", "Call the finance lead").First(ctx)
+	})
+
+	client.ActingAs(&owner).From("/activities").Delete("/activities/"+task.ID.String()).
+		AssertFlash("undo", "/records/activity/"+task.ID.String()+"/restoration")
+	client.ActingAs(&owner).Delete("/deals/"+deal.ID.String()).
+		AssertFlash("undo", "/records/deal/"+deal.ID.String()+"/restoration")
+	client.ActingAs(&owner).Delete("/partners/" + reseller.ID.String()).AssertRedirect("/partners")
+	trashed(client, owner, 3)
+
+	restore(client, owner, "activity", task.ID).AssertInvalidMessage("record", "Restore the deal Payroll first.")
+	restore(client, owner, "deal", deal.ID).AssertRedirectBack().AssertValid()
+	restore(client, owner, "activity", task.ID).AssertRedirectBack().AssertValid()
+	restore(client, owner, "partner", reseller.ID).AssertRedirectBack().AssertValid()
+	trashed(client, owner, 0)
+	client.ActingAs(&owner).Get("/partners/" + reseller.ID.String()).AssertOK()
+}
+
+func TestARestoredTeamGivesBackWhatItsMembersSaw(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	mate := tests.MemberOf(t, client, workspace, models.RoleMember)
+	tests.Deal(t, client, workspace, mate, "Mate's", 1_000, nil)
+	setVisibility(t, client, workspace, models.VisibleToTeam)
+	visible := func(n int) {
+		t.Helper()
+		client.ActingAs(&member).Get("/deals?view=list").AssertInertiaMatches(func(props *webtest.JSON) { props.Count("deals.data", n) })
+	}
+	client.ActingAs(&owner).From("/settings/access").Post("/teams", url.Values{
+		"name": {"North"}, "member_ids[]": {member.ID.String(), mate.ID.String()},
+	}).AssertRedirectBack()
+	team := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Team, error) {
+		return model.Query[models.Team]().WhereEq("workspace_id", workspace.ID).WhereEq("name", "North").First(ctx)
+	})
+	visible(1)
+
+	client.ActingAs(&owner).From("/settings/access").Delete("/teams/"+team.ID.String()).
+		AssertFlash("undo", "/records/team/"+team.ID.String()+"/restoration")
+	visible(0)
+	client.ActingAs(&owner).Get("/settings/trash").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("trashed", 1).Equals("trashed.0.entity", "team").Equals("trashed.0.deleter_name", owner.Name)
+	})
+	trashed(client, member, 0)
+	restore(client, member, "team", team.ID).AssertNotFound()
+
+	client.ActingAs(&owner).From("/settings/access").Post("/teams", url.Values{"name": {"north"}}).AssertRedirectBack()
+	restore(client, owner, "team", team.ID).AssertInvalidMessage("record", "Another team is called North. Rename it, then restore this one.")
+	other := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Team, error) {
+		return model.Query[models.Team]().WhereEq("workspace_id", workspace.ID).WhereEq("name", "north").First(ctx)
+	})
+	client.ActingAs(&owner).From("/settings/access").Put("/teams/"+other.ID.String(), url.Values{"name": {"South"}}).AssertRedirectBack()
+
+	restore(client, owner, "team", team.ID).AssertRedirectBack().AssertValid()
+	visible(1)
+	if got := teamMembers(t, client, workspace, "North"); len(got) != 2 {
+		t.Errorf("the restored team has %d members, want 2", len(got))
+	}
+}
+
+func TestARestoredAutomationKeepsItsSwitchAndASequenceResumesItsEnrollments(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	contact := tests.Contact(t, client, workspace, "Amani", new("amani@client.co.ke"))
+	automation := createAutomation(t, client, owner, workspace, map[string]any{
+		"name": "Welcome", "trigger": "deal.created", "active": true,
+		"actions": []map[string]any{{"kind": "create_task", "subject": "Call about {{deal.title}}", "due_in_days": 1}},
+	})
+	client.ActingAs(&owner).From("/automations").PostJSON("/sequences", map[string]any{
+		"name": "Onboarding", "active": true, "stop_on_reply": true,
+		"steps": []map[string]any{{"wait_days": 3, "channel": "email", "subject": "Welcome", "body": "Glad to have you."}},
+	}).AssertRedirectBack()
+	sequence := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Sequence, error) {
+		return model.Query[models.Sequence]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+	client.ActingAs(&owner).From("/contacts/"+contact.ID.String()).
+		Post("/sequences/"+sequence.ID.String()+"/enrollments", url.Values{"contact_id": {contact.ID.String()}}).AssertRedirectBack()
+	enrollment := func() models.SequenceEnrollment {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.SequenceEnrollment, error) {
+			return model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", workspace.ID).First(ctx)
+		})
+	}
+
+	client.ActingAs(&owner).From("/automations").Delete("/automations/" + automation.ID.String()).AssertRedirectBack()
+	client.ActingAs(&owner).From("/automations").Delete("/sequences/" + sequence.ID.String()).AssertRedirectBack()
+	tests.Deal(t, client, workspace, owner, "While deleted", 1_000, nil)
+	if runs := runsOf(t, client, workspace); len(runs) != 0 {
+		t.Fatalf("a deleted automation ran %d times", len(runs))
+	}
+	if stopped := enrollment(); stopped.Status != "stopped" {
+		t.Fatalf("deleting the sequence left its enrollment %s", stopped.Status)
+	}
+	trashed(client, owner, 2)
+
+	restore(client, owner, "automation", automation.ID).AssertRedirectBack().AssertValid()
+	restore(client, owner, "sequence", sequence.ID).AssertRedirectBack().AssertValid()
+
+	tests.Deal(t, client, workspace, owner, "After restoring", 1_000, nil)
+	if runs := runsOf(t, client, workspace); len(runs) != 1 {
+		t.Errorf("the restored automation ran %d times, want 1", len(runs))
+	}
+	if resumed := enrollment(); resumed.Status != "active" || resumed.NextRunAt == nil || resumed.StoppedReason != nil {
+		t.Errorf("the enrollment after restoring = %s, next run %v", resumed.Status, resumed.NextRunAt)
+	}
+}

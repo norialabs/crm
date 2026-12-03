@@ -236,13 +236,22 @@ function ThemeToggle() {
 function Toasts() {
     const { flash } = usePage();
     const [message, setMessage] = useState<string | null>(null);
+    const [undo, setUndo] = useState<string | null>(null);
 
     useEffect(() => {
-        const toast = (flash as Record<string, unknown> | undefined)?.toast;
-        if (typeof toast !== 'string') return;
+        const sent = flash as Record<string, unknown> | undefined;
+        if (typeof sent?.toast !== 'string') return;
 
-        setMessage(toast);
-        const timer = setTimeout(() => setMessage(null), 4000);
+        const restoration = typeof sent.undo === 'string' ? sent.undo : null;
+        setMessage(sent.toast);
+        setUndo(restoration);
+        const timer = setTimeout(
+            () => {
+                setMessage(null);
+                setUndo(null);
+            },
+            restoration ? 8000 : 4000,
+        );
         return () => clearTimeout(timer);
     }, [flash]);
 
@@ -251,9 +260,22 @@ function Toasts() {
     return (
         <div
             role="status"
-            className="fixed right-4 bottom-4 z-50 max-w-sm animate-settle rounded-md border bg-foreground px-4 py-3 text-sm text-background shadow-xl"
+            className="fixed right-4 bottom-4 z-50 flex max-w-sm animate-settle items-center gap-4 rounded-md border bg-foreground px-4 py-3 text-sm text-background shadow-xl"
         >
-            {message}
+            <span>{message}</span>
+            {undo && (
+                <button
+                    type="button"
+                    className="font-semibold underline-offset-2 hover:underline"
+                    onClick={() => {
+                        setMessage(null);
+                        setUndo(null);
+                        router.post(undo, {}, { preserveScroll: true });
+                    }}
+                >
+                    Undo
+                </button>
+            )}
         </div>
     );
 }
@@ -478,6 +500,7 @@ export function SettingsTabs({ current }: { current: string }) {
         { key: 'fields', label: 'Fields and tags', href: '/settings/fields' },
         { key: 'access', label: 'Access and integrations', href: '/settings/access' },
         { key: 'imports', label: 'Imports', href: '/settings/imports' },
+        { key: 'trash', label: 'Deleted', href: '/settings/trash' },
     ];
 
     return (

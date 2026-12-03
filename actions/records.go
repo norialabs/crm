@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 	"uuid"
 
 	"go.laravel.com/date"
@@ -218,7 +220,7 @@ func BulkDelete(ctx context.Context, workspaceID uuid.UUID, entity models.Entity
 	switch entity {
 	case models.EntityDeal:
 		return each(ctx, workspaceID, ids, models.LiveDeals, &outcome, func(deal models.Deal) error {
-			if err := VoidUnpaidCommissions(ctx, deal); err != nil {
+			if err := VoidUnpaidCommissions(ctx, deal, now); err != nil {
 				return err
 			}
 			return model.Update(ctx, &deal, db.Values{"deleted_at": now})
@@ -314,4 +316,297 @@ func each[T any](ctx context.Context, workspaceID uuid.UUID, ids []uuid.UUID, li
 	}
 
 	return *outcome, nil
+}
+
+var Restorable = []models.Entity{
+	models.EntityDeal, models.EntityOrganization, models.EntityContact, models.EntityPartner, models.EntityActivity,
+	models.EntityTeam, models.EntityAutomation, models.EntitySequence,
+}
+
+var managedSettings = []models.Entity{models.EntityTeam, models.EntityAutomation, models.EntitySequence}
+
+const StoppedByDeletion = "The sequence was deleted."
+
+var trashedNames = map[models.Entity]string{
+	models.EntityDeal:         "r.title",
+	models.EntityOrganization: "r.name",
+	models.EntityContact:      "concat_ws(' ', r.first_name, r.last_name)",
+	models.EntityPartner:      "r.name",
+	models.EntityActivity:     "r.subject",
+	models.EntityTeam:         "r.name",
+	models.EntityAutomation:   "r.name",
+	models.EntitySequence:     "r.name",
+}
+
+var restoreParents = map[models.Entity][]models.Entity{
+	models.EntityDeal:     {models.EntityOrganization, models.EntityContact, models.EntityPartner},
+	models.EntityContact:  {models.EntityOrganization, models.EntityPartner},
+	models.EntityActivity: {models.EntityDeal, models.EntityOrganization, models.EntityContact, models.EntityPartner},
+}
+
+var gonePermanently = []string{"merged_into", "erased"}
+
+func ownerColumn(entity models.Entity) string {
+	switch entity {
+	case models.EntityActivity:
+		return "assignee_id"
+	case models.EntityTeam, models.EntityAutomation, models.EntitySequence:
+		return ""
+	}
+
+	return "owner_id"
+}
+
+func trashedClause(entity models.Entity) (string, []any) {
+	if slices.Contains(managedSettings, entity) {
+		return "r.deleted_at IS NOT NULL", nil
+	}
+
+	return `r.deleted_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM record_events e WHERE e.workspace_id = r.workspace_id AND e.entity = ? AND e.record_id = r.id AND e.type IN (?, ?))
+        AND NOT EXISTS (SELECT 1 FROM imports i WHERE i.workspace_id = r.workspace_id AND i.id = r.import_id AND i.undone_at IS NOT NULL)`,
+		[]any{entity, string(entity) + "." + gonePermanently[0], string(entity) + "." + gonePermanently[1]}
+}
+
+type Trashed struct {
+	Entity      models.Entity `json:"entity"`
+	ID          uuid.UUID     `json:"id"`
+	Name        string        `json:"name"`
+	DeletedAt   time.Time     `json:"deleted_at"`
+	DeleterID   *uuid.UUID    `json:"deleter_id"`
+	DeleterName *string       `json:"deleter_name"`
+}
+
+func Trash(ctx context.Context, workspaceID uuid.UUID, deleterID *uuid.UUID) ([]Trashed, error) {
+	var all []Trashed
+	for _, entity := range Restorable {
+		if deleterID != nil && slices.Contains(managedSettings, entity) {
+			continue
+		}
+		clause, args := trashedClause(entity)
+		query := fmt.Sprintf(`SELECT * FROM (
+            SELECT ?::varchar AS entity, r.id, %[2]s AS name, r.deleted_at, d.actor_id AS deleter_id, u.name AS deleter_name
+            FROM %[1]s r
+            LEFT JOIN LATERAL (SELECT e.actor_id FROM record_events e
+                WHERE e.workspace_id = r.workspace_id AND e.entity = ? AND e.record_id = r.id AND e.type = ?
+                ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1) d ON true
+            LEFT JOIN users u ON u.id = d.actor_id
+            WHERE r.workspace_id = ? AND %[3]s) trashed
+            WHERE ?::uuid IS NULL OR deleter_id = ?::uuid
+            ORDER BY deleted_at DESC, id DESC LIMIT 200`, entity.Table(), trashedNames[entity], clause)
+		values := append([]any{entity, entity, string(entity) + ".deleted", workspaceID}, args...)
+		rows, err := db.Select[Trashed](ctx, query, append(values, deleterID, deleterID)...)
+		if err != nil {
+			return nil, fmt.Errorf("trash %s: %w", entity, err)
+		}
+		all = append(all, rows...)
+	}
+
+	slices.SortStableFunc(all, func(a, b Trashed) int { return b.DeletedAt.Compare(a.DeletedAt) })
+
+	return all, nil
+}
+
+func Restore(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, id, restorerID uuid.UUID, anyone bool) error {
+	if !slices.Contains(Restorable, entity) || (!anyone && slices.Contains(managedSettings, entity)) {
+		return &web.Error{Status: http.StatusNotFound}
+	}
+
+	clause, args := trashedClause(entity)
+	found, err := db.Select[Trashed](ctx, fmt.Sprintf(`SELECT ?::varchar AS entity, r.id, %[2]s AS name, r.deleted_at,
+            (SELECT e.actor_id FROM record_events e WHERE e.workspace_id = r.workspace_id AND e.entity = ? AND e.record_id = r.id AND e.type = ?
+                ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1) AS deleter_id
+        FROM %[1]s r WHERE r.workspace_id = ? AND r.id = ? AND %[3]s`, entity.Table(), trashedNames[entity], clause),
+		append([]any{entity, entity, string(entity) + ".deleted", workspaceID, id}, args...)...)
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 || (!anyone && (found[0].DeleterID == nil || *found[0].DeleterID != restorerID)) {
+		return &web.Error{Status: http.StatusNotFound}
+	}
+
+	change, err := restoreLinks(ctx, workspaceID, entity, id)
+	if err != nil {
+		return err
+	}
+
+	var owner *uuid.UUID
+	if column := ownerColumn(entity); column != "" {
+		owner, err = db.SelectOne[*uuid.UUID](ctx, fmt.Sprintf("SELECT %s FROM %s WHERE workspace_id = ? AND id = ?", column, entity.Table()), workspaceID, id)
+		if err != nil {
+			return err
+		}
+	}
+	if owner != nil {
+		seated, err := model.Query[models.Membership]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("user_id", *owner).
+			Scope(models.LiveMemberships).
+			Exists(ctx)
+		if err != nil {
+			return err
+		}
+		if !seated {
+			change[ownerColumn(entity)] = restorerID
+		}
+	}
+
+	switch entity {
+	case models.EntityDeal:
+		return restoreDeal(ctx, workspaceID, id, found[0].DeletedAt, change, restorerID)
+	case models.EntityOrganization:
+		_, err = restoreRow[models.Organization](ctx, workspaceID, id, change)
+	case models.EntityContact:
+		_, err = restoreRow[models.Contact](ctx, workspaceID, id, change)
+	case models.EntityPartner:
+		_, err = restoreRow[models.Partner](ctx, workspaceID, id, change)
+	case models.EntityActivity:
+		_, err = restoreRow[models.Activity](ctx, workspaceID, id, change)
+	case models.EntityTeam:
+		err = restoreTeam(ctx, workspaceID, id, found[0].Name, change)
+	case models.EntityAutomation:
+		_, err = restoreRow[models.Automation](ctx, workspaceID, id, change)
+	case models.EntitySequence:
+		err = restoreSequence(ctx, workspaceID, id, change)
+	}
+
+	return err
+}
+
+func restoreTeam(ctx context.Context, workspaceID, id uuid.UUID, name string, change db.Values) error {
+	taken, err := model.Query[models.Team]().
+		WhereEq("workspace_id", workspaceID).
+		WhereRaw("lower(name) = lower(?)", name).
+		Scope(models.LiveTeams).
+		Exists(ctx)
+	if err != nil {
+		return err
+	}
+	if taken {
+		return &web.InputError{Fields: validation.Errors{{
+			Field:    "record",
+			Messages: []string{fmt.Sprintf("Another team is called %s. Rename it, then restore this one.", name)},
+		}}}
+	}
+
+	_, err = restoreRow[models.Team](ctx, workspaceID, id, change)
+
+	return err
+}
+
+func restoreSequence(ctx context.Context, workspaceID, id uuid.UUID, change db.Values) error {
+	sequence, err := restoreRow[models.Sequence](ctx, workspaceID, id, change)
+	if err != nil || !sequence.Active {
+		return err
+	}
+
+	_, err = db.Exec(ctx, `UPDATE sequence_enrollments e SET status = 'active', next_run_at = ?, stopped_reason = NULL, updated_at = ?
+        WHERE e.workspace_id = ? AND e.sequence_id = ? AND e.status = 'stopped' AND e.stopped_reason = ?
+          AND NOT EXISTS (SELECT 1 FROM sequence_enrollments live WHERE live.workspace_id = e.workspace_id
+              AND live.sequence_id = e.sequence_id AND live.contact_id = e.contact_id AND live.status = 'active')`,
+		date.Now(ctx), date.Now(ctx), workspaceID, id, StoppedByDeletion)
+
+	return err
+}
+
+func restoreLinks(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, id uuid.UUID) (db.Values, error) {
+	type linked struct {
+		ID      uuid.UUID `json:"id"`
+		Name    string    `json:"name"`
+		Deleted bool      `json:"deleted"`
+		Gone    bool      `json:"gone"`
+	}
+
+	change := db.Values{}
+	for _, parent := range restoreParents[entity] {
+		clause, args := trashedClause(parent)
+		rows, err := db.Select[linked](ctx, fmt.Sprintf(`SELECT r.id, %[3]s AS name, r.deleted_at IS NOT NULL AS deleted, r.deleted_at IS NOT NULL AND NOT (%[4]s) AS gone
+            FROM %[1]s r JOIN %[2]s c ON c.workspace_id = r.workspace_id AND c.%[5]s = r.id
+            WHERE c.workspace_id = ? AND c.id = ?`, parent.Table(), entity.Table(), trashedNames[parent], clause, parent.Column()),
+			append(args, workspaceID, id)...)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) == 0 || !rows[0].Deleted {
+			continue
+		}
+		if rows[0].Gone {
+			change[parent.Column()] = nil
+			continue
+		}
+
+		return nil, &web.InputError{Fields: validation.Errors{{
+			Field:    "record",
+			Messages: []string{fmt.Sprintf("Restore the %s %s first.", parent, rows[0].Name)},
+		}}}
+	}
+
+	return change, nil
+}
+
+func restoreRow[T any](ctx context.Context, workspaceID, id uuid.UUID, change db.Values) (T, error) {
+	record, err := model.Query[T]().
+		WhereEq("workspace_id", workspaceID).
+		WhereEq("id", id).
+		WhereNotNull("deleted_at").
+		First(ctx)
+	if err != nil {
+		return record, err
+	}
+
+	change["deleted_at"] = nil
+
+	return record, model.Update(ctx, &record, change)
+}
+
+func restoreDeal(ctx context.Context, workspaceID, id uuid.UUID, deletedAt time.Time, change db.Values, restorerID uuid.UUID) error {
+	deal, err := restoreRow[models.Deal](ctx, workspaceID, id, change)
+	if err != nil {
+		return err
+	}
+
+	if deal.Status == models.DealWon {
+		voided, err := model.Query[models.Commission]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("deal_id", deal.ID).
+			WhereEq("status", models.CommissionVoid).
+			WhereEq("voided_at", deletedAt).
+			Get(ctx)
+		if err != nil {
+			return err
+		}
+		for _, commission := range voided {
+			status := models.CommissionAccrued
+			if commission.ApprovedAt != nil {
+				status = models.CommissionApproved
+			}
+			if err := model.Update(ctx, &commission, db.Values{"status": status, "voided_at": nil}); err != nil {
+				return err
+			}
+		}
+	}
+
+	if deal.Status != models.DealOpen {
+		return nil
+	}
+
+	stage, err := liveStageFor(ctx, workspaceID, deal)
+	if err != nil {
+		return err
+	}
+	_, err = MoveToStage(ctx, deal, stage, restorerID)
+
+	return err
+}
+
+func liveStageFor(ctx context.Context, workspaceID uuid.UUID, deal models.Deal) (models.PipelineStage, error) {
+	return model.Query[models.PipelineStage]().
+		WhereEq("workspace_id", workspaceID).
+		Scope(models.ActiveStages).
+		WhereRaw("EXISTS (SELECT 1 FROM pipelines p WHERE p.workspace_id = pipeline_stages.workspace_id AND p.id = pipeline_stages.pipeline_id AND p.archived_at IS NULL)").
+		OrderByRaw("(id = ?) DESC, (pipeline_id = ?) DESC", deal.PipelineStageID, deal.PipelineID).
+		OrderByRaw("(SELECT p.position FROM pipelines p WHERE p.workspace_id = pipeline_stages.workspace_id AND p.id = pipeline_stages.pipeline_id)").
+		OrderBy("position").
+		OrderBy("id").
+		First(ctx)
 }

@@ -274,9 +274,6 @@ func DestroyTeam(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		if _, err := db.Exec(ctx, "DELETE FROM team_members WHERE workspace_id = ? AND team_id = ?", tenant.WorkspaceID, team.ID); err != nil {
-			return err
-		}
 
 		return model.Update(ctx, &team, db.Values{"deleted_at": date.Now(ctx)})
 	})
@@ -284,7 +281,7 @@ func DestroyTeam(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Team removed.")
+	lookups.Deleted(r, models.EntityTeam, id, "Team removed.")
 
 	return web.Back()
 }

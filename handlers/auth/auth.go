@@ -216,7 +216,74 @@ func Login(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return finishSignIn(r, *user)
+	return secondStepAfterPassword(r, *user)
+}
+
+func secondStepAfterPassword(r *web.Request, user models.User) *web.Response {
+	r.Session().Put(pendingFactorKey, user.ID.String())
+	r.Session().Put(pendingAfterPassword, true)
+
+	if !user.HasTwoFactor() {
+		hasPasskeys, err := model.Query[models.Passkey]().WhereEq("user_id", user.ID).Exists(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		if !hasPasskeys {
+			if response := sendFactorCode(r, user); response != nil {
+				return response
+			}
+		}
+	}
+
+	return web.Redirect(urls.To(r, "/login/two-factor"))
+}
+
+func emailCodeOffered(r *web.Request, user models.User) bool {
+	afterPassword, _ := r.Session().Value[bool](pendingAfterPassword)
+
+	return afterPassword && !user.HasTwoFactor()
+}
+
+func factorCodeKey(user models.User) string {
+	return "two-factor-email:" + user.ID.String()
+}
+
+func sendFactorCode(r *web.Request, user models.User) *web.Response {
+	if _, err := rate.Attempt(r, "two-factor-email:send:"+user.ID.String(), rate.Per(3, 10*time.Minute)); err != nil {
+		if _, over := errors.AsType[*rate.TooManyAttemptsError](err); over {
+			return web.Invalid("email_code", "Too many codes asked for. Wait a few minutes, then try again.")
+		}
+
+		return web.Fail(err)
+	}
+
+	code := generateCode()
+	if err := cache.Put(r, factorCodeKey(user), actions.HashToken(code), codeMinutes*time.Minute); err != nil {
+		return web.Fail(err)
+	}
+	if err := notifications.SignInCode(r, user.Email, code, codeMinutes, urls.To(r, "/login/two-factor")); err != nil {
+		return web.Fail(err)
+	}
+
+	return nil
+}
+
+func SendFactorCode(r *web.Request) *web.Response {
+	user, ok, err := pendingUser(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok || !emailCodeOffered(r, user) {
+		return web.RedirectRoute("login")
+	}
+
+	if response := sendFactorCode(r, user); response != nil {
+		return response
+	}
+
+	inertia.Flash(r, "status", "A new code is on its way to "+user.Email+".")
+
+	return web.Redirect(urls.To(r, "/login/two-factor"))
 }
 
 func ShowRegister(r *web.Request) *web.Response {
@@ -832,10 +899,11 @@ func optional(value string) *string {
 }
 
 const (
-	pendingFactorKey  = "two_factor_user"
-	passkeyChallenge  = "passkey_challenge"
-	passkeyAttempts   = 5
-	passkeyRegistered = "passkey_registration"
+	pendingFactorKey     = "two_factor_user"
+	pendingAfterPassword = "two_factor_after_password"
+	passkeyChallenge     = "passkey_challenge"
+	passkeyAttempts      = 5
+	passkeyRegistered    = "passkey_registration"
 )
 
 func finishSignIn(r *web.Request, user models.User) *web.Response {
@@ -846,6 +914,7 @@ func finishSignIn(r *web.Request, user models.User) *web.Response {
 
 	if needsFactor {
 		r.Session().Put(pendingFactorKey, user.ID.String())
+		r.Session().Forget(pendingAfterPassword)
 
 		return web.Redirect(urls.To(r, "/login/two-factor"))
 	}
@@ -904,22 +973,32 @@ func ShowChallenge(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	codeSent, _, err := cache.Get[string](r, factorCodeKey(user))
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("auth/TwoFactor", inertia.Props{
 		"email":        user.Email,
 		"has_code":     user.HasTwoFactor(),
 		"has_passkeys": hasPasskeys,
+		"email_code":   emailCodeOffered(r, user),
+		"code_sent":    codeSent != "",
+		"minutes":      codeMinutes,
 	})
 }
 
 type FactorAttempt struct {
 	Code         *string `json:"code"`
 	RecoveryCode *string `json:"recovery_code"`
+	EmailCode    *string `json:"email_code"`
 }
 
 func (f *FactorAttempt) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Code, rule.Max(16)),
 		rule.Field(&f.RecoveryCode, rule.Max(32)),
+		rule.Field(&f.EmailCode, rule.Max(16)),
 	)
 }
 
@@ -933,7 +1012,11 @@ func VerifyChallenge(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if !ok || !user.HasTwoFactor() {
+	if !ok {
+		return web.RedirectRoute("login")
+	}
+	byEmail := form.EmailCode != nil
+	if (byEmail && !emailCodeOffered(r, user)) || (!byEmail && !user.HasTwoFactor()) {
 		return web.RedirectRoute("login")
 	}
 
@@ -949,6 +1032,17 @@ func VerifyChallenge(r *web.Request) *web.Response {
 
 	passed, change := false, db.Values{}
 	switch {
+	case byEmail:
+		expected, found, err := cache.Get[string](r, factorCodeKey(user))
+		if err != nil {
+			return web.Fail(err)
+		}
+		passed = found && expected == actions.HashToken(strings.TrimSpace(*form.EmailCode))
+		if passed {
+			if err := cache.Forget(r, factorCodeKey(user)); err != nil {
+				return web.Fail(err)
+			}
+		}
 	case form.RecoveryCode != nil && user.TwoFactorRecoveryCodes != nil:
 		left, used := factors.UseRecoveryCode(user.TwoFactorRecoveryCodes.Value, *form.RecoveryCode)
 		passed, change["two_factor_recovery_codes"] = used, left
@@ -962,15 +1056,20 @@ func VerifyChallenge(r *web.Request) *web.Response {
 			return web.Fail(err)
 		}
 		field := "code"
-		if form.RecoveryCode != nil {
+		switch {
+		case byEmail:
+			field = "email_code"
+		case form.RecoveryCode != nil:
 			field = "recovery_code"
 		}
 
 		return web.Invalid(field, "That code didn't work.")
 	}
 
-	if err := model.Update(r, &user, change); err != nil {
-		return web.Fail(err)
+	if len(change) > 0 {
+		if err := model.Update(r, &user, change); err != nil {
+			return web.Fail(err)
+		}
 	}
 	if err := rate.Clear(r, key); err != nil {
 		return web.Fail(err)
@@ -981,6 +1080,7 @@ func VerifyChallenge(r *web.Request) *web.Response {
 
 func completeFactor(r *web.Request, user models.User) *web.Response {
 	r.Session().Forget(pendingFactorKey)
+	r.Session().Forget(pendingAfterPassword)
 	if err := auth.Login(r, &user, true); err != nil {
 		return web.Fail(err)
 	}
@@ -1085,6 +1185,7 @@ func PasskeySignIn(r *web.Request) *web.Response {
 	}
 
 	r.Session().Forget(pendingFactorKey)
+	r.Session().Forget(pendingAfterPassword)
 	if err := auth.Login(r, &user, true); err != nil {
 		return web.Fail(err)
 	}

@@ -151,6 +151,7 @@ func createWorkspaceTables(ctx context.Context) error {
             WHEN 'team' THEN owner IS NULL OR owner = app_viewer_id() OR EXISTS (
                 SELECT 1 FROM team_members mine JOIN team_members theirs
                     ON theirs.workspace_id = mine.workspace_id AND theirs.team_id = mine.team_id
+                    JOIN teams t ON t.workspace_id = mine.workspace_id AND t.id = mine.team_id AND t.deleted_at IS NULL
                 WHERE mine.workspace_id = app_workspace_id() AND mine.user_id = app_viewer_id() AND theirs.user_id = owner)
             ELSE true
         END

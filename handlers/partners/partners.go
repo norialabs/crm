@@ -450,7 +450,7 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Partner deleted.")
+	lookups.Deleted(r, models.EntityPartner, id, "Partner deleted.")
 
 	return web.Redirect(tenant.Path("/partners"))
 }

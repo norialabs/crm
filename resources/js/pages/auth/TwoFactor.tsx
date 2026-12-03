@@ -1,5 +1,5 @@
-import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ArrowRight, Fingerprint, LifeBuoy, Smartphone } from 'lucide-react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { ArrowRight, Fingerprint, LifeBuoy, Mail, Smartphone } from 'lucide-react';
 import { useState } from 'react';
 import { StatusNote } from '@/components/auth';
 import { Button, Field, Input } from '@/components/ui';
@@ -9,13 +9,19 @@ interface Props {
     email: string;
     has_code: boolean;
     has_passkeys: boolean;
+    email_code: boolean;
+    code_sent: boolean;
+    minutes: number;
 }
 
-export default function TwoFactor({ email, has_code, has_passkeys }: Props) {
+export default function TwoFactor({ email, has_code, has_passkeys, email_code, code_sent, minutes }: Props) {
     const [recovery, setRecovery] = useState(false);
     const [passkeyError, setPasskeyError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const form = useForm({ code: '', recovery_code: '' });
+    const emailed = useForm({ email_code: '' });
+    const resend = useForm({});
+    const errors = usePage().props.errors as Record<string, string>;
 
     const passkey = async () => {
         setPasskeyError(null);
@@ -37,7 +43,13 @@ export default function TwoFactor({ email, has_code, has_passkeys }: Props) {
                     <h1 className="font-display text-[2rem] leading-tight font-semibold tracking-tight">
                         Confirm it's you
                     </h1>
-                    <p className="text-[15px] text-muted-foreground">{email} has a second step turned on.</p>
+                    <p className="text-[15px] text-muted-foreground">
+                        {email_code
+                            ? code_sent
+                                ? `Enter the code we emailed to ${email}. It works for ${minutes} minutes.`
+                                : `Signing in with a password takes a second step for ${email}.`
+                            : `${email} has a second step turned on.`}
+                    </p>
                 </div>
                 <StatusNote />
 
@@ -54,6 +66,54 @@ export default function TwoFactor({ email, has_code, has_passkeys }: Props) {
                         </Button>
                         {passkeyError && <p className="text-sm text-destructive">{passkeyError}</p>}
                     </div>
+                )}
+
+                {email_code && code_sent && (
+                    <form
+                        className="space-y-5"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            emailed.post('/login/two-factor');
+                        }}
+                    >
+                        <Field label="Code from your email" error={errors.email_code}>
+                            <Input
+                                autoFocus
+                                inputMode="numeric"
+                                autoComplete="one-time-code"
+                                placeholder="123456"
+                                className="figure tracking-[0.3em]"
+                                value={emailed.data.email_code}
+                                onChange={(event) =>
+                                    emailed.setData('email_code', event.target.value.replace(/\D/g, '').slice(0, 6))
+                                }
+                            />
+                        </Field>
+                        <Button
+                            type="submit"
+                            tone="primary"
+                            className="w-full"
+                            loading={emailed.processing}
+                            iconAfter={<ArrowRight />}
+                        >
+                            Continue
+                        </Button>
+                    </form>
+                )}
+
+                {email_code && (
+                    <Button
+                        tone={code_sent ? 'ghost' : 'secondary'}
+                        className="w-full"
+                        icon={<Mail />}
+                        loading={resend.processing}
+                        onClick={() => resend.post('/login/two-factor/email')}
+                    >
+                        {code_sent ? 'Send a new code' : 'Email me a code'}
+                    </Button>
+                )}
+                {email_code && !code_sent && errors.email_code && (
+                    <p className="text-sm text-destructive">{errors.email_code}</p>
                 )}
 
                 {has_code && (

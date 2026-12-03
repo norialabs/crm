@@ -6,6 +6,8 @@ import { Button, Field, Input, PasswordInput } from '@/components/ui';
 import { passkeysSupported, authenticateWithPasskey } from '@/lib/passkeys';
 
 const linkClass = 'font-medium text-primary underline-offset-4 hover:underline';
+const quietOption =
+    'flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline disabled:opacity-50 [&_svg]:size-3.5';
 
 export default function Login({ providers }: { providers: SignInProvider[] }) {
     const [usePassword, setUsePassword] = useState(false);
@@ -39,18 +41,7 @@ export default function Login({ providers }: { providers: SignInProvider[] }) {
 
                 <div className="space-y-6">
                     <ProviderButtons providers={providers} />
-                    {passkeysSupported() && (
-                        <Button
-                            className="w-full"
-                            icon={<Fingerprint />}
-                            loading={signingIn}
-                            onClick={signInWithPasskey}
-                        >
-                            Passkey
-                        </Button>
-                    )}
-                    {passkeyError && <p className="text-sm text-destructive">{passkeyError}</p>}
-                    <OrDivider />
+                    {providers.length > 0 && <OrDivider />}
 
                     <form
                         className="space-y-5"
@@ -108,17 +99,31 @@ export default function Login({ providers }: { providers: SignInProvider[] }) {
                         >
                             {usePassword ? 'Sign in' : 'Get OTP'}
                         </Button>
-                        <button
-                            type="button"
-                            className="mx-auto flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline [&_svg]:size-3.5"
-                            onClick={() => {
-                                setUsePassword(!usePassword);
-                                form.clearErrors();
-                            }}
-                        >
-                            {usePassword ? <Mail /> : <KeyRound />}
-                            {usePassword ? 'Use OTP' : 'Use password'}
-                        </button>
+                        <div className="flex items-center justify-center gap-5">
+                            {passkeysSupported() && (
+                                <button
+                                    type="button"
+                                    className={quietOption}
+                                    disabled={signingIn}
+                                    onClick={signInWithPasskey}
+                                >
+                                    <Fingerprint />
+                                    Use passkey
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                className={quietOption}
+                                onClick={() => {
+                                    setUsePassword(!usePassword);
+                                    form.clearErrors();
+                                }}
+                            >
+                                {usePassword ? <Mail /> : <KeyRound />}
+                                {usePassword ? 'Use OTP' : 'Use password'}
+                            </button>
+                        </div>
+                        {passkeyError && <p className="text-center text-sm text-destructive">{passkeyError}</p>}
                     </form>
                 </div>
 

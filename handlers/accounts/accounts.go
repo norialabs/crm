@@ -391,7 +391,7 @@ func DestroyOrganization(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Organization deleted.")
+	lookups.Deleted(r, models.EntityOrganization, id, "Organization deleted.")
 
 	return web.Redirect(tenant.Path("/organizations"))
 }
@@ -678,7 +678,7 @@ func DestroyContact(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Contact deleted.")
+	lookups.Deleted(r, models.EntityContact, id, "Contact deleted.")
 
 	return web.Redirect(tenant.Path("/contacts"))
 }
