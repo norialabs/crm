@@ -21,11 +21,8 @@ type AI struct {
 }
 
 type Mailboxes struct {
-	GoogleClientID        string
-	GoogleClientSecret    string
-	MicrosoftClientID     string
-	MicrosoftClientSecret string
-	MicrosoftTenant       string
+	GoogleClientID     string
+	GoogleClientSecret string
 }
 
 type Reach struct {
@@ -64,11 +61,8 @@ func New(env *config.Env, app *laravel.App) Services {
 			SigninFallback: env.String("MAIL_SIGNIN_FALLBACK", ""),
 		},
 		Mailboxes: Mailboxes{
-			GoogleClientID:        env.String("GOOGLE_CLIENT_ID", ""),
-			GoogleClientSecret:    env.String("GOOGLE_CLIENT_SECRET", ""),
-			MicrosoftClientID:     env.String("MICROSOFT_CLIENT_ID", ""),
-			MicrosoftClientSecret: env.String("MICROSOFT_CLIENT_SECRET", ""),
-			MicrosoftTenant:       env.String("MICROSOFT_TENANT", "common"),
+			GoogleClientID:     env.String("GOOGLE_CLIENT_ID", ""),
+			GoogleClientSecret: env.String("GOOGLE_CLIENT_SECRET", ""),
 		},
 		AI: AI{
 			APIKey:  env.String("OPENROUTER_API_KEY", ""),

@@ -259,8 +259,7 @@ func TestConnectingAMailboxStoresItOnceAndSyncsIt(t *testing.T) {
 	}
 	queued.AssertPushed(func(job queuetest.Job[jobs.SyncMailbox]) bool { return job.Job.ConnectionID == connections[0].ID })
 
-	browser.WithoutRedirects().From("/account").Get("/mailboxes/microsoft/connect").AssertRedirectBack()
-	browser.Get("/mailboxes/yahoo/connect").AssertNotFound()
+	browser.Get("/mailboxes/microsoft/connect").AssertNotFound()
 }
 
 func TestOnlyTheOwnerOfAMailboxSyncsOrDisconnectsIt(t *testing.T) {
@@ -457,37 +456,16 @@ func TestAMeetingThatAlreadyHappenedIsLoggedAsDone(t *testing.T) {
 	}
 }
 
-func TestAMeetingGoesToOutlookAndARefusalAsksForAReconnect(t *testing.T) {
+func TestACalendarThatRefusesWritesAsksForAReconnect(t *testing.T) {
 	client := tests.New(t)
-	http := httpclienttest.New(client).Respond("graph.microsoft.com/v1.0/me/events", httpclienttest.NewSequence(
-		httpclienttest.JSON(map[string]any{"id": "AAMk-1"}),
-		httpclienttest.Status(403),
-	))
+	httpclienttest.New(client).Respond("www.googleapis.com/calendar/v3/calendars/primary/events*", httpclienttest.Status(403))
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	connection := connectedMailbox(t, client, workspace, owner, "microsoft")
-	meeting := func(subject string) {
-		client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
-			"kind": {"meeting"}, "subject": {subject}, "due_at": {"2026-12-10T09:00"},
-		}).AssertRedirectBackWithoutErrors()
-	}
+	connection := connectedMailbox(t, client, workspace, owner, "google")
 
-	meeting("Board review")
-	http.AssertSent(func(req *httpclienttest.Request) bool {
-		var body map[string]any
-		_ = json.Unmarshal(req.Body, &body)
-		start, _ := body["start"].(map[string]any)
+	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+		"kind": {"meeting"}, "subject": {"Board review"}, "due_at": {"2026-12-10T09:00"},
+	}).AssertRedirectBackWithoutErrors()
 
-		return body["subject"] == "Board review" && start["dateTime"] == "2026-12-10T06:00:00" && start["timeZone"] == "UTC"
-	})
-
-	stored := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
-		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("subject", "Board review").First(ctx)
-	})
-	if stored.Source == nil || *stored.Source != "microsoft_calendar" || stored.ExternalID == nil || *stored.ExternalID != "AAMk-1" {
-		t.Fatalf("the Outlook event was not kept: source %v, external id %v", stored.Source, stored.ExternalID)
-	}
-
-	meeting("Second review")
 	refused := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.MailboxConnection, error) {
 		return model.Find[models.MailboxConnection](ctx, connection.ID)
 	})

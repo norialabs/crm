@@ -350,14 +350,7 @@ export function MailboxesPanel({
                 >
                     Connect Google
                 </Button>
-                <Button
-                    size="sm"
-                    disabled={!providers.microsoft}
-                    onClick={() => router.get(`${base}/mailboxes/microsoft/connect`)}
-                >
-                    Connect Microsoft 365
-                </Button>
-                {!providers.google && !providers.microsoft && (
+                {!providers.google && (
                     <span className="text-xs text-muted-foreground">
                         Mailbox connections aren't set up on this server yet.
                     </span>
@@ -380,7 +373,7 @@ export function MailboxesPanel({
                                     </Badge>
                                 </p>
                                 <p className="figure text-[11px] text-muted-foreground">
-                                    {mailbox.provider === 'google' ? 'Google' : 'Microsoft 365'} -{' '}
+                                    Google -{' '}
                                     {mailbox.calendar_synced_at
                                         ? `synced ${ago(mailbox.calendar_synced_at)}`
                                         : 'waiting for the first sync'}

@@ -48,7 +48,7 @@ type signInProvider struct {
 	Label string          `json:"label"`
 }
 
-var signInProviderList = []signInProvider{{Name: social.Google, Label: "Google"}, {Name: social.Microsoft, Label: "Microsoft"}}
+var signInProviderList = []signInProvider{{Name: social.Google, Label: "Google"}}
 
 type pendingSignUp struct {
 	Email    string  `json:"email"`
@@ -669,8 +669,7 @@ func ShowAccount(r *web.Request) *web.Response {
 	return inertia.Render("account/Show", inertia.Props{
 		"mailboxes": connections,
 		"mailbox_providers": map[string]bool{
-			mailboxes.Google:    mailboxes.Configured(r, mailboxes.Google),
-			mailboxes.Microsoft: mailboxes.Configured(r, mailboxes.Microsoft),
+			mailboxes.Google: mailboxes.Configured(r, mailboxes.Google),
 		},
 		"account":       map[string]string{"name": user.Name, "email": user.Email},
 		"has_password":  user.Password != nil,
@@ -846,8 +845,6 @@ func oauthClient(configured config.Social, provider social.Provider) *config.OAu
 		return configured.Google
 	case social.GitHub:
 		return configured.GitHub
-	case social.Microsoft:
-		return configured.Microsoft
 	}
 
 	return nil

@@ -458,7 +458,7 @@ export interface Message {
 
 export interface MailboxConnection {
     id: Uuid;
-    provider: 'google' | 'microsoft';
+    provider: 'google';
     email: string;
     status: 'active' | 'error';
     last_error: string | null;

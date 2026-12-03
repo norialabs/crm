@@ -386,7 +386,7 @@ func Connect(r *web.Request) *web.Response {
 	}
 
 	provider := r.PathValue("provider")
-	if provider != mailboxes.Google && provider != mailboxes.Microsoft {
+	if provider != mailboxes.Google {
 		return web.Abort(http.StatusNotFound)
 	}
 

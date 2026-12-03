@@ -17,7 +17,7 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   notes and messages every five minutes with `google/gemini-embedding-2` (pgvector `halfvec`). Search,
   Ask and MCP return every word match first, unchanged, then up to 10 meaning matches. The vector half
   is an exact search with no approximate index, so it never drops a match.
-- Access: teams and record visibility (enforced by Postgres RLS), Google and Microsoft sign-in, emailed-code
+- Access: teams and record visibility (enforced by Postgres RLS), Google sign-in, emailed-code
   sign-in, password sign-in with a mandatory second step, two-factor, passkeys, signed-in devices,
   API tokens with a REST API, webhooks.
 - Sales: quotes with a public accept page and a server-made PDF (downloaded from the quote and its
@@ -25,8 +25,8 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   PDF comes from the dependency-free writer in `pdf/`, which embeds Noto Sans (SIL Open Font
   License, `pdf/fonts/OFL.txt`) subset to the glyphs used, so Latin, Greek and Cyrillic text prints
   and copies correctly. Scripts outside those, such as Chinese or Arabic, print as question marks.
-- Messages: Gmail and Outlook sync and sending, two-way WhatsApp and SMS through Reach, inbox.
-- Calendars: meetings import from Google and Outlook, and a meeting logged in the CRM is written to
+- Messages: Gmail sync and sending, two-way WhatsApp and SMS through Reach, inbox.
+- Calendars: meetings import from Google Calendar, and a meeting logged in the CRM is written to
   the assignee's calendar, updated and deleted with it (`jobs.PushMeeting`). No invitation goes to
   the contact. Mailboxes connected before calendar writes must be connected again.
 - Dashboard: pipeline, wins, win rate and commission readouts, the month's forecast against quota,
@@ -72,10 +72,6 @@ once in the browser and fix what breaks.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: the Google button appears on the sign-in page. Sign in
   with Google, then connect Gmail from Your account and run a sync. Meetings with known contacts
   should land on their timelines.
-- `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT`: the Microsoft button appears
-  on the sign-in page and Outlook mailboxes can connect. Register both `/auth/microsoft/callback` and
-  `/mailboxes/callback` as Web redirect URIs, and add the `xms_edov` optional claim so work accounts'
-  addresses count as verified.
 - Reach: send a real WhatsApp or SMS from a contact, and point a Reach webhook at the address shown
   in Settings to receive replies.
 - Passkeys: add one from Your account with a real device in Chrome, sign out, and sign in with it.
@@ -88,8 +84,14 @@ works, goes ahead of reshaping screens.
 
 ## Sign-in
 
-Google (then Microsoft) first, an emailed one-time code second, and a password last. A password never
+Google first, an emailed one-time code second, and a password last. A password never
 signs in alone: it is followed by the authenticator app, a passkey, or an emailed code.
+
+## Microsoft
+
+Microsoft sign-in and Outlook mailboxes were built, then removed until a client uses Microsoft 365.
+Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, the Graph code in
+`mailboxes/`, the `MICROSOFT_*` settings in `services/`, the Outlook mark and button, and their tests.
 
 ## Outside this repo
 
