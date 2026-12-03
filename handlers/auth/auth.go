@@ -28,8 +28,8 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
-	"app/handlers/lookups"
 	"app/models"
+	"app/money"
 	"app/notifications"
 	"app/tenancy"
 )
@@ -76,7 +76,7 @@ func (f *SignUp) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(128)),
 		rule.Field(&f.Workspace, rule.Required, rule.Max(128)).Label("workspace name"),
-		rule.Field(&f.Currency, rule.Required, lookups.Matches(`\A[A-Z]{3}\z`)),
+		rule.Field(&f.Currency, rule.Required, rule.In(money.Codes()...)),
 	)
 }
 

@@ -145,8 +145,7 @@ func AccrueCommission(ctx context.Context, deal models.Deal) (*models.Commission
 		return nil, nil
 	}
 
-	rate := new(big.Int).Mul(big.NewInt(amount), big.NewInt(10_000))
-	rate.Quo(rate, big.NewInt(deal.ValueMinor))
+	rate := models.QuoRounded(new(big.Int).Mul(big.NewInt(amount), big.NewInt(10_000)), big.NewInt(deal.ValueMinor))
 	rateBps := int32(10_000)
 	if rate.IsInt64() && rate.Int64() >= -1<<31 && rate.Int64() < 1<<31 {
 		rateBps = int32(rate.Int64())

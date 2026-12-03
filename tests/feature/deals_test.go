@@ -61,8 +61,8 @@ func TestCreatingADealRecordsWhereItOpened(t *testing.T) {
 			Get(ctx)
 	})
 
-	if deal.ValueMinor != 125_050 {
-		t.Errorf("value_minor = %d, want 125050", deal.ValueMinor)
+	if deal.ValueMinor != 1_251 {
+		t.Errorf("value_minor = %d, want 1251", deal.ValueMinor)
 	}
 	if deal.PipelineStageID != stage.ID {
 		t.Errorf("pipeline_stage_id = %s, want %s", deal.PipelineStageID, stage.ID)
@@ -267,6 +267,26 @@ func TestReopeningVoidsUnpaidCommissionAndWinningAgainAccruesAfresh(t *testing.T
 	}
 }
 
+func TestCommissionRoundsToTheNearestShilling(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_250)
+	halfUp := tests.Deal(t, client, workspace, owner, "Half up", 1_004, &reseller.ID)
+	down := tests.Deal(t, client, workspace, owner, "Down", 1_003, &reseller.ID)
+
+	for _, deal := range []models.Deal{halfUp, down} {
+		page := tests.Path(workspace, "/deals/"+deal.ID.String())
+		client.ActingAs(&owner).From(page).Post(page+"/outcome", url.Values{"outcome": {"won"}}).AssertRedirectBack()
+	}
+
+	if got := dealCommissions(t, client, workspace, halfUp)[0].AmountMinor; got != 126 {
+		t.Errorf("12.5%% of Ksh 1,004 = %d, want 126", got)
+	}
+	if got := dealCommissions(t, client, workspace, down)[0].AmountMinor; got != 125 {
+		t.Errorf("12.5%% of Ksh 1,003 = %d, want 125", got)
+	}
+}
+
 func TestRemovingTheLastLineKeepsTheValueItHad(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
@@ -289,12 +309,12 @@ func TestRemovingTheLastLineKeepsTheValueItHad(t *testing.T) {
 			WhereEq("deal_id", sold.ID).
 			First(ctx)
 	})
-	if line.UnitPriceMinor != 2_500 {
-		t.Errorf("unit_price_minor = %d, want 2500", line.UnitPriceMinor)
+	if line.UnitPriceMinor != 25 {
+		t.Errorf("unit_price_minor = %d, want 25", line.UnitPriceMinor)
 	}
 
-	if valued := findDeal(t, client, workspace, sold); valued.ValueMinor != 7_500 {
-		t.Errorf("value_minor = %d, want 7500", valued.ValueMinor)
+	if valued := findDeal(t, client, workspace, sold); valued.ValueMinor != 75 {
+		t.Errorf("value_minor = %d, want 75", valued.ValueMinor)
 	}
 
 	client.ActingAs(&owner).
@@ -302,8 +322,8 @@ func TestRemovingTheLastLineKeepsTheValueItHad(t *testing.T) {
 		Delete(page + "/products/" + line.ID.String()).
 		AssertRedirectBack()
 
-	if after := findDeal(t, client, workspace, sold); after.ValueMinor != 7_500 {
-		t.Errorf("value_minor after removing the line = %d, want 7500", after.ValueMinor)
+	if after := findDeal(t, client, workspace, sold); after.ValueMinor != 75 {
+		t.Errorf("value_minor after removing the line = %d, want 75", after.ValueMinor)
 	}
 }
 

@@ -98,7 +98,7 @@ func Show(r *web.Request) *web.Response {
 		pipeline, err := db.SelectOne[Pipeline](ctx,
 			`SELECT count(*)::bigint AS open_deals,
 			        coalesce(sum(d.value_minor), 0)::bigint AS open_value_minor,
-			        coalesce(sum(d.value_minor * s.probability / 100), 0)::bigint AS weighted_value_minor
+			        coalesce(sum(round(d.value_minor * s.probability / 100.0)), 0)::bigint AS weighted_value_minor
 			 FROM deals d
 			 JOIN pipeline_stages s ON s.workspace_id = d.workspace_id AND s.id = d.pipeline_stage_id
 			 WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = 'open'`,

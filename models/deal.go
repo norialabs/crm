@@ -80,16 +80,23 @@ func LiveDealProducts(q *model.Builder[DealProduct]) *model.Builder[DealProduct]
 func (line DealProduct) TotalMinor() int64 {
 	gross := new(big.Int).Mul(big.NewInt(line.UnitPriceMinor), big.NewInt(int64(line.Quantity)))
 	net := gross.Mul(gross, big.NewInt(int64(10_000-line.DiscountBps)))
-	net.Quo(net, big.NewInt(10_000))
 
-	return clampToInt64(net)
+	return clampToInt64(QuoRounded(net, big.NewInt(10_000)))
 }
 
 func Share(minor int64, bps int32) int64 {
 	amount := new(big.Int).Mul(big.NewInt(minor), big.NewInt(int64(bps)))
-	amount.Quo(amount, big.NewInt(10_000))
 
-	return clampToInt64(amount)
+	return clampToInt64(QuoRounded(amount, big.NewInt(10_000)))
+}
+
+func QuoRounded(n, d *big.Int) *big.Int {
+	quotient, remainder := new(big.Int).QuoRem(n, d, new(big.Int))
+	if twice := new(big.Int).Lsh(new(big.Int).Abs(remainder), 1); twice.CmpAbs(d) >= 0 {
+		quotient.Add(quotient, big.NewInt(int64(n.Sign()*d.Sign())))
+	}
+
+	return quotient
 }
 
 func clampToInt64(n *big.Int) int64 {

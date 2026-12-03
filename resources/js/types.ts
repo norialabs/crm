@@ -31,10 +31,16 @@ export interface Seat {
     role: Role;
 }
 
+export interface Currency {
+    symbol: string;
+    exponent: number;
+}
+
 export interface SharedProps {
     name: string;
     auth: { user: User | null };
     tenant: Tenant | null;
+    currencies: Record<string, Currency>;
     seats: Seat[];
     errors: Record<string, string>;
     [key: string]: unknown;

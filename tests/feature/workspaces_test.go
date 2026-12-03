@@ -85,6 +85,23 @@ func TestASecondWorkspaceWithTheSameNameGetsItsOwnSlug(t *testing.T) {
 	}
 }
 
+func TestAWorkspaceOnlyTakesASupportedCurrency(t *testing.T) {
+	client := tests.New(t)
+	owner, _ := tests.OwnerWithWorkspace(t, client, "Acme")
+
+	client.ActingAs(&owner).
+		Post("/workspaces", url.Values{"name": {"Kampala office"}, "currency": {"UGX"}}).
+		AssertInvalid("currency")
+
+	client.ActingAs(&owner).
+		Get("/workspaces?all=1").
+		AssertProp("currencies", map[string]any{
+			"EUR": map[string]any{"symbol": "€", "exponent": 2},
+			"KES": map[string]any{"symbol": "Ksh", "exponent": 0},
+			"USD": map[string]any{"symbol": "$", "exponent": 2},
+		})
+}
+
 func TestOutsidersCannotOpenAWorkspace(t *testing.T) {
 	client := tests.New(t)
 	_, workspace := tests.OwnerWithWorkspace(t, client, "Acme")

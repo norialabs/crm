@@ -191,7 +191,7 @@ func TestWinningAPartnerDealTellsTheManagersAndTheGroup(t *testing.T) {
 	admin := tests.MemberOf(t, client, workspace, models.RoleAdmin)
 	seller := tests.MemberOf(t, client, workspace, models.RoleMember)
 	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
-	sold := tests.Deal(t, client, workspace, seller, "Licences", 5_000_000, &reseller.ID)
+	sold := tests.Deal(t, client, workspace, seller, "Licences", 50_000, &reseller.ID)
 	emails := mailtest.New(client)
 	alerts := notificationtest.New(client)
 

@@ -19,6 +19,7 @@ import (
 	"app/actions"
 	"app/handlers/lookups"
 	"app/models"
+	"app/money"
 	"app/notifications"
 	"app/telegram"
 	"app/tenancy"
@@ -32,7 +33,7 @@ type NewWorkspace struct {
 func (f *NewWorkspace) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(128)),
-		rule.Field(&f.Currency, rule.Required, lookups.Matches(`\A[A-Z]{3}\z`)),
+		rule.Field(&f.Currency, rule.Required, rule.In(money.Codes()...)),
 	)
 }
 

@@ -23,6 +23,7 @@ import (
 	"app/jobs"
 	"app/listeners"
 	"app/models"
+	"app/money"
 	"app/resources"
 	"app/routes"
 	"app/services"
@@ -86,9 +87,10 @@ func share(r *web.Request) (inertia.Props, error) {
 	user := models.CurrentUser(r)
 
 	return inertia.Props{
-		"name":      config.From(r).App.Name,
-		"auth.user": user,
-		"tenant":    (*tenancy.Tenant)(nil),
+		"name":       config.From(r).App.Name,
+		"auth.user":  user,
+		"tenant":     (*tenancy.Tenant)(nil),
+		"currencies": money.Currencies(),
 		"seats": inertia.Lazy(func(ctx context.Context) ([]seat, error) {
 			if user == nil {
 				return []seat{}, nil

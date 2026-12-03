@@ -2,6 +2,7 @@ package money
 
 import (
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"strconv"
@@ -13,28 +14,13 @@ import (
 
 const MaxMinor int64 = 1_000_000_000_000_000
 
-var zeroDecimalCurrencies = []string{"BIF", "CLP", "DJF", "GNF", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "VND"}
-
 var symbols = map[string]string{
 	"KES": "Ksh",
-	"UGX": "USh",
-	"TZS": "TSh",
-	"RWF": "FRw",
-	"BIF": "FBu",
-	"ETB": "Br",
-	"NGN": "₦",
-	"GHS": "GH₵",
-	"ZAR": "R",
-	"EGP": "E£",
 	"USD": "$",
 	"EUR": "€",
-	"GBP": "£",
-	"INR": "₹",
-	"CNY": "CN¥",
-	"JPY": "¥",
-	"CAD": "CA$",
-	"AUD": "A$",
 }
+
+var centCurrencies = []string{"EUR", "USD"}
 
 type Money struct {
 	Minor    int64  `json:"minor"`
@@ -46,7 +32,8 @@ func New(minor int64, currency string) Money {
 }
 
 func FromDecimal(amount numeric.Decimal, currency string) (Money, bool) {
-	minor, ok := scaled(amount, Exponent(currency))
+	exponent := Exponent(currency)
+	minor, ok := scaled(amount.Round(exponent), exponent)
 	if !ok || minor < 0 || minor > MaxMinor {
 		return Money{}, false
 	}
@@ -94,6 +81,24 @@ func DisplayBps(bps int32) string {
 	return fmt.Sprintf("%d.%02d%%", whole, fraction)
 }
 
+type Currency struct {
+	Symbol   string `json:"symbol"`
+	Exponent int    `json:"exponent"`
+}
+
+func Currencies() map[string]Currency {
+	table := make(map[string]Currency, len(symbols))
+	for code, symbol := range symbols {
+		table[code] = Currency{Symbol: symbol, Exponent: Exponent(code)}
+	}
+
+	return table
+}
+
+func Codes() []string {
+	return slices.Sorted(maps.Keys(symbols))
+}
+
 func Symbol(currency string) string {
 	if symbol, ok := symbols[currency]; ok {
 		return symbol
@@ -103,11 +108,11 @@ func Symbol(currency string) string {
 }
 
 func Exponent(currency string) int {
-	if slices.Contains(zeroDecimalCurrencies, currency) {
-		return 0
+	if slices.Contains(centCurrencies, currency) {
+		return 2
 	}
 
-	return 2
+	return 0
 }
 
 func scaled(amount numeric.Decimal, exponent int) (int64, bool) {

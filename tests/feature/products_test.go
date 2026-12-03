@@ -40,23 +40,31 @@ func TestProductCodesAreUniqueWithinAWorkspace(t *testing.T) {
 	theirs := tests.Scoped(t, client, other, func(ctx context.Context) (models.Product, error) {
 		return model.Query[models.Product]().WhereEq("code", "PAY").First(ctx)
 	})
-	if theirs.PriceMinor != 150_075 {
-		t.Errorf("price_minor = %d, want 150075", theirs.PriceMinor)
+	if theirs.PriceMinor != 1_501 {
+		t.Errorf("price_minor = %d, want 1501", theirs.PriceMinor)
 	}
 }
 
-func TestPricesWithMoreDecimalsThanTheCurrencyAreRefused(t *testing.T) {
+func TestShillingPricesRoundToTheNearestShilling(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 
 	client.ActingAs(&owner).
+		From(tests.Path(workspace, "/products")).
 		Post(tests.Path(workspace, "/products"), url.Values{
 			"name":           {"Payroll"},
 			"code":           {"PAY"},
-			"price":          {"10.005"},
+			"price":          {"2499.50"},
 			"billing_period": {"monthly"},
 		}).
-		AssertInvalid("price")
+		AssertRedirectBackWithoutErrors()
+
+	product := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Product, error) {
+		return model.Query[models.Product]().WhereEq("code", "PAY").First(ctx)
+	})
+	if product.PriceMinor != 2_500 {
+		t.Errorf("price_minor = %d, want 2500", product.PriceMinor)
+	}
 }
 
 func TestArchivingToggles(t *testing.T) {
