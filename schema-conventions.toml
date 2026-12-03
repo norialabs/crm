@@ -2,7 +2,16 @@
 engine = "postgres"
 display_timezone = "Africa/Nairobi"
 week_starts = "monday"
-ignore_tables = ["sessions", "cache", "cache_locks", "jobs", "job_batches", "job_batch_jobs", "failed_jobs", "laraveltest_build"]
+ignore_tables = [
+    "sessions",
+    "cache",
+    "cache_locks",
+    "jobs",
+    "job_batches",
+    "job_batch_jobs",
+    "failed_jobs",
+    "laraveltest_build",
+]
 
 [tenancy]
 enabled = true
