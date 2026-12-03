@@ -4710,10 +4710,11 @@ func Undo(ctx context.Context, imported models.Import, tenant tenancy.Tenant) (U
 		return undone, err
 	}
 	for _, deal := range deals {
-		if err := actions.VoidUnpaidCommissions(ctx, deal); err != nil {
+		removed := now()
+		if err := actions.VoidUnpaidCommissions(ctx, deal, removed["deleted_at"].(time.Time)); err != nil {
 			return undone, err
 		}
-		if err := model.Update(ctx, &deal, now()); err != nil {
+		if err := model.Update(ctx, &deal, removed); err != nil {
 			return undone, err
 		}
 		undone.Removed++

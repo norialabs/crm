@@ -3,9 +3,9 @@
 {{define "preheader"}}{{.Partner}} earned {{.Amount}} on {{.Deal}}. It's waiting for your approval.{{end -}}
 
 {{define "content"}}
-<h1>Commission waiting for approval</h1>
+{{template "title" "Commission waiting for approval"}}
 <p>Hi {{.Name}}, a deal sourced by <strong>{{.Partner}}</strong> was won, so their commission has accrued. Approve it when you're happy, then mark it paid once the money goes out.</p>
-{{template "figure" (dict "Label" "Commission" "Value" .Amount "Note" (print .Rate " of " .Base) "Tone" "blue")}}
+{{template "figure" (dict "Label" "Commission" "Value" .Amount "Note" (print .Rate " of " .Base) "Tone" "warning")}}
 {{template "facts" (list (list "Partner" .Partner) (list "Deal" .Deal) (list "Organization" .Organization))}}
 {{template "button" (dict "Label" "Review commissions" "URL" .URL)}}
 {{end -}}

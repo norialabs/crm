@@ -5,33 +5,42 @@ import {
     CalendarClock,
     ChevronsUpDown,
     Handshake,
+    Inbox,
     KanbanSquare,
     LayoutDashboard,
     ListChecks,
     LogOut,
+    NotebookPen,
     Menu,
     Moon,
     Package,
     Plus,
     Settings,
     Sun,
+    Target,
     Trophy,
     Users,
+    Zap,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { BrandMark, Logo } from '@/components/brand';
+import { AskButton, AskDrawer } from '@/components/assistant';
+import { CommandPalette, SearchButton } from '@/components/records';
 import { Avatar, cx } from '@/components/ui';
 import type { SharedProps } from '@/types';
 
 const navigation = [
     { label: 'Dashboard', path: '', icon: LayoutDashboard },
     { label: 'Deals', path: '/deals', icon: KanbanSquare },
+    { label: 'Forecast', path: '/forecast', icon: Target },
+    { label: 'Inbox', path: '/inbox', icon: Inbox },
     { label: 'Tasks', path: '/activities', icon: ListChecks },
     { label: 'Organizations', path: '/organizations', icon: Building2 },
     { label: 'Contacts', path: '/contacts', icon: Users },
     { label: 'Partners', path: '/partners', icon: Handshake },
     { label: 'Commissions', path: '/commissions', icon: BadgePercent },
     { label: 'Products', path: '/products', icon: Package },
+    { label: 'Automations', path: '/automations', icon: Zap },
     { label: 'Settings', path: '/settings', icon: Settings },
 ];
 
@@ -44,7 +53,7 @@ export function useTenant() {
 
     if (!tenant) throw new Error('This page needs a workspace.');
 
-    return { ...tenant, path: (rest = '') => `/w/${tenant.slug}${rest}` };
+    return tenant;
 }
 
 export function AppLayout({ children }: { children: ReactNode }) {
@@ -56,14 +65,12 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
     if (!tenant) return <>{children}</>;
 
-    const base = `/w/${tenant.slug}`;
     const current = url.split('?')[0] ?? '';
 
     const isActive = (path: string) => {
-        const target = `${base}${path}`;
-        if (path === '') return current === base || current === `${base}/`;
-        if (path === '/settings') return current.startsWith(`${base}/settings`);
-        return current === target || current.startsWith(`${target}/`);
+        if (path === '') return current === '/' || current === '';
+        if (path === '/settings') return current.startsWith('/settings');
+        return current === path || current.startsWith(`${path}/`);
     };
 
     const sidebar = (
@@ -72,11 +79,15 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <Logo className="h-7" />
             </div>
             <WorkspaceSwitcher current={tenant.name} slug={tenant.slug} seats={seats} />
+            <div className="space-y-1.5 px-2 pt-3">
+                <SearchButton />
+                <AskButton />
+            </div>
             <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
                 {navigation.map(({ label, path, icon: Icon }) => (
                     <Link
                         key={label}
-                        href={`${base}${path}`}
+                        href={path || '/'}
                         prefetch
                         className={cx(
                             'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors',
@@ -92,7 +103,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </nav>
             <div className="flex items-center gap-2 border-t px-3 py-3">
                 <Link
-                    href={`${base}/account`}
+                    href="/account"
                     title="Your account"
                     className="-m-1 flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 hover:bg-accent"
                 >
@@ -102,6 +113,13 @@ export function AppLayout({ children }: { children: ReactNode }) {
                         <p className="truncate text-xs text-muted-foreground capitalize">{tenant.role}</p>
                     </div>
                 </Link>
+                <a
+                    href="/capture.html"
+                    title="Quick capture, works offline"
+                    className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                    <NotebookPen className="size-4" />
+                </a>
                 <ThemeToggle />
                 <Link
                     href="/logout"
@@ -136,6 +154,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <main className="flex-1">{children}</main>
             </div>
             <Toasts />
+            <CommandPalette />
+            <AskDrawer />
         </div>
     );
 }
@@ -168,7 +188,9 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
                     {seats.map((seat) => (
                         <Link
                             key={seat.slug}
-                            href={`/w/${seat.slug}`}
+                            href={`/workspaces/${seat.id}/switch`}
+                            method="post"
+                            as="button"
                             className={cx(
                                 'flex items-center justify-between px-3 py-2 text-sm hover:bg-accent',
                                 seat.slug === slug && 'font-medium',
@@ -214,13 +236,22 @@ function ThemeToggle() {
 function Toasts() {
     const { flash } = usePage();
     const [message, setMessage] = useState<string | null>(null);
+    const [undo, setUndo] = useState<string | null>(null);
 
     useEffect(() => {
-        const toast = (flash as Record<string, unknown> | undefined)?.toast;
-        if (typeof toast !== 'string') return;
+        const sent = flash as Record<string, unknown> | undefined;
+        if (typeof sent?.toast !== 'string') return;
 
-        setMessage(toast);
-        const timer = setTimeout(() => setMessage(null), 4000);
+        const restoration = typeof sent.undo === 'string' ? sent.undo : null;
+        setMessage(sent.toast);
+        setUndo(restoration);
+        const timer = setTimeout(
+            () => {
+                setMessage(null);
+                setUndo(null);
+            },
+            restoration ? 8000 : 4000,
+        );
         return () => clearTimeout(timer);
     }, [flash]);
 
@@ -229,9 +260,22 @@ function Toasts() {
     return (
         <div
             role="status"
-            className="fixed right-4 bottom-4 z-50 max-w-sm animate-settle rounded-md border bg-foreground px-4 py-3 text-sm text-background shadow-xl"
+            className="fixed right-4 bottom-4 z-50 flex max-w-sm animate-settle items-center gap-4 rounded-md border bg-foreground px-4 py-3 text-sm text-background shadow-xl"
         >
-            {message}
+            <span>{message}</span>
+            {undo && (
+                <button
+                    type="button"
+                    className="font-semibold underline-offset-2 hover:underline"
+                    onClick={() => {
+                        setMessage(null);
+                        setUndo(null);
+                        router.post(undo, {}, { preserveScroll: true });
+                    }}
+                >
+                    Undo
+                </button>
+            )}
         </div>
     );
 }
@@ -435,16 +479,32 @@ export function GuestLayout({ children }: { children: ReactNode }) {
     );
 }
 
-export function SettingsTabs({ current }: { current: 'workspace' | 'pipelines' | 'imports' }) {
-    const tenant = useTenant();
+export function PortalGuestLayout({ children }: { children: ReactNode }) {
+    return (
+        <main className="flex min-h-dvh flex-col bg-background px-6 py-8">
+            <Logo className="mx-auto h-8" />
+            <div className="flex flex-1 items-center">
+                <div className="mx-auto w-full max-w-sm rounded-lg border bg-card p-6 shadow-sm sm:p-8">{children}</div>
+            </div>
+            <p className="text-center text-xs text-muted-foreground">
+                &copy; {new Date().getFullYear()} Noria Technologies
+            </p>
+        </main>
+    );
+}
+
+export function SettingsTabs({ current }: { current: string }) {
     const tabs = [
-        { key: 'workspace', label: 'Workspace and team', href: tenant.path('/settings') },
-        { key: 'pipelines', label: 'Pipelines', href: tenant.path('/settings/pipelines') },
-        { key: 'imports', label: 'Imports', href: tenant.path('/settings/imports') },
+        { key: 'workspace', label: 'Workspace and team', href: '/settings' },
+        { key: 'pipelines', label: 'Pipelines', href: '/settings/pipelines' },
+        { key: 'fields', label: 'Fields and tags', href: '/settings/fields' },
+        { key: 'access', label: 'Access and integrations', href: '/settings/access' },
+        { key: 'imports', label: 'Imports', href: '/settings/imports' },
+        { key: 'trash', label: 'Deleted', href: '/settings/trash' },
     ];
 
     return (
-        <nav className="flex gap-1">
+        <nav className="flex gap-1 overflow-x-auto">
             {tabs.map((tab) => (
                 <Link
                     key={tab.key}
@@ -460,5 +520,41 @@ export function SettingsTabs({ current }: { current: 'workspace' | 'pipelines' |
                 </Link>
             ))}
         </nav>
+    );
+}
+
+export function PortalLayout({ children }: { children: ReactNode }) {
+    const portal = usePage().props.portal as
+        | { workspace: string; slug: string; partner: string; name: string }
+        | undefined;
+
+    return (
+        <div className="min-h-dvh bg-background">
+            <header className="border-b bg-card">
+                <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
+                    <BrandMark className="size-6" />
+                    <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold">{portal?.workspace} partner portal</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                            {portal?.partner} - {portal?.name}
+                        </p>
+                    </div>
+                    <ThemeToggle />
+                    {portal && (
+                        <Link
+                            href={`/p/${portal.slug}/logout`}
+                            method="post"
+                            as="button"
+                            title="Sign out"
+                            className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                            <LogOut className="size-4" />
+                        </Link>
+                    )}
+                </div>
+            </header>
+            <main className="mx-auto max-w-6xl">{children}</main>
+            <Toasts />
+        </div>
     );
 }

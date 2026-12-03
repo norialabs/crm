@@ -6,16 +6,19 @@ import (
 	"go.laravel.com/numeric"
 )
 
-func TestDecimalsBecomeMinorUnitsInTheCurrencyExponent(t *testing.T) {
+func TestDecimalsRoundToTheNearestMinorUnitOfTheCurrency(t *testing.T) {
 	cases := []struct {
 		amount, currency string
 		want             int64
 		ok               bool
 	}{
-		{"1250.5", "KES", 125_050, true},
-		{"1250", "UGX", 1_250, true},
-		{"1.005", "KES", 0, false},
-		{"12.5", "UGX", 0, false},
+		{"1250", "KES", 1_250, true},
+		{"1250.50", "KES", 1_251, true},
+		{"1250.49", "KES", 1_250, true},
+		{"2500.00", "KES", 2_500, true},
+		{"10.555", "EUR", 1_056, true},
+		{"19.99", "USD", 1_999, true},
+		{"1.005", "USD", 101, true},
 		{"-1", "KES", 0, false},
 	}
 
@@ -29,15 +32,13 @@ func TestDecimalsBecomeMinorUnitsInTheCurrencyExponent(t *testing.T) {
 
 func TestAmountsDisplayGroupedWithCentsOnlyWhenPresent(t *testing.T) {
 	cases := map[string]string{
-		Display(5_400_000, "KES"): "Ksh 54,000",
-		Display(125_050, "KES"):   "Ksh 1,250.50",
-		Display(1_250, "UGX"):     "USh 1,250",
-		Display(5, "KES"):         "Ksh 0.05",
-		Display(-199_900, "USD"):  "-$1,999",
-		Display(1_000, "XOF"):     "XOF 10",
-		DisplayBps(1_250):         "12.5%",
-		DisplayBps(1_862):         "18.62%",
-		DisplayBps(1_000):         "10%",
+		Display(54_000, "KES"):   "Ksh 54,000",
+		Display(125_050, "USD"):  "$1,250.50",
+		Display(5, "EUR"):        "€0.05",
+		Display(-199_900, "USD"): "-$1,999",
+		DisplayBps(1_250):        "12.5%",
+		DisplayBps(1_862):        "18.62%",
+		DisplayBps(1_000):        "10%",
 	}
 
 	for got, want := range cases {

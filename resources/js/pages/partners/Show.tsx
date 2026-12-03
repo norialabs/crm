@@ -25,7 +25,8 @@ import {
 } from '@/components/ui';
 import { date, fullName, money, percent, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import type { Activity, Commission, Contact, Deal, Lookups, Partner, PartnerFigures, Product } from '@/types';
+import { RecordPanels } from '@/components/records';
+import type { Extras, Activity, Commission, Contact, Deal, Lookups, Partner, PartnerFigures, Product } from '@/types';
 
 interface Authorisation {
     id: string;
@@ -35,6 +36,7 @@ interface Authorisation {
 }
 
 interface Props {
+    extras: Extras;
     partner: Partner;
     figures: PartnerFigures;
     authorised: Authorisation[];
@@ -43,10 +45,26 @@ interface Props {
     contacts: Contact[];
     activities: Activity[];
     lookups: Lookups;
+    portal_users: Array<{ id: string; name: string; email: string; last_signed_in_at: string | null }>;
+    registrations: Array<{
+        id: string;
+        company_name: string;
+        contact_name: string;
+        contact_email: string | null;
+        estimated_value_minor: number;
+        currency: string;
+        expected_close_on: string | null;
+        notes: string | null;
+        status: 'pending' | 'approved' | 'rejected';
+        decision_note: string | null;
+        deal_id: string | null;
+        created_at: string;
+        portal_user?: { name: string };
+    }>;
 }
 
 export default function PartnerShow(props: Props) {
-    const { partner, figures, deals, contacts, activities, lookups } = props;
+    const { partner, figures, deals, contacts, activities, lookups, extras } = props;
     const tenant = useTenant();
     const [sheet, setSheet] = useState<'edit' | 'deal' | 'contact' | null>(null);
 
@@ -54,7 +72,7 @@ export default function PartnerShow(props: Props) {
         <>
             <Head title={partner.name} />
             <PageHeader
-                eyebrow={<Link href={tenant.path('/partners')}>Partners</Link>}
+                eyebrow={<Link href={'/partners'}>Partners</Link>}
                 title={
                     <span className="flex items-center gap-3">
                         {partner.name} <Badge tone={partnerTone(partner.status)}>{partner.status}</Badge>
@@ -145,7 +163,7 @@ export default function PartnerShow(props: Props) {
                                             <tr key={deal.id} className="hover:bg-accent/60">
                                                 <Td>
                                                     <Link
-                                                        href={tenant.path(`/deals/${deal.id}`)}
+                                                        href={`/deals/${deal.id}`}
                                                         className="font-medium hover:text-primary"
                                                     >
                                                         {deal.title}
@@ -176,6 +194,12 @@ export default function PartnerShow(props: Props) {
                         </Panel>
                     </div>
                     <aside className="space-y-4">
+                        <PortalPanel
+                            partnerId={partner.id}
+                            users={props.portal_users}
+                            registrations={props.registrations}
+                        />
+                        <RecordPanels entity="partner" id={partner.id} extras={extras} lookups={lookups} />
                         <Authorised partner={partner} authorised={props.authorised} lookups={lookups} />
                         <Panel
                             title="People"
@@ -193,7 +217,7 @@ export default function PartnerShow(props: Props) {
                                     {contacts.map((contact) => (
                                         <li key={contact.id} className="border-b border-rule px-4 py-2.5 last:border-0">
                                             <Link
-                                                href={tenant.path(`/contacts/${contact.id}`)}
+                                                href={`/contacts/${contact.id}`}
                                                 className="text-sm hover:text-primary"
                                             >
                                                 {fullName(contact)}
@@ -214,10 +238,7 @@ export default function PartnerShow(props: Props) {
                             </Panel>
                         )}
                         <div className="flex justify-end">
-                            <ConfirmButton
-                                icon={<Trash2 />}
-                                onConfirm={() => router.delete(tenant.path(`/partners/${partner.id}`))}
-                            >
+                            <ConfirmButton icon={<Trash2 />} onConfirm={() => router.delete(`/partners/${partner.id}`)}>
                                 Delete
                             </ConfirmButton>
                         </div>
@@ -253,7 +274,6 @@ function Authorised({
     authorised: Authorisation[];
     lookups: Lookups;
 }) {
-    const tenant = useTenant();
     const form = useForm({ product_id: '', commission_percent: '' });
     const available = lookups.products.filter(
         (product) => !authorised.some((entry) => entry.product_id === product.id),
@@ -282,7 +302,7 @@ function Authorised({
                                 icon={<X />}
                                 aria-label="Remove product"
                                 onConfirm={() =>
-                                    router.delete(tenant.path(`/partners/${partner.id}/products/${entry.id}`), {
+                                    router.delete(`/partners/${partner.id}/products/${entry.id}`, {
                                         preserveScroll: true,
                                     })
                                 }
@@ -297,7 +317,7 @@ function Authorised({
                     onSubmit={(event) => {
                         event.preventDefault();
                         form.transform((data) => ({ ...data, commission_percent: data.commission_percent || null }));
-                        form.post(tenant.path(`/partners/${partner.id}/products`), {
+                        form.post(`/partners/${partner.id}/products`, {
                             preserveScroll: true,
                             onSuccess: () => form.reset(),
                         });
@@ -338,6 +358,164 @@ function Authorised({
                     </FieldAction>
                 </form>
             )}
+        </Panel>
+    );
+}
+
+function PortalPanel({
+    partnerId,
+    users,
+    registrations,
+}: {
+    partnerId: string;
+    users: Props['portal_users'];
+    registrations: Props['registrations'];
+}) {
+    const [inviting, setInviting] = useState(false);
+    const invite = useForm({ name: '', email: '' });
+    const pending = registrations.filter((registration) => registration.status === 'pending');
+
+    return (
+        <Panel
+            title="Partner portal"
+            flush
+            note={pending.length > 0 ? `${pending.length} to review` : undefined}
+            actions={
+                <Button size="sm" icon={<Plus />} onClick={() => setInviting(true)}>
+                    Invite
+                </Button>
+            }
+        >
+            {registrations.length > 0 && (
+                <ul className="border-b">
+                    {registrations.map((registration) => (
+                        <li key={registration.id} className="border-b border-rule px-4 py-2.5 last:border-0">
+                            <p className="flex items-center justify-between gap-2 text-sm">
+                                <span className="truncate font-medium">{registration.company_name}</span>
+                                <Badge
+                                    tone={
+                                        registration.status === 'approved'
+                                            ? 'success'
+                                            : registration.status === 'rejected'
+                                              ? 'destructive'
+                                              : 'primary'
+                                    }
+                                >
+                                    {registration.status}
+                                </Badge>
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                                {registration.contact_name}
+                                {registration.contact_email && ` - ${registration.contact_email}`}
+                                {registration.estimated_value_minor > 0 &&
+                                    ` - ${money(registration.estimated_value_minor, registration.currency)}`}
+                                {registration.portal_user && ` - from ${registration.portal_user.name}`}
+                            </p>
+                            {registration.notes && (
+                                <p className="mt-1 text-xs whitespace-pre-line">{registration.notes}</p>
+                            )}
+                            {registration.status === 'pending' && (
+                                <div className="mt-2 flex gap-2">
+                                    <Button
+                                        size="sm"
+                                        tone="primary"
+                                        onClick={() =>
+                                            router.put(
+                                                `/registrations/${registration.id}`,
+                                                { decision: 'approve' },
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                    >
+                                        Approve
+                                    </Button>
+                                    <ConfirmButton
+                                        confirmLabel="Decline"
+                                        onConfirm={() =>
+                                            router.put(
+                                                `/registrations/${registration.id}`,
+                                                { decision: 'reject' },
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                    >
+                                        Decline
+                                    </ConfirmButton>
+                                </div>
+                            )}
+                            {registration.deal_id && (
+                                <Link
+                                    href={`/deals/${registration.deal_id}`}
+                                    className="text-xs text-primary hover:underline"
+                                >
+                                    Open the deal
+                                </Link>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {users.length === 0 ? (
+                <p className="px-4 py-3 text-sm text-muted-foreground">
+                    Invite the partner's people to register deals and see their commission.
+                </p>
+            ) : (
+                <ul>
+                    {users.map((user) => (
+                        <li
+                            key={user.id}
+                            className="flex items-center gap-2 border-b border-rule px-4 py-2.5 last:border-0"
+                        >
+                            <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm">{user.name}</p>
+                                <p className="truncate text-xs text-muted-foreground">{user.email}</p>
+                            </div>
+                            <ConfirmButton
+                                icon={<Trash2 />}
+                                aria-label={`Remove ${user.name}`}
+                                onConfirm={() => router.delete(`/portal-users/${user.id}`, { preserveScroll: true })}
+                            />
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <Dialog open={inviting} onClose={() => setInviting(false)} title="Invite to the partner portal">
+                <form
+                    className="space-y-3"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        invite.post(`/partners/${partnerId}/portal-users`, {
+                            preserveScroll: true,
+                            onSuccess: () => {
+                                invite.reset();
+                                setInviting(false);
+                            },
+                        });
+                    }}
+                >
+                    <Field label="Name" error={invite.errors.name}>
+                        <Input
+                            placeholder="Wanjiku Mwangi"
+                            autoFocus
+                            value={invite.data.name}
+                            onChange={(event) => invite.setData('name', event.target.value)}
+                        />
+                    </Field>
+                    <Field label="Email" error={invite.errors.email}>
+                        <Input
+                            placeholder="name@partner.co.ke"
+                            type="email"
+                            value={invite.data.email}
+                            onChange={(event) => invite.setData('email', event.target.value)}
+                        />
+                    </Field>
+                    <div className="flex justify-end">
+                        <Button type="submit" tone="primary" loading={invite.processing}>
+                            Send invitation
+                        </Button>
+                    </div>
+                </form>
+            </Dialog>
         </Panel>
     );
 }

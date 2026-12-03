@@ -3,7 +3,7 @@
 {{define "preheader"}}{{.Inviter}} added you as {{.Role}}. The link works until {{.Expires}}.{{end -}}
 
 {{define "content"}}
-<h1>Join {{.Workspace}} on Noria CRM</h1>
+{{template "title" (print "Join " .Workspace " on Noria CRM")}}
 <p><strong>{{.Inviter}}</strong> invited you to work on the {{.Workspace}} pipeline as {{.Article}} <strong>{{.Role}}</strong>.</p>
 {{template "button" (dict "Label" "Accept invitation" "URL" .URL)}}
 {{template "facts" (list (list "Workspace" .Workspace) (list "Your role" (title .Role)) (list "Invited by" .Inviter) (list "Link expires" .Expires))}}

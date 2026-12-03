@@ -2,7 +2,6 @@ import { Head, router } from '@inertiajs/react';
 import { Composer, TaskRow } from '@/components/activity';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import { Combobox, Empty, PageHeader, Panel, Segmented } from '@/components/ui';
-import { useTenant } from '@/layouts';
 import type { Activity, Lookups } from '@/types';
 
 type Whose = 'mine' | 'everyone';
@@ -15,12 +14,10 @@ interface Props {
 }
 
 export default function ActivitiesIndex({ agenda, lookups, whose, filters }: Props) {
-    const tenant = useTenant();
-
     const navigate = (changes: Partial<Props['filters']>) => {
         const next = { ...filters, whose, ...changes };
         const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get(tenant.path('/activities'), query, { preserveState: true, replace: true });
+        router.get('/activities', query, { preserveState: true, replace: true });
     };
 
     const sections: Array<{ title: string; tasks: Activity[]; overdue?: boolean; empty: string }> = [

@@ -25,12 +25,12 @@ var demoProducts = []struct {
 	priceMinor    int64
 	billingPeriod models.BillingPeriod
 }{
-	{"NoriaPOS", "POS", 250_000, models.BillingMonthly},
-	{"NoriaBooks", "BOOKS", 350_000, models.BillingMonthly},
-	{"PesaTrack", "PESA", 400_000, models.BillingMonthly},
-	{"SchoolTrack", "SCHOOL", 12_000_000, models.BillingYearly},
-	{"BillGrid", "BILLGRID", 1_500_000, models.BillingMonthly},
-	{"Onboarding and data migration", "SETUP", 2_500_000, models.BillingOneOff},
+	{"NoriaPOS", "POS", 2_500, models.BillingMonthly},
+	{"NoriaBooks", "BOOKS", 3_500, models.BillingMonthly},
+	{"PesaTrack", "PESA", 4_000, models.BillingMonthly},
+	{"SchoolTrack", "SCHOOL", 120_000, models.BillingYearly},
+	{"BillGrid", "BILLGRID", 15_000, models.BillingMonthly},
+	{"Onboarding and data migration", "SETUP", 25_000, models.BillingOneOff},
 }
 
 var demoPartners = []struct {
@@ -161,7 +161,7 @@ func (*DemoSeed) Run(ctx context.Context, c *console.Console) error {
 		return err
 	}
 
-	c.Successf("Demo workspace ready at /w/%s. Sign in as %s.", workspace.Slug, email)
+	c.Successf("Demo workspace %s is ready. Sign in as %s.", workspace.Name, email)
 
 	return nil
 }

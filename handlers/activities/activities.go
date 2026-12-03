@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strings"
 	"time"
 	"uuid"
 
@@ -93,6 +94,8 @@ type ActivityForm struct {
 	ContactID      *uuid.UUID          `json:"contact_id"`
 	PartnerID      *uuid.UUID          `json:"partner_id"`
 	Done           bool                `json:"done"`
+
+	captureID *string
 }
 
 func (f *ActivityForm) Rules() validation.Rules {
@@ -222,16 +225,31 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	dueAt, err := dueAtOf(form, tenant)
+	activity, err := Create(r, tenant, form)
 	if err != nil {
 		return web.Fail(err)
 	}
 
+	if activity.DueAt != nil {
+		inertia.Flash(r, "toast", "Task scheduled.")
+	} else {
+		inertia.Flash(r, "toast", "Logged.")
+	}
+
+	return web.Back()
+}
+
+func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (models.Activity, error) {
+	dueAt, err := dueAtOf(form, tenant)
+	if err != nil {
+		return models.Activity{}, err
+	}
+
 	isTask := form.Kind == models.ActivityTask || dueAt != nil
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Activity, error) {
 		if err := ensureLinks(ctx, tenant, form); err != nil {
-			return err
+			return models.Activity{}, err
 		}
 
 		assigneeID := form.AssigneeID
@@ -259,20 +277,13 @@ func Store(r *web.Request) *web.Response {
 			ContactID:      form.ContactID,
 			PartnerID:      form.PartnerID,
 		}
+		if form.captureID != nil {
+			source := "capture"
+			activity.Source, activity.ExternalID = &source, form.captureID
+		}
 
-		return model.Create(ctx, &activity)
+		return activity, model.Create(ctx, &activity)
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	if isTask {
-		inertia.Flash(r, "toast", "Task scheduled.")
-	} else {
-		inertia.Flash(r, "toast", "Logged.")
-	}
-
-	return web.Back()
 }
 
 func Update(r *web.Request) *web.Response {
@@ -291,22 +302,32 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	dueAt, err := dueAtOf(form, tenant)
-	if err != nil {
+	if _, err := Edit(r, tenant, id, form); err != nil {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	inertia.Flash(r, "toast", "Saved.")
+
+	return web.Back()
+}
+
+func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form ActivityForm) (models.Activity, error) {
+	dueAt, err := dueAtOf(form, tenant)
+	if err != nil {
+		return models.Activity{}, err
+	}
+
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Activity, error) {
 		if err := ensureLinks(ctx, tenant, form); err != nil {
-			return err
+			return models.Activity{}, err
 		}
 
 		activity, err := find(ctx, tenant, id)
 		if err != nil {
-			return err
+			return activity, err
 		}
 
-		return model.Update(ctx, &activity, db.Values{
+		return activity, model.Update(ctx, &activity, db.Values{
 			"kind":            form.Kind,
 			"subject":         form.Subject,
 			"body":            form.Body,
@@ -318,13 +339,6 @@ func Update(r *web.Request) *web.Response {
 			"partner_id":      form.PartnerID,
 		})
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", "Saved.")
-
-	return web.Back()
 }
 
 func Destroy(r *web.Request) *web.Response {
@@ -338,7 +352,17 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	if err := Remove(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+
+	lookups.Deleted(r, models.EntityActivity, id, "Task deleted.")
+
+	return web.Back()
+}
+
+func Remove(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) error {
+	return tenant.Scope(ctx, func(ctx context.Context) error {
 		activity, err := find(ctx, tenant, id)
 		if err != nil {
 			return err
@@ -346,13 +370,6 @@ func Destroy(r *web.Request) *web.Response {
 
 		return model.Update(ctx, &activity, db.Values{"deleted_at": date.Now(ctx)})
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", "Deleted.")
-
-	return web.Back()
 }
 
 func StoreCompletion(r *web.Request) *web.Response {
@@ -366,22 +383,28 @@ func StoreCompletion(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
-		activity, err := find(ctx, tenant, id)
-		if err != nil {
-			return err
-		}
-		if activity.CompletedAt != nil {
-			return nil
-		}
-
-		return model.Update(ctx, &activity, db.Values{"completed_at": date.Now(ctx)})
-	})
-	if err != nil {
+	if _, err := Complete(r, tenant, id); err != nil {
 		return web.Fail(err)
 	}
 
 	return web.Back()
+}
+
+func Complete(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Activity, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Activity, error) {
+		activity, err := find(ctx, tenant, id)
+		if err != nil || activity.CompletedAt != nil {
+			return activity, err
+		}
+
+		return activity, model.Update(ctx, &activity, db.Values{"completed_at": date.Now(ctx)})
+	})
+}
+
+func Find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Activity, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Activity, error) {
+		return find(ctx, tenant, id)
+	})
 }
 
 func DestroyCompletion(r *web.Request) *web.Response {
@@ -521,4 +544,86 @@ func find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Acti
 		WhereEq("id", id).
 		Scope(models.LiveActivities).
 		First(ctx)
+}
+
+type Captured struct {
+	ID    string              `json:"id"`
+	Kind  models.ActivityKind `json:"kind"`
+	Text  string              `json:"text"`
+	DueAt *LocalDateTime      `json:"due_at"`
+}
+
+type CaptureBatch struct {
+	Items []Captured `json:"items"`
+}
+
+func (f *Captured) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.ID, rule.Required, rule.UUID),
+		rule.Field(&f.Kind, rule.Required, rule.In(models.ActivityNote, models.ActivityTask)),
+		rule.Field(&f.Text, rule.Required, rule.Max(20000)),
+	)
+}
+
+func (f *CaptureBatch) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Items, rule.Required, rule.Max(50)))
+}
+
+func Capture(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	batch, err := r.Validate[CaptureBatch]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	saved := make([]string, 0, len(batch.Items))
+	for _, item := range batch.Items {
+		exists, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (bool, error) {
+			return model.Query[models.Activity]().
+				WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("source", "capture").WhereEq("external_id", item.ID).Exists(ctx)
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		if !exists {
+			subject, body := splitCapture(item.Text)
+			form := ActivityForm{Kind: item.Kind, Subject: subject, Body: body, DueAt: item.DueAt, captureID: &item.ID}
+			if form.Kind == models.ActivityTask && form.DueAt == nil {
+				zone, err := time.LoadLocation(tenant.Timezone)
+				if err != nil {
+					return web.Fail(err)
+				}
+				local := date.Now(r).In(zone)
+				form.DueAt = &LocalDateTime{wall: time.Date(local.Year(), local.Month(), local.Day(), 23, 59, 0, 0, time.UTC)}
+			}
+			if _, err := Create(r, tenant, form); err != nil {
+				return web.Fail(err)
+			}
+		}
+
+		saved = append(saved, item.ID)
+	}
+
+	return web.JSON(map[string]any{"saved": saved})
+}
+
+func splitCapture(text string) (string, *string) {
+	text = strings.TrimSpace(text)
+	subject, rest, _ := strings.Cut(text, "\n")
+	subject = strings.TrimSpace(subject)
+	if runes := []rune(subject); len(runes) > 120 {
+		subject = string(runes[:117]) + "..."
+		rest = text
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return subject, nil
+	}
+
+	return subject, &rest
 }

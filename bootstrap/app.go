@@ -5,6 +5,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"uuid"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
@@ -16,13 +17,18 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/actions"
+	"app/ai"
+	"app/automations"
 	"app/commands"
 	"app/database/migrations"
 	"app/database/schema"
 	"app/database/seeders"
+	"app/handlers/assistant"
 	"app/jobs"
 	"app/listeners"
 	"app/models"
+	"app/money"
 	"app/resources"
 	"app/routes"
 	"app/services"
@@ -32,6 +38,8 @@ import (
 
 func Options() laravel.Options {
 	var proxies []string
+	automations.Assist = assistant.Assist
+	automations.Consented = outreachAllowed
 
 	return laravel.Options{
 		Configure: func(cfg *config.Config, env *config.Env) {
@@ -42,6 +50,7 @@ func Options() laravel.Options {
 			Web:      routes.Web,
 			API:      routes.API,
 			Channels: routes.Channels,
+			Bare:     routes.Bare,
 			Health:   "/up",
 		},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
@@ -70,13 +79,14 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      jobs.All,
+		Jobs:      slices.Concat(jobs.All, automations.Jobs, ai.Jobs),
 
 		Services: laravel.BuildServices(services.New),
 	}
 }
 
 type seat struct {
+	ID   uuid.UUID   `json:"id"`
 	Slug string      `json:"slug"`
 	Name string      `json:"name"`
 	Role models.Role `json:"role"`
@@ -86,9 +96,10 @@ func share(r *web.Request) (inertia.Props, error) {
 	user := models.CurrentUser(r)
 
 	return inertia.Props{
-		"name":      config.From(r).App.Name,
-		"auth.user": user,
-		"tenant":    (*tenancy.Tenant)(nil),
+		"name":       config.From(r).App.Name,
+		"auth.user":  user,
+		"tenant":     (*tenancy.Tenant)(nil),
+		"currencies": money.Currencies(),
 		"seats": inertia.Lazy(func(ctx context.Context) ([]seat, error) {
 			if user == nil {
 				return []seat{}, nil
@@ -113,7 +124,7 @@ func seats(ctx context.Context, user models.User) ([]seat, error) {
 
 	result := make([]seat, 0, len(memberships))
 	for _, membership := range memberships {
-		result = append(result, seat{Slug: membership.Workspace.Slug, Name: membership.Workspace.Name, Role: membership.Role})
+		result = append(result, seat{ID: membership.WorkspaceID, Slug: membership.Workspace.Slug, Name: membership.Workspace.Name, Role: membership.Role})
 	}
 
 	slices.SortStableFunc(result, func(a, b seat) int {
@@ -121,4 +132,13 @@ func seats(ctx context.Context, user models.User) ([]seat, error) {
 	})
 
 	return result, nil
+}
+
+func outreachAllowed(ctx context.Context, workspaceID, contactID uuid.UUID, channel models.Channel) bool {
+	allowed, err := tenancy.RunValue(tenancy.Without(ctx), workspaceID, func(ctx context.Context) (bool, error) {
+		allowed, _, err := actions.Reachable(ctx, workspaceID, contactID, channel, true)
+		return allowed, err
+	})
+
+	return err == nil && allowed
 }

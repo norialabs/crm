@@ -3,7 +3,7 @@
 {{define "preheader"}}{{.Member}} accepted your invitation to {{.Workspace}}.{{end -}}
 
 {{define "content"}}
-<h1>{{.Member}} joined {{.Workspace}}</h1>
+{{template "title" (print .Member " joined " .Workspace)}}
 <p>Hi {{.Name}}, your invitation was accepted. {{.Member}} can now see the pipeline and own deals.</p>
 {{template "facts" (list (list "Name" .Member) (list "Email" .MemberEmail) (list "Role" (title .Role)))}}
 {{template "button" (dict "Label" "View team" "URL" .URL)}}

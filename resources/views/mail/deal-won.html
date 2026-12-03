@@ -3,9 +3,9 @@
 {{define "preheader"}}{{.Owner}} closed {{.Deal}} for {{.Value}}.{{end -}}
 
 {{define "content"}}
-<h1>Won: {{.Deal}}</h1>
+{{template "title" (print "Won: " .Deal)}}
 <p>Hi {{.Name}}, <strong>{{.Owner}}</strong> just closed this deal{{if .Organization}} with <strong>{{.Organization}}</strong>{{end}}.</p>
-{{template "figure" (dict "Label" "Won value" "Value" .Value "Note" (print "Closed " .ClosedOn) "Tone" "green")}}
+{{template "figure" (dict "Label" "Won value" "Value" .Value "Note" (print "Closed " .ClosedOn) "Tone" "success")}}
 {{template "facts" (list (list "Owner" .Owner) (list "Sourced by" .Partner) (list "Partner commission" .Commission))}}
 {{template "button" (dict "Label" "Open deal" "URL" .URL)}}
 {{end -}}

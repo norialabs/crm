@@ -44,6 +44,9 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
 	tests.Product(t, client, workspace, "PAY", 1_000)
 	sold := tests.Deal(t, client, workspace, owner, "Payroll", 1_000, &reseller.ID)
+	buyer := tests.Organization(t, client, workspace, "Kilimo Traders")
+	person := tests.Contact(t, client, workspace, "Achieng", nil)
+	quote := draftQuote(t, client, owner, workspace, sold)
 
 	screens := []struct{ rest, component string }{
 		{"", "Dashboard"},
@@ -59,6 +62,20 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 		{"/activities", "activities/Index"},
 		{"/settings", "settings/Workspace"},
 		{"/settings/pipelines", "settings/Pipelines"},
+		{"/settings/access", "settings/Access"},
+		{"/settings/fields", "settings/Fields"},
+		{"/settings/imports", "settings/Imports"},
+		{"/organizations/" + buyer.ID.String(), "organizations/Show"},
+		{"/contacts/" + person.ID.String(), "contacts/Show"},
+		{"/quotes/" + quote.ID.String(), "quotes/Show"},
+		{"/quotes/" + quote.ID.String() + "/print", "quotes/Public"},
+		{"/forecast", "forecast/Show"},
+		{"/inbox", "messages/Inbox"},
+		{"/automations", "automations/Index"},
+		{"/duplicates", "records/Duplicates"},
+		{"/import/deals", "imports/New"},
+		{"/account", "account/Show"},
+		{"/settings/trash", "settings/Trash"},
 	}
 
 	for _, screen := range screens {

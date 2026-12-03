@@ -9,8 +9,23 @@ import (
 )
 
 type Services struct {
-	Reach    Reach
-	Telegram Telegram
+	Reach     Reach
+	Telegram  Telegram
+	Mailboxes Mailboxes
+	AI        AI
+}
+
+type AI struct {
+	APIKey  string
+	BaseURL string
+}
+
+type Mailboxes struct {
+	GoogleClientID        string
+	GoogleClientSecret    string
+	MicrosoftClientID     string
+	MicrosoftClientSecret string
+	MicrosoftTenant       string
 }
 
 type Reach struct {
@@ -47,6 +62,17 @@ func New(env *config.Env, app *laravel.App) Services {
 			TelegramSender: env.String("REACH_TELEGRAM_SENDER", ""),
 			WhatsAppSender: env.String("REACH_WHATSAPP_SENDER", ""),
 			SigninFallback: env.String("MAIL_SIGNIN_FALLBACK", ""),
+		},
+		Mailboxes: Mailboxes{
+			GoogleClientID:        env.String("GOOGLE_CLIENT_ID", ""),
+			GoogleClientSecret:    env.String("GOOGLE_CLIENT_SECRET", ""),
+			MicrosoftClientID:     env.String("MICROSOFT_CLIENT_ID", ""),
+			MicrosoftClientSecret: env.String("MICROSOFT_CLIENT_SECRET", ""),
+			MicrosoftTenant:       env.String("MICROSOFT_TENANT", "common"),
+		},
+		AI: AI{
+			APIKey:  env.String("OPENROUTER_API_KEY", ""),
+			BaseURL: env.String("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
 		},
 		Telegram: Telegram{
 			BotToken: env.String("TELEGRAM_BOT_TOKEN", ""),

@@ -1,0 +1,12 @@
+{{template "mail.layout" . -}}
+
+{{define "preheader"}}{{.Signer}} accepted {{.Reference}} for {{.Total}}.{{end -}}
+
+{{define "content"}}
+{{template "title" (print "Accepted: " .Reference)}}
+<p>Hi {{.Name}}, <strong>{{.Signer}}</strong> accepted the quote for <strong>{{.Deal}}</strong>.</p>
+{{template "figure" (dict "Label" "Accepted total" "Value" .Total "Note" .Reference "Tone" "success")}}
+{{template "button" (dict "Label" "Open quote" "URL" .URL)}}
+{{end -}}
+
+{{define "footer_note"}}Sent to the deal owner and the managers of {{.Workspace}}.{{end -}}

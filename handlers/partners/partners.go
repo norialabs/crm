@@ -14,6 +14,8 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/lookups"
+	"app/handlers/portal"
+	"app/handlers/records"
 	"app/models"
 	"app/money"
 	"app/notifications"
@@ -24,11 +26,15 @@ import (
 type PartnerFilters struct {
 	Q      *string               `json:"q"`
 	Status *models.PartnerStatus `json:"status"`
+	Tag    *uuid.UUID            `json:"tag"`
+	Field  *uuid.UUID            `json:"field"`
+	Value  *string               `json:"value"`
 }
 
 func (f *PartnerFilters) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Q, rule.Max(128)),
+		rule.Field(&f.Value, rule.Max(128)),
 		rule.Field(&f.Status, rule.In(models.PartnerStatuses...)),
 	)
 }
@@ -131,6 +137,7 @@ func Index(r *web.Request) *web.Response {
 
 	var rows []partnerRow
 	var members []lookups.Choice
+	var extras records.ListExtras
 	err = tenant.Scope(r, func(ctx context.Context) error {
 		partners, err := listing(tenant, filters).With("owner").Get(ctx)
 		if err != nil {
@@ -138,15 +145,21 @@ func Index(r *web.Request) *web.Response {
 		}
 
 		rows = make([]partnerRow, 0, len(partners))
+		partnerIDs := make([]uuid.UUID, 0, len(partners))
 		for _, partner := range partners {
 			figures, err := figuresOf(ctx, tenant, partner.ID)
 			if err != nil {
 				return err
 			}
 			rows = append(rows, partnerRow{Partner: partner, Figures: figures})
+			partnerIDs = append(partnerIDs, partner.ID)
 		}
 
-		members, err = lookups.Members(ctx, tenant)
+		if members, err = lookups.Members(ctx, tenant); err != nil {
+			return err
+		}
+
+		extras, err = records.LoadList(ctx, tenant, models.EntityPartner, partnerIDs)
 
 		return err
 	})
@@ -158,6 +171,7 @@ func Index(r *web.Request) *web.Response {
 		"partners": rows,
 		"members":  members,
 		"filters":  filters,
+		"extras":   extras,
 	})
 }
 
@@ -272,7 +286,20 @@ func Show(r *web.Request) *web.Response {
 			return err
 		}
 
+		extras, err := records.Load(ctx, tenant, models.EntityPartner, partner.ID)
+		if err != nil {
+			return err
+		}
+
+		portalUsers, registrations, err := portal.ForPartner(ctx, tenant, partner.ID)
+		if err != nil {
+			return err
+		}
+
 		props["partner"] = partner
+		props["extras"] = extras
+		props["portal_users"] = portalUsers
+		props["registrations"] = registrations
 		props["figures"] = figures
 		props["authorised"] = authorised
 		props["deals"] = deals
@@ -301,9 +328,20 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	commissionBps, err := commissionBpsOf(form.CommissionPercent)
+	partner, err := Create(r, tenant, form)
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", partner.Name+" added as a partner.")
+
+	return web.Redirect(tenant.Path("/partners/" + partner.ID.String()))
+}
+
+func Create(ctx context.Context, tenant tenancy.Tenant, form PartnerForm) (models.Partner, error) {
+	commissionBps, err := commissionBpsOf(form.CommissionPercent)
+	if err != nil {
+		return models.Partner{}, err
 	}
 
 	partner := models.Partner{
@@ -320,20 +358,14 @@ func Store(r *web.Request) *web.Response {
 		JoinedOn:      form.JoinedOn,
 		Notes:         form.Notes,
 	}
-	err = tenant.Scope(r, func(ctx context.Context) error {
-		if err := lookups.EnsureMember(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
+
+	return partner, tenant.Scope(ctx, func(ctx context.Context) error {
+		if err := lookups.EnsureOwner(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
 			return err
 		}
 
 		return model.Create(ctx, &partner)
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", partner.Name+" added as a partner.")
-
-	return web.Redirect(tenant.Path("/partners/" + partner.ID.String()))
 }
 
 func Update(r *web.Request) *web.Response {
@@ -352,22 +384,32 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	commissionBps, err := commissionBpsOf(form.CommissionPercent)
-	if err != nil {
+	if _, err := Edit(r, tenant, id, form); err != nil {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
-		if err := lookups.EnsureMember(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
-			return err
+	inertia.Flash(r, "toast", "Partner saved.")
+
+	return web.Back()
+}
+
+func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form PartnerForm) (models.Partner, error) {
+	commissionBps, err := commissionBpsOf(form.CommissionPercent)
+	if err != nil {
+		return models.Partner{}, err
+	}
+
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Partner, error) {
+		if err := lookups.EnsureOwner(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
+			return models.Partner{}, err
 		}
 
 		partner, err := find(ctx, tenant, id)
 		if err != nil {
-			return err
+			return partner, err
 		}
 
-		return model.Update(ctx, &partner, db.Values{
+		return partner, model.Update(ctx, &partner, db.Values{
 			"name":           form.Name,
 			"status":         form.Status,
 			"commission_bps": commissionBps,
@@ -381,13 +423,16 @@ func Update(r *web.Request) *web.Response {
 			"notes":          form.Notes,
 		})
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
+}
 
-	inertia.Flash(r, "toast", "Partner saved.")
+func Find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Partner, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Partner, error) {
+		return find(ctx, tenant, id)
+	})
+}
 
-	return web.Back()
+func Listing(tenant tenancy.Tenant, filters PartnerFilters) *model.Builder[models.Partner] {
+	return listing(tenant, filters)
 }
 
 func Destroy(r *web.Request) *web.Response {
@@ -401,7 +446,17 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	if err := Remove(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+
+	lookups.Deleted(r, models.EntityPartner, id, "Partner deleted.")
+
+	return web.Redirect(tenant.Path("/partners"))
+}
+
+func Remove(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) error {
+	return tenant.Scope(ctx, func(ctx context.Context) error {
 		partner, err := find(ctx, tenant, id)
 		if err != nil {
 			return err
@@ -431,13 +486,6 @@ func Destroy(r *web.Request) *web.Response {
 
 		return model.Update(ctx, &partner, db.Values{"deleted_at": date.Now(ctx)})
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", "Partner deleted.")
-
-	return web.Redirect(tenant.Path("/partners"))
 }
 
 func StoreAuthorisation(r *web.Request) *web.Response {
@@ -758,6 +806,7 @@ func listing(tenant tenancy.Tenant, filters PartnerFilters) *model.Builder[model
 		When(filters.Status != nil, func(q *model.Builder[models.Partner]) *model.Builder[models.Partner] {
 			return q.WhereEq("status", *filters.Status)
 		}).
+		Scope(records.Narrowed[models.Partner](models.EntityPartner, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value)).
 		OrderBy("name").
 		OrderBy("id")
 }

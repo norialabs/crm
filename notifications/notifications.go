@@ -467,6 +467,62 @@ type dealContext struct {
 	url          string
 }
 
+func QuoteAccepted(ctx context.Context, workspaceID, quoteID uuid.UUID) error {
+	ctx = tenancy.Without(ctx)
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+
+	quote, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.Quote, error) {
+		return model.Query[models.Quote]().WhereEq("workspace_id", workspaceID).WhereEq("id", quoteID).First(ctx)
+	})
+	if err != nil {
+		return err
+	}
+
+	deal, err := loadDeal(ctx, workspace, quote.DealID)
+	if err != nil {
+		return err
+	}
+
+	recipients, err := managers(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	if !containsUser(recipients, deal.Owner.ID) {
+		recipients = append(recipients, *deal.Owner)
+	}
+
+	total := money.Display(quote.TotalMinor, quote.Currency)
+	signer := ""
+	if quote.AcceptedName != nil {
+		signer = *quote.AcceptedName
+	}
+	url := link(ctx, workspace, "/quotes/"+quote.ID.String())
+
+	for _, user := range recipients {
+		err := mail.To(recipient(user)).Queue(ctx, mails.QuoteAcceptedEmail{
+			Name:      firstName(user.Name),
+			Reference: quote.Reference(),
+			Deal:      deal.Title,
+			Total:     total,
+			Signer:    signer,
+			Workspace: workspace.Name,
+			URL:       url,
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	return Alert(ctx, workspace, telegram.Titled("✅", "Quote accepted").
+		Headline(quote.Reference()+" for "+deal.Title).
+		Figure("Total", total).
+		Field("Signed by", signer).
+		Button("Open quote", url))
+}
+
 func loadDeal(ctx context.Context, workspace models.Workspace, dealID uuid.UUID) (dealContext, error) {
 	deal, err := tenancy.RunValue(ctx, workspace.ID, func(ctx context.Context) (models.Deal, error) {
 		return model.Query[models.Deal]().
@@ -624,7 +680,7 @@ func containsUser(users []models.User, id uuid.UUID) bool {
 }
 
 func link(ctx context.Context, workspace models.Workspace, rest string) string {
-	return urls.To(ctx, "/w/"+workspace.Slug+rest)
+	return urls.To(ctx, tenancy.Link(workspace.ID, rest))
 }
 
 func day(moment time.Time, timezone string) string {

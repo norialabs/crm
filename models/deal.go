@@ -18,27 +18,32 @@ const (
 )
 
 type Deal struct {
-	ID              uuid.UUID  `json:"id"`
-	WorkspaceID     uuid.UUID  `json:"workspace_id"`
-	PipelineID      uuid.UUID  `json:"pipeline_id"`
-	PipelineStageID uuid.UUID  `json:"pipeline_stage_id"`
-	Title           string     `json:"title"`
-	OrganizationID  *uuid.UUID `json:"organization_id"`
-	ContactID       *uuid.UUID `json:"contact_id"`
-	PartnerID       *uuid.UUID `json:"partner_id"`
-	OwnerID         uuid.UUID  `json:"owner_id"`
-	ValueMinor      int64      `json:"value_minor" db:",default"`
-	Currency        string     `json:"currency"`
-	ExpectedCloseOn *date.Date `json:"expected_close_on"`
-	Status          DealStatus `json:"status" db:",default"`
-	StageEnteredAt  time.Time  `json:"stage_entered_at"`
-	ClosedAt        *time.Time `json:"closed_at"`
-	LostReason      *string    `json:"lost_reason"`
-	Description     *string    `json:"description"`
-	ImportID        *uuid.UUID `json:"import_id"`
-	DeletedAt       *time.Time `json:"deleted_at"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID               uuid.UUID         `json:"id"`
+	WorkspaceID      uuid.UUID         `json:"workspace_id"`
+	PipelineID       uuid.UUID         `json:"pipeline_id"`
+	PipelineStageID  uuid.UUID         `json:"pipeline_stage_id"`
+	Title            string            `json:"title"`
+	OrganizationID   *uuid.UUID        `json:"organization_id"`
+	ContactID        *uuid.UUID        `json:"contact_id"`
+	PartnerID        *uuid.UUID        `json:"partner_id"`
+	OwnerID          uuid.UUID         `json:"owner_id"`
+	ValueMinor       int64             `json:"value_minor" db:",default"`
+	Currency         string            `json:"currency"`
+	ExpectedCloseOn  *date.Date        `json:"expected_close_on"`
+	Status           DealStatus        `json:"status" db:",default"`
+	StageEnteredAt   time.Time         `json:"stage_entered_at"`
+	ClosedAt         *time.Time        `json:"closed_at"`
+	LostReason       *string           `json:"lost_reason"`
+	Description      *string           `json:"description"`
+	ForecastCategory *ForecastCategory `json:"forecast_category"`
+	RotAlertedAt     *time.Time        `json:"rot_alerted_at"`
+	HealthScore      *int16            `json:"health_score"`
+	HealthReasons    *string           `json:"health_reasons"`
+	HealthCheckedAt  *time.Time        `json:"health_checked_at"`
+	ImportID         *uuid.UUID        `json:"import_id"`
+	DeletedAt        *time.Time        `json:"deleted_at"`
+	CreatedAt        time.Time         `json:"created_at"`
+	UpdatedAt        time.Time         `json:"updated_at"`
 
 	Pipeline      *Pipeline      `json:"pipeline,omitzero" model:"belongs_to"`
 	PipelineStage *PipelineStage `json:"pipeline_stage,omitzero" model:"belongs_to"`
@@ -80,16 +85,23 @@ func LiveDealProducts(q *model.Builder[DealProduct]) *model.Builder[DealProduct]
 func (line DealProduct) TotalMinor() int64 {
 	gross := new(big.Int).Mul(big.NewInt(line.UnitPriceMinor), big.NewInt(int64(line.Quantity)))
 	net := gross.Mul(gross, big.NewInt(int64(10_000-line.DiscountBps)))
-	net.Quo(net, big.NewInt(10_000))
 
-	return clampToInt64(net)
+	return clampToInt64(QuoRounded(net, big.NewInt(10_000)))
 }
 
 func Share(minor int64, bps int32) int64 {
 	amount := new(big.Int).Mul(big.NewInt(minor), big.NewInt(int64(bps)))
-	amount.Quo(amount, big.NewInt(10_000))
 
-	return clampToInt64(amount)
+	return clampToInt64(QuoRounded(amount, big.NewInt(10_000)))
+}
+
+func QuoRounded(n, d *big.Int) *big.Int {
+	quotient, remainder := new(big.Int).QuoRem(n, d, new(big.Int))
+	if twice := new(big.Int).Lsh(new(big.Int).Abs(remainder), 1); twice.CmpAbs(d) >= 0 {
+		quotient.Add(quotient, big.NewInt(int64(n.Sign()*d.Sign())))
+	}
+
+	return quotient
 }
 
 func clampToInt64(n *big.Int) int64 {

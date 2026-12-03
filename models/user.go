@@ -6,6 +6,7 @@ import (
 	"uuid"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/crypt"
 )
 
 type User struct {
@@ -15,8 +16,14 @@ type User struct {
 	EmailVerifiedAt *time.Time `json:"email_verified_at"`
 	Password        *string    `json:"-"`
 	RememberToken   *string    `json:"-"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+
+	TwoFactorSecret        *crypt.Encrypted[string]   `json:"-"`
+	TwoFactorRecoveryCodes *crypt.Encrypted[[]string] `json:"-"`
+	TwoFactorConfirmedAt   *time.Time                 `json:"two_factor_confirmed_at"`
+	TwoFactorLastStep      *int64                     `json:"-"`
+
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func CurrentUser(ctx context.Context) *User {
@@ -35,4 +42,21 @@ type UserIdentity struct {
 
 func (UserIdentity) TableName() string {
 	return "user_identities"
+}
+
+func (u User) HasTwoFactor() bool {
+	return u.TwoFactorConfirmedAt != nil && u.TwoFactorSecret != nil
+}
+
+type Passkey struct {
+	ID           uuid.UUID  `json:"id"`
+	UserID       uuid.UUID  `json:"user_id"`
+	Name         string     `json:"name"`
+	CredentialID string     `json:"-"`
+	PublicKey    string     `json:"-"`
+	Algorithm    int32      `json:"algorithm"`
+	SignCount    int64      `json:"-" db:",default"`
+	LastUsedAt   *time.Time `json:"last_used_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }

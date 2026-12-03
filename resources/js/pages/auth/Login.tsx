@@ -1,14 +1,32 @@
-import { Head, Link, useForm } from '@inertiajs/react';
-import { ArrowRight, KeyRound, Mail } from 'lucide-react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import { ArrowRight, Fingerprint, KeyRound, Mail } from 'lucide-react';
 import { useState } from 'react';
 import { OrDivider, ProviderButtons, type SignInProvider, StatusNote } from '@/components/auth';
 import { Button, Field, Input, PasswordInput } from '@/components/ui';
+import { passkeysSupported, authenticateWithPasskey } from '@/lib/passkeys';
 
 const linkClass = 'font-medium text-primary underline-offset-4 hover:underline';
+const quietOption =
+    'flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline disabled:opacity-50 [&_svg]:size-3.5';
 
 export default function Login({ providers }: { providers: SignInProvider[] }) {
     const [usePassword, setUsePassword] = useState(false);
+    const [passkeyError, setPasskeyError] = useState<string | null>(null);
+    const [signingIn, setSigningIn] = useState(false);
     const form = useForm({ email: '', password: '' });
+
+    const signInWithPasskey = async () => {
+        setPasskeyError(null);
+        setSigningIn(true);
+        try {
+            const redirect = await authenticateWithPasskey('/login/passkey/options', '/login/passkey');
+            router.visit(redirect);
+        } catch (error) {
+            setPasskeyError(error instanceof Error ? error.message : 'The passkey did not work.');
+        } finally {
+            setSigningIn(false);
+        }
+    };
 
     return (
         <>
@@ -81,17 +99,31 @@ export default function Login({ providers }: { providers: SignInProvider[] }) {
                         >
                             {usePassword ? 'Sign in' : 'Get OTP'}
                         </Button>
-                        <button
-                            type="button"
-                            className="mx-auto flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline [&_svg]:size-3.5"
-                            onClick={() => {
-                                setUsePassword(!usePassword);
-                                form.clearErrors();
-                            }}
-                        >
-                            {usePassword ? <Mail /> : <KeyRound />}
-                            {usePassword ? 'Use OTP' : 'Use password'}
-                        </button>
+                        <div className="flex items-center justify-center gap-5">
+                            {passkeysSupported() && (
+                                <button
+                                    type="button"
+                                    className={quietOption}
+                                    disabled={signingIn}
+                                    onClick={signInWithPasskey}
+                                >
+                                    <Fingerprint />
+                                    Use passkey
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                className={quietOption}
+                                onClick={() => {
+                                    setUsePassword(!usePassword);
+                                    form.clearErrors();
+                                }}
+                            >
+                                {usePassword ? <Mail /> : <KeyRound />}
+                                {usePassword ? 'Use OTP' : 'Use password'}
+                            </button>
+                        </div>
+                        {passkeyError && <p className="text-center text-sm text-destructive">{passkeyError}</p>}
                     </form>
                 </div>
 

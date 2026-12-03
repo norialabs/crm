@@ -1,0 +1,10 @@
+{{template "mail.layout" . -}}
+
+{{define "preheader"}}{{.Subject}}{{end -}}
+
+{{define "content"}}
+{{template "title" .Subject}}
+<p style="white-space:pre-line">{{.Body}}</p>
+{{end -}}
+
+{{define "footer_note"}}Sent by the automation "{{.Automation}}".{{end -}}

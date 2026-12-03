@@ -1,28 +1,41 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Plus, Search } from 'lucide-react';
+import { Copy, Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ContactForm } from '@/components/forms';
+import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
-import { Button, Combobox, Dialog, Empty, Input, PageHeader, Pagination, Table, Td, Th } from '@/components/ui';
+import {
+    Button,
+    ButtonLink,
+    Combobox,
+    Dialog,
+    Empty,
+    Input,
+    PageHeader,
+    Pagination,
+    Table,
+    Td,
+    Th,
+} from '@/components/ui';
 import { fullName } from '@/lib/format';
-import { useTenant } from '@/layouts';
-import type { Contact, Lookups, Paginated } from '@/types';
+import type { Contact, ListExtras, Lookups, Paginated } from '@/types';
 
 interface Props {
     contacts: Paginated<Contact>;
     lookups: Lookups;
-    filters: { q: string | null; owner: string | null };
+    filters: { q: string | null; owner: string | null; tag: string | null; field: string | null; value: string | null };
+    extras: ListExtras;
 }
 
-export default function ContactsIndex({ contacts, lookups, filters }: Props) {
-    const tenant = useTenant();
+export default function ContactsIndex({ contacts, lookups, filters, extras }: Props) {
+    const selection = useSelection(contacts.data.map((contact) => contact.id));
     const [creating, setCreating] = useState(false);
     const [q, setQ] = useState(filters.q ?? '');
 
     const navigate = (changes: Partial<Props['filters']>) => {
         const next = { ...filters, ...changes };
         const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get(tenant.path('/contacts'), query, { preserveState: true, replace: true });
+        router.get('/contacts', query, { preserveState: true, replace: true });
     };
 
     useEffect(() => {
@@ -39,6 +52,9 @@ export default function ContactsIndex({ contacts, lookups, filters }: Props) {
                 title="Contacts"
                 actions={
                     <>
+                        <ButtonLink tone="ghost" icon={<Copy />} href={'/duplicates?entity=contact'}>
+                            Duplicates
+                        </ButtonLink>
                         <ImportButton kind="contacts" />
                         <ExportMenu list="contacts" />
                         <Button tone="primary" icon={<Plus />} onClick={() => setCreating(true)}>
@@ -65,18 +81,32 @@ export default function ContactsIndex({ contacts, lookups, filters }: Props) {
                             onChange={(owner) => navigate({ owner })}
                         />
                     </div>
+                    <ListTools entity="contact" extras={extras} filters={filters} onChange={navigate} />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">
                 <div className="rounded-lg border bg-card">
                     {contacts.data.length === 0 ? (
-                        <Empty title={filters.q || filters.owner ? 'No contacts match' : 'No contacts yet'}>
+                        <Empty
+                            title={
+                                filters.q || filters.owner || filters.tag || filters.field
+                                    ? 'No contacts match'
+                                    : 'No contacts yet'
+                            }
+                        >
                             The people you talk to, at customers and at partners.
                         </Empty>
                     ) : (
                         <Table>
                             <thead>
                                 <tr>
+                                    <Th>
+                                        <SelectBox
+                                            label="Select all"
+                                            checked={selection.all}
+                                            onChange={selection.toggleAll}
+                                        />
+                                    </Th>
                                     <Th>Name</Th>
                                     <Th>Works at</Th>
                                     <Th>Email</Th>
@@ -87,9 +117,16 @@ export default function ContactsIndex({ contacts, lookups, filters }: Props) {
                             <tbody>
                                 {contacts.data.map((contact) => (
                                     <tr key={contact.id} className="hover:bg-accent/60">
+                                        <Td className="w-10">
+                                            <SelectBox
+                                                label={`Select ${fullName(contact)}`}
+                                                checked={selection.isSelected(contact.id)}
+                                                onChange={() => selection.toggle(contact.id)}
+                                            />
+                                        </Td>
                                         <Td>
                                             <Link
-                                                href={tenant.path(`/contacts/${contact.id}`)}
+                                                href={`/contacts/${contact.id}`}
                                                 className="font-medium hover:text-primary"
                                             >
                                                 {fullName(contact)}
@@ -99,6 +136,7 @@ export default function ContactsIndex({ contacts, lookups, filters }: Props) {
                                                     {contact.job_title}
                                                 </span>
                                             )}
+                                            <TagChips tags={extras.row_tags[contact.id]} />
                                         </Td>
                                         <Td className="text-muted-foreground">
                                             {contact.organization?.name ?? contact.partner?.name ?? '-'}
@@ -113,6 +151,13 @@ export default function ContactsIndex({ contacts, lookups, filters }: Props) {
                     )}
                     <Pagination page={contacts} />
                 </div>
+                <BulkBar
+                    entity="contact"
+                    selected={selection.selected}
+                    onDone={selection.clear}
+                    members={lookups.members}
+                    tags={extras.tags}
+                />
             </div>
             <Dialog open={creating} onClose={() => setCreating(false)} title="New contact" side>
                 {creating && <ContactForm lookups={lookups} onDone={() => setCreating(false)} />}

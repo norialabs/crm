@@ -1,0 +1,10 @@
+{{template "mail.layout" . -}}
+
+{{define "preheader"}}{{.Subject}}{{end -}}
+
+{{define "content"}}
+<p style="white-space:pre-line">{{.Body}}</p>
+<p>{{.Sender}}<br>{{.Workspace}}</p>
+{{end -}}
+
+{{define "footer_note"}}Reply to this email to reach {{.Sender}} directly.{{end -}}

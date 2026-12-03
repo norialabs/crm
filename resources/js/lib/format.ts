@@ -1,32 +1,21 @@
-const ZERO_DECIMAL = new Set(['BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'VND']);
+import type { Currency } from '@/types';
 
-export function exponent(currency: string): number {
-    return ZERO_DECIMAL.has(currency) ? 0 : 2;
+let currencies: Record<string, Currency> = {};
+
+export function registerCurrencies(table: Record<string, Currency>): void {
+    currencies = table;
 }
 
-const SYMBOLS: Record<string, string> = {
-    KES: 'Ksh',
-    UGX: 'USh',
-    TZS: 'TSh',
-    RWF: 'FRw',
-    BIF: 'FBu',
-    ETB: 'Br',
-    NGN: '\u20a6',
-    GHS: 'GH\u20b5',
-    ZAR: 'R',
-    EGP: 'E\u00a3',
-    USD: '$',
-    EUR: '\u20ac',
-    GBP: '\u00a3',
-    INR: '\u20b9',
-    CNY: 'CN\u00a5',
-    JPY: '\u00a5',
-    CAD: 'CA$',
-    AUD: 'A$',
-};
+export function currencyCodes(): string[] {
+    return Object.keys(currencies).sort();
+}
+
+export function exponent(currency: string): number {
+    return currencies[currency]?.exponent ?? 0;
+}
 
 export function currencySymbol(currency: string): string {
-    return SYMBOLS[currency] ?? currency;
+    return currencies[currency]?.symbol ?? currency;
 }
 
 export function money(minor: number, currency: string, options: { compact?: boolean } = {}): string {

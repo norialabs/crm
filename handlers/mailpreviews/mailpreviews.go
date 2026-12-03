@@ -62,7 +62,7 @@ func Show(r *web.Request) *web.Response {
 }
 
 func preview(r *web.Request, name string) mail.Mailable {
-	url := urls.To(r, "/w/noria-technologies-demo")
+	url := urls.To(r, "/")
 	dealURL := url + "/deals/01a23759-402a-7a36-8431-5fd604676736"
 
 	switch name {

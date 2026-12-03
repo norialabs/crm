@@ -76,7 +76,7 @@ export default function Imports({ imports }: { imports: ImportEntry[] }) {
                                                 <ConfirmButton
                                                     icon={<RotateCcw />}
                                                     onConfirm={() =>
-                                                        router.delete(tenant.path(`/imports/${entry.id}`), {
+                                                        router.delete(`/imports/${entry.id}`, {
                                                             preserveScroll: true,
                                                         })
                                                     }

@@ -265,8 +265,8 @@ func TestContactsAndDealsLinkToExistingRecordsByName(t *testing.T) {
 			WhereEq("workspace_id", workspace.ID).WhereEq("partner_id", reseller.ID).Get(ctx)
 	})
 
-	if open.ValueMinor != 12_000_000 {
-		t.Errorf("value = %d, want 12000000", open.ValueMinor)
+	if open.ValueMinor != 120_000 {
+		t.Errorf("value = %d, want 120000", open.ValueMinor)
 	}
 	if open.ContactID == nil || *open.ContactID != amina.ID {
 		t.Errorf("contact = %v, want %v", open.ContactID, amina.ID)
@@ -290,8 +290,8 @@ func TestContactsAndDealsLinkToExistingRecordsByName(t *testing.T) {
 	if len(commissions) == 0 {
 		t.Fatal("no commission accrued for the partner's won deal")
 	}
-	if commissions[0].AmountMinor != 500_000 {
-		t.Errorf("commission = %d, want 500000", commissions[0].AmountMinor)
+	if commissions[0].AmountMinor != 5_000 {
+		t.Errorf("commission = %d, want 5000", commissions[0].AmountMinor)
 	}
 }
 

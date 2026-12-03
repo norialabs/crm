@@ -3,6 +3,7 @@ package feature_test
 import (
 	"context"
 	"net/url"
+	"slices"
 	"testing"
 
 	"go.laravel.com/laraveltest"
@@ -61,8 +62,8 @@ func TestCreatingADealRecordsWhereItOpened(t *testing.T) {
 			Get(ctx)
 	})
 
-	if deal.ValueMinor != 125_050 {
-		t.Errorf("value_minor = %d, want 125050", deal.ValueMinor)
+	if deal.ValueMinor != 1_251 {
+		t.Errorf("value_minor = %d, want 1251", deal.ValueMinor)
 	}
 	if deal.PipelineStageID != stage.ID {
 		t.Errorf("pipeline_stage_id = %s, want %s", deal.PipelineStageID, stage.ID)
@@ -267,6 +268,26 @@ func TestReopeningVoidsUnpaidCommissionAndWinningAgainAccruesAfresh(t *testing.T
 	}
 }
 
+func TestCommissionRoundsToTheNearestShilling(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_250)
+	halfUp := tests.Deal(t, client, workspace, owner, "Half up", 1_004, &reseller.ID)
+	down := tests.Deal(t, client, workspace, owner, "Down", 1_003, &reseller.ID)
+
+	for _, deal := range []models.Deal{halfUp, down} {
+		page := tests.Path(workspace, "/deals/"+deal.ID.String())
+		client.ActingAs(&owner).From(page).Post(page+"/outcome", url.Values{"outcome": {"won"}}).AssertRedirectBack()
+	}
+
+	if got := dealCommissions(t, client, workspace, halfUp)[0].AmountMinor; got != 126 {
+		t.Errorf("12.5%% of Ksh 1,004 = %d, want 126", got)
+	}
+	if got := dealCommissions(t, client, workspace, down)[0].AmountMinor; got != 125 {
+		t.Errorf("12.5%% of Ksh 1,003 = %d, want 125", got)
+	}
+}
+
 func TestRemovingTheLastLineKeepsTheValueItHad(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
@@ -289,12 +310,12 @@ func TestRemovingTheLastLineKeepsTheValueItHad(t *testing.T) {
 			WhereEq("deal_id", sold.ID).
 			First(ctx)
 	})
-	if line.UnitPriceMinor != 2_500 {
-		t.Errorf("unit_price_minor = %d, want 2500", line.UnitPriceMinor)
+	if line.UnitPriceMinor != 25 {
+		t.Errorf("unit_price_minor = %d, want 25", line.UnitPriceMinor)
 	}
 
-	if valued := findDeal(t, client, workspace, sold); valued.ValueMinor != 7_500 {
-		t.Errorf("value_minor = %d, want 7500", valued.ValueMinor)
+	if valued := findDeal(t, client, workspace, sold); valued.ValueMinor != 75 {
+		t.Errorf("value_minor = %d, want 75", valued.ValueMinor)
 	}
 
 	client.ActingAs(&owner).
@@ -302,8 +323,8 @@ func TestRemovingTheLastLineKeepsTheValueItHad(t *testing.T) {
 		Delete(page + "/products/" + line.ID.String()).
 		AssertRedirectBack()
 
-	if after := findDeal(t, client, workspace, sold); after.ValueMinor != 7_500 {
-		t.Errorf("value_minor after removing the line = %d, want 7500", after.ValueMinor)
+	if after := findDeal(t, client, workspace, sold); after.ValueMinor != 75 {
+		t.Errorf("value_minor after removing the line = %d, want 75", after.ValueMinor)
 	}
 }
 
@@ -403,4 +424,134 @@ func dealCommissions(t *testing.T, client *laraveltest.Client, workspace models.
 			OrderBy("id").
 			Get(ctx)
 	})
+}
+
+func activePipelines(t *testing.T, client *laraveltest.Client, workspace models.Workspace) []models.Pipeline {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Pipeline, error) {
+		return model.Query[models.Pipeline]().
+			WithQuery("stages", func(q *model.Builder[models.PipelineStage]) *model.Builder[models.PipelineStage] {
+				return q.Scope(models.ActiveStages).OrderBy("position").OrderBy("id")
+			}).
+			WhereEq("workspace_id", workspace.ID).
+			Scope(models.ActivePipelines).
+			OrderBy("position").
+			Get(ctx)
+	})
+}
+
+func stageNames(stages []models.PipelineStage) []string {
+	names := make([]string, 0, len(stages))
+	for _, stage := range stages {
+		names = append(names, stage.Name)
+	}
+
+	return names
+}
+
+func TestManagersAddPipelinesAndShapeTheirStages(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	settings := "/settings/pipelines"
+
+	client.ActingAs(&member).Post("/pipelines", url.Values{"name": {"Renewals"}}).AssertForbidden()
+	client.ActingAs(&owner).From(settings).Post("/pipelines", url.Values{"name": {"Renewals"}}).AssertRedirectBack().AssertValid()
+
+	pipelines := activePipelines(t, client, workspace)
+	if len(pipelines) != 2 || pipelines[1].Name != "Renewals" || len(pipelines[1].Stages) != 5 {
+		t.Fatalf("pipelines after adding one = %+v", pipelines)
+	}
+	renewals := pipelines[1]
+	stages := "/pipelines/" + renewals.ID.String() + "/stages"
+
+	client.ActingAs(&member).Post(stages, url.Values{"name": {"Signed"}, "probability": {"100"}}).AssertForbidden()
+	client.ActingAs(&owner).From(settings).Post(stages, url.Values{"name": {"Signed"}, "probability": {"120"}}).AssertInvalid("probability")
+	client.ActingAs(&owner).From(settings).Post(stages, url.Values{"name": {"Signed"}, "probability": {"100"}}).AssertRedirectBack().AssertValid()
+
+	renewals = activePipelines(t, client, workspace)[1]
+	if names := stageNames(renewals.Stages); len(names) != 6 || names[5] != "Signed" {
+		t.Fatalf("stages after adding one = %v", names)
+	}
+
+	first := renewals.Stages[0]
+	client.ActingAs(&owner).From(settings).Put("/stages/"+first.ID.String(), url.Values{"name": {"Discovery"}, "probability": {"5"}, "rot_days": {"14"}}).
+		AssertRedirectBack().AssertValid()
+	client.ActingAs(&owner).From(settings).Put("/stages/"+first.ID.String(), url.Values{"name": {"Discovery"}, "probability": {"5"}, "rot_days": {"0"}}).
+		AssertInvalid("rot_days")
+
+	reversed := url.Values{}
+	for index := len(renewals.Stages) - 1; index >= 0; index-- {
+		reversed.Add("stage_ids[]", renewals.Stages[index].ID.String())
+	}
+	order := "/pipelines/" + renewals.ID.String() + "/stage-order"
+	client.ActingAs(&member).Put(order, reversed).AssertForbidden()
+	client.ActingAs(&owner).From(settings).Put(order, url.Values{"stage_ids[]": reversed["stage_ids[]"][1:]}).AssertInvalid("stage_ids")
+	client.ActingAs(&owner).From(settings).Put(order, url.Values{"stage_ids[]": append(reversed["stage_ids[]"][1:], reversed["stage_ids[]"][1])}).
+		AssertInvalid("stage_ids")
+	client.ActingAs(&owner).From(settings).Put(order, reversed).AssertRedirectBack().AssertValid()
+
+	renewals = activePipelines(t, client, workspace)[1]
+	want := []string{"Signed", "Commitment", "Negotiation", "Proposal", "Qualified", "Discovery"}
+	if names := stageNames(renewals.Stages); !slices.Equal(names, want) {
+		t.Errorf("stages after reordering = %v, want %v", names, want)
+	}
+	if renewals.Stages[5].RotDays == nil || *renewals.Stages[5].RotDays != 14 {
+		t.Errorf("rot days = %v, want 14", renewals.Stages[5].RotDays)
+	}
+
+	client.ActingAs(&owner).From(settings).Put("/pipelines/"+renewals.ID.String(), url.Values{"name": {"Renewals and upsell"}}).AssertRedirectBack()
+	if renamed := activePipelines(t, client, workspace)[1]; renamed.Name != "Renewals and upsell" {
+		t.Errorf("pipeline name = %s", renamed.Name)
+	}
+}
+
+func TestStagesAndPipelinesHoldingOpenDealsStay(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	settings := "/settings/pipelines"
+	sales := activePipelines(t, client, workspace)[0]
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 1_000, nil)
+	holding := sales.Stages[0]
+
+	client.ActingAs(&owner).From(settings).Delete("/pipelines/" + sales.ID.String()).AssertInvalid("pipeline")
+	client.ActingAs(&owner).From(settings).Post("/pipelines", url.Values{"name": {"Renewals"}}).AssertRedirectBack()
+	client.ActingAs(&owner).From(settings).Delete("/pipelines/" + sales.ID.String()).AssertInvalid("pipeline")
+	client.ActingAs(&owner).From(settings).Delete("/stages/" + holding.ID.String()).AssertInvalid("stage")
+
+	page := "/deals/" + deal.ID.String()
+	client.ActingAs(&owner).From(page).Post(page+"/outcome", url.Values{"outcome": {"won"}}).AssertRedirectBack()
+
+	client.ActingAs(&owner).From(settings).Delete("/stages/" + holding.ID.String()).AssertRedirectBack().AssertValid()
+	if names := stageNames(activePipelines(t, client, workspace)[0].Stages); len(names) != 4 || slices.Contains(names, holding.Name) {
+		t.Errorf("stages after removing one = %v", names)
+	}
+	client.ActingAs(&owner).Get(page).AssertOK().AssertProp("deal.pipeline_stage_id", holding.ID.String())
+
+	client.ActingAs(&owner).From(settings).Delete("/pipelines/" + sales.ID.String()).AssertRedirectBack().AssertValid()
+	remaining := activePipelines(t, client, workspace)
+	if len(remaining) != 1 || remaining[0].Name != "Renewals" {
+		t.Fatalf("pipelines after archiving one = %+v", remaining)
+	}
+	client.ActingAs(&owner).From(settings).Delete("/pipelines/" + remaining[0].ID.String()).AssertInvalid("pipeline")
+
+	for _, stage := range remaining[0].Stages[1:] {
+		client.ActingAs(&owner).From(settings).Delete("/stages/" + stage.ID.String()).AssertRedirectBack()
+	}
+	client.ActingAs(&owner).From(settings).Delete("/stages/" + remaining[0].Stages[0].ID.String()).AssertInvalid("stage")
+}
+
+func TestPipelinesAndStagesOfAnotherWorkspaceAreNotFound(t *testing.T) {
+	client := tests.New(t)
+	_, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	outsider, _ := tests.OwnerWithWorkspace(t, client, "Other")
+	theirs := activePipelines(t, client, workspace)[0]
+	stage := theirs.Stages[0].ID.String()
+
+	client.ActingAs(&outsider).Put("/pipelines/"+theirs.ID.String(), url.Values{"name": {"Mine"}}).AssertNotFound()
+	client.ActingAs(&outsider).Delete("/pipelines/" + theirs.ID.String()).AssertNotFound()
+	client.ActingAs(&outsider).Post("/pipelines/"+theirs.ID.String()+"/stages", url.Values{"name": {"Mine"}, "probability": {"10"}}).AssertNotFound()
+	client.ActingAs(&outsider).Put("/stages/"+stage, url.Values{"name": {"Mine"}, "probability": {"10"}}).AssertNotFound()
+	client.ActingAs(&outsider).Delete("/stages/" + stage).AssertNotFound()
 }

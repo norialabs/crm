@@ -2,6 +2,8 @@ import { Head, router, useForm } from '@inertiajs/react';
 import { Check, KeyRound, Link2, Mail, Trash2, Unlink } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ProviderMark, type SignInProvider } from '@/components/auth';
+import { MailboxesPanel, PasskeysPanel, type Security, SessionsPanel, TwoFactorPanel } from '@/components/security';
+import type { MailboxConnection } from '@/types';
 import {
     Badge,
     Button,
@@ -29,9 +31,21 @@ interface Props {
     identities: LinkedIdentity[];
     providers: SignInProvider[];
     path: string;
+    security: Security;
+    mailboxes: MailboxConnection[];
+    mailbox_providers: Record<string, boolean>;
 }
 
-export default function Account({ account, has_password, identities, providers, path }: Props) {
+export default function Account({
+    account,
+    has_password,
+    identities,
+    providers,
+    path,
+    security,
+    mailboxes,
+    mailbox_providers,
+}: Props) {
     const tenant = useTenant();
     const profile = useForm({ name: account.name });
     const unlinked = providers.filter(
@@ -60,7 +74,13 @@ export default function Account({ account, has_password, identities, providers, 
                             />
                         </Field>
                         <Field label="Email">
-                            <Input value={account.email} disabled readOnly className="figure" />
+                            <Input
+                                placeholder="you@company.co.ke"
+                                value={account.email}
+                                disabled
+                                readOnly
+                                className="figure"
+                            />
                         </Field>
                         <FieldAction>
                             <Button
@@ -123,6 +143,10 @@ export default function Account({ account, has_password, identities, providers, 
                 </Panel>
 
                 <PasswordPanel hasPassword={has_password} path={path} />
+                <MailboxesPanel mailboxes={mailboxes} providers={mailbox_providers} path={path} />
+                <TwoFactorPanel security={security} path={path} />
+                <PasskeysPanel security={security} path={path} />
+                <SessionsPanel security={security} path={path} />
             </div>
         </>
     );

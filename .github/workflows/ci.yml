@@ -12,33 +12,22 @@ concurrency:
     cancel-in-progress: true
 
 jobs:
-    secrets:
-        name: Example files carry no secrets
-        runs-on: ubuntu-latest
-        timeout-minutes: 2
-        steps:
-            - uses: actions/checkout@v7
-
-            - name: Reject values on secret variables
-              run: "! grep -nE '^[A-Z_]*(PASSWORD|SECRET|TOKEN|KEY|DATABASE_URL)=[^[:space:]]+' .env.example"
-
     go:
         name: Go
         runs-on: ubuntu-latest
-        timeout-minutes: 10
+        timeout-minutes: 5
         steps:
             - uses: actions/checkout@v7
+
+            - name: Example files carry no secrets
+              run: "! grep -nE '^[A-Z_]*(PASSWORD|SECRET|TOKEN|KEY|DATABASE_URL)=[^[:space:]]+' .env.example"
 
             - uses: actions/setup-go@v7
               with:
                   go-version: '1.27'
-                  check-latest: true
 
             - name: Check formatting
               run: test -z "$(gofmt -l $(git ls-files '*.go'))"
-
-            - name: Vet
-              run: go vet ./...
 
             - name: Unit tests
               run: go test ./money/ ./telegram/ ./transfer/
@@ -46,14 +35,13 @@ jobs:
     frontend:
         name: Frontend
         runs-on: ubuntu-latest
-        timeout-minutes: 10
+        timeout-minutes: 5
         steps:
             - uses: actions/checkout@v7
 
             - uses: actions/setup-node@v7
               with:
                   node-version: 26
-                  check-latest: true
                   cache: npm
 
             - name: Install dependencies

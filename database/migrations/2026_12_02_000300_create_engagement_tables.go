@@ -1,0 +1,442 @@
+package migrations
+
+import "context"
+
+const recordParents = `deal_id uuid,
+        organization_id uuid,
+        contact_id uuid,
+        partner_id uuid`
+
+func recordParentKeys(table, onDelete string) string {
+	keys := ""
+	for _, parent := range []string{"deal", "organization", "contact", "partner"} {
+		keys += `CONSTRAINT ` + table + `_` + parent + `_id_foreign FOREIGN KEY (workspace_id, ` + parent + `_id)
+            REFERENCES ` + parent + `s (workspace_id, id) ON DELETE ` + onDelete + `,
+        `
+	}
+
+	return keys + `CONSTRAINT ` + table + `_one_record CHECK (num_nonnulls(deal_id, organization_id, contact_id, partner_id) = 1)`
+}
+
+func recordParentIndexes(table string) []string {
+	indexes := make([]string, 0, 4)
+	for _, parent := range []string{"deal", "organization", "contact", "partner"} {
+		indexes = append(indexes, `CREATE INDEX `+table+`_workspace_id_`+parent+`_id_index ON `+table+` (workspace_id, `+parent+`_id)`)
+	}
+
+	return indexes
+}
+
+func createEngagementTables(ctx context.Context) error {
+	statements := []string{
+		`CREATE TABLE record_events (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        entity varchar(32) NOT NULL,
+        record_id uuid NOT NULL,
+        type varchar(64) NOT NULL,
+        actor_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        source varchar(16) NOT NULL,
+        occurred_at timestamptz NOT NULL,
+        CONSTRAINT record_events_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX record_events_workspace_id_entity_record_id_index
+        ON record_events (workspace_id, entity, record_id, occurred_at)`,
+		`CREATE INDEX record_events_workspace_id_occurred_at_index ON record_events (workspace_id, occurred_at)`,
+		`CREATE INDEX record_events_workspace_id_actor_id_index ON record_events (workspace_id, actor_id)`,
+		`CREATE TABLE record_event_changes (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        record_event_id uuid NOT NULL,
+        field varchar(64) NOT NULL,
+        before_value text,
+        after_value text,
+        CONSTRAINT record_event_changes_record_event_id_foreign FOREIGN KEY (workspace_id, record_event_id)
+            REFERENCES record_events (workspace_id, id) ON DELETE CASCADE
+    )`,
+		`CREATE INDEX record_event_changes_workspace_id_record_event_id_index
+        ON record_event_changes (workspace_id, record_event_id)`,
+		`CREATE TABLE custom_fields (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        entity varchar(16) NOT NULL,
+        key varchar(64) NOT NULL,
+        label varchar(128) NOT NULL,
+        kind varchar(16) NOT NULL,
+        position integer NOT NULL DEFAULT 0,
+        archived_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT custom_fields_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE UNIQUE INDEX custom_fields_workspace_id_entity_key_unique ON custom_fields (workspace_id, entity, key)`,
+		`CREATE TABLE custom_field_options (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        custom_field_id uuid NOT NULL,
+        label varchar(128) NOT NULL,
+        position integer NOT NULL DEFAULT 0,
+        archived_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT custom_field_options_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT custom_field_options_workspace_id_custom_field_id_id_unique UNIQUE (workspace_id, custom_field_id, id),
+        CONSTRAINT custom_field_options_custom_field_id_foreign FOREIGN KEY (workspace_id, custom_field_id)
+            REFERENCES custom_fields (workspace_id, id) ON DELETE RESTRICT
+    )`,
+		`CREATE INDEX custom_field_options_workspace_id_custom_field_id_index
+        ON custom_field_options (workspace_id, custom_field_id, position)`,
+		`CREATE TABLE custom_field_values (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        custom_field_id uuid NOT NULL,
+        ` + recordParents + `,
+        text_value text,
+        number_value numeric(24, 6),
+        minor_value bigint,
+        date_value date,
+        boolean_value boolean,
+        option_id uuid,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT custom_field_values_custom_field_id_foreign FOREIGN KEY (workspace_id, custom_field_id)
+            REFERENCES custom_fields (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT custom_field_values_option_id_foreign FOREIGN KEY (workspace_id, custom_field_id, option_id)
+            REFERENCES custom_field_options (workspace_id, custom_field_id, id) ON DELETE RESTRICT,
+        ` + recordParentKeys("custom_field_values", "CASCADE") + `
+    )`,
+		`CREATE UNIQUE INDEX custom_field_values_record_unique ON custom_field_values
+        (workspace_id, custom_field_id, coalesce(deal_id, organization_id, contact_id, partner_id), option_id) NULLS NOT DISTINCT`,
+		`CREATE INDEX custom_field_values_workspace_id_option_id_index ON custom_field_values (workspace_id, option_id)`,
+		`CREATE TABLE tags (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        name varchar(64) NOT NULL,
+        color varchar(16) NOT NULL DEFAULT 'slate',
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT tags_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE UNIQUE INDEX tags_workspace_id_name_live_unique ON tags (workspace_id, lower(name)) WHERE deleted_at IS NULL`,
+		`CREATE TABLE taggings (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        tag_id uuid NOT NULL,
+        ` + recordParents + `,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT taggings_tag_id_foreign FOREIGN KEY (workspace_id, tag_id)
+            REFERENCES tags (workspace_id, id) ON DELETE CASCADE,
+        ` + recordParentKeys("taggings", "CASCADE") + `
+    )`,
+		`CREATE UNIQUE INDEX taggings_record_unique ON taggings
+        (workspace_id, tag_id, coalesce(deal_id, organization_id, contact_id, partner_id))`,
+		`CREATE TABLE saved_views (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        owner_id uuid NOT NULL,
+        entity varchar(16) NOT NULL,
+        name varchar(64) NOT NULL,
+        query varchar(2048) NOT NULL,
+        shared boolean NOT NULL DEFAULT false,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT saved_views_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
+    )`,
+		`CREATE INDEX saved_views_workspace_id_entity_index ON saved_views (workspace_id, entity)`,
+		`CREATE INDEX saved_views_workspace_id_owner_id_index ON saved_views (workspace_id, owner_id)`,
+		`CREATE TABLE attachments (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        ` + recordParents + `,
+        file_name varchar(256) NOT NULL,
+        content_type varchar(128) NOT NULL,
+        size_bytes bigint NOT NULL,
+        path varchar(512) NOT NULL,
+        uploader_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT attachments_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT attachments_size_bytes_positive CHECK (size_bytes >= 0),
+        ` + recordParentKeys("attachments", "RESTRICT") + `
+    )`,
+		`CREATE INDEX attachments_workspace_id_uploader_id_index ON attachments (workspace_id, uploader_id)`,
+		`CREATE TABLE webhook_deliveries (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        webhook_endpoint_id uuid NOT NULL,
+        record_event_id uuid NOT NULL,
+        event_type varchar(64) NOT NULL,
+        payload text NOT NULL,
+        status varchar(16) NOT NULL DEFAULT 'pending',
+        attempts integer NOT NULL DEFAULT 0,
+        response_status integer,
+        last_error varchar(1024),
+        delivered_at timestamptz,
+        failed_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT webhook_deliveries_webhook_endpoint_id_foreign FOREIGN KEY (workspace_id, webhook_endpoint_id)
+            REFERENCES webhook_endpoints (workspace_id, id) ON DELETE CASCADE,
+        CONSTRAINT webhook_deliveries_record_event_id_foreign FOREIGN KEY (workspace_id, record_event_id)
+            REFERENCES record_events (workspace_id, id) ON DELETE CASCADE
+    )`,
+		`CREATE INDEX webhook_deliveries_workspace_id_webhook_endpoint_id_index
+        ON webhook_deliveries (workspace_id, webhook_endpoint_id, created_at)`,
+		`CREATE INDEX webhook_deliveries_workspace_id_record_event_id_index ON webhook_deliveries (workspace_id, record_event_id)`,
+		`CREATE TABLE mailbox_connections (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        user_id uuid NOT NULL,
+        provider varchar(16) NOT NULL,
+        email varchar(256) NOT NULL,
+        access_token text NOT NULL,
+        refresh_token text,
+        expires_at timestamptz,
+        mail_synced_until timestamptz,
+        calendar_synced_at timestamptz,
+        status varchar(16) NOT NULL DEFAULT 'active',
+        last_error varchar(1024),
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT mailbox_connections_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT mailbox_connections_user_id_foreign FOREIGN KEY (workspace_id, user_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
+    )`,
+		`CREATE UNIQUE INDEX mailbox_connections_live_unique ON mailbox_connections (workspace_id, user_id, provider, lower(email))
+        WHERE deleted_at IS NULL`,
+		`CREATE TABLE messages (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        channel varchar(16) NOT NULL,
+        direction varchar(16) NOT NULL,
+        provider varchar(16) NOT NULL,
+        external_id varchar(512),
+        thread_key varchar(512),
+        from_address varchar(256),
+        from_name varchar(256),
+        to_addresses text,
+        cc_addresses text,
+        subject varchar(1024),
+        body_text text,
+        snippet varchar(512),
+        status varchar(16) NOT NULL,
+        error varchar(1024),
+        ai_intent varchar(32),
+        ai_sentiment varchar(16),
+        ai_summary varchar(512),
+        sent_at timestamptz NOT NULL,
+        contact_id uuid,
+        organization_id uuid,
+        deal_id uuid,
+        partner_id uuid,
+        mailbox_connection_id uuid,
+        user_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT messages_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT messages_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
+            REFERENCES contacts (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT messages_organization_id_foreign FOREIGN KEY (workspace_id, organization_id)
+            REFERENCES organizations (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT messages_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
+            REFERENCES deals (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT messages_partner_id_foreign FOREIGN KEY (workspace_id, partner_id)
+            REFERENCES partners (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT messages_mailbox_connection_id_foreign FOREIGN KEY (workspace_id, mailbox_connection_id)
+            REFERENCES mailbox_connections (workspace_id, id) ON DELETE SET NULL (mailbox_connection_id)
+    )`,
+		`CREATE UNIQUE INDEX messages_workspace_id_provider_external_id_unique ON messages (workspace_id, provider, external_id)
+        WHERE external_id IS NOT NULL`,
+		`CREATE INDEX messages_workspace_id_contact_id_index ON messages (workspace_id, contact_id, sent_at)`,
+		`CREATE INDEX messages_workspace_id_organization_id_index ON messages (workspace_id, organization_id, sent_at)`,
+		`CREATE INDEX messages_workspace_id_deal_id_index ON messages (workspace_id, deal_id, sent_at)`,
+		`CREATE INDEX messages_workspace_id_partner_id_index ON messages (workspace_id, partner_id)`,
+		`CREATE INDEX messages_workspace_id_mailbox_connection_id_index ON messages (workspace_id, mailbox_connection_id)`,
+		`CREATE INDEX messages_workspace_id_user_id_index ON messages (workspace_id, user_id)`,
+		`CREATE INDEX messages_workspace_id_sent_at_index ON messages (workspace_id, sent_at)`,
+		`CREATE POLICY messages_visible ON messages AS RESTRICTIVE FOR SELECT USING (
+        (contact_id IS NULL OR EXISTS (SELECT 1 FROM contacts c WHERE c.workspace_id = messages.workspace_id AND c.id = messages.contact_id))
+        AND (deal_id IS NULL OR EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = messages.workspace_id AND d.id = messages.deal_id)))`,
+		`CREATE TABLE sequences (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        name varchar(128) NOT NULL,
+        active boolean NOT NULL DEFAULT true,
+        stop_on_reply boolean NOT NULL DEFAULT true,
+        creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT sequences_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX sequences_workspace_id_creator_id_index ON sequences (workspace_id, creator_id)`,
+		`CREATE TABLE sequence_steps (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        sequence_id uuid NOT NULL,
+        position integer NOT NULL DEFAULT 0,
+        wait_days integer NOT NULL DEFAULT 0,
+        channel varchar(16) NOT NULL,
+        subject varchar(256),
+        body text NOT NULL,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT sequence_steps_sequence_id_foreign FOREIGN KEY (workspace_id, sequence_id)
+            REFERENCES sequences (workspace_id, id) ON DELETE CASCADE,
+        CONSTRAINT sequence_steps_wait_days_range CHECK (wait_days BETWEEN 0 AND 365)
+    )`,
+		`CREATE INDEX sequence_steps_workspace_id_sequence_id_index ON sequence_steps (workspace_id, sequence_id, position)`,
+		`CREATE TABLE sequence_enrollments (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        sequence_id uuid NOT NULL,
+        contact_id uuid NOT NULL,
+        deal_id uuid,
+        enroller_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        step_position integer NOT NULL DEFAULT 0,
+        next_run_at timestamptz,
+        status varchar(16) NOT NULL DEFAULT 'active',
+        stopped_reason varchar(256),
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT sequence_enrollments_sequence_id_foreign FOREIGN KEY (workspace_id, sequence_id)
+            REFERENCES sequences (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT sequence_enrollments_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
+            REFERENCES contacts (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT sequence_enrollments_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
+            REFERENCES deals (workspace_id, id) ON DELETE RESTRICT
+    )`,
+		`CREATE UNIQUE INDEX sequence_enrollments_active_unique ON sequence_enrollments (workspace_id, sequence_id, contact_id)
+        WHERE status = 'active'`,
+		`CREATE INDEX sequence_enrollments_workspace_id_due_index ON sequence_enrollments (workspace_id, status, next_run_at)`,
+		`CREATE INDEX sequence_enrollments_workspace_id_sequence_id_index ON sequence_enrollments (workspace_id, sequence_id)`,
+		`CREATE INDEX sequence_enrollments_workspace_id_contact_id_index ON sequence_enrollments (workspace_id, contact_id)`,
+		`CREATE INDEX sequence_enrollments_workspace_id_deal_id_index ON sequence_enrollments (workspace_id, deal_id)`,
+		`CREATE INDEX sequence_enrollments_workspace_id_enroller_id_index ON sequence_enrollments (workspace_id, enroller_id)`,
+		`CREATE TABLE automations (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        name varchar(128) NOT NULL,
+        trigger varchar(64) NOT NULL,
+        active boolean NOT NULL DEFAULT true,
+        creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        run_count integer NOT NULL DEFAULT 0,
+        last_run_at timestamptz,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT automations_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX automations_workspace_id_trigger_index ON automations (workspace_id, trigger)`,
+		`CREATE INDEX automations_workspace_id_creator_id_index ON automations (workspace_id, creator_id)`,
+		`CREATE TABLE automation_conditions (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        automation_id uuid NOT NULL,
+        field varchar(64) NOT NULL,
+        operator varchar(16) NOT NULL,
+        value varchar(1024),
+        position integer NOT NULL DEFAULT 0,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT automation_conditions_automation_id_foreign FOREIGN KEY (workspace_id, automation_id)
+            REFERENCES automations (workspace_id, id) ON DELETE CASCADE
+    )`,
+		`CREATE INDEX automation_conditions_workspace_id_automation_id_index ON automation_conditions (workspace_id, automation_id)`,
+		`CREATE TABLE automation_actions (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        automation_id uuid NOT NULL,
+        kind varchar(32) NOT NULL,
+        position integer NOT NULL DEFAULT 0,
+        delay_minutes integer NOT NULL DEFAULT 0,
+        subject varchar(256),
+        body text,
+        assignee_id uuid,
+        stage_id uuid,
+        tag_id uuid,
+        sequence_id uuid,
+        field varchar(64),
+        value varchar(1024),
+        due_in_days integer,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT automation_actions_automation_id_foreign FOREIGN KEY (workspace_id, automation_id)
+            REFERENCES automations (workspace_id, id) ON DELETE CASCADE,
+        CONSTRAINT automation_actions_assignee_id_foreign FOREIGN KEY (workspace_id, assignee_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (assignee_id),
+        CONSTRAINT automation_actions_stage_id_foreign FOREIGN KEY (workspace_id, stage_id)
+            REFERENCES pipeline_stages (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT automation_actions_tag_id_foreign FOREIGN KEY (workspace_id, tag_id)
+            REFERENCES tags (workspace_id, id) ON DELETE SET NULL (tag_id),
+        CONSTRAINT automation_actions_sequence_id_foreign FOREIGN KEY (workspace_id, sequence_id)
+            REFERENCES sequences (workspace_id, id) ON DELETE SET NULL (sequence_id),
+        CONSTRAINT automation_actions_delay_minutes_range CHECK (delay_minutes BETWEEN 0 AND 525600)
+    )`,
+		`CREATE INDEX automation_actions_workspace_id_automation_id_index ON automation_actions (workspace_id, automation_id, position)`,
+		`CREATE INDEX automation_actions_workspace_id_assignee_id_index ON automation_actions (workspace_id, assignee_id)`,
+		`CREATE INDEX automation_actions_workspace_id_stage_id_index ON automation_actions (workspace_id, stage_id)`,
+		`CREATE INDEX automation_actions_workspace_id_tag_id_index ON automation_actions (workspace_id, tag_id)`,
+		`CREATE INDEX automation_actions_workspace_id_sequence_id_index ON automation_actions (workspace_id, sequence_id)`,
+		`CREATE TABLE automation_runs (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        automation_id uuid NOT NULL,
+        record_event_id uuid,
+        entity varchar(32) NOT NULL,
+        record_id uuid NOT NULL,
+        status varchar(16) NOT NULL,
+        detail varchar(1024),
+        ran_at timestamptz NOT NULL,
+        CONSTRAINT automation_runs_automation_id_foreign FOREIGN KEY (workspace_id, automation_id)
+            REFERENCES automations (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT automation_runs_record_event_id_foreign FOREIGN KEY (workspace_id, record_event_id)
+            REFERENCES record_events (workspace_id, id) ON DELETE RESTRICT
+    )`,
+		`CREATE INDEX automation_runs_workspace_id_automation_id_index ON automation_runs (workspace_id, automation_id, ran_at)`,
+		`CREATE INDEX automation_runs_workspace_id_record_event_id_index ON automation_runs (workspace_id, record_event_id)`,
+		`CREATE TABLE ai_insights (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        ` + recordParents + `,
+        kind varchar(32) NOT NULL,
+        content text NOT NULL,
+        model varchar(64) NOT NULL,
+        requester_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        ` + recordParentKeys("ai_insights", "CASCADE") + `
+    )`,
+		`CREATE UNIQUE INDEX ai_insights_record_kind_unique ON ai_insights
+        (workspace_id, kind, coalesce(deal_id, organization_id, contact_id, partner_id))`,
+		`CREATE INDEX ai_insights_workspace_id_requester_id_index ON ai_insights (workspace_id, requester_id)`,
+		`CREATE TABLE ai_usage (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        user_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        feature varchar(32) NOT NULL,
+        model varchar(64) NOT NULL,
+        input_tokens integer NOT NULL,
+        output_tokens integer NOT NULL,
+        created_at timestamptz NOT NULL
+    )`,
+		`CREATE INDEX ai_usage_workspace_id_created_at_index ON ai_usage (workspace_id, created_at)`,
+		`CREATE INDEX ai_usage_workspace_id_user_id_index ON ai_usage (workspace_id, user_id)`,
+	}
+	for _, table := range []string{"custom_field_values", "taggings", "attachments", "ai_insights"} {
+		statements = append(statements, recordParentIndexes(table)...)
+	}
+
+	return run(ctx, statements,
+		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
+		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
+		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
+		"automation_actions", "automation_runs", "ai_insights", "ai_usage",
+	)
+}

@@ -63,3 +63,38 @@ func (c Contact) FullName() string {
 
 	return c.FirstName + " " + *c.LastName
 }
+
+type Consent struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	ContactID   uuid.UUID  `json:"contact_id"`
+	Channel     string     `json:"channel"`
+	Status      string     `json:"status"`
+	Basis       string     `json:"basis"`
+	Source      string     `json:"source"`
+	Note        *string    `json:"note"`
+	RecorderID  *uuid.UUID `json:"recorder_id"`
+	RecordedAt  time.Time  `json:"recorded_at"`
+
+	Recorder *User `json:"recorder,omitzero" model:"belongs_to,foreign_key=recorder_id"`
+}
+
+func (Consent) TableName() string {
+	return "contact_consents"
+}
+
+var ConsentChannels = []string{"email", "whatsapp", "sms", "phone"}
+
+var ConsentBases = []string{"consent", "contract", "legitimate_interest", "legal_obligation"}
+
+type DataRequest struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ContactID   uuid.UUID `json:"contact_id"`
+	Kind        string    `json:"kind"`
+	HandlerID   uuid.UUID `json:"handler_id"`
+	Note        *string   `json:"note"`
+	CompletedAt time.Time `json:"completed_at"`
+
+	Handler *User `json:"handler,omitzero" model:"belongs_to,foreign_key=handler_id"`
+}

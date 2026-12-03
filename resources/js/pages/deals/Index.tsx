@@ -2,6 +2,8 @@ import { Head, Link, router } from '@inertiajs/react';
 import { AlertTriangle, CalendarClock, Plus, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { DealForm } from '@/components/forms';
+import { HealthBadge } from '@/components/assistant';
+import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
     Avatar,
@@ -23,7 +25,7 @@ import {
 } from '@/components/ui';
 import { count, date, dateTime, daysSince, money } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import type { Activity, Deal, DealStatus, Lookups, Paginated } from '@/types';
+import type { Activity, Deal, DealStatus, ListExtras, Lookups, Paginated } from '@/types';
 
 type View = 'board' | 'list';
 
@@ -34,6 +36,9 @@ interface Filters {
     partner: string | null;
     status: DealStatus | null;
     q: string | null;
+    tag: string | null;
+    field: string | null;
+    value: string | null;
 }
 
 interface Props {
@@ -43,17 +48,17 @@ interface Props {
     next_tasks?: Record<string, Activity>;
     lookups: Lookups;
     filters: Filters;
+    extras: ListExtras;
 }
 
 export default function DealsIndex(props: Props) {
-    const tenant = useTenant();
     const [creating, setCreating] = useState<string | null>(null);
     const [q, setQ] = useState(props.filters.q ?? '');
 
     const navigate = (changes: Partial<Filters>) => {
         const next = { ...props.filters, view: props.view, pipeline: props.pipeline_id, ...changes };
         const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== null && value !== ''));
-        router.get(tenant.path('/deals'), query, { preserveState: true, preserveScroll: true, replace: true });
+        router.get('/deals', query, { preserveState: true, preserveScroll: true, replace: true });
     };
 
     useEffect(() => {
@@ -147,6 +152,7 @@ export default function DealsIndex(props: Props) {
                             onChange={(event) => setQ(event.target.value)}
                         />
                     </div>
+                    <ListTools entity="deal" extras={props.extras} filters={props.filters} onChange={navigate} />
                 </div>
             </PageHeader>
 
@@ -155,10 +161,11 @@ export default function DealsIndex(props: Props) {
                     deals={props.deals as Deal[]}
                     stages={pipeline.stages}
                     nextTasks={props.next_tasks ?? {}}
+                    tags={props.extras.row_tags}
                     onAdd={(stageId) => setCreating(stageId)}
                 />
             ) : (
-                <DealTable page={props.deals as Paginated<Deal>} />
+                <DealTable page={props.deals as Paginated<Deal>} lookups={props.lookups} extras={props.extras} />
             )}
 
             <Dialog open={creating !== null} onClose={() => setCreating(null)} title="New deal" side>
@@ -178,11 +185,13 @@ function Board({
     deals,
     stages,
     nextTasks,
+    tags,
     onAdd,
 }: {
     deals: Deal[];
     stages: Lookups['pipelines'][number]['stages'];
     nextTasks: Record<string, Activity>;
+    tags: ListExtras['row_tags'];
     onAdd: (stageId: string) => void;
 }) {
     const tenant = useTenant();
@@ -211,7 +220,7 @@ function Board({
 
         setPlacement((current) => ({ ...current, [dealId]: stageId }));
         router.put(
-            tenant.path(`/deals/${dealId}/stage`),
+            `/deals/${dealId}/stage`,
             { pipeline_stage_id: stageId },
             {
                 preserveScroll: true,
@@ -286,7 +295,7 @@ function Board({
                                     )}
                                 >
                                     <Link
-                                        href={tenant.path(`/deals/${deal.id}`)}
+                                        href={`/deals/${deal.id}`}
                                         className="line-clamp-2 text-sm font-medium hover:text-primary"
                                     >
                                         {deal.title}
@@ -294,6 +303,14 @@ function Board({
                                     <p className="mt-0.5 truncate text-xs text-muted-foreground">
                                         {deal.organization?.name ?? deal.contact?.first_name ?? 'No organization'}
                                     </p>
+                                    <TagChips tags={tags[deal.id]} />
+                                    {deal.health_score !== null &&
+                                        deal.health_score !== undefined &&
+                                        deal.health_score < 60 && (
+                                            <span className="mt-1 block">
+                                                <HealthBadge score={deal.health_score} reasons={deal.health_reasons} />
+                                            </span>
+                                        )}
                                     <div className="mt-2.5 flex items-center justify-between gap-2">
                                         <span className="figure shrink-0 text-sm whitespace-nowrap">
                                             {money(deal.value_minor, deal.currency)}
@@ -343,8 +360,14 @@ function Board({
     );
 }
 
-function DealTable({ page }: { page: Paginated<Deal> }) {
-    const tenant = useTenant();
+function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: Lookups; extras: ListExtras }) {
+    const selection = useSelection(page.data.map((deal) => deal.id));
+    const stages = lookups.pipelines.flatMap((pipeline) =>
+        pipeline.stages.map((stage) => ({
+            id: stage.id,
+            label: lookups.pipelines.length > 1 ? `${pipeline.name}: ${stage.name}` : stage.name,
+        })),
+    );
 
     if (page.data.length === 0) {
         return (
@@ -362,6 +385,9 @@ function DealTable({ page }: { page: Paginated<Deal> }) {
                 <Table>
                     <thead>
                         <tr>
+                            <Th>
+                                <SelectBox label="Select all" checked={selection.all} onChange={selection.toggleAll} />
+                            </Th>
                             <Th>Deal</Th>
                             <Th>Stage</Th>
                             <Th>Status</Th>
@@ -373,17 +399,22 @@ function DealTable({ page }: { page: Paginated<Deal> }) {
                     <tbody>
                         {page.data.map((deal) => (
                             <tr key={deal.id} className="hover:bg-accent/60">
+                                <Td className="w-10">
+                                    <SelectBox
+                                        label={`Select ${deal.title}`}
+                                        checked={selection.isSelected(deal.id)}
+                                        onChange={() => selection.toggle(deal.id)}
+                                    />
+                                </Td>
                                 <Td>
-                                    <Link
-                                        href={tenant.path(`/deals/${deal.id}`)}
-                                        className="font-medium hover:text-primary"
-                                    >
+                                    <Link href={`/deals/${deal.id}`} className="font-medium hover:text-primary">
                                         {deal.title}
                                     </Link>
                                     <span className="block text-xs text-muted-foreground">
                                         {deal.organization?.name ?? 'No organization'}
                                         {deal.partner && ` via ${deal.partner.name}`}
                                     </span>
+                                    <TagChips tags={extras.row_tags[deal.id]} />
                                 </Td>
                                 <Td className="text-muted-foreground">{deal.pipeline_stage?.name}</Td>
                                 <Td>
@@ -400,6 +431,14 @@ function DealTable({ page }: { page: Paginated<Deal> }) {
                 </Table>
                 <Pagination page={page} />
             </div>
+            <BulkBar
+                entity="deal"
+                selected={selection.selected}
+                onDone={selection.clear}
+                members={lookups.members}
+                tags={extras.tags}
+                stages={stages}
+            />
         </div>
     );
 }

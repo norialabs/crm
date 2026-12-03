@@ -1,0 +1,716 @@
+package messages
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"uuid"
+
+	"go.laravel.com/config"
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/inertia"
+	"go.laravel.com/mail"
+	"go.laravel.com/model"
+	"go.laravel.com/queue"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/actions"
+	"app/handlers/lookups"
+	"app/jobs"
+	"app/mailboxes"
+	"app/mails"
+	"app/models"
+	"app/reach"
+	"app/tenancy"
+)
+
+type InboxQuery struct {
+	Channel   *models.Channel `json:"channel"`
+	Direction *string         `json:"direction"`
+	Q         *string         `json:"q"`
+}
+
+func (f *InboxQuery) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Channel, rule.In(models.Channels...)),
+		rule.Field(&f.Direction, rule.In("inbound", "outbound")),
+		rule.Field(&f.Q, rule.Max(128)),
+	)
+}
+
+func Inbox(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	query := InboxQuery{}
+	if err := r.QueryInto(&query); err != nil {
+		return web.Fail(err)
+	}
+
+	props, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (inertia.Props, error) {
+		page, err := model.Query[models.Message]().
+			With("contact", "deal", "user").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			Scope(models.LiveMessages).
+			When(query.Channel != nil, func(q *model.Builder[models.Message]) *model.Builder[models.Message] {
+				return q.WhereEq("channel", *query.Channel)
+			}).
+			When(query.Direction != nil, func(q *model.Builder[models.Message]) *model.Builder[models.Message] {
+				return q.WhereEq("direction", *query.Direction)
+			}).
+			When(query.Q != nil, func(q *model.Builder[models.Message]) *model.Builder[models.Message] {
+				return q.WhereRaw("(coalesce(subject, '') || ' ' || coalesce(snippet, '')) ILIKE ?", lookups.Containing(*query.Q))
+			}).
+			OrderByDesc("sent_at").
+			OrderByDesc("id").
+			Paginate(ctx, r.Page(50))
+		if err != nil {
+			return nil, err
+		}
+
+		mailboxes, err := Mailboxes(ctx, tenant)
+		if err != nil {
+			return nil, err
+		}
+
+		return inertia.Props{
+			"messages":  page,
+			"filters":   query,
+			"mailboxes": mailboxes,
+		}, nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("messages/Inbox", props)
+}
+
+func Mailboxes(ctx context.Context, tenant tenancy.Tenant) ([]models.MailboxConnection, error) {
+	return model.Query[models.MailboxConnection]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("user_id", tenant.UserID).
+		Scope(models.LiveMailboxes).
+		OrderBy("created_at").
+		Get(ctx)
+}
+
+func ForRecord(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) ([]models.Message, error) {
+	return model.Query[models.Message]().
+		With("user").
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq(entity.Column(), id).
+		Scope(models.LiveMessages).
+		OrderByDesc("sent_at").
+		OrderByDesc("id").
+		Limit(100).
+		Get(ctx)
+}
+
+type Outgoing struct {
+	Channel models.Channel `json:"channel"`
+	To      *string        `json:"to"`
+	Subject *string        `json:"subject"`
+	Body    string         `json:"body"`
+}
+
+func (f *Outgoing) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Channel, rule.Required, rule.In(models.Channels...)),
+		rule.Field(&f.To, rule.Max(256)),
+		rule.Field(&f.Subject, rule.When(f.Channel == models.ChannelEmail, rule.Required), rule.Max(998)),
+		rule.Field(&f.Body, rule.Required, rule.Max(50000)),
+	)
+}
+
+func Store(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	entity := models.Entity(r.PathValue("entity"))
+	if !entity.Linkable() {
+		return web.Abort(http.StatusNotFound)
+	}
+	id, err := lookups.RouteID(r, "record")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[Outgoing]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	message, err := Send(r, tenant, entity, id, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if message.Status == models.MessageFailed {
+		inertia.Flash(r, "toast", "The message could not be sent: "+valueOr(message.Error))
+	} else {
+		inertia.Flash(r, "toast", "Message sent.")
+	}
+
+	return web.Back()
+}
+
+func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, form Outgoing) (models.Message, error) {
+	sender, err := model.Find[models.User](ctx, tenant.UserID)
+	if err != nil {
+		return models.Message{}, err
+	}
+
+	message, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Message, error) {
+		target, err := resolve(ctx, tenant, entity, id)
+		if err != nil {
+			return models.Message{}, err
+		}
+
+		if target.contactID != nil {
+			allowed, reason, err := actions.Reachable(ctx, tenant.WorkspaceID, *target.contactID, form.Channel, false)
+			if err != nil {
+				return models.Message{}, err
+			}
+			if !allowed {
+				return models.Message{}, lookups.Invalid("channel", reason)
+			}
+		}
+
+		to := target.address(form.Channel)
+		if form.To != nil && strings.TrimSpace(*form.To) != "" {
+			to = strings.TrimSpace(*form.To)
+		}
+		if to == "" {
+			field := "to"
+			if form.Channel == models.ChannelEmail {
+				return models.Message{}, lookups.Invalid(field, "Add an email address for this contact first, or type one.")
+			}
+			return models.Message{}, lookups.Invalid(field, "Add a phone number for this contact first, or type one.")
+		}
+
+		now := date.Now(ctx)
+		message := models.Message{
+			WorkspaceID:    tenant.WorkspaceID,
+			Channel:        form.Channel,
+			Direction:      "outbound",
+			Provider:       "reach",
+			ToAddresses:    &to,
+			Subject:        form.Subject,
+			BodyText:       &form.Body,
+			Snippet:        snippet(form.Body),
+			Status:         models.MessageQueued,
+			SentAt:         now,
+			ContactID:      target.contactID,
+			OrganizationID: target.organizationID,
+			DealID:         target.dealID,
+			PartnerID:      target.partnerID,
+			UserID:         &tenant.UserID,
+		}
+
+		if form.Channel == models.ChannelEmail {
+			connections, err := Mailboxes(ctx, tenant)
+			if err != nil {
+				return message, err
+			}
+			for _, connection := range connections {
+				if connection.Status == "active" {
+					message.Provider = connection.Provider
+					message.MailboxConnectionID = &connection.ID
+					message.FromAddress = &connection.Email
+					break
+				}
+			}
+			if message.MailboxConnectionID == nil {
+				message.Provider = "mailer"
+			}
+		}
+
+		return message, actions.RecordOutbound(ctx, &message)
+	})
+	if err != nil {
+		return message, err
+	}
+
+	externalID, sendErr := deliver(ctx, tenant, sender, message)
+	status, failure := models.MessageSent, (*string)(nil)
+	if sendErr != nil {
+		status = models.MessageFailed
+		text := sendErr.Error()
+		if len(text) > 1024 {
+			text = text[:1024]
+		}
+		failure = &text
+	}
+
+	err = tenancy.Run(ctx, tenant.WorkspaceID, func(ctx context.Context) error {
+		change := db.Values{"status": status, "error": failure}
+		if externalID != "" {
+			change["external_id"] = externalID
+		}
+
+		return model.Update(ctx, &message, change)
+	})
+
+	return message, err
+}
+
+func deliver(ctx context.Context, tenant tenancy.Tenant, sender models.User, message models.Message) (string, error) {
+	to := valueOr(message.ToAddresses)
+
+	switch message.Channel {
+	case models.ChannelWhatsApp:
+		accepted, err := reach.Send(ctx, reach.WhatsAppText(ctx, to, valueOr(message.BodyText), "crm-message-"+message.ID.String()).Reference(message.ID.String()))
+		return accepted.ID, err
+	case models.ChannelSMS:
+		accepted, err := reach.Send(ctx, reach.SMS(ctx, to, valueOr(message.BodyText), "crm-message-"+message.ID.String()).Reference(message.ID.String()))
+		return accepted.ID, err
+	}
+
+	if message.MailboxConnectionID != nil {
+		connection, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.MailboxConnection, error) {
+			return model.Query[models.MailboxConnection]().
+				WhereEq("workspace_id", tenant.WorkspaceID).
+				WhereEq("id", *message.MailboxConnectionID).
+				First(ctx)
+		})
+		if err != nil {
+			return "", err
+		}
+		token, err := jobs.Token(ctx, &connection)
+		if err != nil {
+			return "", err
+		}
+
+		return mailboxes.Send(ctx, connection.Provider, token, connection.Email, []string{to}, valueOr(message.Subject), valueOr(message.BodyText))
+	}
+
+	return "", mail.To(mail.Addr(to)).Queue(ctx, mails.MessageEmail{
+		Subject:   valueOr(message.Subject),
+		Body:      valueOr(message.BodyText),
+		Sender:    sender.Name,
+		Workspace: tenant.Name,
+		ReplyName: sender.Name,
+		ReplyTo:   sender.Email,
+	})
+}
+
+type target struct {
+	contactID      *uuid.UUID
+	organizationID *uuid.UUID
+	dealID         *uuid.UUID
+	partnerID      *uuid.UUID
+	email          string
+	phone          string
+}
+
+func (t target) address(channel models.Channel) string {
+	if channel == models.ChannelEmail {
+		return t.email
+	}
+
+	return t.phone
+}
+
+func resolve(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) (target, error) {
+	var found target
+	var contactID *uuid.UUID
+
+	switch entity {
+	case models.EntityContact:
+		contactID = &id
+	case models.EntityDeal:
+		deal, err := model.Query[models.Deal]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveDeals).First(ctx)
+		if err != nil {
+			return found, err
+		}
+		found.dealID, found.organizationID, found.partnerID, contactID = &deal.ID, deal.OrganizationID, deal.PartnerID, deal.ContactID
+	case models.EntityOrganization:
+		organization, err := model.Query[models.Organization]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveOrganizations).First(ctx)
+		if err != nil {
+			return found, err
+		}
+		found.organizationID = &organization.ID
+		found.email, found.phone = valueOr(organization.Email), valueOr(organization.Phone)
+	case models.EntityPartner:
+		partner, err := model.Query[models.Partner]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LivePartners).First(ctx)
+		if err != nil {
+			return found, err
+		}
+		found.partnerID = &partner.ID
+		found.email, found.phone = valueOr(partner.Email), valueOr(partner.Phone)
+	}
+
+	if contactID != nil {
+		contact, err := model.Query[models.Contact]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", *contactID).Scope(models.LiveContacts).First(ctx)
+		if err != nil {
+			return found, err
+		}
+		found.contactID = &contact.ID
+		if found.organizationID == nil {
+			found.organizationID = contact.OrganizationID
+		}
+		found.email, found.phone = valueOr(contact.Email), valueOr(contact.Phone)
+	}
+
+	return found, nil
+}
+
+const mailboxStateKey = "mailbox_state"
+
+type mailboxState struct {
+	State     string `json:"state"`
+	Provider  string `json:"provider"`
+	Workspace string `json:"workspace"`
+}
+
+func Connect(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	provider := r.PathValue("provider")
+	if provider != mailboxes.Google && provider != mailboxes.Microsoft {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	state := uuid.New().String()
+	address, err := mailboxes.AuthorizationURL(r, provider, callbackURL(r), state)
+	if errors.Is(err, mailboxes.ErrNotConfigured) {
+		inertia.Flash(r, "toast", "Connecting this kind of mailbox isn't set up on this server yet.")
+		return web.Back()
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	r.Session().Put(mailboxStateKey, mailboxState{State: state, Provider: provider, Workspace: tenant.Slug})
+
+	return inertia.Location(address)
+}
+
+func Callback(r *web.Request) *web.Response {
+	saved, ok := r.Session().Pull[mailboxState](mailboxStateKey)
+	query := r.URL.Query()
+	if !ok || query.Get("state") != saved.State {
+		return web.Redirect("/workspaces")
+	}
+	back := "/account"
+	if query.Get("code") == "" {
+		inertia.Flash(r, "toast", "The mailbox wasn't connected.")
+		return web.Redirect(back)
+	}
+
+	user := models.CurrentUser(r)
+	workspace, err := model.Query[models.Workspace]().WhereEq("slug", saved.Workspace).First(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	tokens, email, err := mailboxes.Exchange(r, saved.Provider, callbackURL(r), query.Get("code"))
+	if err != nil {
+		inertia.Flash(r, "toast", "The mailbox provider refused the connection.")
+		return web.Redirect(back)
+	}
+
+	connection, err := tenancy.RunValue(r, workspace.ID, func(ctx context.Context) (models.MailboxConnection, error) {
+		seated, err := model.Query[models.Membership]().
+			WhereEq("workspace_id", workspace.ID).WhereEq("user_id", user.ID).Scope(models.LiveMemberships).Exists(ctx)
+		if err != nil {
+			return models.MailboxConnection{}, err
+		}
+		if !seated {
+			return models.MailboxConnection{}, &web.Error{Status: http.StatusNotFound}
+		}
+
+		existing, err := model.Query[models.MailboxConnection]().
+			WhereEq("workspace_id", workspace.ID).
+			WhereEq("user_id", user.ID).
+			WhereEq("provider", saved.Provider).
+			WhereRaw("lower(email) = ?", email).
+			Scope(models.LiveMailboxes).
+			First(ctx)
+		change := db.Values{
+			"access_token": tokens.AccessToken,
+			"expires_at":   tokens.ExpiresAt,
+			"status":       "active",
+			"last_error":   nil,
+		}
+		if tokens.RefreshToken != "" {
+			change["refresh_token"] = tokens.RefreshToken
+		}
+		if err == nil {
+			return existing, model.Update(ctx, &existing, change)
+		}
+		if !db.IsNotFound(err) {
+			return existing, err
+		}
+
+		connection := models.MailboxConnection{
+			WorkspaceID: workspace.ID,
+			UserID:      user.ID,
+			Provider:    saved.Provider,
+			Email:       email,
+		}
+		if err := model.Create(ctx, &connection); err != nil {
+			return connection, err
+		}
+
+		return connection, model.Update(ctx, &connection, change)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if _, err := queue.Dispatch(r, jobs.SyncMailbox{WorkspaceID: workspace.ID, ConnectionID: connection.ID}); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", email+" connected. Recent mail and meetings with your contacts will appear shortly.")
+
+	return web.Redirect(back)
+}
+
+func SyncNow(r *web.Request) *web.Response {
+	tenant, connection, err := ownConnection(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if _, err := queue.Dispatch(r, jobs.SyncMailbox{WorkspaceID: tenant.WorkspaceID, ConnectionID: connection.ID}); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Syncing "+connection.Email+".")
+
+	return web.Back()
+}
+
+func Disconnect(r *web.Request) *web.Response {
+	tenant, connection, err := ownConnection(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		return model.Update(ctx, &connection, db.Values{"deleted_at": date.Now(ctx), "access_token": "", "refresh_token": nil})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", connection.Email+" disconnected. Messages already synced are kept.")
+
+	return web.Back()
+}
+
+func ownConnection(r *web.Request) (tenancy.Tenant, models.MailboxConnection, error) {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return tenant, models.MailboxConnection{}, err
+	}
+	id, err := lookups.RouteID(r, "mailbox")
+	if err != nil {
+		return tenant, models.MailboxConnection{}, err
+	}
+
+	connection, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.MailboxConnection, error) {
+		return model.Query[models.MailboxConnection]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("user_id", tenant.UserID).
+			WhereEq("id", id).
+			Scope(models.LiveMailboxes).
+			First(ctx)
+	})
+
+	return tenant, connection, err
+}
+
+type MessagingSettings struct {
+	ReachSigningSecret *string `json:"reach_signing_secret"`
+}
+
+func (f *MessagingSettings) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.ReachSigningSecret, rule.Max(256)))
+}
+
+func UpdateSettings(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[MessagingSettings]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+		if err != nil {
+			return err
+		}
+
+		var secret any
+		if form.ReachSigningSecret != nil && strings.TrimSpace(*form.ReachSigningSecret) != "" {
+			secret = strings.TrimSpace(*form.ReachSigningSecret)
+		}
+
+		return model.Update(ctx, &workspace, db.Values{"reach_signing_secret": secret})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Messaging saved.")
+
+	return web.Back()
+}
+
+type reachEvent struct {
+	ID        string    `json:"id"`
+	Type      string    `json:"type"`
+	CreatedAt time.Time `json:"created_at"`
+	Data      struct {
+		ID             string    `json:"id"`
+		Channel        string    `json:"channel"`
+		Direction      string    `json:"direction"`
+		From           string    `json:"from"`
+		FromName       string    `json:"from_name"`
+		To             string    `json:"to"`
+		Text           string    `json:"text"`
+		Subject        string    `json:"subject"`
+		Reference      string    `json:"reference"`
+		ConversationID string    `json:"conversation_id"`
+		ErrorMessage   string    `json:"error_message"`
+		CreatedAt      time.Time `json:"created_at"`
+	} `json:"data"`
+}
+
+func ReachHook(r *web.Request) *web.Response {
+	workspaceID, err := uuid.Parse(r.PathValue("workspace"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	workspace, err := model.Find[models.Workspace](r, workspaceID)
+	if err != nil || workspace.ReachSigningSecret == nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return web.Abort(http.StatusBadRequest)
+	}
+	if !ValidSignature(workspace.ReachSigningSecret.Value, r.Header.Get("Reach-Signature"), body, date.Now(r)) {
+		return web.Abort(http.StatusUnauthorized)
+	}
+
+	var event reachEvent
+	if err := json.Unmarshal(body, &event); err != nil {
+		return web.Abort(http.StatusBadRequest)
+	}
+
+	ctx := tenancy.Without(r)
+	err = tenancy.Run(ctx, workspace.ID, func(ctx context.Context) error {
+		switch event.Type {
+		case "message.received":
+			channel := models.Channel(event.Data.Channel)
+			if channel != models.ChannelWhatsApp && channel != models.ChannelSMS {
+				return nil
+			}
+			sentAt := event.Data.CreatedAt
+			if sentAt.IsZero() {
+				sentAt = date.Now(ctx)
+			}
+			_, err := actions.RecordInbound(ctx, workspace.ID, actions.Inbound{
+				Channel: channel, From: event.Data.From, FromName: event.Data.FromName, Text: event.Data.Text,
+				ExternalID: event.Data.ID, ThreadKey: event.Data.ConversationID, SentAt: sentAt,
+			})
+			return err
+		case "message.sent", "message.delivered", "message.read", "message.failed":
+			status := models.MessageStatus(strings.TrimPrefix(event.Type, "message."))
+			reference := event.Data.Reference
+			if reference == "" {
+				reference = event.Data.ID
+			}
+			var failure *string
+			if event.Data.ErrorMessage != "" {
+				failure = &event.Data.ErrorMessage
+			}
+			return actions.UpdateDelivery(ctx, workspace.ID, reference, status, failure)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+func ValidSignature(secret, header string, body []byte, now time.Time) bool {
+	var timestamp, signature string
+	for _, part := range strings.Split(header, ",") {
+		key, value, _ := strings.Cut(strings.TrimSpace(part), "=")
+		switch key {
+		case "t":
+			timestamp = value
+		case "v1":
+			signature = value
+		}
+	}
+
+	seconds, err := strconv.ParseInt(timestamp, 10, 64)
+	if err != nil || now.Sub(time.Unix(seconds, 0)).Abs() > 5*time.Minute {
+		return false
+	}
+
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(timestamp + "."))
+	mac.Write(body)
+	expected := hex.EncodeToString(mac.Sum(nil))
+
+	return hmac.Equal([]byte(expected), []byte(signature))
+}
+
+func callbackURL(ctx context.Context) string {
+	return config.From(ctx).App.URL + "/mailboxes/callback"
+}
+
+func snippet(body string) *string {
+	text := strings.Join(strings.Fields(body), " ")
+	if len([]rune(text)) > 512 {
+		text = string([]rune(text)[:512])
+	}
+
+	return &text
+}
+
+func valueOr(text *string) string {
+	if text == nil {
+		return ""
+	}
+
+	return *text
+}

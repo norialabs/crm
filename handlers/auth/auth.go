@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
@@ -28,8 +29,10 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
-	"app/handlers/lookups"
+	"app/factors"
+	"app/mailboxes"
 	"app/models"
+	"app/money"
 	"app/notifications"
 	"app/tenancy"
 )
@@ -76,7 +79,7 @@ func (f *SignUp) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(128)),
 		rule.Field(&f.Workspace, rule.Required, rule.Max(128)).Label("workspace name"),
-		rule.Field(&f.Currency, rule.Required, lookups.Matches(`\A[A-Z]{3}\z`)),
+		rule.Field(&f.Currency, rule.Required, rule.In(money.Codes()...)),
 	)
 }
 
@@ -200,7 +203,8 @@ func Login(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := auth.Attempt(r, form.Email, form.Password, true); err != nil {
+	user, err := auth.Validate[models.User](r, form.Email, form.Password)
+	if err != nil {
 		if err := rate.Hit(r, key, limit); err != nil {
 			return web.Fail(err)
 		}
@@ -212,7 +216,74 @@ func Login(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return auth.RedirectIntendedRoute("home")
+	return secondStepAfterPassword(r, *user)
+}
+
+func secondStepAfterPassword(r *web.Request, user models.User) *web.Response {
+	r.Session().Put(pendingFactorKey, user.ID.String())
+	r.Session().Put(pendingAfterPassword, true)
+
+	if !user.HasTwoFactor() {
+		hasPasskeys, err := model.Query[models.Passkey]().WhereEq("user_id", user.ID).Exists(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		if !hasPasskeys {
+			if response := sendFactorCode(r, user); response != nil {
+				return response
+			}
+		}
+	}
+
+	return web.Redirect(urls.To(r, "/login/two-factor"))
+}
+
+func emailCodeOffered(r *web.Request, user models.User) bool {
+	afterPassword, _ := r.Session().Value[bool](pendingAfterPassword)
+
+	return afterPassword && !user.HasTwoFactor()
+}
+
+func factorCodeKey(user models.User) string {
+	return "two-factor-email:" + user.ID.String()
+}
+
+func sendFactorCode(r *web.Request, user models.User) *web.Response {
+	if _, err := rate.Attempt(r, "two-factor-email:send:"+user.ID.String(), rate.Per(3, 10*time.Minute)); err != nil {
+		if _, over := errors.AsType[*rate.TooManyAttemptsError](err); over {
+			return web.Invalid("email_code", "Too many codes asked for. Wait a few minutes, then try again.")
+		}
+
+		return web.Fail(err)
+	}
+
+	code := generateCode()
+	if err := cache.Put(r, factorCodeKey(user), actions.HashToken(code), codeMinutes*time.Minute); err != nil {
+		return web.Fail(err)
+	}
+	if err := notifications.SignInCode(r, user.Email, code, codeMinutes, urls.To(r, "/login/two-factor")); err != nil {
+		return web.Fail(err)
+	}
+
+	return nil
+}
+
+func SendFactorCode(r *web.Request) *web.Response {
+	user, ok, err := pendingUser(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok || !emailCodeOffered(r, user) {
+		return web.RedirectRoute("login")
+	}
+
+	if response := sendFactorCode(r, user); response != nil {
+		return response
+	}
+
+	inertia.Flash(r, "status", "A new code is on its way to "+user.Email+".")
+
+	return web.Redirect(urls.To(r, "/login/two-factor"))
 }
 
 func ShowRegister(r *web.Request) *web.Response {
@@ -279,8 +350,11 @@ func Register(r *web.Request) *web.Response {
 	if err := auth.Login(r, &user, true); err != nil {
 		return web.Fail(err)
 	}
+	if err := tenancy.SwitchTo(r, user.ID, workspace.ID); err != nil {
+		return web.Fail(err)
+	}
 
-	return web.Redirect("/w/" + workspace.Slug)
+	return web.Redirect("/")
 }
 
 func Logout(r *web.Request) *web.Response {
@@ -440,12 +514,9 @@ func ResetPassword(r *web.Request) *web.Response {
 
 	notifications.Settle(r, notifications.PasswordChanged(r, *user, "changed"))
 
-	if err := auth.Login(r, user, false); err != nil {
-		return web.Fail(err)
-	}
 	inertia.Flash(r, "toast", "Password changed. Every other device has been signed out.")
 
-	return web.RedirectRoute("home")
+	return finishSignIn(r, *user)
 }
 
 func SocialRedirect(r *web.Request) *web.Response {
@@ -521,11 +592,8 @@ func SocialCallback(r *web.Request) *web.Response {
 		if err != nil {
 			return web.Fail(err)
 		}
-		if err := auth.Login(r, &user, true); err != nil {
-			return web.Fail(err)
-		}
 
-		return auth.RedirectIntendedRoute("home")
+		return finishSignIn(r, user)
 	}
 
 	email := profile.VerifiedEmail()
@@ -571,12 +639,40 @@ func ShowAccount(r *web.Request) *web.Response {
 		})
 	}
 
+	current, err := freshUser(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	security, err := securityOf(r, *current)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	connections, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.MailboxConnection, error) {
+		return model.Query[models.MailboxConnection]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("user_id", user.ID).
+			Scope(models.LiveMailboxes).
+			OrderBy("created_at").
+			Get(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("account/Show", inertia.Props{
+		"mailboxes": connections,
+		"mailbox_providers": map[string]bool{
+			mailboxes.Google:    mailboxes.Configured(r, mailboxes.Google),
+			mailboxes.Microsoft: mailboxes.Configured(r, mailboxes.Microsoft),
+		},
 		"account":      map[string]string{"name": user.Name, "email": user.Email},
 		"has_password": user.Password != nil,
 		"identities":   identities,
 		"providers":    signInProviders(r),
 		"path":         tenant.Path("/account"),
+		"security":     security,
 	})
 }
 
@@ -699,11 +795,8 @@ func signInVerified(r *web.Request, pending pendingSignUp) *web.Response {
 	}
 
 	r.Session().Forget(pendingSignUpKey)
-	if err := auth.Login(r, &user, true); err != nil {
-		return web.Fail(err)
-	}
 
-	return auth.RedirectIntendedRoute("home")
+	return finishSignIn(r, user)
 }
 
 func linkIdentity(ctx context.Context, user models.User, provider, subject string, email *string) error {
@@ -803,4 +896,621 @@ func optional(value string) *string {
 	}
 
 	return &value
+}
+
+const (
+	pendingFactorKey     = "two_factor_user"
+	pendingAfterPassword = "two_factor_after_password"
+	passkeyChallenge     = "passkey_challenge"
+	passkeyAttempts      = 5
+	passkeyRegistered    = "passkey_registration"
+)
+
+func finishSignIn(r *web.Request, user models.User) *web.Response {
+	needsFactor, err := secondFactorRequired(r, user)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if needsFactor {
+		r.Session().Put(pendingFactorKey, user.ID.String())
+		r.Session().Forget(pendingAfterPassword)
+
+		return web.Redirect(urls.To(r, "/login/two-factor"))
+	}
+
+	if err := auth.Login(r, &user, true); err != nil {
+		return web.Fail(err)
+	}
+
+	return auth.RedirectIntendedRoute("home")
+}
+
+func secondFactorRequired(ctx context.Context, user models.User) (bool, error) {
+	if user.HasTwoFactor() {
+		return true, nil
+	}
+
+	return model.Query[models.Passkey]().WhereEq("user_id", user.ID).Exists(ctx)
+}
+
+func pendingUser(r *web.Request) (models.User, bool, error) {
+	raw, ok := r.Session().Value[string](pendingFactorKey)
+	if !ok {
+		return models.User{}, false, nil
+	}
+
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return models.User{}, false, nil
+	}
+
+	user, err := model.Find[models.User](r, id)
+	if db.IsNotFound(err) {
+		return user, false, nil
+	}
+
+	return user, err == nil, err
+}
+
+func freshUser(r *web.Request) (*models.User, error) {
+	user, err := model.Find[models.User](r, models.CurrentUser(r).ID)
+
+	return &user, err
+}
+
+func ShowChallenge(r *web.Request) *web.Response {
+	user, ok, err := pendingUser(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.RedirectRoute("login")
+	}
+
+	hasPasskeys, err := model.Query[models.Passkey]().WhereEq("user_id", user.ID).Exists(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	codeSent, _, err := cache.Get[string](r, factorCodeKey(user))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("auth/TwoFactor", inertia.Props{
+		"email":        user.Email,
+		"has_code":     user.HasTwoFactor(),
+		"has_passkeys": hasPasskeys,
+		"email_code":   emailCodeOffered(r, user),
+		"code_sent":    codeSent != "",
+		"minutes":      codeMinutes,
+	})
+}
+
+type FactorAttempt struct {
+	Code         *string `json:"code"`
+	RecoveryCode *string `json:"recovery_code"`
+	EmailCode    *string `json:"email_code"`
+}
+
+func (f *FactorAttempt) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Code, rule.Max(16)),
+		rule.Field(&f.RecoveryCode, rule.Max(32)),
+		rule.Field(&f.EmailCode, rule.Max(16)),
+	)
+}
+
+func VerifyChallenge(r *web.Request) *web.Response {
+	form, err := r.Validate[FactorAttempt]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	user, ok, err := pendingUser(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !ok {
+		return web.RedirectRoute("login")
+	}
+	byEmail := form.EmailCode != nil
+	if (byEmail && !emailCodeOffered(r, user)) || (!byEmail && !user.HasTwoFactor()) {
+		return web.RedirectRoute("login")
+	}
+
+	key := "two-factor:" + user.ID.String()
+	limit := rate.Per(5, 10*time.Minute)
+	if _, err := rate.Check(r, key, limit); err != nil {
+		if _, over := errors.AsType[*rate.TooManyAttemptsError](err); over {
+			return web.Invalid("code", "Too many wrong codes. Try again in a few minutes.")
+		}
+
+		return web.Fail(err)
+	}
+
+	passed, change := false, db.Values{}
+	switch {
+	case byEmail:
+		expected, found, err := cache.Get[string](r, factorCodeKey(user))
+		if err != nil {
+			return web.Fail(err)
+		}
+		passed = found && expected == actions.HashToken(strings.TrimSpace(*form.EmailCode))
+		if passed {
+			if err := cache.Forget(r, factorCodeKey(user)); err != nil {
+				return web.Fail(err)
+			}
+		}
+	case form.RecoveryCode != nil && user.TwoFactorRecoveryCodes != nil:
+		left, used := factors.UseRecoveryCode(user.TwoFactorRecoveryCodes.Value, *form.RecoveryCode)
+		passed, change["two_factor_recovery_codes"] = used, left
+	case form.Code != nil:
+		step, valid := factors.Verify(user.TwoFactorSecret.Value, *form.Code, date.Now(r), user.TwoFactorLastStep)
+		passed, change["two_factor_last_step"] = valid, step
+	}
+
+	if !passed {
+		if err := rate.Hit(r, key, limit); err != nil {
+			return web.Fail(err)
+		}
+		field := "code"
+		switch {
+		case byEmail:
+			field = "email_code"
+		case form.RecoveryCode != nil:
+			field = "recovery_code"
+		}
+
+		return web.Invalid(field, "That code didn't work.")
+	}
+
+	if len(change) > 0 {
+		if err := model.Update(r, &user, change); err != nil {
+			return web.Fail(err)
+		}
+	}
+	if err := rate.Clear(r, key); err != nil {
+		return web.Fail(err)
+	}
+
+	return completeFactor(r, user)
+}
+
+func completeFactor(r *web.Request, user models.User) *web.Response {
+	r.Session().Forget(pendingFactorKey)
+	r.Session().Forget(pendingAfterPassword)
+	if err := auth.Login(r, &user, true); err != nil {
+		return web.Fail(err)
+	}
+
+	return auth.RedirectIntendedRoute("home")
+}
+
+func party(ctx context.Context) (factors.Party, error) {
+	return factors.PartyFor(config.From(ctx).App.URL)
+}
+
+type credentialDescriptor struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
+func PasskeyOptions(r *web.Request) *web.Response {
+	relying, err := party(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	challenge := factors.Challenge()
+	r.Session().Put(passkeyChallenge, challenge)
+
+	allowed := []credentialDescriptor{}
+	if user, ok, err := pendingUser(r); err != nil {
+		return web.Fail(err)
+	} else if ok {
+		keys, err := model.Query[models.Passkey]().WhereEq("user_id", user.ID).Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		for _, key := range keys {
+			allowed = append(allowed, credentialDescriptor{Type: "public-key", ID: key.CredentialID})
+		}
+	}
+
+	return web.JSON(map[string]any{
+		"challenge":        challenge,
+		"rpId":             relying.ID,
+		"timeout":          60000,
+		"userVerification": "preferred",
+		"allowCredentials": allowed,
+	})
+}
+
+func PasskeySignIn(r *web.Request) *web.Response {
+	assertion, err := r.Bind[factors.Assertion]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	challenge, ok := r.Session().Pull[string](passkeyChallenge)
+	if !ok {
+		return web.Invalid("passkey", "Start again: the passkey request expired.")
+	}
+
+	key := "passkey:" + r.IP()
+	limit := rate.Per(passkeyAttempts*4, 10*time.Minute)
+	if _, err := rate.Check(r, key, limit); err != nil {
+		return web.Fail(err)
+	}
+
+	stored, err := model.Query[models.Passkey]().WhereEq("credential_id", assertion.CredentialID).First(r)
+	if db.IsNotFound(err) {
+		_ = rate.Hit(r, key, limit)
+
+		return web.Invalid("passkey", "This passkey isn't registered here.")
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if pending, ok, err := pendingUser(r); err != nil {
+		return web.Fail(err)
+	} else if ok && pending.ID != stored.UserID {
+		return web.Invalid("passkey", "This passkey belongs to another account.")
+	}
+
+	relying, err := party(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	count, err := factors.VerifyAssertion(relying, challenge, factors.Credential{
+		ID: stored.CredentialID, PublicKey: stored.PublicKey, Algorithm: stored.Algorithm, SignCount: stored.SignCount,
+	}, assertion)
+	if err != nil {
+		_ = rate.Hit(r, key, limit)
+
+		return web.Invalid("passkey", "The passkey could not be verified.")
+	}
+
+	if err := model.Update(r, &stored, db.Values{"sign_count": count, "last_used_at": date.Now(r)}); err != nil {
+		return web.Fail(err)
+	}
+
+	user, err := model.Find[models.User](r, stored.UserID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	r.Session().Forget(pendingFactorKey)
+	r.Session().Forget(pendingAfterPassword)
+	if err := auth.Login(r, &user, true); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]string{"redirect": urls.To(r, "/workspaces")})
+}
+
+type passkeyView struct {
+	ID         uuid.UUID  `json:"id"`
+	Name       string     `json:"name"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+type sessionView struct {
+	ID           string    `json:"id"`
+	IPAddress    *string   `json:"ip_address"`
+	UserAgent    *string   `json:"user_agent"`
+	LastActivity time.Time `json:"last_activity"`
+	Current      bool      `json:"current"`
+}
+
+type security struct {
+	TwoFactor     bool          `json:"two_factor"`
+	PendingSecret *string       `json:"pending_secret"`
+	PendingURI    *string       `json:"pending_uri"`
+	RecoveryLeft  int           `json:"recovery_left"`
+	Passkeys      []passkeyView `json:"passkeys"`
+	Sessions      []sessionView `json:"sessions"`
+}
+
+func securityOf(r *web.Request, user models.User) (security, error) {
+	view := security{TwoFactor: user.HasTwoFactor(), Passkeys: []passkeyView{}, Sessions: []sessionView{}}
+
+	if user.TwoFactorSecret != nil && user.TwoFactorConfirmedAt == nil {
+		secret := user.TwoFactorSecret.Value
+		uri := factors.ProvisioningURI(secret, config.From(r).App.Name, user.Email)
+		view.PendingSecret, view.PendingURI = &secret, &uri
+	}
+	if user.TwoFactorRecoveryCodes != nil {
+		view.RecoveryLeft = len(user.TwoFactorRecoveryCodes.Value)
+	}
+
+	keys, err := model.Query[models.Passkey]().WhereEq("user_id", user.ID).OrderBy("created_at").OrderBy("id").Get(r)
+	if err != nil {
+		return view, err
+	}
+	for _, key := range keys {
+		view.Passkeys = append(view.Passkeys, passkeyView{ID: key.ID, Name: key.Name, LastUsedAt: key.LastUsedAt, CreatedAt: key.CreatedAt})
+	}
+
+	sessions, err := db.Select[sessionView](r,
+		"SELECT id, ip_address, user_agent, last_activity, false AS current FROM sessions WHERE user_id = ? ORDER BY last_activity DESC LIMIT 50",
+		user.ID)
+	if err != nil {
+		return view, err
+	}
+	for index := range sessions {
+		sessions[index].Current = sessions[index].ID == r.Session().ID()
+	}
+	view.Sessions = append(view.Sessions, sessions...)
+
+	return view, nil
+}
+
+func StoreTwoFactor(r *web.Request) *web.Response {
+	user, err := freshUser(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if user.HasTwoFactor() {
+		return web.Back()
+	}
+
+	if err := model.Update(r, user, db.Values{"two_factor_secret": factors.NewSecret(), "two_factor_confirmed_at": nil}); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+
+type FactorCode struct {
+	Code string `json:"code"`
+}
+
+func (f *FactorCode) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Code, rule.Required, rule.Max(16)))
+}
+
+func ConfirmTwoFactor(r *web.Request) *web.Response {
+	form, err := r.Validate[FactorCode]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	user, err := freshUser(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if user.TwoFactorSecret == nil || user.HasTwoFactor() {
+		return web.Back()
+	}
+
+	step, ok := factors.Verify(user.TwoFactorSecret.Value, form.Code, date.Now(r), nil)
+	if !ok {
+		return web.Invalid("code", "That code didn't match. Check the time on your phone and try again.")
+	}
+
+	codes := factors.RecoveryCodes()
+	err = model.Update(r, user, db.Values{
+		"two_factor_confirmed_at":   date.Now(r),
+		"two_factor_last_step":      step,
+		"two_factor_recovery_codes": codes,
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "recovery_codes", codes)
+	inertia.Flash(r, "toast", "Two-factor sign-in is on.")
+
+	return web.Back()
+}
+
+func DestroyTwoFactor(r *web.Request) *web.Response {
+	form, err := r.Validate[FactorCode]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	user, err := freshUser(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if user.TwoFactorSecret == nil {
+		return web.Back()
+	}
+	if user.HasTwoFactor() {
+		if _, ok := factors.Verify(user.TwoFactorSecret.Value, form.Code, date.Now(r), nil); !ok {
+			return web.Invalid("code", "Enter a current code from your authenticator app to turn this off.")
+		}
+	}
+
+	err = model.Update(r, user, db.Values{
+		"two_factor_secret":         nil,
+		"two_factor_confirmed_at":   nil,
+		"two_factor_recovery_codes": nil,
+		"two_factor_last_step":      nil,
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Two-factor sign-in is off.")
+
+	return web.Back()
+}
+
+func StoreRecoveryCodes(r *web.Request) *web.Response {
+	user, err := freshUser(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !user.HasTwoFactor() {
+		return web.Back()
+	}
+
+	codes := factors.RecoveryCodes()
+	if err := model.Update(r, user, db.Values{"two_factor_recovery_codes": codes}); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "recovery_codes", codes)
+
+	return web.Back()
+}
+
+func PasskeyRegistrationOptions(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+	relying, err := party(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	keys, err := model.Query[models.Passkey]().WhereEq("user_id", user.ID).Get(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	excluded := make([]credentialDescriptor, 0, len(keys))
+	for _, key := range keys {
+		excluded = append(excluded, credentialDescriptor{Type: "public-key", ID: key.CredentialID})
+	}
+
+	challenge := factors.Challenge()
+	r.Session().Put(passkeyRegistered, challenge)
+
+	return web.JSON(map[string]any{
+		"challenge": challenge,
+		"rp":        map[string]string{"id": relying.ID, "name": config.From(r).App.Name},
+		"user": map[string]string{
+			"id":          base64.RawURLEncoding.EncodeToString(user.ID[:]),
+			"name":        user.Email,
+			"displayName": user.Name,
+		},
+		"pubKeyCredParams": []map[string]any{
+			{"type": "public-key", "alg": -7},
+			{"type": "public-key", "alg": -8},
+			{"type": "public-key", "alg": -257},
+		},
+		"timeout":                60000,
+		"attestation":            "none",
+		"excludeCredentials":     excluded,
+		"authenticatorSelection": map[string]string{"residentKey": "preferred", "userVerification": "preferred"},
+	})
+}
+
+type NewPasskey struct {
+	Name              string `json:"name"`
+	ClientDataJSON    string `json:"client_data_json"`
+	AttestationObject string `json:"attestation_object"`
+}
+
+func (f *NewPasskey) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required, rule.Max(64)),
+		rule.Field(&f.ClientDataJSON, rule.Required, rule.Max(4096)),
+		rule.Field(&f.AttestationObject, rule.Required, rule.Max(16384)),
+	)
+}
+
+func StorePasskey(r *web.Request) *web.Response {
+	form, err := r.Validate[NewPasskey]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	challenge, ok := r.Session().Pull[string](passkeyRegistered)
+	if !ok {
+		return web.Invalid("name", "Start again: the passkey request expired.")
+	}
+
+	relying, err := party(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	credential, err := factors.VerifyRegistration(relying, challenge, factors.Registration{
+		ClientDataJSON:    form.ClientDataJSON,
+		AttestationObject: form.AttestationObject,
+	})
+	if err != nil {
+		return web.Invalid("name", "Your device's response could not be verified.")
+	}
+
+	user := models.CurrentUser(r)
+	passkey := models.Passkey{
+		UserID:       user.ID,
+		Name:         strings.TrimSpace(form.Name),
+		CredentialID: credential.ID,
+		PublicKey:    credential.PublicKey,
+		Algorithm:    credential.Algorithm,
+		SignCount:    credential.SignCount,
+	}
+	if err := model.Create(r, &passkey); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Passkey added.")
+
+	return web.Back()
+}
+
+func DestroyPasskey(r *web.Request) *web.Response {
+	id, err := uuid.Parse(r.PathValue("passkey"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	passkey, err := model.Query[models.Passkey]().WhereEq("user_id", models.CurrentUser(r).ID).WhereEq("id", id).First(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := model.Delete(r, &passkey); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Passkey removed.")
+
+	return web.Back()
+}
+
+func DestroySession(r *web.Request) *web.Response {
+	id := r.PathValue("session")
+	if id == r.Session().ID() {
+		return web.Invalid("session", "Sign out of this device from the menu instead.")
+	}
+
+	user := models.CurrentUser(r)
+	ended, err := db.Exec(r, "DELETE FROM sessions WHERE id = ? AND user_id = ?", id, user.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if count, _ := ended.RowsAffected(); count > 0 {
+		if err := model.Update(r, user, db.Values{"remember_token": nil}); err != nil {
+			return web.Fail(err)
+		}
+	}
+
+	inertia.Flash(r, "toast", "That device is signed out.")
+
+	return web.Back()
+}
+
+func DestroyOtherSessions(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+	r.Session().DestroyOtherSessions(user.ID.String())
+
+	if _, err := db.Exec(r, "DELETE FROM sessions WHERE user_id = ? AND id <> ?", user.ID, r.Session().ID()); err != nil {
+		return web.Fail(err)
+	}
+	if err := model.Update(r, user, db.Values{"remember_token": nil}); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Every other device is signed out.")
+
+	return web.Back()
 }

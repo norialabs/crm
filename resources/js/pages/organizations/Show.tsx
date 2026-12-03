@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Globe, Mail, MapPin, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
+import { Globe, Mail, MapPin, Pencil, Phone, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Composer, Timeline } from '@/components/activity';
 import { ContactForm, DealForm, OrganizationForm } from '@/components/forms';
@@ -16,9 +16,11 @@ import {
 } from '@/components/ui';
 import { fullName, money } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import type { Activity, Contact, Deal, Lookups, Organization } from '@/types';
+import { RecordPanels } from '@/components/records';
+import type { Extras, Activity, Contact, Deal, Lookups, Organization } from '@/types';
 
 interface Props {
+    extras: Extras;
     organization: Organization;
     contacts: Contact[];
     deals: Deal[];
@@ -26,7 +28,7 @@ interface Props {
     lookups: Lookups;
 }
 
-export default function OrganizationShow({ organization, contacts, deals, activities, lookups }: Props) {
+export default function OrganizationShow({ organization, contacts, deals, activities, lookups, extras }: Props) {
     const tenant = useTenant();
     const [sheet, setSheet] = useState<'edit' | 'deal' | 'contact' | null>(null);
     const sum = (status: Deal['status']) =>
@@ -36,7 +38,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
         <>
             <Head title={organization.name} />
             <PageHeader
-                eyebrow={<Link href={tenant.path('/organizations')}>Organizations</Link>}
+                eyebrow={<Link href={'/organizations'}>Organizations</Link>}
                 title={organization.name}
                 actions={
                     <>
@@ -46,6 +48,21 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                         <Button tone="ghost" icon={<Pencil />} onClick={() => setSheet('edit')}>
                             Edit
                         </Button>
+                        {organization.website && (
+                            <Button
+                                tone="ghost"
+                                icon={<Sparkles />}
+                                onClick={() =>
+                                    router.post(
+                                        `/organizations/${organization.id}/enrichment`,
+                                        {},
+                                        { preserveScroll: true },
+                                    )
+                                }
+                            >
+                                Fill from website
+                            </Button>
+                        )}
                     </>
                 }
             >
@@ -104,6 +121,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                     </Panel>
                 </div>
                 <aside className="space-y-4">
+                    <RecordPanels entity="organization" id={organization.id} extras={extras} lookups={lookups} />
                     <Panel title="Deals" flush>
                         {deals.length === 0 ? (
                             <Empty title="No deals yet" />
@@ -116,7 +134,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                                     >
                                         <div className="min-w-0 flex-1">
                                             <Link
-                                                href={tenant.path(`/deals/${deal.id}`)}
+                                                href={`/deals/${deal.id}`}
                                                 className="block truncate text-sm hover:text-primary"
                                             >
                                                 {deal.title}
@@ -151,10 +169,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                             <ul>
                                 {contacts.map((contact) => (
                                     <li key={contact.id} className="border-b border-rule px-4 py-2.5 last:border-0">
-                                        <Link
-                                            href={tenant.path(`/contacts/${contact.id}`)}
-                                            className="text-sm hover:text-primary"
-                                        >
+                                        <Link href={`/contacts/${contact.id}`} className="text-sm hover:text-primary">
                                             {fullName(contact)}
                                         </Link>
                                         <p className="text-xs text-muted-foreground">
@@ -175,7 +190,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                     <div className="flex justify-end">
                         <ConfirmButton
                             icon={<Trash2 />}
-                            onConfirm={() => router.delete(tenant.path(`/organizations/${organization.id}`))}
+                            onConfirm={() => router.delete(`/organizations/${organization.id}`)}
                         >
                             Delete
                         </ConfirmButton>

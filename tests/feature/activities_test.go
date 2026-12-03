@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"testing"
 	"time"
@@ -104,4 +105,32 @@ func TestLoggedCallsAreCompleteAndTasksCanBeTickedOff(t *testing.T) {
 		AssertInertiaMatches(func(props *webtest.JSON) {
 			props.Count("agenda.overdue", 0).Count("agenda.done", 1)
 		})
+}
+
+func TestOfflineCapturesSyncOnceAsNotesAndTasks(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	other, _ := tests.OwnerWithWorkspace(t, client, "Globex")
+	batch := map[string]any{"items": []map[string]any{
+		{"id": "01938a6e-0000-7000-8000-000000000001", "kind": "note", "text": "Met Amina at the expo\nWants a demo next week"},
+		{"id": "01938a6e-0000-7000-8000-000000000002", "kind": "task", "text": "Send the price list"},
+	}}
+
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/captures"), batch).AssertOK().AssertJSONPath("saved.1", "01938a6e-0000-7000-8000-000000000002")
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/captures"), batch).AssertOK()
+	client.ActingAs(&other).WithHeader("X-Workspace", workspace.ID.String()).PostJSON("/captures", batch).AssertStatus(http.StatusConflict)
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/captures"), map[string]any{"items": []map[string]any{{"id": "nope", "kind": "call", "text": ""}}}).AssertUnprocessable()
+
+	captured := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("source", "capture").OrderBy("external_id").Get(ctx)
+	})
+	if len(captured) != 2 {
+		t.Fatalf("captured %d activities, want 2", len(captured))
+	}
+	if captured[0].Subject != "Met Amina at the expo" || captured[0].Body == nil || *captured[0].Body != "Wants a demo next week" || captured[0].CompletedAt == nil {
+		t.Errorf("note = %+v", captured[0])
+	}
+	if captured[1].Kind != models.ActivityTask || captured[1].DueAt == nil || captured[1].CompletedAt != nil || captured[1].AssigneeID == nil {
+		t.Errorf("task = %+v", captured[1])
+	}
 }

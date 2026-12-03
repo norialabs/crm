@@ -1,0 +1,11 @@
+{{template "mail.layout" . -}}
+
+{{define "preheader"}}{{.Partner}} registered {{.Company}}.{{end -}}
+
+{{define "content"}}
+{{template "title" (print "New registration: " .Company)}}
+<p>Hi {{.Name}}, <strong>{{.Partner}}</strong> registered a deal with <strong>{{.Company}}</strong>{{if .Value}}, worth about {{.Value}}{{end}}.</p>
+{{template "button" (dict "Label" "Review it" "URL" .URL)}}
+{{end -}}
+
+{{define "footer_note"}}Sent to the partner manager and admins of {{.Workspace}}.{{end -}}

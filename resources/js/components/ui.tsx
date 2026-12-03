@@ -151,13 +151,14 @@ export function ConfirmButton({
 const control =
     'w-full rounded-md border border-input bg-card px-3 text-sm text-foreground placeholder:text-muted-foreground/70 transition-[border-color,box-shadow] focus:border-ring focus:outline-none focus:ring-3 focus:ring-ring/15 disabled:opacity-60';
 
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { dense?: boolean }>(
-    function Input({ className, dense, ...props }, ref) {
-        return <input ref={ref} className={cx(control, dense ? 'h-8' : 'h-11 sm:h-10', className)} {...props} />;
-    },
-);
+export const Input = forwardRef<
+    HTMLInputElement,
+    InputHTMLAttributes<HTMLInputElement> & { dense?: boolean; placeholder: string }
+>(function Input({ className, dense, ...props }, ref) {
+    return <input ref={ref} className={cx(control, dense ? 'h-8' : 'h-11 sm:h-10', className)} {...props} />;
+});
 
-export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { placeholder: string }) {
     const [visible, setVisible] = useState(false);
 
     return (
@@ -175,10 +176,10 @@ export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>,
     );
 }
 
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(
-    { className, rows = 3, ...props },
-    ref,
-) {
+export const Textarea = forwardRef<
+    HTMLTextAreaElement,
+    TextareaHTMLAttributes<HTMLTextAreaElement> & { placeholder: string }
+>(function Textarea({ className, rows = 3, ...props }, ref) {
     return (
         <textarea
             ref={ref}
@@ -189,10 +190,18 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
     );
 });
 
-export function Select({ className, children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+export function Select({
+    className,
+    children,
+    dense,
+    ...props
+}: SelectHTMLAttributes<HTMLSelectElement> & { dense?: boolean }) {
     return (
         <div className="relative">
-            <select className={cx(control, 'h-11 appearance-none pr-9 sm:h-10', className)} {...props}>
+            <select
+                className={cx(control, 'appearance-none pr-9', dense ? 'h-8' : 'h-11 sm:h-10', className)}
+                {...props}
+            >
                 {children}
             </select>
             <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -540,7 +549,14 @@ export function Dialog({
     useEffect(() => {
         const dialog = ref.current;
         if (!dialog) return;
-        if (open && !dialog.open) dialog.showModal();
+        if (open && !dialog.open) {
+            dialog.showModal();
+            dialog
+                .querySelector<HTMLElement>(
+                    'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([disabled]), textarea:not([disabled])',
+                )
+                ?.focus();
+        }
         if (!open && dialog.open) dialog.close();
     }, [open]);
 
@@ -628,10 +644,12 @@ export function Segmented<T extends string>({
     );
 }
 
-export function Table({ children }: { children: ReactNode }) {
+export function Table({ children, nowrap }: { children: ReactNode; nowrap?: boolean }) {
     return (
         <div className="overflow-x-auto">
-            <table className="w-full text-sm">{children}</table>
+            <table className={cx('w-full text-sm', nowrap && '[&_td]:whitespace-nowrap [&_th]:whitespace-nowrap')}>
+                {children}
+            </table>
         </div>
     );
 }

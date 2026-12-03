@@ -77,7 +77,7 @@ export default function Dashboard(props: Props) {
                     <Readout
                         label="Commission owed"
                         value={money(props.commission_owed, currency, { compact: true })}
-                        detail={<Link href={tenant.path('/commissions?status=accrued')}>Accrued and approved</Link>}
+                        detail={<Link href={'/commissions?status=accrued'}>Accrued and approved</Link>}
                         tone={props.commission_owed > 0 ? 'warning' : undefined}
                     />
                 </ReadoutGrid>
@@ -116,7 +116,7 @@ export default function Dashboard(props: Props) {
                         actions={
                             <Link
                                 className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
-                                href={tenant.path('/activities')}
+                                href={'/activities'}
                             >
                                 All tasks
                                 <ArrowRight />
@@ -167,7 +167,7 @@ export default function Dashboard(props: Props) {
                                     className="grid grid-cols-[1fr_auto_auto] items-center gap-6 border-b border-rule px-4 py-2.5 last:border-0"
                                 >
                                     <Link
-                                        href={tenant.path(`/partners/${partner.partner_id}`)}
+                                        href={`/partners/${partner.partner_id}`}
                                         className="truncate text-sm font-medium hover:text-primary"
                                     >
                                         {partner.partner}
@@ -192,8 +192,6 @@ export default function Dashboard(props: Props) {
 }
 
 function DealList({ deals, empty, detail }: { deals: Deal[]; empty: string; detail: (deal: Deal) => string }) {
-    const tenant = useTenant();
-
     if (deals.length === 0) return <Empty title="Nothing here">{empty}</Empty>;
 
     return (
@@ -202,10 +200,7 @@ function DealList({ deals, empty, detail }: { deals: Deal[]; empty: string; deta
                 <li key={deal.id} className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0">
                     {deal.owner && <Avatar name={deal.owner.name} size="sm" />}
                     <div className="min-w-0 flex-1">
-                        <Link
-                            href={tenant.path(`/deals/${deal.id}`)}
-                            className="block truncate text-sm hover:text-primary"
-                        >
+                        <Link href={`/deals/${deal.id}`} className="block truncate text-sm hover:text-primary">
                             {deal.title}
                         </Link>
                         <span className="truncate text-xs text-muted-foreground">

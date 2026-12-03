@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Quick capture - Noria CRM</title>
+        <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml" />
+        <link rel="manifest" href="/site.webmanifest" />
+        <meta name="theme-color" content="#001443" />
+        <style>
+            :root {
+                color-scheme: light dark;
+                --bg: #f6f7f9;
+                --card: #fff;
+                --ink: #0b1220;
+                --muted: #5b6475;
+                --rule: #dde1e8;
+                --primary: #001443;
+                --on-primary: #fff;
+            }
+            @media (prefers-color-scheme: dark) {
+                :root {
+                    --bg: #0a0f1a;
+                    --card: #111827;
+                    --ink: #e8ebf1;
+                    --muted: #9aa3b5;
+                    --rule: #273042;
+                    --primary: #8fb2ff;
+                    --on-primary: #001443;
+                }
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                min-height: 100dvh;
+                background: var(--bg);
+                color: var(--ink);
+                font:
+                    15px/1.5 system-ui,
+                    sans-serif;
+            }
+            main {
+                max-width: 34rem;
+                margin: 0 auto;
+                padding: 1.25rem 1rem 3rem;
+            }
+            header {
+                display: flex;
+                align-items: center;
+                gap: 0.6rem;
+                margin-bottom: 1.25rem;
+            }
+            header img {
+                width: 28px;
+                height: 28px;
+            }
+            h1 {
+                font-size: 1.25rem;
+                margin: 0;
+                flex: 1;
+            }
+            .status {
+                font-size: 0.75rem;
+                padding: 0.15rem 0.55rem;
+                border-radius: 999px;
+                border: 1px solid var(--rule);
+                color: var(--muted);
+            }
+            .status.online {
+                color: #15803d;
+                border-color: #86efac;
+            }
+            form,
+            .queue {
+                background: var(--card);
+                border: 1px solid var(--rule);
+                border-radius: 0.6rem;
+                padding: 1rem;
+            }
+            .kinds {
+                display: flex;
+                gap: 0.4rem;
+                margin-bottom: 0.75rem;
+            }
+            .kinds label {
+                flex: 1;
+                text-align: center;
+                border: 1px solid var(--rule);
+                border-radius: 0.4rem;
+                padding: 0.4rem;
+                cursor: pointer;
+                font-size: 0.875rem;
+            }
+            .kinds input {
+                display: none;
+            }
+            .kinds input:checked + span {
+                font-weight: 600;
+                color: var(--primary);
+            }
+            .kinds label:has(input:checked) {
+                border-color: var(--primary);
+            }
+            textarea,
+            input[type='datetime-local'] {
+                width: 100%;
+                font: inherit;
+                color: inherit;
+                background: transparent;
+                border: 1px solid var(--rule);
+                border-radius: 0.4rem;
+                padding: 0.55rem 0.65rem;
+            }
+            textarea {
+                min-height: 8rem;
+                resize: vertical;
+            }
+            .due {
+                display: none;
+                margin-top: 0.75rem;
+                font-size: 0.8rem;
+                color: var(--muted);
+            }
+            .due.shown {
+                display: block;
+            }
+            button {
+                margin-top: 0.9rem;
+                width: 100%;
+                font: inherit;
+                font-weight: 600;
+                border: 0;
+                border-radius: 0.4rem;
+                padding: 0.65rem;
+                background: var(--primary);
+                color: var(--on-primary);
+                cursor: pointer;
+            }
+            button.quiet {
+                background: transparent;
+                color: var(--primary);
+                border: 1px solid var(--rule);
+                margin-top: 0.75rem;
+            }
+            .queue {
+                margin-top: 1rem;
+            }
+            .queue h2 {
+                font-size: 0.8rem;
+                text-transform: uppercase;
+                letter-spacing: 0.06em;
+                color: var(--muted);
+                margin: 0 0 0.5rem;
+            }
+            .queue ul {
+                list-style: none;
+                margin: 0;
+                padding: 0;
+            }
+            .queue li {
+                border-top: 1px solid var(--rule);
+                padding: 0.45rem 0;
+                font-size: 0.875rem;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+            .queue li:first-child {
+                border-top: 0;
+            }
+            .message {
+                font-size: 0.8rem;
+                color: var(--muted);
+                margin-top: 0.6rem;
+                min-height: 1.2em;
+            }
+            a {
+                color: var(--primary);
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <header>
+                <img src="/brand/favicon.svg" alt="" />
+                <h1>Quick capture</h1>
+                <span id="status" class="status">Offline</span>
+            </header>
+            <form id="capture">
+                <div class="kinds">
+                    <label><input type="radio" name="kind" value="note" checked /><span>Note</span></label>
+                    <label><input type="radio" name="kind" value="task" /><span>Task</span></label>
+                </div>
+                <textarea id="text" required placeholder="First line becomes the title"></textarea>
+                <label id="due" class="due"
+                    >Due <input id="due-at" type="datetime-local" placeholder="Pick a date and time"
+                /></label>
+                <button type="submit">Save</button>
+            </form>
+            <section class="queue" id="queue" hidden>
+                <h2>Waiting to sync</h2>
+                <ul id="items"></ul>
+                <button type="button" class="quiet" id="sync">Sync now</button>
+            </section>
+            <p class="message" id="message"></p>
+            <p class="message"><a href="/workspaces">Open Noria CRM</a></p>
+        </main>
+        <script>
+            const $ = (id) => document.getElementById(id);
+            const workspace = localStorage.getItem('noria.workspace');
+            const token = () =>
+                decodeURIComponent((document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/) || [])[1] || '');
+
+            async function ask(message) {
+                const registration = await navigator.serviceWorker.ready;
+                return new Promise((resolve) => {
+                    const channel = new MessageChannel();
+                    channel.port1.onmessage = (event) => resolve(event.data);
+                    registration.active.postMessage(message, [channel.port2]);
+                });
+            }
+
+            async function refresh() {
+                const { items = [] } = await ask({ type: 'list' });
+                $('queue').hidden = items.length === 0;
+                $('items').replaceChildren(
+                    ...items.map((item) => {
+                        const li = document.createElement('li');
+                        li.textContent = (item.kind === 'task' ? 'Task: ' : '') + item.text.split('\n')[0];
+                        return li;
+                    }),
+                );
+            }
+
+            async function sync() {
+                if (!navigator.onLine) return;
+                if (!workspace) {
+                    $('message').textContent =
+                        'Open the CRM once while online so captures know which workspace to go to.';
+                    return;
+                }
+                const result = await ask({ type: 'sync', workspace, token: token() });
+                if (result.signedOut) $('message').textContent = 'Sign in to the CRM to sync what you captured.';
+                else if (result.failed || result.error)
+                    $('message').textContent = 'Saved on this device. It syncs when the CRM is reachable.';
+                else if (result.synced) $('message').textContent = `${result.synced} synced to your activities.`;
+                if (result.elsewhere)
+                    $('message').textContent +=
+                        ' Some were captured in another workspace: switch to it in the CRM to sync them.';
+                await refresh();
+            }
+
+            function showStatus() {
+                $('status').textContent = navigator.onLine ? 'Online' : 'Offline';
+                $('status').classList.toggle('online', navigator.onLine);
+            }
+
+            document
+                .querySelectorAll('input[name=kind]')
+                .forEach((input) =>
+                    input.addEventListener('change', () =>
+                        $('due').classList.toggle('shown', input.value === 'task' && input.checked),
+                    ),
+                );
+
+            $('capture').addEventListener('submit', async (event) => {
+                event.preventDefault();
+                const text = $('text').value.trim();
+                if (!text) return;
+                const kind = document.querySelector('input[name=kind]:checked').value;
+                await ask({
+                    type: 'queue',
+                    item: {
+                        id: crypto.randomUUID(),
+                        workspace,
+                        kind,
+                        text,
+                        due_at: kind === 'task' ? $('due-at').value : '',
+                        captured_at: new Date().toISOString(),
+                    },
+                });
+                $('text').value = '';
+                $('due-at').value = '';
+                $('message').textContent = navigator.onLine
+                    ? 'Saved.'
+                    : 'Saved on this device. It syncs when you are back online.';
+                await refresh();
+                await sync();
+            });
+
+            $('sync').addEventListener('click', sync);
+            addEventListener('online', () => {
+                showStatus();
+                sync();
+            });
+            addEventListener('offline', showStatus);
+
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('/sw.js').then(() => {
+                    showStatus();
+                    refresh().then(sync);
+                });
+            } else {
+                $('message').textContent = 'This browser cannot save captures offline.';
+            }
+        </script>
+    </body>
+</html>

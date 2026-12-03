@@ -10,7 +10,7 @@ export function CommissionLedger({ commissions, showPartner }: { commissions: Co
     const canManage = tenant.role !== 'member';
 
     const transition = (commission: Commission, status: Commission['status']) =>
-        router.put(tenant.path(`/commissions/${commission.id}`), { status }, { preserveScroll: true });
+        router.put(`/commissions/${commission.id}`, { status }, { preserveScroll: true });
 
     return (
         <Panel title="Commission ledger" flush>
@@ -35,10 +35,7 @@ export function CommissionLedger({ commissions, showPartner }: { commissions: Co
                             <tr key={commission.id}>
                                 <Td>
                                     {commission.deal ? (
-                                        <Link
-                                            href={tenant.path(`/deals/${commission.deal.id}`)}
-                                            className="hover:text-primary"
-                                        >
+                                        <Link href={`/deals/${commission.deal.id}`} className="hover:text-primary">
                                             {commission.deal.title}
                                         </Link>
                                     ) : (
@@ -53,7 +50,7 @@ export function CommissionLedger({ commissions, showPartner }: { commissions: Co
                                     <Td>
                                         {commission.partner && (
                                             <Link
-                                                href={tenant.path(`/partners/${commission.partner.id}`)}
+                                                href={`/partners/${commission.partner.id}`}
                                                 className="hover:text-primary"
                                             >
                                                 {commission.partner.name}

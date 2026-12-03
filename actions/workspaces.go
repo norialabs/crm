@@ -158,7 +158,7 @@ func AcceptInvitation(ctx context.Context, invitation models.Invitation, user mo
 }
 
 func RemoveMember(ctx context.Context, workspaceID uuid.UUID, member models.Membership, successorID uuid.UUID) error {
-	return tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
+	return tenancy.Run(tenancy.Without(ctx), workspaceID, func(ctx context.Context) error {
 		userID := member.UserID
 
 		if _, err := model.Query[models.Deal]().
@@ -220,4 +220,25 @@ func insertWithFreeSlug(ctx context.Context, name, currency string) (models.Work
 	}
 
 	return models.Workspace{}, &web.Error{Status: http.StatusConflict}
+}
+
+func JoinWorkspace(ctx context.Context, workspaceID uuid.UUID, user models.User, role models.Role) (models.Membership, error) {
+	return tenancy.RunValue(tenancy.Without(ctx), workspaceID, func(ctx context.Context) (models.Membership, error) {
+		seat, err := model.Query[models.Membership]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("user_id", user.ID).
+			First(ctx)
+
+		switch {
+		case db.IsNotFound(err):
+			membership := models.Membership{WorkspaceID: workspaceID, UserID: user.ID, Role: role}
+			return membership, model.Create(ctx, &membership)
+		case err != nil:
+			return seat, err
+		case seat.DeletedAt != nil:
+			return seat, model.Update(ctx, &seat, db.Values{"role": role, "deleted_at": nil})
+		}
+
+		return seat, nil
+	})
 }

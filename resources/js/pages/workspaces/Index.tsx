@@ -1,10 +1,11 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import { ArrowRight, Plus } from 'lucide-react';
-import { Button, Field, Input } from '@/components/ui';
+import { Button, Field, Input, Select } from '@/components/ui';
+import { currencyCodes, currencySymbol } from '@/lib/format';
 import type { Role } from '@/types';
 
 interface Props {
-    workspaces: Array<{ slug: string; name: string; currency: string; role: Role }>;
+    workspaces: Array<{ id: string; slug: string; name: string; currency: string; role: Role }>;
 }
 
 export default function Workspaces({ workspaces }: Props) {
@@ -25,8 +26,10 @@ export default function Workspaces({ workspaces }: Props) {
                         {workspaces.map((workspace) => (
                             <li key={workspace.slug}>
                                 <Link
-                                    href={`/w/${workspace.slug}`}
-                                    className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-accent"
+                                    href={`/workspaces/${workspace.id}/switch`}
+                                    method="post"
+                                    as="button"
+                                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-accent"
                                 >
                                     <span>
                                         <span className="block text-sm font-medium">{workspace.name}</span>
@@ -57,13 +60,16 @@ export default function Workspaces({ workspaces }: Props) {
                             />
                         </Field>
                         <Field label="Currency" error={form.errors.currency}>
-                            <Input
-                                placeholder="KES"
-                                maxLength={3}
-                                className="figure uppercase"
+                            <Select
                                 value={form.data.currency}
-                                onChange={(event) => form.setData('currency', event.target.value.toUpperCase())}
-                            />
+                                onChange={(event) => form.setData('currency', event.target.value)}
+                            >
+                                {currencyCodes().map((code) => (
+                                    <option key={code} value={code}>
+                                        {code} ({currencySymbol(code)})
+                                    </option>
+                                ))}
+                            </Select>
                         </Field>
                     </div>
                     <Button type="submit" tone="primary" loading={form.processing} icon={<Plus />}>
