@@ -920,11 +920,53 @@ func notify(ctx context.Context, workspace models.Workspace, user models.User, k
 	return mail.To(recipient(user)).Queue(ctx, email)
 }
 
-func Unread(ctx context.Context, workspaceID, userID uuid.UUID) (int, error) {
-	return tenancy.RunValue(tenancy.Without(ctx), workspaceID, func(ctx context.Context) (int, error) {
-		return model.Query[models.Notification]().
-			WhereEq("workspace_id", workspaceID).WhereEq("user_id", userID).Scope(models.UnreadNotifications).Count(ctx)
+type Seat struct {
+	WorkspaceID uuid.UUID
+	Name        string
+}
+
+func SeatsOf(ctx context.Context, userID uuid.UUID) ([]Seat, error) {
+	memberships, err := tenancy.AsUser(tenancy.Without(ctx), userID, func(ctx context.Context) ([]models.Membership, error) {
+		return model.Query[models.Membership]().
+			With("workspace").
+			WhereEq("user_id", userID).
+			Scope(models.LiveMemberships).
+			OrderBy("created_at").
+			Get(ctx)
 	})
+	if err != nil {
+		return nil, err
+	}
+
+	seats := make([]Seat, 0, len(memberships))
+	for _, membership := range memberships {
+		if membership.Workspace != nil && !membership.Workspace.Closing() {
+			seats = append(seats, Seat{WorkspaceID: membership.WorkspaceID, Name: membership.Workspace.Name})
+		}
+	}
+
+	return seats, nil
+}
+
+func Unread(ctx context.Context, userID uuid.UUID) (int, error) {
+	seats, err := SeatsOf(ctx, userID)
+	if err != nil {
+		return 0, err
+	}
+
+	total := 0
+	for _, seat := range seats {
+		count, err := tenancy.RunValue(tenancy.Without(ctx), seat.WorkspaceID, func(ctx context.Context) (int, error) {
+			return model.Query[models.Notification]().
+				WhereEq("workspace_id", seat.WorkspaceID).WhereEq("user_id", userID).Scope(models.UnreadNotifications).Count(ctx)
+		})
+		if err != nil {
+			return 0, err
+		}
+		total += count
+	}
+
+	return total, nil
 }
 
 func PruneNotifications(ctx context.Context) error {

@@ -30,6 +30,7 @@ import (
 	"app/notifications"
 	"app/reach"
 	"app/telegram"
+	"app/tenancy"
 	"app/tests"
 )
 
@@ -823,4 +824,36 @@ func TestReadNotificationsArePrunedAfterNinetyDays(t *testing.T) {
 	if left := inAppNotices(t, client, workspace, owner); len(left) != 1 || left[0].Title != "Unread" {
 		t.Errorf("after pruning, left = %+v", left)
 	}
+}
+
+func TestNotificationsFromEveryWorkspaceReachThePersonWhereverTheyAre(t *testing.T) {
+	client := tests.New(t)
+	owner, acme := tests.OwnerWithWorkspace(t, client, "Acme")
+	boss, globex := tests.OwnerWithWorkspace(t, client, "Globex")
+	tests.Scoped(t, client, globex, func(ctx context.Context) (models.Membership, error) {
+		seat := models.Membership{WorkspaceID: globex.ID, UserID: owner.ID, Role: models.RoleMember}
+		return seat, model.Create(ctx, &seat)
+	})
+	stage := tests.Stages(t, client, globex)[0]
+	client.ActingAs(&boss).Post("/deals", url.Values{
+		"title": {"Globex fleet"}, "pipeline_stage_id": {stage.ID.String()}, "owner_id": {owner.ID.String()},
+	}).AssertRedirectContains("/deals/")
+	tests.Scoped(t, client, acme, func(ctx context.Context) (models.Workspace, error) {
+		return acme, tenancy.SwitchTo(ctx, owner.ID, acme.ID)
+	})
+
+	client.ActingAs(&owner).Get("/activities").AssertProp("tenant.name", "Acme").AssertProp("unread", float64(1))
+	client.ActingAs(&owner).Get("/notifications").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("notifications", 1).Equals("notifications.0.workspace", "Globex").Equals("workspaces", float64(2))
+	})
+	notice := inAppNotices(t, client, globex, owner)[0]
+	client.WithoutRedirects().ActingAs(&owner).Post("/notifications/"+notice.ID.String()+"/reading", nil).
+		AssertRedirectContains("/workspaces/" + globex.ID.String() + "/open")
+	client.ActingAs(&owner).Get("/activities").AssertProp("unread", float64(0))
+
+	client.ActingAs(&boss).Post("/deals", url.Values{
+		"title": {"Globex trucks"}, "pipeline_stage_id": {stage.ID.String()}, "owner_id": {owner.ID.String()},
+	}).AssertRedirectContains("/deals/")
+	client.ActingAs(&owner).From("/notifications").Post("/notifications/reading", nil).AssertRedirectBack()
+	client.ActingAs(&owner).Get("/activities").AssertProp("unread", float64(0))
 }

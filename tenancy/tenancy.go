@@ -80,7 +80,7 @@ var ErrNoWorkspace = errors.New("the person belongs to no workspace")
 
 var ErrClosing = errors.New("the workspace is waiting to be deleted")
 
-var Unread = func(ctx context.Context, workspaceID, userID uuid.UUID) (int, error) { return 0, nil }
+var Unread = func(ctx context.Context, userID uuid.UUID) (int, error) { return 0, nil }
 
 func Resolve(r *web.Request, next web.Next) *web.Response {
 	user := models.CurrentUser(r)
@@ -113,7 +113,7 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 
 	inertia.Share(r, "tenant", tenant)
 	inertia.Share(r, "unread", inertia.Lazy(func(ctx context.Context) (int, error) {
-		return Unread(ctx, workspace.ID, user.ID)
+		return Unread(ctx, user.ID)
 	}))
 
 	scoped := events.As(With(r.Context(), tenant), &user.ID, events.SourceWeb)

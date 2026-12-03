@@ -10,15 +10,22 @@ interface Notification {
     body: string | null;
     read_at: string | null;
     created_at: string;
+    workspace: string;
 }
 
-export default function Notifications({ notifications }: { notifications: Notification[] }) {
+export default function Notifications({
+    notifications,
+    workspaces,
+}: {
+    notifications: Notification[];
+    workspaces: number;
+}) {
     const unread = notifications.filter((notification) => !notification.read_at).length;
 
     return (
         <>
             <Head title="Notifications" />
-            <PageHeader eyebrow="For you" title="Notifications">
+            <PageHeader eyebrow={workspaces > 1 ? 'Every workspace' : 'For you'} title="Notifications">
                 <Button
                     icon={<CheckCheck />}
                     disabled={unread === 0}
@@ -57,8 +64,14 @@ export default function Notifications({ notifications }: { notifications: Notifi
                                             >
                                                 {notification.title}
                                             </span>
-                                            {notification.body && (
+                                            {(notification.body || workspaces > 1) && (
                                                 <span className="block truncate text-xs text-muted-foreground">
+                                                    {workspaces > 1 && (
+                                                        <span className="font-medium text-foreground/70">
+                                                            {notification.workspace}
+                                                            {notification.body && ' - '}
+                                                        </span>
+                                                    )}
                                                     {notification.body}
                                                 </span>
                                             )}
