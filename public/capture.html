@@ -186,7 +186,7 @@
             <header>
                 <img src="/brand/favicon.svg" alt="" />
                 <h1>Quick capture</h1>
-                <span id="status" class="status">Offline</span>
+                <span id="status" class="status">Checking</span>
             </header>
             <form id="capture">
                 <div class="kinds">
@@ -204,6 +204,10 @@
                 <ul id="items"></ul>
                 <button type="button" class="quiet" id="sync">Sync now</button>
             </section>
+            <p class="message" id="unreachable" hidden>
+                Noria CRM can't be reached right now. Notes and tasks you save here wait on this device and sync once it
+                answers again.
+            </p>
             <p class="message" id="message"></p>
             <p class="message"><a href="/workspaces">Open Noria CRM</a></p>
         </main>
@@ -234,8 +238,34 @@
                 );
             }
 
+            let reachable = false;
+
+            async function check() {
+                if (!navigator.onLine) {
+                    reachable = false;
+                } else {
+                    try {
+                        const controller = new AbortController();
+                        const timer = setTimeout(() => controller.abort(), 4000);
+                        const response = await fetch('/up', { cache: 'no-store', signal: controller.signal });
+                        clearTimeout(timer);
+                        reachable = response.ok;
+                    } catch {
+                        reachable = false;
+                    }
+                }
+                $('status').textContent = reachable
+                    ? 'CRM reachable'
+                    : navigator.onLine
+                      ? 'CRM unreachable'
+                      : 'Offline';
+                $('status').classList.toggle('online', reachable);
+                $('unreachable').hidden = reachable || !new URLSearchParams(location.search).has('unreachable');
+                return reachable;
+            }
+
             async function sync() {
-                if (!navigator.onLine) return;
+                if (!(await check())) return;
                 if (!workspace) {
                     $('message').textContent =
                         'Open the CRM once while online so captures know which workspace to go to.';
@@ -250,11 +280,6 @@
                     $('message').textContent +=
                         ' Some were captured in another workspace: switch to it in the CRM to sync them.';
                 await refresh();
-            }
-
-            function showStatus() {
-                $('status').textContent = navigator.onLine ? 'Online' : 'Offline';
-                $('status').classList.toggle('online', navigator.onLine);
             }
 
             document
@@ -283,23 +308,22 @@
                 });
                 $('text').value = '';
                 $('due-at').value = '';
-                $('message').textContent = navigator.onLine
+                $('message').textContent = reachable
                     ? 'Saved.'
-                    : 'Saved on this device. It syncs when you are back online.';
+                    : 'Saved on this device. It syncs when the CRM is reachable.';
                 await refresh();
                 await sync();
             });
 
             $('sync').addEventListener('click', sync);
-            addEventListener('online', () => {
-                showStatus();
-                sync();
-            });
-            addEventListener('offline', showStatus);
+            addEventListener('online', sync);
+            addEventListener('offline', check);
+            setInterval(() => {
+                if (!reachable) sync();
+            }, 15000);
 
             if ('serviceWorker' in navigator) {
                 navigator.serviceWorker.register('/sw.js').then(() => {
-                    showStatus();
                     refresh().then(sync);
                 });
             } else {
