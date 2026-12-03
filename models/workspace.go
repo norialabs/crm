@@ -21,6 +21,7 @@ type Workspace struct {
 	TaxBps               int32                    `json:"tax_bps" db:",default"`
 	ReachSigningSecret   *crypt.Encrypted[string] `json:"-"`
 	AIEnabled            bool                     `json:"ai_enabled" db:"ai_enabled,default"`
+	AIModel              *string                  `json:"ai_model" db:"ai_model"`
 	MessageRetentionDays *int32                   `json:"message_retention_days"`
 	OutreachNeedsConsent bool                     `json:"outreach_needs_consent" db:",default"`
 	CreatedAt            time.Time                `json:"created_at"`

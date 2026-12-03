@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,8 +10,6 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/anthropics/anthropic-sdk-go/v2"
-	"github.com/anthropics/anthropic-sdk-go/v2/toolrunner"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -276,11 +273,6 @@ func Ask(r *web.Request) *web.Response {
 }
 
 func Answer(ctx context.Context, tenant tenancy.Tenant, question string, history []ai.Turn) (string, error) {
-	tools, err := Tools(tenant)
-	if err != nil {
-		return "", err
-	}
-
 	return ai.Converse(ctx, ai.Call{
 		WorkspaceID: tenant.WorkspaceID,
 		UserID:      &tenant.UserID,
@@ -289,22 +281,22 @@ func Answer(ctx context.Context, tenant tenancy.Tenant, question string, history
 Amounts are in %s. When you mention a record, link it as a markdown link using the path the tools return, like [Deal title](/w/%s/deals/ID).
 Keep answers short: a sentence or two, or a short list.`, tenant.Name, tenant.Currency, tenant.Slug),
 		Prompt: question,
-	}, history, tools)
+	}, history, Tools(tenant))
 }
 
 type searchInput struct {
-	Query string `json:"query" jsonschema:"required,description=Words to look for in names, titles, emails and phones"`
+	Query string `json:"query" jsonschema:"required,description=Words to look for in names\\, titles\\, emails and phones"`
 }
 
 type DealsInput struct {
 	Status        string `json:"status,omitempty" jsonschema:"enum=open,enum=won,enum=lost,description=Defaults to open"`
 	Owner         string `json:"owner,omitempty" jsonschema:"description=Part of the owner's name"`
 	Stage         string `json:"stage,omitempty" jsonschema:"description=Part of the stage name"`
-	ClosingBefore string `json:"closing_before,omitempty" jsonschema:"description=Expected close on or before this date, YYYY-MM-DD"`
-	ClosedAfter   string `json:"closed_after,omitempty" jsonschema:"description=For won or lost deals, closed on or after this date, YYYY-MM-DD"`
+	ClosingBefore string `json:"closing_before,omitempty" jsonschema:"description=Expected close on or before this date\\, YYYY-MM-DD"`
+	ClosedAfter   string `json:"closed_after,omitempty" jsonschema:"description=For won or lost deals\\, closed on or after this date\\, YYYY-MM-DD"`
 	MinValue      int64  `json:"min_value,omitempty" jsonschema:"description=Minimum value in major currency units"`
 	Unhealthy     bool   `json:"unhealthy,omitempty" jsonschema:"description=Only deals with a health score under 60"`
-	Limit         int    `json:"limit,omitempty" jsonschema:"description=At most this many, default 25"`
+	Limit         int    `json:"limit,omitempty" jsonschema:"description=At most this many\\, default 25"`
 }
 
 type recordInput struct {
@@ -313,7 +305,7 @@ type recordInput struct {
 }
 
 type forecastInput struct {
-	Month string `json:"month,omitempty" jsonschema:"description=YYYY-MM, defaults to this month"`
+	Month string `json:"month,omitempty" jsonschema:"description=YYYY-MM\\, defaults to this month"`
 }
 
 type TasksInput struct {
@@ -323,68 +315,41 @@ type TasksInput struct {
 
 type empty struct{}
 
-func Tools(tenant tenancy.Tenant) ([]anthropic.BetaTool, error) {
-	var tools []anthropic.BetaTool
-	add := func(tool anthropic.BetaTool, err error) error {
-		if err != nil {
-			return err
-		}
-		tools = append(tools, tool)
-		return nil
+func Tools(tenant tenancy.Tenant) []ai.Tool {
+	return []ai.Tool{
+		ai.NewTool("search_crm", "Find deals, organizations, contacts, partners, products and activities by text.",
+			func(ctx context.Context, input searchInput) (any, error) {
+				return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]records.Hit, error) {
+					return records.Find(ctx, tenant, input.Query, 15)
+				})
+			}),
+		ai.NewTool("list_deals", "List deals with filters. Returns title, value, stage, owner, expected close, health and path.",
+			func(ctx context.Context, input DealsInput) (any, error) {
+				return ListDeals(ctx, tenant, input)
+			}),
+		ai.NewTool("get_record", "Read one record in full, with its recent activity and messages.",
+			func(ctx context.Context, input recordInput) (any, error) {
+				id, err := uuid.Parse(input.ID)
+				entity := models.Entity(input.Entity)
+				if err != nil || !entity.Linkable() {
+					return nil, errors.New("give an entity and the record's id")
+				}
+				brief, err := ai.Brief(ctx, tenant, entity, id)
+				return map[string]string{"path": tenant.Path("/" + entity.Table() + "/" + id.String()), "record": brief}, err
+			}),
+		ai.NewTool("pipeline_summary", "Open deals by pipeline stage: count, total value and weighted value.",
+			func(ctx context.Context, _ empty) (any, error) {
+				return PipelineSummary(ctx, tenant)
+			}),
+		ai.NewTool("forecast", "This month's (or a given month's) quota, wins, commit, best case and pipeline per person.",
+			func(ctx context.Context, input forecastInput) (any, error) {
+				return ForecastSummary(ctx, tenant, input.Month)
+			}),
+		ai.NewTool("list_tasks", "Open tasks that are overdue, due today or due in the next 7 days.",
+			func(ctx context.Context, input TasksInput) (any, error) {
+				return ListTasks(ctx, tenant, input)
+			}),
 	}
-
-	if err := add(toolrunner.NewBetaToolFromJSONSchema("search_crm", "Find deals, organizations, contacts, partners, products and activities by text.",
-		func(ctx context.Context, input searchInput) (anthropic.BetaToolResultBlockParamContentUnion, error) {
-			hits, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]records.Hit, error) {
-				return records.Find(ctx, tenant, input.Query, 15)
-			})
-			return result(hits, err)
-		})); err != nil {
-		return nil, err
-	}
-
-	if err := add(toolrunner.NewBetaToolFromJSONSchema("list_deals", "List deals with filters. Returns title, value, stage, owner, expected close, health and path.",
-		func(ctx context.Context, input DealsInput) (anthropic.BetaToolResultBlockParamContentUnion, error) {
-			return result(ListDeals(ctx, tenant, input))
-		})); err != nil {
-		return nil, err
-	}
-
-	if err := add(toolrunner.NewBetaToolFromJSONSchema("get_record", "Read one record in full, with its recent activity and messages.",
-		func(ctx context.Context, input recordInput) (anthropic.BetaToolResultBlockParamContentUnion, error) {
-			id, err := uuid.Parse(input.ID)
-			entity := models.Entity(input.Entity)
-			if err != nil || !entity.Linkable() {
-				return result(nil, errors.New("give an entity and the record's id"))
-			}
-			brief, err := ai.Brief(ctx, tenant, entity, id)
-			return result(map[string]string{"path": tenant.Path("/" + entity.Table() + "/" + id.String()), "record": brief}, err)
-		})); err != nil {
-		return nil, err
-	}
-
-	if err := add(toolrunner.NewBetaToolFromJSONSchema("pipeline_summary", "Open deals by pipeline stage: count, total value and weighted value.",
-		func(ctx context.Context, _ empty) (anthropic.BetaToolResultBlockParamContentUnion, error) {
-			return result(PipelineSummary(ctx, tenant))
-		})); err != nil {
-		return nil, err
-	}
-
-	if err := add(toolrunner.NewBetaToolFromJSONSchema("forecast", "This month's (or a given month's) quota, wins, commit, best case and pipeline per person.",
-		func(ctx context.Context, input forecastInput) (anthropic.BetaToolResultBlockParamContentUnion, error) {
-			return result(ForecastSummary(ctx, tenant, input.Month))
-		})); err != nil {
-		return nil, err
-	}
-
-	if err := add(toolrunner.NewBetaToolFromJSONSchema("list_tasks", "Open tasks that are overdue, due today or due in the next 7 days.",
-		func(ctx context.Context, input TasksInput) (anthropic.BetaToolResultBlockParamContentUnion, error) {
-			return result(ListTasks(ctx, tenant, input))
-		})); err != nil {
-		return nil, err
-	}
-
-	return tools, nil
 }
 
 func ListDeals(ctx context.Context, tenant tenancy.Tenant, input DealsInput) ([]map[string]any, error) {
@@ -530,25 +495,13 @@ func unit(currency string) int64 {
 	return value
 }
 
-func result(value any, err error) (anthropic.BetaToolResultBlockParamContentUnion, error) {
-	if err != nil {
-		return anthropic.BetaToolResultBlockParamContentUnion{}, err
-	}
-
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return anthropic.BetaToolResultBlockParamContentUnion{}, err
-	}
-
-	return anthropic.BetaToolResultBlockParamContentUnion{OfText: &anthropic.BetaTextBlockParam{Text: string(encoded)}}, nil
-}
-
 type Settings struct {
-	Enabled bool `json:"enabled"`
+	Enabled *bool   `json:"enabled"`
+	Model   *string `json:"model"`
 }
 
 func (f *Settings) Rules() validation.Rules {
-	return validation.For(f)
+	return validation.For(f, rule.Field(&f.Model, rule.Max(64)))
 }
 
 func UpdateSettings(r *web.Request) *web.Response {
@@ -571,15 +524,35 @@ func UpdateSettings(r *web.Request) *web.Response {
 			return err
 		}
 
-		return model.Update(ctx, &workspace, db.Values{"ai_enabled": form.Enabled})
+		change := db.Values{}
+		if form.Enabled != nil {
+			change["ai_enabled"] = *form.Enabled
+		}
+		if form.Model != nil {
+			if *form.Model == "" {
+				change["ai_model"] = nil
+			} else if ai.Offers(*form.Model) {
+				change["ai_model"] = *form.Model
+			} else {
+				return lookups.Invalid("model", "Pick one of the offered models.")
+			}
+		}
+		if len(change) == 0 {
+			return nil
+		}
+
+		return model.Update(ctx, &workspace, change)
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	if form.Enabled {
+	switch {
+	case form.Model != nil:
+		inertia.Flash(r, "toast", "AI model saved.")
+	case form.Enabled != nil && *form.Enabled:
 		inertia.Flash(r, "toast", "AI features are on.")
-	} else {
+	case form.Enabled != nil:
 		inertia.Flash(r, "toast", "AI features are off.")
 	}
 
@@ -588,6 +561,7 @@ func UpdateSettings(r *web.Request) *web.Response {
 
 type Usage struct {
 	Feature      string `json:"feature"`
+	Model        string `json:"model"`
 	Calls        int64  `json:"calls"`
 	InputTokens  int64  `json:"input_tokens"`
 	OutputTokens int64  `json:"output_tokens"`
@@ -597,9 +571,9 @@ func MonthUsage(ctx context.Context, tenant tenancy.Tenant) ([]Usage, error) {
 	now := date.Now(ctx)
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 
-	return db.Select[Usage](ctx, `SELECT feature, count(*) AS calls, coalesce(sum(input_tokens), 0)::bigint AS input_tokens,
+	return db.Select[Usage](ctx, `SELECT feature, model, count(*) AS calls, coalesce(sum(input_tokens), 0)::bigint AS input_tokens,
         coalesce(sum(output_tokens), 0)::bigint AS output_tokens FROM ai_usage
-        WHERE workspace_id = ? AND created_at >= ? GROUP BY feature ORDER BY feature`, tenant.WorkspaceID, start)
+        WHERE workspace_id = ? AND created_at >= ? GROUP BY feature, model ORDER BY feature, model`, tenant.WorkspaceID, start)
 }
 
 func Assist(ctx context.Context, automation models.Automation, action models.AutomationAction, subject engine.Subject) error {
@@ -713,9 +687,14 @@ func explain(err error) error {
 	case errors.Is(err, ai.ErrRefused):
 		return lookups.Invalid("ai", "The assistant declined this one.")
 	}
-	var apiErr *anthropic.Error
+	var apiErr *ai.APIError
 	if errors.As(err, &apiErr) {
-		if apiErr.StatusCode == http.StatusTooManyRequests || apiErr.StatusCode >= 500 {
+		switch {
+		case apiErr.Status == http.StatusPaymentRequired:
+			return lookups.Invalid("ai", "The OpenRouter account is out of credits.")
+		case apiErr.Status == http.StatusUnauthorized:
+			return lookups.Invalid("ai", "The OpenRouter key was refused. Check OPENROUTER_API_KEY.")
+		case apiErr.Status == http.StatusTooManyRequests || apiErr.Status >= 500:
 			return lookups.Invalid("ai", "The assistant is busy. Try again in a minute.")
 		}
 		return lookups.Invalid("ai", "The assistant couldn't handle that request.")

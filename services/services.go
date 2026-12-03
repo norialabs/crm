@@ -18,7 +18,6 @@ type Services struct {
 type AI struct {
 	APIKey  string
 	BaseURL string
-	Model   string
 }
 
 type Mailboxes struct {
@@ -72,9 +71,8 @@ func New(env *config.Env, app *laravel.App) Services {
 			MicrosoftTenant:       env.String("MICROSOFT_TENANT", "common"),
 		},
 		AI: AI{
-			APIKey:  env.String("ANTHROPIC_API_KEY", ""),
-			BaseURL: env.String("ANTHROPIC_BASE_URL", ""),
-			Model:   env.String("AI_MODEL", "claude-opus-5-5"),
+			APIKey:  env.String("OPENROUTER_API_KEY", ""),
+			BaseURL: env.String("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
 		},
 		Telegram: Telegram{
 			BotToken: env.String("TELEGRAM_BOT_TOKEN", ""),

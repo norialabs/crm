@@ -80,6 +80,7 @@ func createWorkspaceTables(ctx context.Context) error {
         quote_terms text,
         reach_signing_secret text,
         ai_enabled boolean NOT NULL DEFAULT false,
+        ai_model varchar(64),
         message_retention_days integer,
         outreach_needs_consent boolean NOT NULL DEFAULT false,
         created_at timestamptz NOT NULL,

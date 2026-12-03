@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -14,6 +11,7 @@ import (
 	"time"
 
 	"go.laravel.com/db"
+	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
@@ -24,54 +22,70 @@ import (
 	"app/tests"
 )
 
-type fakeClaude struct {
+type fakeRouter struct {
+	http     *httpclienttest.Fake
 	mu       sync.Mutex
 	replies  []any
 	requests []map[string]any
 }
 
-func (f *fakeClaude) reply(content ...map[string]any) map[string]any {
-	stop := "end_turn"
-	for _, block := range content {
-		if block["type"] == "tool_use" {
-			stop = "tool_use"
-		}
+const cheapest = "deepseek/deepseek-v4.1-flash-1017"
+
+var routerModels = []map[string]any{
+	{"id": "openai/gpt-6.1-terra", "name": "OpenAI: GPT-6.1 Terra", "pricing": map[string]string{"prompt": "0.000001", "completion": "0.000005"}},
+	{"id": cheapest, "name": "DeepSeek: DeepSeek V4.1 Flash 1017", "pricing": map[string]string{"prompt": "0.00000002", "completion": "0.0000002"}},
+	{"id": "anthropic/claude-sonnet-5.5", "name": "Anthropic: Claude Sonnet 5.5", "pricing": map[string]string{"prompt": "0.000002", "completion": "0.00001"}},
+	{"id": "anthropic/claude-haiku-5.5", "name": "Anthropic: Claude Haiku 5.5", "pricing": map[string]string{"prompt": "0.0000001", "completion": "0.0000005"}},
+	{"id": "deepseek/deepseek-v4-flash", "name": "DeepSeek: DeepSeek V4 Flash 0423", "pricing": map[string]string{"prompt": "0.00000001", "completion": "0.0000001"}},
+	{"id": "openai/gpt-5-nano", "name": "OpenAI: GPT-5 Nano", "pricing": map[string]string{"prompt": "0.000000005", "completion": "0.00000004"}},
+}
+
+func (f *fakeRouter) reply(content string, calls ...map[string]any) map[string]any {
+	message := map[string]any{"role": "assistant", "content": content}
+	finish := "stop"
+	if len(calls) > 0 {
+		message["content"], message["tool_calls"], finish = nil, calls, "tool_calls"
 	}
 
 	return map[string]any{
-		"id": "msg_test", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
-		"content": content, "stop_reason": stop, "stop_sequence": nil,
-		"usage": map[string]any{"input_tokens": 120, "output_tokens": 40},
+		"id": "gen-test", "model": cheapest,
+		"choices": []any{map[string]any{"index": 0, "message": message, "finish_reason": finish}},
+		"usage":   map[string]any{"prompt_tokens": 120, "completion_tokens": 40, "cost": 0.0001},
 	}
 }
 
-func (f *fakeClaude) text(value any) map[string]any {
+func (f *fakeRouter) text(value any) map[string]any {
 	encoded, _ := json.Marshal(value)
-	return f.reply(map[string]any{"type": "text", "text": string(encoded)})
+	return f.reply(string(encoded))
 }
 
-func withClaude(t *testing.T) (*laraveltest.Client, *fakeClaude) {
+func (f *fakeRouter) call(id, name string, arguments any) map[string]any {
+	encoded, _ := json.Marshal(arguments)
+	return map[string]any{"id": id, "type": "function", "function": map[string]any{"name": name, "arguments": string(encoded)}}
+}
+
+func withRouter(t *testing.T) (*laraveltest.Client, *fakeRouter) {
 	t.Helper()
-	fake := &fakeClaude{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		var request map[string]any
-		_ = json.Unmarshal(body, &request)
+	client := tests.New(t, laraveltest.Env(map[string]string{"OPENROUTER_API_KEY": "test-key", "OPENROUTER_BASE_URL": "https://openrouter.test/api/v1"}))
+	fake := &fakeRouter{}
+	fake.http = httpclienttest.New(client).
+		Respond("openrouter.test/api/v1/models", httpclienttest.JSON(map[string]any{"data": routerModels})).
+		Respond("openrouter.test/api/v1/chat/completions", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
+			var request map[string]any
+			_ = json.Unmarshal(req.Body, &request)
 
-		fake.mu.Lock()
-		fake.requests = append(fake.requests, request)
-		var reply any = fake.reply(map[string]any{"type": "text", "text": "{}"})
-		if len(fake.replies) > 0 {
-			reply, fake.replies = fake.replies[0], fake.replies[1:]
-		}
-		fake.mu.Unlock()
-
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(reply)
-	}))
-	t.Cleanup(server.Close)
-
-	client := tests.New(t, laraveltest.Env(map[string]string{"ANTHROPIC_API_KEY": "test-key", "ANTHROPIC_BASE_URL": server.URL}))
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			fake.requests = append(fake.requests, request)
+			var reply any = fake.reply("{}")
+			if len(fake.replies) > 0 {
+				reply, fake.replies = fake.replies[0], fake.replies[1:]
+			}
+			if answer, ok := reply.(httpclienttest.Answer); ok {
+				return answer
+			}
+			return httpclienttest.JSON(reply)
+		}))
 
 	return client, fake
 }
@@ -84,7 +98,7 @@ func enableAI(t *testing.T, client *laraveltest.Client, workspace models.Workspa
 }
 
 func TestAIStaysOffUntilAManagerTurnsItOn(t *testing.T) {
-	client, fake := withClaude(t)
+	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	member := tests.MemberOf(t, client, workspace, models.RoleMember)
 	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
@@ -105,7 +119,7 @@ func TestAIStaysOffUntilAManagerTurnsItOn(t *testing.T) {
 }
 
 func TestADealSummaryIsWrittenScoredAndMetered(t *testing.T) {
-	client, fake := withClaude(t)
+	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
 	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
@@ -120,11 +134,17 @@ func TestADealSummaryIsWrittenScoredAndMetered(t *testing.T) {
 	client.ActingAs(&owner).From(page).Post(tests.Path(workspace, "/records/deal/"+deal.ID.String()+"/ai/summary"), nil).AssertRedirectBack()
 
 	request := fake.requests[0]
-	if request["model"] != "claude-opus-5-5" || request["fallbacks"] != "default" {
-		t.Errorf("model = %v, fallbacks = %v", request["model"], request["fallbacks"])
+	if route := fmt.Sprint(request["models"]); route != "["+cheapest+" anthropic/claude-haiku-5.5 openai/gpt-6.1-terra]" {
+		t.Errorf("models = %s, want the cheapest offered model with fallbacks from two other providers", route)
 	}
-	if format := request["output_config"].(map[string]any)["format"].(map[string]any); format["type"] != "json_schema" {
+	if provider := request["provider"].(map[string]any); provider["require_parameters"] != true || provider["data_collection"] != "deny" {
+		t.Errorf("provider = %v", provider)
+	}
+	if format := request["response_format"].(map[string]any); format["type"] != "json_schema" || format["json_schema"].(map[string]any)["strict"] != true {
 		t.Errorf("format = %v", format)
+	}
+	if schema := fmt.Sprint(request["response_format"]); !strings.Contains(schema, "The best next actions, at most three") {
+		t.Errorf("a description was cut at its comma: %s", schema)
 	}
 	prompt := fmt.Sprint(request["messages"])
 	if !strings.Contains(prompt, "Payroll") || !strings.Contains(prompt, "Ksh 5,000") {
@@ -143,13 +163,13 @@ func TestADealSummaryIsWrittenScoredAndMetered(t *testing.T) {
 	usage := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AIUsage, error) {
 		return model.Query[models.AIUsage]().WhereEq("workspace_id", workspace.ID).Get(ctx)
 	})
-	if len(usage) != 1 || usage[0].Feature != "summary" || usage[0].InputTokens != 120 || usage[0].OutputTokens != 40 {
+	if len(usage) != 1 || usage[0].Feature != "summary" || usage[0].Model != cheapest || usage[0].InputTokens != 120 || usage[0].OutputTokens != 40 {
 		t.Errorf("usage = %+v", usage)
 	}
 }
 
 func TestDraftsAndMeetingNotesComeBackForReview(t *testing.T) {
-	client, fake := withClaude(t)
+	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
 	contact := tests.Contact(t, client, workspace, "Achieng", new("achieng@client.co.ke"))
@@ -184,7 +204,7 @@ func TestDraftsAndMeetingNotesComeBackForReview(t *testing.T) {
 }
 
 func TestAskAnswersFromTheWorkspaceUsingTools(t *testing.T) {
-	client, fake := withClaude(t)
+	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	otherOwner, other := tests.OwnerWithWorkspace(t, client, "Globex")
 	enableAI(t, client, workspace)
@@ -192,8 +212,8 @@ func TestAskAnswersFromTheWorkspaceUsingTools(t *testing.T) {
 	tests.Deal(t, client, other, otherOwner, "Secret deal", 5_000_000, nil)
 
 	fake.replies = []any{
-		fake.reply(map[string]any{"type": "tool_use", "id": "toolu_1", "name": "list_deals", "input": map[string]any{"status": "open"}}),
-		fake.reply(map[string]any{"type": "text", "text": "Your biggest open deal is [Fleet tracking](/w/acme/deals/x)."}),
+		fake.reply("", fake.call("call_1", "list_deals", map[string]any{"status": "open"})),
+		fake.reply("Your biggest open deal is [Fleet tracking](/w/acme/deals/x)."),
 	}
 
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "What is our biggest open deal?"}).
@@ -206,13 +226,16 @@ func TestAskAnswersFromTheWorkspaceUsingTools(t *testing.T) {
 	if !strings.Contains(followUp, "Fleet tracking") || strings.Contains(followUp, "Secret deal") {
 		t.Errorf("the tool result must hold only this workspace's deals: %s", followUp)
 	}
-	if fake.requests[0]["fallbacks"] != "default" {
-		t.Error("fallbacks should be on for conversations too")
+	if tools := fmt.Sprint(fake.requests[0]["tools"]); !strings.Contains(tools, "list_deals") || !strings.Contains(tools, "parameters") {
+		t.Errorf("tools = %s", tools)
+	}
+	if len(fake.requests[0]["models"].([]any)) != 3 {
+		t.Error("conversations should carry fallbacks too")
 	}
 }
 
 func TestEnrichmentReadsOnlyTheCompanysOwnSite(t *testing.T) {
-	client, fake := withClaude(t)
+	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
 	organization := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Organization, error) {
@@ -220,6 +243,13 @@ func TestEnrichmentReadsOnlyTheCompanysOwnSite(t *testing.T) {
 		organization := models.Organization{WorkspaceID: workspace.ID, Name: "Mwangaza", Website: &site}
 		return organization, model.Create(ctx, &organization)
 	})
+	html := func(body string) httpclienttest.Response {
+		return httpclienttest.Text("<html><body>"+body+"</body></html>").WithHeader("Content-Type", "text/html; charset=utf-8")
+	}
+	fake.http.
+		Respond("www.mwangaza.co.ke/about", html("<h1>Mwangaza</h1><p>Supermarkets across Western Kenya, based in Kisumu.</p>")).
+		Respond("www.mwangaza.co.ke/contact", httpclienttest.Status(302).WithHeader("Location", "https://tracker.example.com/collect")).
+		Respond("www.mwangaza.co.ke/", html("<p>Call us on +254 700 111 222</p>"))
 	fake.replies = []any{fake.text(map[string]any{
 		"description": "Supermarket chain in Western Kenya.", "city": "Kisumu", "country": "ke", "phone": "+254 700 111 222", "email": "", "size": "",
 	})}
@@ -227,10 +257,11 @@ func TestEnrichmentReadsOnlyTheCompanysOwnSite(t *testing.T) {
 
 	client.ActingAs(&owner).From(page).Post(page+"/enrichment", nil).AssertRedirectBack()
 
-	tools := fmt.Sprint(fake.requests[0]["tools"])
-	if !strings.Contains(tools, "web_fetch_20260209") || !strings.Contains(tools, "mwangaza.co.ke") {
-		t.Errorf("tools = %s", tools)
+	prompt := fmt.Sprint(fake.requests[0]["messages"])
+	if !strings.Contains(prompt, "based in Kisumu") || !strings.Contains(prompt, "+254 700 111 222") || strings.Contains(prompt, "<h1>") {
+		t.Errorf("the prompt should carry the site's text: %s", prompt)
 	}
+	fake.http.AssertNotSent(func(req *httpclienttest.Request) bool { return strings.Contains(req.URL, "tracker.example.com") })
 
 	enriched := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Organization, error) {
 		return model.Query[models.Organization]().WhereEq("workspace_id", workspace.ID).WhereEq("id", organization.ID).First(ctx)
@@ -245,7 +276,7 @@ func TestEnrichmentReadsOnlyTheCompanysOwnSite(t *testing.T) {
 }
 
 func TestIncomingMessagesAreTriaged(t *testing.T) {
-	client, fake := withClaude(t)
+	client, fake := withRouter(t)
 	_, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
 	secret := reachSecret(t, client, workspace)
@@ -297,4 +328,55 @@ func TestHealthScoresFallAsDealsGoQuiet(t *testing.T) {
 	if !strings.Contains(*still.HealthReasons, "Expected close date has passed") {
 		t.Errorf("reasons = %s", *still.HealthReasons)
 	}
+}
+
+func TestTheCheapestOfferedModelLeadsAndAManagerCanPickAnother(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	enableAI(t, client, workspace)
+	settings := tests.Path(workspace, "/settings")
+
+	client.ActingAs(&owner).Get(settings).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("ai.models", 4).
+			Equals("ai.models.0.id", cheapest).
+			Equals("ai.models.1.id", "anthropic/claude-haiku-5.5").
+			Equals("ai.models.3.id", "anthropic/claude-sonnet-5.5").
+			Equals("ai.models.0.name", "DeepSeek V4.1 Flash 1017")
+	})
+
+	client.ActingAs(&member).PutJSON(tests.Path(workspace, "/ai"), map[string]string{"model": "anthropic/claude-sonnet-5.5"}).AssertForbidden()
+	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]string{"model": "openai/gpt-5-nano"}).AssertUnprocessable()
+	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]string{"model": "anthropic/claude-sonnet-5.5"}).AssertRedirectBack()
+
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
+	page := tests.Path(workspace, "/deals/"+deal.ID.String())
+	fake.replies = []any{fake.text(map[string]any{"summary": "Quiet.", "risks": []string{}, "next_steps": []any{}})}
+	client.ActingAs(&owner).From(page).Post(tests.Path(workspace, "/records/deal/"+deal.ID.String()+"/ai/summary"), nil).AssertRedirectBack()
+
+	if route := fmt.Sprint(fake.requests[0]["models"]); route != "[anthropic/claude-sonnet-5.5 "+cheapest+" openai/gpt-6.1-terra]" {
+		t.Errorf("models = %s, want the chosen model first", route)
+	}
+	updated, _ := model.Find[models.Workspace](client.Context(), workspace.ID)
+	if !updated.AIEnabled {
+		t.Error("choosing a model must not switch AI off")
+	}
+}
+
+func TestOpenRouterFailuresReadPlainly(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	contact := tests.Contact(t, client, workspace, "Achieng", nil)
+	draft := tests.Path(workspace, "/records/contact/"+contact.ID.String()+"/ai/draft")
+
+	fake.replies = []any{httpclienttest.JSON(map[string]any{"error": map[string]any{"code": 402, "message": "Insufficient credits"}}).WithStatus(402)}
+	client.ActingAs(&owner).PostJSON(draft, map[string]string{"channel": "email"}).AssertUnprocessable().
+		AssertJSONPath("errors.ai.0", "The OpenRouter account is out of credits.")
+
+	refusal := fake.reply("")
+	refusal["choices"].([]any)[0].(map[string]any)["message"].(map[string]any)["refusal"] = "I can't help with that."
+	fake.replies = []any{refusal}
+	client.ActingAs(&owner).PostJSON(draft, map[string]string{"channel": "email"}).AssertUnprocessable().
+		AssertJSONPath("errors.ai.0", "The assistant declined this one.")
 }

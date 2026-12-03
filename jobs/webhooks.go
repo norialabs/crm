@@ -8,8 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
+	"net/http"
 	"strconv"
+	"syscall"
 	"time"
 	"uuid"
 
@@ -39,7 +40,7 @@ func (DeliverWebhook) JobOptions() queue.Options {
 	}
 }
 
-var errUnsafeTarget = errors.New("the webhook address resolves to a private network")
+var ErrPrivateAddress = errors.New("the address resolves to a private network")
 
 func (j DeliverWebhook) Handle(ctx context.Context) error {
 	ctx = tenancy.Without(ctx)
@@ -55,15 +56,8 @@ func (j DeliverWebhook) Handle(ctx context.Context) error {
 		return queue.Delete()
 	}
 
-	if config.From(ctx).App.Env == config.Production {
-		if err := resolvesPublic(ctx, endpoint.URL); err != nil {
-			j.record(ctx, delivery, nil, err)
-			return queue.Fail(err)
-		}
-	}
-
 	timestamp := strconv.FormatInt(date.Now(ctx).Unix(), 10)
-	response, err := httpclient.Timeout(15*time.Second).
+	response, err := Outbound(ctx).Timeout(15*time.Second).
 		Headers(map[string]string{
 			"Noria-Event-Id":   delivery.RecordEventID.String(),
 			"Noria-Event-Type": delivery.EventType,
@@ -73,6 +67,10 @@ func (j DeliverWebhook) Handle(ctx context.Context) error {
 		}).
 		Body([]byte(delivery.Payload), "application/json").
 		Post(ctx, endpoint.URL)
+	if errors.Is(err, ErrPrivateAddress) {
+		j.record(ctx, delivery, nil, err)
+		return queue.Fail(err)
+	}
 	if err != nil {
 		j.record(ctx, delivery, nil, err)
 		return err
@@ -157,26 +155,36 @@ func Sign(secret, timestamp, payload string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+var sharedAddressSpace = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+
 func PublicIP(ip net.IP) bool {
 	return !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast))
+		ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) || sharedAddressSpace.Contains(ip))
 }
 
-func resolvesPublic(ctx context.Context, target string) error {
-	parsed, err := url.Parse(target)
-	if err != nil {
-		return err
+// Checked at connect time, so neither a DNS change nor a redirect can reach a private address.
+func Outbound(ctx context.Context) *httpclient.Client {
+	client := httpclient.Timeout(15 * time.Second)
+	if config.From(ctx).App.Env != config.Production {
+		return client
 	}
 
-	addresses, err := net.DefaultResolver.LookupIPAddr(ctx, parsed.Hostname())
-	if err != nil {
-		return err
-	}
-	for _, address := range addresses {
-		if !PublicIP(address.IP) {
-			return errUnsafeTarget
+	dialer := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
 		}
-	}
+		if ip := net.ParseIP(host); ip == nil || !PublicIP(ip) {
+			return ErrPrivateAddress
+		}
+		return nil
+	}}
 
-	return nil
+	return client.Transport(&http.Transport{
+		DialContext:           dialer.DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+		MaxIdleConns:          10,
+		IdleConnTimeout:       30 * time.Second,
+	})
 }

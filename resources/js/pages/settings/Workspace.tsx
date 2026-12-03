@@ -46,7 +46,9 @@ interface Props {
     ai: {
         configured: boolean;
         enabled: boolean;
-        usage: Array<{ feature: string; calls: number; input_tokens: number; output_tokens: number }>;
+        model: string | null;
+        models: AIModel[];
+        usage: Array<{ feature: string; model: string; calls: number; input_tokens: number; output_tokens: number }>;
     };
     privacy: {
         message_retention_days: number | null;
@@ -62,7 +64,27 @@ interface Props {
     };
 }
 
+interface AIModel {
+    id: string;
+    name: string;
+    provider: string;
+    input_price: number;
+    output_price: number;
+    priced: boolean;
+}
+
 const roles: Role[] = ['owner', 'admin', 'member'];
+
+const providerNames: Record<string, string> = {
+    openai: 'OpenAI',
+    anthropic: 'Anthropic',
+    google: 'Google',
+    deepseek: 'DeepSeek',
+};
+
+function perMillion(price: number) {
+    return `${currencySymbol('USD')}${price < 1 ? price.toFixed(3).replace(/0$/, '') : price.toFixed(2)}`;
+}
 
 export default function WorkspaceSettings({ workspace, members, invitations, messaging, ai, privacy }: Props) {
     const tenant = useTenant();
@@ -480,14 +502,22 @@ function Messaging({ messaging }: { messaging: { reach_hook: string; has_reach_s
 
 function Assistant({ ai }: { ai: Props['ai'] }) {
     const tenant = useTenant();
+    const chosen = ai.models.find((option) => option.id === ai.model) ?? ai.models[0];
+    const priceOf = (id: string) => ai.models.find((option) => option.id === id);
     const total = ai.usage.reduce((sum, row) => sum + row.input_tokens + row.output_tokens, 0);
+    const spend = ai.usage.reduce((sum, row) => {
+        const price = priceOf(row.model);
+        return price?.priced
+            ? sum + (row.input_tokens * price.input_price + row.output_tokens * price.output_price) / 1e6
+            : sum;
+    }, 0);
 
     return (
         <Panel title="AI assistant" note="Summaries, drafts, notes, enrichment, triage and Ask">
             <div className="space-y-3 text-sm">
                 {!ai.configured && (
                     <p className="text-muted-foreground">
-                        AI isn't set up on this server yet: it needs an Anthropic API key.
+                        AI isn't set up on this server yet: it needs an OpenRouter API key.
                     </p>
                 )}
                 <label className="flex items-start gap-2">
@@ -503,25 +533,53 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                     <span>
                         Turn on AI features for this workspace
                         <span className="block text-xs text-muted-foreground">
-                            When on, the record, its activity and its messages are sent to Anthropic's Claude to write
-                            summaries, drafts and notes, and incoming messages are classified. Nothing is sent while
-                            this is off.
+                            When on, the record, its activity and its messages are sent through OpenRouter to the model
+                            below, only to providers that don't keep or train on the data. Nothing is sent while this is
+                            off.
                         </span>
                     </span>
                 </label>
+                <Field label="Model">
+                    <Select
+                        disabled={!ai.configured}
+                        value={ai.model ?? ''}
+                        onChange={(event) =>
+                            router.put(tenant.path('/ai'), { model: event.target.value }, { preserveScroll: true })
+                        }
+                    >
+                        <option value="">Cheapest available{ai.models[0] ? ` (${ai.models[0].name})` : ''}</option>
+                        {ai.models.map((option) => (
+                            <option key={option.id} value={option.id}>
+                                {providerNames[option.provider] ?? option.provider} {option.name}
+                                {option.priced
+                                    ? ` - ${perMillion(option.input_price)} in, ${perMillion(option.output_price)} out`
+                                    : ''}
+                            </option>
+                        ))}
+                    </Select>
+                </Field>
+                <p className="text-xs text-muted-foreground">
+                    Cheapest first. Prices are per million tokens, as OpenRouter lists them. If{' '}
+                    {chosen?.name ?? 'the model'} is down, the next cheapest models from two other providers answer
+                    instead.
+                </p>
                 {ai.usage.length > 0 && (
                     <table className="w-full text-xs">
                         <thead>
                             <tr className="text-left text-muted-foreground">
                                 <th className="py-1 font-medium">This month</th>
+                                <th className="py-1 font-medium">Model</th>
                                 <th className="py-1 text-right font-medium">Requests</th>
                                 <th className="py-1 text-right font-medium">Tokens</th>
                             </tr>
                         </thead>
                         <tbody>
                             {ai.usage.map((row) => (
-                                <tr key={row.feature} className="border-t border-rule">
+                                <tr key={row.feature + row.model} className="border-t border-rule">
                                     <td className="py-1 capitalize">{row.feature}</td>
+                                    <td className="py-1 text-muted-foreground">
+                                        {priceOf(row.model)?.name ?? row.model}
+                                    </td>
                                     <td className="figure py-1 text-right">{row.calls}</td>
                                     <td className="figure py-1 text-right">
                                         {(row.input_tokens + row.output_tokens).toLocaleString()}
@@ -530,6 +588,9 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                             ))}
                             <tr className="border-t font-medium">
                                 <td className="py-1">Total</td>
+                                <td className="py-1 font-normal text-muted-foreground">
+                                    {spend > 0 && `about ${currencySymbol('USD')}${spend.toFixed(2)} at today's prices`}
+                                </td>
                                 <td />
                                 <td className="figure py-1 text-right">{total.toLocaleString()}</td>
                             </tr>
