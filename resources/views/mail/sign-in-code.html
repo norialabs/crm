@@ -3,7 +3,7 @@
 {{define "preheader"}}Your sign-in code is {{.Code}}. It works for {{.Minutes}} minutes.{{end -}}
 
 {{define "content"}}
-<h1>Your sign-in code</h1>
+{{template "title" "Your sign-in code"}}
 <p>Enter this code on the Noria CRM sign-in page. It works once, for {{.Minutes}} minutes.</p>
 {{template "figure" (dict "Label" "Sign-in code" "Value" .Code)}}
 {{template "button" (dict "Label" "Sign in" "URL" .URL)}}

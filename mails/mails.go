@@ -17,7 +17,7 @@ type WelcomeEmail struct {
 }
 
 func (m WelcomeEmail) Build() mail.Message {
-	return mail.Message{Subject: "Welcome to Noria CRM", View: "mail.welcome", Data: m}
+	return message("Welcome to Noria CRM", "mail.welcome", m)
 }
 
 type InvitationEmail struct {
@@ -31,11 +31,7 @@ type InvitationEmail struct {
 }
 
 func (m InvitationEmail) Build() mail.Message {
-	return mail.Message{
-		Subject: fmt.Sprintf("%s invited you to %s on Noria CRM", m.Inviter, m.Workspace),
-		View:    "mail.invitation",
-		Data:    m,
-	}
+	return message(fmt.Sprintf("%s invited you to %s on Noria CRM", m.Inviter, m.Workspace), "mail.invitation", m)
 }
 
 type SignInCodeEmail struct {
@@ -46,7 +42,7 @@ type SignInCodeEmail struct {
 }
 
 func (m SignInCodeEmail) Build() mail.Message {
-	return mail.Message{Subject: m.Code + " is your Noria CRM sign-in code", View: "mail.sign-in-code", Data: m}
+	return message(m.Code+" is your Noria CRM sign-in code", "mail.sign-in-code", m)
 }
 
 type ResetPasswordEmail struct {
@@ -57,7 +53,7 @@ type ResetPasswordEmail struct {
 }
 
 func (m ResetPasswordEmail) Build() mail.Message {
-	return mail.Message{Subject: "Reset your Noria CRM password", View: "mail.reset-password", Data: m}
+	return message("Reset your Noria CRM password", "mail.reset-password", m)
 }
 
 type PasswordChangedEmail struct {
@@ -69,7 +65,7 @@ type PasswordChangedEmail struct {
 }
 
 func (m PasswordChangedEmail) Build() mail.Message {
-	return mail.Message{Subject: "Your Noria CRM password was " + m.Change, View: "mail.password-changed", Data: m}
+	return message("Your Noria CRM password was "+m.Change, "mail.password-changed", m)
 }
 
 type MemberJoinedEmail struct {
@@ -82,7 +78,7 @@ type MemberJoinedEmail struct {
 }
 
 func (m MemberJoinedEmail) Build() mail.Message {
-	return mail.Message{Subject: m.Member + " joined " + m.Workspace, View: "mail.member-joined", Data: m}
+	return message(m.Member+" joined "+m.Workspace, "mail.member-joined", m)
 }
 
 type DealAssignedEmail struct {
@@ -100,7 +96,7 @@ type DealAssignedEmail struct {
 }
 
 func (m DealAssignedEmail) Build() mail.Message {
-	return mail.Message{Subject: "You now own " + m.Deal, View: "mail.deal-assigned", Data: m}
+	return message("You now own "+m.Deal, "mail.deal-assigned", m)
 }
 
 type DealWonEmail struct {
@@ -117,7 +113,7 @@ type DealWonEmail struct {
 }
 
 func (m DealWonEmail) Build() mail.Message {
-	return mail.Message{Subject: "Won: " + m.Deal, View: "mail.deal-won", Data: m}
+	return message("Won: "+m.Deal, "mail.deal-won", m)
 }
 
 type CommissionApprovalEmail struct {
@@ -133,7 +129,7 @@ type CommissionApprovalEmail struct {
 }
 
 func (m CommissionApprovalEmail) Build() mail.Message {
-	return mail.Message{Subject: "Commission to approve for " + m.Partner, View: "mail.commission-approval", Data: m}
+	return message("Commission to approve for "+m.Partner, "mail.commission-approval", m)
 }
 
 type CommissionPaidEmail struct {
@@ -147,7 +143,7 @@ type CommissionPaidEmail struct {
 }
 
 func (m CommissionPaidEmail) Build() mail.Message {
-	return mail.Message{Subject: "Commission paid: " + m.Amount, View: "mail.commission-paid", Data: m}
+	return message("Commission paid: "+m.Amount, "mail.commission-paid", m)
 }
 
 type TaskLine struct {
@@ -167,7 +163,16 @@ type TaskDigestEmail struct {
 }
 
 func (m TaskDigestEmail) Build() mail.Message {
-	return mail.Message{Subject: "Your tasks today in " + m.Workspace, View: "mail.task-digest", Data: m}
+	return message("Your tasks today in "+m.Workspace, "mail.task-digest", m)
+}
+
+func message(subject, view string, data any) mail.Message {
+	return mail.Message{
+		Subject: subject,
+		View:    view,
+		Data:    data,
+		Inline:  map[string]mail.Attachment{"logo": mail.AttachFile("public/brand/logo-mail.png")},
+	}
 }
 
 type Failover struct {

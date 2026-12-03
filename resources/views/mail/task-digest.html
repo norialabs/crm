@@ -3,7 +3,7 @@
 {{define "preheader"}}{{if .Overdue}}{{len .Overdue}} overdue, {{end}}{{len .Today}} due today in {{.Workspace}}.{{end -}}
 
 {{define "content"}}
-<h1>Your day in {{.Workspace}}</h1>
+{{template "title" (print "Your day in " .Workspace)}}
 <p>Good morning {{.Name}}. {{if .Overdue}}You have <strong>{{len .Overdue}} overdue</strong> and {{len .Today}} due today.{{else}}You have {{len .Today}} due today.{{end}}</p>
 {{template "tasks" (dict "Title" "Overdue" "Items" .Overdue "Overdue" true)}}
 {{template "tasks" (dict "Title" "Due today" "Items" .Today)}}

@@ -3,7 +3,7 @@
 {{define "preheader"}}{{.Workspace}} is ready. Here's where to start.{{end -}}
 
 {{define "content"}}
-<h1>Welcome to Noria CRM, {{.Name}}</h1>
+{{template "title" (print "Welcome to Noria CRM, " .Name)}}
 <p>Your workspace <strong>{{.Workspace}}</strong> is ready, with a sales pipeline already set up. Three things get it working for you:</p>
 {{template "steps" (list
     (list "Add your products" "So deals can be itemised and partners authorised to resell them.")

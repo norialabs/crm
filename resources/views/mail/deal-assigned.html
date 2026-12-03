@@ -3,7 +3,7 @@
 {{define "preheader"}}{{.Assigner}} gave you {{.Deal}}{{if .Organization}} with {{.Organization}}{{end}}, worth {{.Value}}.{{end -}}
 
 {{define "content"}}
-<h1>{{.Deal}} is yours now</h1>
+{{template "title" (print .Deal " is yours now")}}
 <p>Hi {{.Name}}, <strong>{{.Assigner}}</strong> made you the owner of this deal in {{.Workspace}}.</p>
 {{template "figure" (dict "Label" "Deal value" "Value" .Value "Note" .Stage)}}
 {{template "facts" (list (list "Organization" .Organization) (list "Contact" .Contact) (list "Expected close" .ExpectedClose) (list "Sourced by" .Partner))}}
