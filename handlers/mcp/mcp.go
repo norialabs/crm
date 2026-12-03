@@ -174,7 +174,7 @@ func choice(description string, values ...string) map[string]any {
 }
 
 var tools = []tool{
-	{Name: "search_crm", Title: "Search the CRM", Description: "Find deals, organizations, contacts, partners, products and activities by text.",
+	{Name: "search_crm", Title: "Search the CRM", Description: "Find deals, organizations, contacts, partners, products, notes and messages by words, and by meaning when the workspace is indexed.",
 		InputSchema: object([]string{"query"}, map[string]any{"query": text("Words to look for")})},
 	{Name: "list_deals", Title: "List deals", Description: "List deals with filters: status, owner, stage, close dates, minimum value, unhealthy only.",
 		InputSchema: object(nil, map[string]any{

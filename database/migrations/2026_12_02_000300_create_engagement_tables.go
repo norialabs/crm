@@ -428,6 +428,20 @@ func createEngagementTables(ctx context.Context) error {
     )`,
 		`CREATE INDEX ai_usage_workspace_id_created_at_index ON ai_usage (workspace_id, created_at)`,
 		`CREATE INDEX ai_usage_workspace_id_user_id_index ON ai_usage (workspace_id, user_id)`,
+		`CREATE EXTENSION IF NOT EXISTS vector`,
+		`CREATE TABLE embeddings (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        entity varchar(16) NOT NULL,
+        record_id uuid NOT NULL,
+        model varchar(64) NOT NULL,
+        content_hash varchar(64) NOT NULL,
+        embedding halfvec(3072) NOT NULL,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT embeddings_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT embeddings_workspace_id_entity_record_id_unique UNIQUE (workspace_id, entity, record_id)
+    )`,
 		`CREATE TABLE notifications (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -464,6 +478,6 @@ func createEngagementTables(ctx context.Context) error {
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
 		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
-		"automation_actions", "automation_runs", "ai_insights", "ai_usage", "notifications", "notification_preferences",
+		"automation_actions", "automation_runs", "ai_insights", "ai_usage", "notifications", "notification_preferences", "embeddings",
 	)
 }

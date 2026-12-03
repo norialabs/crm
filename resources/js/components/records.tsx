@@ -997,6 +997,7 @@ const hitLabels: Record<string, string> = {
     partner: 'Partner',
     product: 'Product',
     activity: 'Activity',
+    message: 'Message',
 };
 
 export function CommandPalette() {
@@ -1099,6 +1100,7 @@ export function CommandPalette() {
                                 </span>
                                 <span className="shrink-0 text-[11px] text-muted-foreground">
                                     {hitLabels[hit.entity]}
+                                    {hit.match === 'meaning' && ' - by meaning'}
                                 </span>
                             </Link>
                         </li>

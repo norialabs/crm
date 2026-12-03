@@ -2,16 +2,22 @@ package feature_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 	"uuid"
 
 	"go.laravel.com/db"
+	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
+	"app/ai"
 	"app/models"
 	"app/tests"
 )
@@ -608,5 +614,137 @@ func TestARestoredAutomationKeepsItsSwitchAndASequenceResumesItsEnrollments(t *t
 	}
 	if resumed := enrollment(); resumed.Status != "active" || resumed.NextRunAt == nil || resumed.StoppedReason != nil {
 		t.Errorf("the enrollment after restoring = %s, next run %v", resumed.Status, resumed.NextRunAt)
+	}
+}
+
+func fakeEmbeddings(fake *fakeRouter, calls *[][]string) {
+	topics := [][]string{{"payroll", "salar", "wage"}, {"fleet", "truck", "vehicle"}}
+	fake.http.Respond("openrouter.test/api/v1/embeddings", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
+		var body struct {
+			Model string   `json:"model"`
+			Input []string `json:"input"`
+		}
+		_ = json.Unmarshal(req.Body, &body)
+		*calls = append(*calls, body.Input)
+
+		data := make([]map[string]any, 0, len(body.Input))
+		for index, text := range body.Input {
+			vector := make([]float32, 3072)
+			vector[2] = 0.2
+			for topic, words := range topics {
+				for _, word := range words {
+					if strings.Contains(strings.ToLower(text), word) {
+						vector[topic] = 1
+					}
+				}
+			}
+			data = append(data, map[string]any{"index": index, "embedding": vector})
+		}
+
+		return httpclienttest.JSON(map[string]any{"model": body.Model, "data": data, "usage": map[string]any{"prompt_tokens": 10}})
+	}))
+}
+
+func searchHits(t *testing.T, client *laraveltest.Client, user models.User, query string) []map[string]any {
+	t.Helper()
+
+	results := client.ActingAs(&user).GetJSON("/search?q=" + url.QueryEscape(query)).AssertOK().JSON[map[string]any]()["results"].([]any)
+	hits := make([]map[string]any, 0, len(results))
+	for _, result := range results {
+		hits = append(hits, result.(map[string]any))
+	}
+
+	return hits
+}
+
+func TestSearchFindsByMeaningAfterTheWordMatches(t *testing.T) {
+	client, fake := withRouter(t)
+	var calls [][]string
+	fakeEmbeddings(fake, &calls)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	contact := tests.Contact(t, client, workspace, "Achieng", nil)
+	deal := tests.Deal(t, client, workspace, owner, "Payroll rollout", 5_000, nil)
+	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+		"kind": {"note"}, "subject": {"Call notes"}, "body": {"They want salary processing for 300 staff."}, "contact_id": {contact.ID.String()},
+	}).AssertRedirectBackWithoutErrors()
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
+		subject := "Truck tracking quote"
+		message := models.Message{
+			WorkspaceID: workspace.ID, Channel: models.ChannelEmail, Direction: "inbound", Provider: "test", Subject: &subject,
+			Status: models.MessageDelivered, SentAt: client.Now(), ContactID: &contact.ID,
+		}
+		return message, model.Create(ctx, &message)
+	})
+
+	if err := ai.EmbedChanged(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Fatal("records were embedded while AI was off")
+	}
+	if hits := searchHits(t, client, owner, "salaries"); len(hits) != 0 {
+		t.Errorf("with AI off, a search with no word match found %v", hits)
+	}
+
+	enableAI(t, client, workspace)
+	if err := ai.EmbedChanged(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	embedded := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		return db.SelectOne[int](ctx, "SELECT count(*) FROM embeddings WHERE workspace_id = ?", workspace.ID)
+	})
+	if embedded < 4 {
+		t.Fatalf("%d records were embedded, want the contact, deal, note and message", embedded)
+	}
+
+	meaning := searchHits(t, client, owner, "salaries")
+	if len(meaning) < 2 || meaning[0]["match"] != "meaning" {
+		t.Fatalf("a search for salaries found %v", meaning)
+	}
+	top := []string{fmt.Sprint(meaning[0]["title"]), fmt.Sprint(meaning[1]["title"])}
+	if !slices.Contains(top, "Payroll rollout") || !slices.Contains(top, "Call notes") {
+		t.Errorf("the closest meanings should be the payroll deal and note, got %v", top)
+	}
+	for _, hit := range meaning {
+		if hit["title"] == "Call notes" && hit["url"] != "/contacts/"+contact.ID.String() {
+			t.Errorf("a note opens its record, got %v", hit["url"])
+		}
+	}
+
+	words := searchHits(t, client, owner, "payroll")
+	if words[0]["match"] != "words" || words[0]["id"] != deal.ID.String() {
+		t.Fatalf("the word match must come first: %v", words)
+	}
+	for _, hit := range words[1:] {
+		if hit["id"] == deal.ID.String() {
+			t.Error("a word match was repeated as a meaning match")
+		}
+	}
+
+	setVisibility(t, client, workspace, models.VisibleToOwner)
+	for _, hit := range searchHits(t, client, member, "salaries") {
+		if hit["id"] == deal.ID.String() {
+			t.Error("a member found a deal they cannot see by its meaning")
+		}
+	}
+
+	before := len(calls)
+	searchHits(t, client, owner, "salaries")
+	if err := ai.EmbedChanged(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != before {
+		t.Errorf("an unchanged workspace and a repeated query made %d more embedding calls", len(calls)-before)
+	}
+
+	client.Travel(time.Minute)
+	page := "/deals/" + deal.ID.String()
+	client.ActingAs(&owner).From(page).Put(page, url.Values{"title": {"Payroll rollout for 12 branches"}, "owner_id": {owner.ID.String()}}).AssertRedirectBackWithoutErrors()
+	if err := ai.EmbedChanged(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != before+1 || len(calls[before]) != 1 || !strings.Contains(calls[before][0], "12 branches") {
+		t.Errorf("only the edited deal should be embedded again, calls = %v", calls[before:])
 	}
 }

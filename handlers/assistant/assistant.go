@@ -340,7 +340,7 @@ type empty struct{}
 
 func Tools(tenant tenancy.Tenant) []ai.Tool {
 	return []ai.Tool{
-		ai.NewTool("search_crm", "Find deals, organizations, contacts, partners, products and activities by text.",
+		ai.NewTool("search_crm", "Find deals, organizations, contacts, partners, products, notes and messages by words, and by meaning when the workspace is indexed.",
 			func(ctx context.Context, input searchInput) (any, error) {
 				return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]records.Hit, error) {
 					return records.Find(ctx, tenant, input.Query, 15)

@@ -384,6 +384,7 @@ export interface SearchHit {
     title: string;
     subtitle: string | null;
     url: string;
+    match: 'words' | 'meaning';
 }
 
 export type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'declined';

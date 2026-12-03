@@ -44,6 +44,7 @@ country = { width = 2, standard = "ISO 3166-1 alpha-2" }
 phone = { width = 16, standard = "E.164" }
 contact_phone = { width = 16, standard = "E.164" }
 token_hash = { width = 64, standard = "hex-encoded SHA-256" }
+content_hash = { width = 64, standard = "hex-encoded SHA-256" }
 
 [columns.json]
 allowed = []
@@ -109,7 +110,7 @@ composed = [
     "ai_insights",
     "notification_preferences",
 ]
-ephemeral = ["notifications"]
+ephemeral = ["notifications", "embeddings"]
 
 [uniqueness.exceptions]
 users_email_unique = "users are retired, never soft deleted"

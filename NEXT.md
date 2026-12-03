@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-03, after quote PDFs.
+Last updated 2026-12-03, after search by meaning.
 
 ## Where things stand
 
@@ -13,6 +13,10 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
 - Deals, pipelines, organizations, contacts, partners and commission, products, tasks.
 - Record tools: custom fields, tags, saved views, bulk edit, search, files, audit history, duplicate
   merge.
+- Search by meaning: when AI is on, `search:embed` indexes organizations, contacts, deals, partners,
+  notes and messages every five minutes with `google/gemini-embedding-2` (pgvector `halfvec`). Search,
+  Ask and MCP return every word match first, unchanged, then up to 10 meaning matches. The vector half
+  is an exact search with no approximate index, so it never drops a match.
 - Access: teams and record visibility (enforced by Postgres RLS), Google and Microsoft sign-in, emailed-code
   sign-in, password sign-in with a mandatory second step, two-factor, passkeys, signed-in devices,
   API tokens with a REST API, webhooks.
@@ -77,12 +81,7 @@ Done when each feature works once against the real service.
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
 
-### 2. Semantic search
-
-Search is trigram matching, and Ask answers questions through tool use. Add embeddings for records,
-notes and messages so search and Ask find by meaning, not only by spelling.
-
-### 3. Show the new data on the dashboard
+### 2. Show the new data on the dashboard
 
 `resources/js/pages/Dashboard.tsx` predates forecast, deal health, the inbox and AI. Add, from data
 that already exists: the month's forecast against quota, the deals at risk with their reasons

@@ -3,6 +3,7 @@ package records
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -22,6 +23,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/ai"
 	"app/events"
 	"app/handlers/lookups"
 	"app/models"
@@ -907,13 +909,18 @@ func (f *SearchQuery) Rules() validation.Rules {
 }
 
 type Hit struct {
-	Entity   string    `json:"entity"`
-	ID       uuid.UUID `json:"id"`
-	Title    string    `json:"title"`
-	Subtitle *string   `json:"subtitle"`
-	URL      string    `json:"url"`
-	Score    float64   `json:"score"`
+	Entity   string     `json:"entity"`
+	ID       uuid.UUID  `json:"id"`
+	Title    string     `json:"title"`
+	Subtitle *string    `json:"subtitle"`
+	URL      string     `json:"url"`
+	Score    float64    `json:"score"`
+	Match    string     `json:"match"`
+	Parent   *uuid.UUID `json:"-" db:"parent"`
+	ParentOf *string    `json:"-" db:"parent_of"`
 }
+
+const meaningHits = 10
 
 func Search(r *web.Request) *web.Response {
 	tenant, err := tenancy.Current(r)
@@ -978,7 +985,78 @@ func Find(ctx context.Context, tenant tenancy.Tenant, text string, limit int) ([
 	}
 
 	for index := range hits {
+		hits[index].Match = "words"
+	}
+
+	meaning, err := byMeaning(ctx, tenant, text, hits)
+	if err != nil {
+		return nil, err
+	}
+	hits = append(hits, meaning...)
+
+	for index := range hits {
 		hits[index].URL = hitURL(tenant, hits[index])
+	}
+
+	return hits, nil
+}
+
+func byMeaning(ctx context.Context, tenant tenancy.Tenant, text string, found []Hit) ([]Hit, error) {
+	if ai.Ready(ctx, tenant.WorkspaceID) != nil {
+		return nil, nil
+	}
+	indexed, err := db.SelectOne[bool](ctx, "SELECT EXISTS (SELECT 1 FROM embeddings WHERE workspace_id = ? AND model = ?)", tenant.WorkspaceID, ai.EmbeddingModel)
+	if err != nil || !indexed {
+		return nil, err
+	}
+
+	var requester *uuid.UUID
+	if tenant.UserID != (uuid.UUID{}) {
+		requester = &tenant.UserID
+	}
+	vector, err := ai.EmbedQuery(ctx, tenant.WorkspaceID, requester, text)
+	if err != nil {
+		slog.WarnContext(ctx, "search by meaning is unavailable", "error", err)
+		return nil, nil
+	}
+
+	seen := map[string]bool{}
+	for _, hit := range found {
+		seen[hit.Entity+hit.ID.String()] = true
+	}
+
+	literal := ai.VectorLiteral(vector)
+	candidates, err := db.Select[Hit](ctx, `SELECT e.entity, e.record_id AS id,
+            coalesce(o.name, c.first_name || coalesce(' ' || c.last_name, ''), d.title, p.name, a.subject, coalesce(m.subject, m.snippet, 'Message')) AS title,
+            coalesce(o.city, c.job_title, d.status, p.status, a.kind, m.from_name, m.from_address) AS subtitle,
+            1 - (e.embedding <=> ?::halfvec) AS score,
+            coalesce(m.deal_id, m.contact_id, m.organization_id, m.partner_id, a.deal_id, a.contact_id, a.organization_id, a.partner_id) AS parent,
+            CASE WHEN coalesce(m.deal_id, a.deal_id) IS NOT NULL THEN 'deal'
+                 WHEN coalesce(m.contact_id, a.contact_id) IS NOT NULL THEN 'contact'
+                 WHEN coalesce(m.organization_id, a.organization_id) IS NOT NULL THEN 'organization'
+                 WHEN coalesce(m.partner_id, a.partner_id) IS NOT NULL THEN 'partner' END AS parent_of
+        FROM embeddings e
+        LEFT JOIN organizations o ON e.entity = 'organization' AND o.workspace_id = e.workspace_id AND o.id = e.record_id AND o.deleted_at IS NULL
+        LEFT JOIN contacts c ON e.entity = 'contact' AND c.workspace_id = e.workspace_id AND c.id = e.record_id AND c.deleted_at IS NULL
+        LEFT JOIN deals d ON e.entity = 'deal' AND d.workspace_id = e.workspace_id AND d.id = e.record_id AND d.deleted_at IS NULL
+        LEFT JOIN partners p ON e.entity = 'partner' AND p.workspace_id = e.workspace_id AND p.id = e.record_id AND p.deleted_at IS NULL
+        LEFT JOIN activities a ON e.entity = 'activity' AND a.workspace_id = e.workspace_id AND a.id = e.record_id AND a.deleted_at IS NULL
+        LEFT JOIN messages m ON e.entity = 'message' AND m.workspace_id = e.workspace_id AND m.id = e.record_id AND m.deleted_at IS NULL
+        WHERE e.workspace_id = ? AND e.model = ?
+          AND coalesce(o.id, c.id, d.id, p.id, a.id, m.id) IS NOT NULL
+        ORDER BY e.embedding <=> ?::halfvec, e.id
+        LIMIT ?`, literal, tenant.WorkspaceID, ai.EmbeddingModel, literal, meaningHits+len(found))
+	if err != nil {
+		return nil, err
+	}
+
+	hits := make([]Hit, 0, meaningHits)
+	for _, hit := range candidates {
+		if seen[hit.Entity+hit.ID.String()] || len(hits) == meaningHits {
+			continue
+		}
+		hit.Match = "meaning"
+		hits = append(hits, hit)
 	}
 
 	return hits, nil
@@ -1736,6 +1814,16 @@ func tagNames(ids []uuid.UUID, names map[uuid.UUID]string) *string {
 }
 
 func hitURL(tenant tenancy.Tenant, hit Hit) string {
+	switch hit.Entity {
+	case "message", "activity":
+		if hit.Parent != nil && hit.ParentOf != nil {
+			return tenant.Path("/" + models.Entity(*hit.ParentOf).Table() + "/" + hit.Parent.String())
+		}
+		if hit.Entity == "message" {
+			return tenant.Path("/inbox?q=" + url.QueryEscape(hit.Title))
+		}
+	}
+
 	switch hit.Entity {
 	case "product":
 		return tenant.Path("/products?q=" + url.QueryEscape(hit.Title))
