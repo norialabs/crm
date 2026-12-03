@@ -22,31 +22,25 @@ jobs:
             - name: Reject values on secret variables
               run: "! grep -nE '^[A-Z_]*(PASSWORD|SECRET|TOKEN|KEY|DATABASE_URL)=[^[:space:]]+' .env.example"
 
-    rust:
-        name: Rust
+    go:
+        name: Go
         runs-on: ubuntu-latest
-        timeout-minutes: 15
-        env:
-            CARGO_TERM_COLOR: always
-            CARGO_INCREMENTAL: 0
-            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+        timeout-minutes: 10
         steps:
             - uses: actions/checkout@v7
 
-            - uses: dtolnay/rust-toolchain@stable
+            - uses: actions/setup-go@v7
               with:
-                  components: rustfmt, clippy
+                  go-version-file: go.mod
 
             - name: Check formatting
-              run: cargo fmt --check
+              run: test -z "$(gofmt -l $(git ls-files '*.go'))"
 
-            - uses: Swatinem/rust-cache@v2
-
-            - name: Lint
-              run: cargo clippy --all-targets -- -D warnings
+            - name: Vet
+              run: go vet ./...
 
             - name: Unit tests
-              run: cargo test --lib
+              run: go test ./money/ ./telegram/ ./transfer/
 
     frontend:
         name: Frontend

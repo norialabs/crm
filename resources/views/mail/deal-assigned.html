@@ -1,15 +1,16 @@
-{% extends "mail.layout" %}
-{% import "mail.components" as ui %}
+{{template "mail.layout" . -}}
 
-{% block preheader %}{{ assigner }} gave you {{ deal }}{% if organization %} with {{ organization }}{% endif %}, worth {{ value }}.{% endblock %}
+{{define "preheader"}}{{.Assigner}} gave you {{.Deal}}{{if .Organization}} with {{.Organization}}{{end}}, worth {{.Value}}.{{end -}}
 
-{% block content %}
-<h1>{{ deal }} is yours now</h1>
-<p>Hi {{ name }}, <strong>{{ assigner }}</strong> made you the owner of this deal in {{ workspace }}.</p>
-{{ ui.figure("Deal value", value, stage) }}
-{{ ui.facts([["Organization", organization], ["Contact", contact], ["Expected close", expected_close], ["Sourced by", partner]]) }}
-{{ ui.button("Open deal", url) }}
-{% call ui.note() %}Give it a next step today, so it doesn't show up as stale on the board.{% endcall %}
-{% endblock %}
+{{define "content"}}
+<h1>{{.Deal}} is yours now</h1>
+<p>Hi {{.Name}}, <strong>{{.Assigner}}</strong> made you the owner of this deal in {{.Workspace}}.</p>
+{{template "figure" (dict "Label" "Deal value" "Value" .Value "Note" .Stage)}}
+{{template "facts" (list (list "Organization" .Organization) (list "Contact" .Contact) (list "Expected close" .ExpectedClose) (list "Sourced by" .Partner))}}
+{{template "button" (dict "Label" "Open deal" "URL" .URL)}}
+{{template "note" (render "stale_note" .)}}
+{{end -}}
 
-{% block footer_note %}Sent when a deal in {{ workspace }} is assigned to you.{% endblock %}
+{{define "stale_note"}}Give it a next step today, so it doesn't show up as stale on the board.{{end -}}
+
+{{define "footer_note"}}Sent when a deal in {{.Workspace}} is assigned to you.{{end -}}

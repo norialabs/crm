@@ -1,45 +1,48 @@
 # Noria CRM
 
-A full-stack Laravel for Rust application with an Inertia, React, TypeScript and Tailwind frontend.
+A full-stack Laravel for Go application with an Inertia, React, TypeScript and Tailwind frontend.
 It tracks deals through pipelines, the organizations and people behind them, reseller partners and
 the commission owed to them, the product catalogue, and the follow-ups that keep deals moving.
 
 ## Project layout
 
-- `src/app.rs` - application configuration, migrations, auth, routing and middleware.
-- `src/tenancy.rs` - the `Tenant` extractor, the workspace middleware and the scope functions.
-- `src/routes/web.rs` - every route. Workspace routes live under `/w/{workspace:slug}`.
-- `src/http/handlers/` - one file per area, with sub-resources as inline modules.
-- `src/actions/` - multi-step domain operations: creating workspaces, invitations, the deal lifecycle.
-- `src/models/` - one file per area: models, their enums and scopes together.
-- `src/money.rs` - minor units, currency exponents, basis points and how amounts display.
-- `src/mail.rs`, `src/notifications.rs`, `src/telegram.rs` - the mailables, the business events that
-  send email and Telegram alerts, and the Telegram channel, formatter and error reporter.
-- `src/console/` - the schedule, `invitations:prune` and the local-only `demo:seed`.
+- `bootstrap/app.go` - application options: routes, middleware, migrations, mail, commands and services.
+- `tenancy/` - the `Tenant`, the workspace middleware and the scope functions.
+- `routes/web.go` - every route. Workspace routes live under `/w/{workspace}`.
+- `handlers/` - one package per area, each a single file holding its sub-resources too.
+- `handlers/lookups/` - the choices forms pick from, and the reference checks every area shares.
+- `actions/` - multi-step domain operations: creating workspaces, invitations, the deal lifecycle.
+- `models/` - one file per area: models, their enums and scopes together.
+- `money/` - minor units, currency exponents, basis points and how amounts display.
+- `mails/`, `notifications/`, `telegram/`, `reach/` - the mailables, the business events that send
+  email and Telegram alerts, the Telegram channel and error reporter, and the Reach client.
+- `transfer/` - reading, reviewing, committing and undoing imports, and writing exports.
+- `commands/` - the schedule, `invitations:prune`, `telegram:test` and the local-only `demo:seed`.
 - `database/migrations/` - raw SQL, carried by each migration.
 - `resources/js/` - pages, `components/` by area, `layouts.tsx`, `types.ts`, `lib/format.ts`.
-- `tests/` - one feature test file per area, with fixtures in `tests/support/mod.rs`.
+- `resources/views/` - the Inertia root view and the mail views.
+- `tests/feature/` - one feature test file per area, with fixtures in `tests/fixtures.go`.
 
 ## Commands
 
-- `cargo test` runs every test against an isolated copy of the database in `.env`.
-- `cargo clippy --all-targets -- -D warnings` and `cargo fmt`.
+- `go test ./...` runs every test against isolated copies of the database in `.env`.
+- `go vet ./...` and `gofmt -l .`.
 - `npm run types:check`, `npm run check` and `npm run build` for the frontend.
-- `~/.laravel/bin/laravel migrate`, or `cargo run -- migrate`.
+- `laravel migrate`, or `go run . migrate`.
 
 ## Tenancy
 
 - The tenant is a workspace and the column is `workspace_id`. The word tenant appears only in the
   `Tenant` type that carries the current workspace through a request.
 - Row level security is enabled and forced on every table holding workspace data, in the migration
-  that creates it. The database is the boundary; filters in Rust are how Postgres finds rows.
-- `app.workspace_id` is set transaction-locally by `tenancy::run` (or `tenant.scope`) around the
+  that creates it. The database is the boundary; filters in Go are how Postgres finds rows.
+- `app.workspace_id` is set transaction-locally by `tenancy.Run` (or `tenant.Scope`) around the
   reads and writes that need it, and restored when the scope ends. Never for a whole request.
-- `app.user_id` is set only by `tenancy::as_user`, to answer which workspaces a person belongs to.
+- `app.user_id` is set only by `tenancy.AsUser`, to answer which workspaces a person belongs to.
   `app.invitation_token` is set only to open an invitation link.
-- Handlers never bind workspace data with route model binding or validate it with `exists` or
-  `unique` rules: both run before the scope opens and would see nothing. Load records inside the
-  scope by id and workspace, and check references there with `invalid!`.
+- Handlers never load workspace data with `model.FromRoute` or check it with `exists` or `unique`
+  rules: both run outside the scope and would see nothing. Load records inside the scope by id and
+  workspace, and check references there with `lookups.Invalid` and the `lookups.Ensure` helpers.
 - Every query also names its workspace, so Postgres can use the indexes that lead with it.
 - Owners and assignees reference `memberships`, so only a member can own a record. Removing a
   member hands their deals to whoever removed them.
@@ -54,13 +57,13 @@ are forward-only and frozen once they have run anywhere that matters.
 
 ## Conventions
 
-- Check the installed framework docs first. Never guess Laravel for Rust APIs from Laravel PHP or
-  other Rust frameworks. The `writing-laravel-rust-apps` skill locates the docs for the installed
-  version.
+- Check the installed framework docs first. Never guess Laravel for Go APIs from Laravel PHP or
+  other Go frameworks. The `writing-laravel-go-apps` skill locates the docs for the installed version.
 - One file per area, not one per behaviour. Add to the file that covers the area.
 - Write as few comments as possible. Names carry the explanation.
 - Industry vocabulary never reaches an enum, a table or a default. A value that varies by business
   belongs in workspace data.
+- Read the time with `date.Now(ctx)`, so tests can move it.
 - Tests are HTTP feature tests through the real stack. Cross-workspace access is a 404.
 - Plain typed punctuation in everything a person reads: hyphens, straight quotes.
 
@@ -68,10 +71,10 @@ are forward-only and frozen once they have run anywhere that matters.
 
 Load the relevant skill under `.agents/skills/` when working on these areas:
 
-- `writing-laravel-rust-apps` - framework docs, structure, handlers, actions and Rust style.
-- `database-and-models` - models, typed queries, relationships, migrations and factories.
+- `writing-laravel-go-apps` - framework docs, structure, handlers, actions and Go style.
+- `database-and-models` - models, queries, relationships, migrations and factories.
 - `validation-and-input` - typed request bodies, query structs and custom rules.
 - `auth-and-authorization` - sessions, auth pages and permission checks.
 - `queues-and-workflows` - jobs, workflows, events, listeners and scheduled tasks.
-- `testing-laravel-rust-apps` - feature tests, database setup and fakes.
+- `testing-laravel-go-apps` - feature tests, database setup and fakes.
 - `inertia-frontend` - Inertia v3, React, TypeScript pages, forms and shared props.

@@ -1,13 +1,12 @@
 .git
 .github
 .agents
-.cargo/config.local.toml
-target
 node_modules
 public/build
 public/hot
 storage/logs/*
 storage/app/*
+storage/framework/*
 !storage/app/.gitignore
 !storage/logs/.gitignore
 .env
@@ -18,3 +17,5 @@ resources/brand/source
 compose.yaml
 vps.Caddyfile
 .dockerignore
+.air.toml
+/app

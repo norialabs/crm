@@ -1,0 +1,506 @@
+package feature_test
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+
+	"go.laravel.com/auth/social"
+	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/mail"
+	"go.laravel.com/mailtest"
+	"go.laravel.com/model"
+	"go.laravel.com/webtest"
+
+	"app/actions"
+	"app/database/factories"
+	"app/models"
+	"app/tests"
+)
+
+var signInCodeSubject = regexp.MustCompile(`\A(\d{6}) is your Noria CRM sign-in code\z`)
+
+func TestAnEmailedCodeSignsAPersonIn(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	emails := mailtest.New(client)
+
+	code := sendCode(t, client, emails, strings.ToUpper(user.Email))
+	assertQueuedWhere(t, emails, func(email mail.QueuedEmail) bool {
+		return email.HasTo(user.Email) && email.Subject == code+" is your Noria CRM sign-in code"
+	})
+
+	client.Get("/login/code?email="+url.QueryEscape(user.Email)).
+		AssertInertia("auth/Code").
+		AssertProp("email", user.Email)
+
+	client.Post("/login/code/verify", url.Values{"email": {user.Email}, "code": {code}}).
+		AssertRedirect("/workspaces").
+		AssertAuthenticatedAs(&user)
+}
+
+func TestACodeWorksOnce(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	emails := mailtest.New(client)
+	code := sendCode(t, client, emails, user.Email)
+	attempt := url.Values{"email": {user.Email}, "code": {code}}
+
+	client.NewBrowser().Post("/login/code/verify", attempt).AssertAuthenticated()
+
+	client.NewBrowser().Post("/login/code/verify", attempt).
+		AssertInvalid("code").
+		AssertGuest()
+}
+
+func TestFiveWrongCodesLockOutEvenTheRightOne(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	emails := mailtest.New(client)
+	code := sendCode(t, client, emails, user.Email)
+	wrong := "000000"
+	if code == "000000" {
+		wrong = "111111"
+	}
+
+	for range 5 {
+		client.NewBrowser().Post("/login/code/verify", url.Values{"email": {user.Email}, "code": {wrong}}).
+			AssertInvalid("code")
+	}
+
+	client.NewBrowser().Post("/login/code/verify", url.Values{"email": {user.Email}, "code": {code}}).
+		AssertInvalid("code").
+		AssertGuest()
+}
+
+func TestCodesCannotBeAskedForEndlessly(t *testing.T) {
+	client := tests.New(t)
+	mailtest.New(client)
+
+	for range 3 {
+		client.NewBrowser().Post("/login/code", url.Values{"email": {"someone@example.com"}}).
+			AssertRedirectContains("/login/code?email=")
+	}
+
+	client.NewBrowser().Post("/login/code", url.Values{"email": {"someone@example.com"}}).
+		AssertInvalid("email")
+}
+
+func TestANewEmailConfirmedByCodeSetsUpAWorkspaceWithoutAPassword(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	code := sendCode(t, client, emails, "wanjiku@example.com")
+
+	client.Post("/login/code/verify", url.Values{"email": {"wanjiku@example.com"}, "code": {code}}).
+		AssertRedirect("/register").
+		AssertGuest()
+
+	client.Get("/register").
+		AssertInertia("auth/Register").
+		AssertProp("email", "wanjiku@example.com")
+
+	client.Post("/register", url.Values{
+		"name":      {"Wanjiku Kamau"},
+		"workspace": {"Noria Technologies"},
+		"currency":  {"KES"},
+	}).
+		AssertRedirect("/w/noria-technologies").
+		AssertAuthenticated()
+
+	user := userWithEmail(t, client, "wanjiku@example.com")
+	if user.Password != nil {
+		t.Error("the new user has a password")
+	}
+	if user.EmailVerifiedAt == nil {
+		t.Error("the new user's email is not verified")
+	}
+}
+
+func TestFinishingSignUpNeedsAConfirmedEmail(t *testing.T) {
+	client := tests.New(t)
+
+	client.Post("/register", url.Values{"name": {"Mallory"}, "workspace": {"Mallory Ltd"}, "currency": {"KES"}}).
+		AssertRedirect("/register").
+		AssertGuest()
+
+	client.AssertDatabaseCount("users", 0)
+}
+
+func TestConfirmingAnUnverifiedAddressClearsThePasswordSomeoneElseChose(t *testing.T) {
+	client := tests.New(t)
+	squatted := client.Create(factories.User)
+	if err := model.Update(client.Context(), &squatted, db.Values{"email_verified_at": nil}); err != nil {
+		t.Fatal(err)
+	}
+	emails := mailtest.New(client)
+	code := sendCode(t, client, emails, squatted.Email)
+
+	client.Post("/login/code/verify", url.Values{"email": {squatted.Email}, "code": {code}}).
+		AssertAuthenticatedAs(&squatted)
+
+	owner := findUser(t, client, squatted)
+	if owner.Password != nil {
+		t.Error("the squatter's password survived")
+	}
+	if owner.EmailVerifiedAt == nil {
+		t.Error("the confirmed email is not verified")
+	}
+}
+
+func TestTheSignInPageOffersOnlyTheProvidersThatAreConfigured(t *testing.T) {
+	tests.New(t).Get("/login").
+		AssertInertia("auth/Login").
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("providers", 0)
+		})
+
+	withGoogle(t).Get("/login").
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("providers", 1)
+		}).
+		AssertProp("providers.0.name", "google").
+		AssertProp("providers.0.label", "Google")
+}
+
+func TestGoogleSignsInThePersonWithThatVerifiedEmailAndLinksThem(t *testing.T) {
+	client := withGoogle(t)
+	user := client.Create(factories.User)
+	profile := &social.Profile{ID: "google-123", Name: "Wanjiku", Email: user.Email, EmailVerified: true}
+	google := client.FakeSocial(social.Google, profile)
+
+	google.Get("/auth/google/redirect").AssertRedirect("https://social.fake/google/authorize")
+
+	google.Get("/auth/google/callback").
+		AssertRedirect("/workspaces").
+		AssertAuthenticatedAs(&user)
+
+	identity := identityWhere(t, client, "subject", "google-123")
+	if identity.UserID != user.ID {
+		t.Errorf("the identity belongs to %s, want %s", identity.UserID, user.ID)
+	}
+	if identity.Provider != "google" {
+		t.Errorf("the identity's provider is %q, want google", identity.Provider)
+	}
+
+	client.NewBrowser().FakeSocial(social.Google, profile).
+		Get("/auth/google/callback").
+		AssertAuthenticatedAs(&user)
+	client.AssertDatabaseCount("user_identities", 1)
+}
+
+func TestALinkedGoogleAccountSignsInAfterItsEmailChanges(t *testing.T) {
+	client := withGoogle(t)
+	user := client.Create(factories.User)
+
+	client.NewBrowser().
+		FakeSocial(social.Google, &social.Profile{ID: "google-123", Email: user.Email, EmailVerified: true}).
+		Get("/auth/google/callback").
+		AssertAuthenticatedAs(&user)
+
+	client.NewBrowser().
+		FakeSocial(social.Google, &social.Profile{ID: "google-123", Email: "renamed@example.com", EmailVerified: true}).
+		Get("/auth/google/callback").
+		AssertAuthenticatedAs(&user)
+}
+
+func TestANewGoogleUserFinishesSignUpWithTheirNameFilledIn(t *testing.T) {
+	client := withGoogle(t)
+	google := client.FakeSocial(social.Google, &social.Profile{
+		ID:            "google-456",
+		Name:          "Baraka Otieno",
+		Email:         "Baraka@Example.com",
+		EmailVerified: true,
+	})
+
+	google.Get("/auth/google/callback").
+		AssertRedirect("/register").
+		AssertGuest()
+
+	client.Get("/register").
+		AssertProp("email", "baraka@example.com").
+		AssertProp("name", "Baraka Otieno").
+		AssertProp("provider", "Google")
+
+	client.Post("/register", url.Values{
+		"name":      {"Baraka Otieno"},
+		"workspace": {"Otieno Traders"},
+		"currency":  {"KES"},
+	}).AssertRedirect("/w/otieno-traders")
+
+	user := userWithEmail(t, client, "baraka@example.com")
+	identity := identityWhere(t, client, "user_id", user.ID)
+	if identity.Subject != "google-456" {
+		t.Errorf("the identity's subject is %q, want google-456", identity.Subject)
+	}
+}
+
+func TestGoogleWithoutAVerifiedEmailIsSentBackToSignIn(t *testing.T) {
+	client := withGoogle(t)
+	user := client.Create(factories.User)
+	google := client.FakeSocial(social.Google, &social.Profile{ID: "google-789", Email: user.Email})
+
+	google.Get("/auth/google/callback").
+		AssertRedirect("/login").
+		AssertGuest()
+
+	client.AssertDatabaseCount("user_identities", 0)
+}
+
+func TestCancellingAtGoogleReturnsToSignIn(t *testing.T) {
+	client := withGoogle(t)
+
+	client.FakeSocialDenied(social.Google).
+		Get("/auth/google/callback").
+		AssertRedirect("/login").
+		AssertGuest()
+}
+
+func TestProvidersOutsideTheListAreNotFound(t *testing.T) {
+	client := withGoogle(t)
+
+	client.Get("/auth/github/redirect").AssertNotFound()
+	client.Get("/auth/github/callback").AssertNotFound()
+}
+
+func TestASignedInPersonLinksAndUnlinksGoogleFromTheirAccount(t *testing.T) {
+	client := withGoogle(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	account := tests.Path(workspace, "/account")
+	signedIn := client.ActingAs(&owner).
+		FakeSocial(social.Google, &social.Profile{ID: "google-321", Email: "personal@gmail.com", EmailVerified: true})
+
+	signedIn.Get("/auth/google/redirect?to=" + account)
+
+	signedIn.Get("/auth/google/callback").AssertRedirect(account)
+
+	client.NewBrowser().ActingAs(&owner).Get(account).
+		AssertInertia("account/Show").
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("identities", 1)
+		}).
+		AssertProp("identities.0.email", "personal@gmail.com").
+		AssertProp("has_password", true)
+
+	identity := identityWhere(t, client, "user_id", owner.ID)
+
+	client.NewBrowser().ActingAs(&owner).From(account).
+		Delete(fmt.Sprintf("%s/identities/%s", account, identity.ID)).
+		AssertRedirectBack()
+
+	client.AssertDatabaseCount("user_identities", 0)
+}
+
+func TestAGoogleAccountLinkedToSomeoneElseIsNotMoved(t *testing.T) {
+	client := withGoogle(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	other := client.Create(factories.User)
+	profile := &social.Profile{ID: "google-999", Email: other.Email, EmailVerified: true}
+
+	client.NewBrowser().FakeSocial(social.Google, profile).
+		Get("/auth/google/callback").
+		AssertAuthenticatedAs(&other)
+
+	client.NewBrowser().ActingAs(&owner).FakeSocial(social.Google, profile).
+		Get("/auth/google/callback").
+		AssertRedirect("/workspaces")
+
+	identity := identityWhere(t, client, "subject", "google-999")
+	if identity.UserID != other.ID {
+		t.Errorf("the identity moved to %s, want it kept by %s", identity.UserID, other.ID)
+	}
+
+	client.NewBrowser().ActingAs(&owner).Get(tests.Path(workspace, "/account")).
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("identities", 0)
+		})
+}
+
+func TestAPasswordIsOptionalAndCanBeSetChangedAndRemoved(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	if err := model.Update(client.Context(), &owner, db.Values{"password": nil}); err != nil {
+		t.Fatal(err)
+	}
+	account := tests.Path(workspace, "/account")
+	password := tests.Path(workspace, "/account/password")
+
+	client.NewBrowser().ActingAs(&owner).From(account).
+		Put(password, url.Values{
+			"password":              {"first-long-passphrase"},
+			"password_confirmation": {"first-long-passphrase"},
+		}).
+		AssertRedirectBack()
+	assertQueuedSubject(t, emails, "Your Noria CRM password was set")
+
+	client.NewBrowser().Post("/login", url.Values{"email": {owner.Email}, "password": {"first-long-passphrase"}}).
+		AssertAuthenticatedAs(&owner)
+
+	owner = findUser(t, client, owner)
+
+	client.NewBrowser().ActingAs(&owner).From(account).
+		Put(password, url.Values{
+			"password":              {"second-long-passphrase"},
+			"password_confirmation": {"second-long-passphrase"},
+		}).
+		AssertInvalid("current_password")
+
+	client.NewBrowser().ActingAs(&owner).From(account).
+		Put(password, url.Values{
+			"current_password":      {"first-long-passphrase"},
+			"password":              {"second-long-passphrase"},
+			"password_confirmation": {"second-long-passphrase"},
+		}).
+		AssertRedirectBack()
+
+	owner = findUser(t, client, owner)
+
+	deleteForm(client.NewBrowser().ActingAs(&owner).From(account), password, url.Values{"current_password": {"wrong-passphrase"}}).
+		AssertInvalid("current_password")
+
+	deleteForm(client.NewBrowser().ActingAs(&owner).From(account), password, url.Values{"current_password": {"second-long-passphrase"}}).
+		AssertRedirectBack()
+	assertQueuedSubject(t, emails, "Your Noria CRM password was removed")
+
+	if findUser(t, client, owner).Password != nil {
+		t.Error("the password was not removed")
+	}
+
+	client.NewBrowser().Post("/login", url.Values{"email": {owner.Email}, "password": {"second-long-passphrase"}}).
+		AssertGuest()
+}
+
+func TestAnInvitedPersonJoinsWithoutAPassword(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	_, token, err := actions.Invite(client.Context(), workspace.ID, owner.ID, "amina@example.com", models.RoleMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client.Post("/invitations/"+token, url.Values{"name": {"Amina"}}).
+		AssertRedirect(tests.Path(workspace, "")).
+		AssertAuthenticated()
+
+	if userWithEmail(t, client, "amina@example.com").Password != nil {
+		t.Error("the invited person has a password")
+	}
+}
+
+func TestOpeningAnInvitationSignedOutReturnsThereAfterSignIn(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	invitee := client.Create(factories.User)
+	_, token, err := actions.Invite(client.Context(), workspace.ID, owner.ID, invitee.Email, models.RoleMember)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emails := mailtest.New(client)
+
+	client.Get("/invitations/" + token)
+
+	client.Post("/login/code", url.Values{"email": {invitee.Email}})
+	codes := signInCodes(emails)
+	if len(codes) == 0 {
+		t.Fatal("no sign-in code email was queued")
+	}
+
+	client.Post("/login/code/verify", url.Values{"email": {invitee.Email}, "code": {codes[0]}}).
+		AssertRedirect("/invitations/" + token)
+}
+
+func withGoogle(t *testing.T) *laraveltest.Client {
+	return tests.New(t, laraveltest.Env(map[string]string{
+		"GOOGLE_CLIENT_ID":     "client-id",
+		"GOOGLE_CLIENT_SECRET": "client-secret",
+	}))
+}
+
+func sendCode(t *testing.T, client *laraveltest.Client, emails *mailtest.Fake, email string) string {
+	t.Helper()
+
+	client.NewBrowser().Post("/login/code", url.Values{"email": {email}}).
+		AssertRedirectContains("/login/code?email=")
+
+	codes := signInCodes(emails)
+	if len(codes) == 0 {
+		t.Fatal("no sign-in code email was queued")
+	}
+
+	return codes[len(codes)-1]
+}
+
+func signInCodes(emails *mailtest.Fake) []string {
+	var codes []string
+	for _, email := range emails.QueuedEmails() {
+		if match := signInCodeSubject.FindStringSubmatch(email.Subject); match != nil {
+			codes = append(codes, match[1])
+		}
+	}
+
+	return codes
+}
+
+func assertQueuedWhere(t *testing.T, emails *mailtest.Fake, match func(email mail.QueuedEmail) bool) {
+	t.Helper()
+
+	for _, email := range emails.QueuedEmails() {
+		if match(email) {
+			return
+		}
+	}
+	t.Error("no queued email matches")
+}
+
+func assertQueuedSubject(t *testing.T, emails *mailtest.Fake, subject string) {
+	t.Helper()
+
+	assertQueuedWhere(t, emails, func(email mail.QueuedEmail) bool {
+		return email.Subject == subject
+	})
+}
+
+func deleteForm(client *laraveltest.Client, path string, form url.Values) *webtest.Response {
+	request := httptest.NewRequest(http.MethodDelete, path, strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	return client.Do(request)
+}
+
+func userWithEmail(t *testing.T, client *laraveltest.Client, email string) models.User {
+	t.Helper()
+
+	user, err := model.Query[models.User]().WhereEq("email", email).First(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return user
+}
+
+func findUser(t *testing.T, client *laraveltest.Client, user models.User) models.User {
+	t.Helper()
+
+	found, err := model.Find[models.User](client.Context(), user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return found
+}
+
+func identityWhere(t *testing.T, client *laraveltest.Client, column string, value any) models.UserIdentity {
+	t.Helper()
+
+	identity, err := model.Query[models.UserIdentity]().WhereEq(column, value).First(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return identity
+}

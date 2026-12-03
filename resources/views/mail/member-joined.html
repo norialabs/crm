@@ -1,13 +1,12 @@
-{% extends "mail.layout" %}
-{% import "mail.components" as ui %}
+{{template "mail.layout" . -}}
 
-{% block preheader %}{{ member }} accepted your invitation to {{ workspace }}.{% endblock %}
+{{define "preheader"}}{{.Member}} accepted your invitation to {{.Workspace}}.{{end -}}
 
-{% block content %}
-<h1>{{ member }} joined {{ workspace }}</h1>
-<p>Hi {{ name }}, your invitation was accepted. {{ member }} can now see the pipeline and own deals.</p>
-{{ ui.facts([["Name", member], ["Email", member_email], ["Role", role | capitalize]]) }}
-{{ ui.button("View team", url) }}
-{% endblock %}
+{{define "content"}}
+<h1>{{.Member}} joined {{.Workspace}}</h1>
+<p>Hi {{.Name}}, your invitation was accepted. {{.Member}} can now see the pipeline and own deals.</p>
+{{template "facts" (list (list "Name" .Member) (list "Email" .MemberEmail) (list "Role" (title .Role)))}}
+{{template "button" (dict "Label" "View team" "URL" .URL)}}
+{{end -}}
 
-{% block footer_note %}Sent because you invited {{ member_email }} to {{ workspace }}.{% endblock %}
+{{define "footer_note"}}Sent because you invited {{.MemberEmail}} to {{.Workspace}}.{{end -}}

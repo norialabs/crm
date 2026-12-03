@@ -1,14 +1,15 @@
-{% extends "mail.layout" %}
-{% import "mail.components" as ui %}
+{{template "mail.layout" . -}}
 
-{% block preheader %}{{ workspace }} paid your commission of {{ amount }}.{% endblock %}
+{{define "preheader"}}{{.Workspace}} paid your commission of {{.Amount}}.{{end -}}
 
-{% block content %}
+{{define "content"}}
 <h1>Your commission was paid</h1>
-<p>Hi {{ partner }}, {{ workspace }} has paid your commission for the deal below. Thank you for the business.</p>
-{{ ui.figure("Amount paid", amount, "Paid " ~ paid_on, "green") }}
-{{ ui.facts([["Deal", deal], ["Customer", organization], ["Payment reference", reference]]) }}
-{% call ui.note() %}Questions about this payment? Reply to this email and it will reach {{ workspace }}.{% endcall %}
-{% endblock %}
+<p>Hi {{.Partner}}, {{.Workspace}} has paid your commission for the deal below. Thank you for the business.</p>
+{{template "figure" (dict "Label" "Amount paid" "Value" .Amount "Note" (print "Paid " .PaidOn) "Tone" "green")}}
+{{template "facts" (list (list "Deal" .Deal) (list "Customer" .Organization) (list "Payment reference" .Reference))}}
+{{template "note" (render "questions_note" .)}}
+{{end -}}
 
-{% block footer_note %}Remittance advice from {{ workspace }} to {{ partner }}.{% endblock %}
+{{define "questions_note"}}Questions about this payment? Reply to this email and it will reach {{.Workspace}}.{{end -}}
+
+{{define "footer_note"}}Remittance advice from {{.Workspace}} to {{.Partner}}.{{end -}}

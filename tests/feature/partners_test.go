@@ -1,0 +1,256 @@
+package feature_test
+
+import (
+	"context"
+	"net/url"
+	"strings"
+	"testing"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+	"go.laravel.com/webtest"
+
+	"app/actions"
+	"app/models"
+	"app/tenancy"
+	"app/tests"
+)
+
+func TestAPartnerRateIsEnteredAsAPercentage(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+
+	client.ActingAs(&owner).
+		Post(tests.Path(workspace, "/partners"), url.Values{
+			"name":               {"Reseller Ltd"},
+			"status":             {"active"},
+			"commission_percent": {"12.5"},
+		}).
+		AssertRedirectContains(tests.Path(workspace, "/partners/")).
+		AssertValid()
+
+	created := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Partner, error) {
+		return model.Query[models.Partner]().WhereEq("name", "Reseller Ltd").First(ctx)
+	})
+	if created.CommissionBps != 1_250 {
+		t.Errorf("commission_bps = %d, want 1250", created.CommissionBps)
+	}
+
+	client.ActingAs(&owner).
+		Post(tests.Path(workspace, "/partners"), url.Values{
+			"name":               {"Greedy"},
+			"status":             {"active"},
+			"commission_percent": {"101"},
+		}).
+		AssertInvalid("commission_percent")
+}
+
+func TestThePartnerPageShowsWhatTheyBroughtIn(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
+	tests.Deal(t, client, workspace, owner, "Through the reseller", 40_000, &reseller.ID)
+	tests.Deal(t, client, workspace, owner, "Direct", 99_000, nil)
+
+	client.ActingAs(&owner).
+		Get(tests.Path(workspace, "/partners/"+reseller.ID.String())).
+		AssertOK().
+		AssertInertia("partners/Show").
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("deals", 1).
+				Equals("figures.open_value_minor", 40_000).
+				Equals("figures.open_deals", 1)
+		})
+
+	client.ActingAs(&owner).
+		Get(tests.Path(workspace, "/partners")).
+		AssertInertia("partners/Index").
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("partners", 1).
+				Equals("partners.0.figures.open_value_minor", 40_000)
+		})
+}
+
+func TestAProductIsAuthorisedOncePerPartner(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
+	item := tests.Product(t, client, workspace, "PAY", 1_000)
+	page := tests.Path(workspace, "/partners/"+reseller.ID.String())
+	path := page + "/products"
+
+	client.ActingAs(&owner).
+		From(page).
+		Post(path, url.Values{"product_id": {item.ID.String()}, "commission_percent": {"20"}}).
+		AssertRedirectBackWithoutErrors()
+
+	client.ActingAs(&owner).
+		From(page).
+		Post(path, url.Values{"product_id": {item.ID.String()}}).
+		AssertInvalid("product_id")
+
+	authorised := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.PartnerProduct, error) {
+		return model.Query[models.PartnerProduct]().Get(ctx)
+	})
+	if len(authorised) != 1 {
+		t.Fatalf("authorised %d products, want 1", len(authorised))
+	}
+	if authorised[0].CommissionBps == nil || *authorised[0].CommissionBps != 2_000 {
+		t.Errorf("commission_bps = %v, want 2000", authorised[0].CommissionBps)
+	}
+}
+
+func TestARemovedProductIsKeptAndCanBeAuthorisedAgain(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
+	item := tests.Product(t, client, workspace, "PAY", 1_000)
+	page := tests.Path(workspace, "/partners/"+reseller.ID.String())
+	path := page + "/products"
+
+	client.ActingAs(&owner).
+		From(page).
+		Post(path, url.Values{"product_id": {item.ID.String()}, "commission_percent": {"20"}}).
+		AssertRedirectBackWithoutErrors()
+
+	first := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.PartnerProduct, error) {
+		return model.Query[models.PartnerProduct]().First(ctx)
+	})
+
+	client.ActingAs(&owner).
+		From(page).
+		Delete(path + "/" + first.ID.String()).
+		AssertRedirectBackWithoutErrors()
+
+	client.ActingAs(&owner).
+		Get(page).
+		AssertInertia("partners/Show").
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("authorised", 0)
+		})
+
+	client.ActingAs(&owner).
+		From(page).
+		Post(path, url.Values{"product_id": {item.ID.String()}}).
+		AssertRedirectBackWithoutErrors()
+
+	authorised := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.PartnerProduct, error) {
+		return model.Query[models.PartnerProduct]().OrderBy("id").Get(ctx)
+	})
+	if len(authorised) != 2 {
+		t.Fatalf("found %d authorisations, want 2", len(authorised))
+	}
+	if authorised[0].DeletedAt == nil {
+		t.Error("the removed authorisation lost its deleted_at")
+	}
+	if authorised[1].DeletedAt != nil {
+		t.Errorf("deleted_at = %v, want nil", authorised[1].DeletedAt)
+	}
+	if authorised[1].CommissionBps != nil {
+		t.Errorf("commission_bps = %v, want nil", *authorised[1].CommissionBps)
+	}
+}
+
+func TestCommissionsMoveFromAccruedToApprovedToPaid(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
+	sold := tests.Deal(t, client, workspace, owner, "Licences", 50_000, &reseller.ID)
+	page := tests.Path(workspace, "/deals/"+sold.ID.String())
+
+	client.ActingAs(&owner).
+		From(page).
+		Post(page+"/outcome", url.Values{"outcome": {"won"}}).
+		AssertRedirectBackWithoutErrors()
+
+	commission := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Commission, error) {
+		return model.Query[models.Commission]().WhereEq("deal_id", sold.ID).First(ctx)
+	})
+	path := tests.Path(workspace, "/commissions/"+commission.ID.String())
+	commissions := tests.Path(workspace, "/commissions")
+
+	client.ActingAs(&owner).
+		From(commissions).
+		Put(path, url.Values{"status": {"approved"}}).
+		AssertRedirectBackWithoutErrors()
+	client.ActingAs(&owner).
+		From(commissions).
+		Put(path, url.Values{"status": {"paid"}, "reference": {"MPESA-QX12"}}).
+		AssertRedirectBackWithoutErrors()
+	client.ActingAs(&owner).
+		From(commissions).
+		Put(path, url.Values{"status": {"void"}}).
+		AssertInvalid("status")
+
+	paid := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Commission, error) {
+		return model.Query[models.Commission]().WhereEq("id", commission.ID).First(ctx)
+	})
+	if paid.Status != models.CommissionPaid {
+		t.Errorf("status = %s, want paid", paid.Status)
+	}
+	if paid.Reference == nil || *paid.Reference != "MPESA-QX12" {
+		t.Errorf("reference = %v, want MPESA-QX12", paid.Reference)
+	}
+	if paid.ApprovedAt == nil || paid.PaidAt == nil {
+		t.Errorf("approved_at = %v, paid_at = %v, want both set", paid.ApprovedAt, paid.PaidAt)
+	}
+}
+
+func TestMembersCannotSettleCommissions(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	seller := tests.MemberOf(t, client, workspace, models.RoleMember)
+	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
+	sold := tests.Deal(t, client, workspace, owner, "Licences", 50_000, &reseller.ID)
+	page := tests.Path(workspace, "/deals/"+sold.ID.String())
+
+	client.ActingAs(&seller).
+		From(page).
+		Post(page+"/outcome", url.Values{"outcome": {"won"}}).
+		AssertRedirectBackWithoutErrors()
+
+	commission := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Commission, error) {
+		return model.Query[models.Commission]().WhereEq("deal_id", sold.ID).First(ctx)
+	})
+
+	client.ActingAs(&seller).
+		Put(tests.Path(workspace, "/commissions/"+commission.ID.String()), url.Values{"status": {"paid"}}).
+		AssertForbidden()
+}
+
+func TestAWrittenCommissionAmountCannotBeChanged(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
+	sold := tests.Deal(t, client, workspace, owner, "Licences", 50_000, &reseller.ID)
+
+	err := tenancy.Run(client.Context(), workspace.ID, func(ctx context.Context) error {
+		commission, err := actions.AccrueCommission(ctx, sold)
+		if err != nil {
+			return err
+		}
+		if commission == nil {
+			t.Fatal("no commission accrued")
+		}
+
+		return model.Update(ctx, commission, db.Values{"amount_minor": 1})
+	})
+
+	if err == nil {
+		t.Fatal("the trigger let the amount change")
+	}
+	if !strings.Contains(err.Error(), "commission amounts are immutable") {
+		t.Errorf("error = %v, want the immutability trigger's message", err)
+	}
+}
+
+func TestAPartnerWithOpenDealsCannotBeDeleted(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
+	tests.Deal(t, client, workspace, owner, "Licences", 50_000, &reseller.ID)
+
+	client.ActingAs(&owner).
+		Delete(tests.Path(workspace, "/partners/"+reseller.ID.String())).
+		AssertInvalid("partner")
+}

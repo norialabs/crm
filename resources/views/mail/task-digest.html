@@ -1,14 +1,13 @@
-{% extends "mail.layout" %}
-{% import "mail.components" as ui %}
+{{template "mail.layout" . -}}
 
-{% block preheader %}{% if overdue %}{{ overdue | length }} overdue, {% endif %}{{ today | length }} due today in {{ workspace }}.{% endblock %}
+{{define "preheader"}}{{if .Overdue}}{{len .Overdue}} overdue, {{end}}{{len .Today}} due today in {{.Workspace}}.{{end -}}
 
-{% block content %}
-<h1>Your day in {{ workspace }}</h1>
-<p>Good morning {{ name }}. {% if overdue %}You have <strong>{{ overdue | length }} overdue</strong> and {{ today | length }} due today.{% else %}You have {{ today | length }} due today.{% endif %}</p>
-{{ ui.tasks("Overdue", overdue, overdue=true) }}
-{{ ui.tasks("Due today", today) }}
-{{ ui.button("My tasks", url) }}
-{% endblock %}
+{{define "content"}}
+<h1>Your day in {{.Workspace}}</h1>
+<p>Good morning {{.Name}}. {{if .Overdue}}You have <strong>{{len .Overdue}} overdue</strong> and {{len .Today}} due today.{{else}}You have {{len .Today}} due today.{{end}}</p>
+{{template "tasks" (dict "Title" "Overdue" "Items" .Overdue "Overdue" true)}}
+{{template "tasks" (dict "Title" "Due today" "Items" .Today)}}
+{{template "button" (dict "Label" "My tasks" "URL" .URL)}}
+{{end -}}
 
-{% block footer_note %}Daily digest, sent at 07:00 {{ timezone }} on days you have tasks due.{% endblock %}
+{{define "footer_note"}}Daily digest, sent at 07:00 {{.Timezone}} on days you have tasks due.{{end -}}

@@ -1,0 +1,688 @@
+package accounts
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"uuid"
+
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/inertia"
+	"go.laravel.com/model"
+	"go.laravel.com/pagination"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/handlers/lookups"
+	"app/models"
+	"app/tenancy"
+	"app/transfer"
+)
+
+type AccountFilters struct {
+	Q     *string    `json:"q"`
+	Owner *uuid.UUID `json:"owner"`
+	Page  int        `json:"page"`
+}
+
+func (f *AccountFilters) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Q, rule.Max(128)),
+		rule.Field(&f.Page, rule.Min(1)),
+	)
+}
+
+func (f AccountFilters) appended() url.Values {
+	values := url.Values{}
+	if f.Q != nil {
+		values.Set("q", *f.Q)
+	}
+	if f.Owner != nil {
+		values.Set("owner", f.Owner.String())
+	}
+
+	return values
+}
+
+type OrganizationForm struct {
+	Name    string     `json:"name"`
+	Website *string    `json:"website"`
+	Email   *string    `json:"email" transform:"lowercase"`
+	Phone   *string    `json:"phone"`
+	City    *string    `json:"city"`
+	Country *string    `json:"country" transform:"uppercase"`
+	OwnerID *uuid.UUID `json:"owner_id"`
+	Notes   *string    `json:"notes"`
+}
+
+func (f *OrganizationForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required, rule.Max(256)),
+		rule.Field(&f.Website, rule.URL, rule.Max(256)),
+		rule.Field(&f.Email, rule.Email, rule.Max(256)),
+		rule.Field(&f.Phone, rule.Max(16), rule.Regex(`\A\+?[0-9 ]{6,16}\z`)),
+		rule.Field(&f.City, rule.Max(128)),
+		rule.Field(&f.Country, lookups.Matches(`\A[A-Z]{2}\z`)),
+		rule.Field(&f.Notes, rule.Max(10000)),
+	)
+}
+
+func (f OrganizationForm) values() db.Values {
+	return db.Values{
+		"name":     f.Name,
+		"website":  f.Website,
+		"email":    f.Email,
+		"phone":    f.Phone,
+		"city":     f.City,
+		"country":  f.Country,
+		"owner_id": f.OwnerID,
+		"notes":    f.Notes,
+	}
+}
+
+type ContactForm struct {
+	FirstName      string     `json:"first_name"`
+	LastName       *string    `json:"last_name"`
+	JobTitle       *string    `json:"job_title"`
+	Email          *string    `json:"email" transform:"lowercase"`
+	Phone          *string    `json:"phone"`
+	OrganizationID *uuid.UUID `json:"organization_id"`
+	PartnerID      *uuid.UUID `json:"partner_id"`
+	OwnerID        *uuid.UUID `json:"owner_id"`
+	Notes          *string    `json:"notes"`
+}
+
+func (f *ContactForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.FirstName, rule.Required, rule.Max(128)),
+		rule.Field(&f.LastName, rule.Max(128)),
+		rule.Field(&f.JobTitle, rule.Max(128)),
+		rule.Field(&f.Email, rule.Email, rule.Max(256)),
+		rule.Field(&f.Phone, rule.Max(16), rule.Regex(`\A\+?[0-9 ]{6,16}\z`)),
+		rule.Field(&f.Notes, rule.Max(10000)),
+	)
+}
+
+func (f ContactForm) values() db.Values {
+	return db.Values{
+		"first_name":      f.FirstName,
+		"last_name":       f.LastName,
+		"job_title":       f.JobTitle,
+		"email":           f.Email,
+		"phone":           f.Phone,
+		"organization_id": f.OrganizationID,
+		"partner_id":      f.PartnerID,
+		"owner_id":        f.OwnerID,
+		"notes":           f.Notes,
+	}
+}
+
+func IndexOrganizations(r *web.Request) *web.Response {
+	tenant, filters, err := tenantAndFilters(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var organizations *pagination.Paginator[models.Organization]
+	var members []lookups.Choice
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		page, err := organizationListing(tenant, filters).With("owner").Paginate(ctx, r.Page(50))
+		if err != nil {
+			return err
+		}
+		organizations = page.Appends(filters.appended())
+
+		members, err = lookups.Members(ctx, tenant)
+
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("organizations/Index", inertia.Props{
+		"organizations": organizations,
+		"members":       members,
+		"filters":       filters,
+	})
+}
+
+func ExportOrganizations(r *web.Request) *web.Response {
+	tenant, filters, err := tenantAndFilters(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	export := transfer.ExportQuery{Format: transfer.FormatCSV}
+	if err := r.QueryInto(&export); err != nil {
+		return web.Fail(err)
+	}
+
+	records, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.Organization, error) {
+		return organizationListing(tenant, filters).With("owner").Limit(transfer.MaxExportRows).Get(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return transfer.Download(r, tenant, models.TransferOrganizations, export.Format, transfer.NewExporter(tenant).Organizations(records))
+}
+
+func ShowOrganization(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := lookups.RouteID(r, "organization")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	props := inertia.Props{}
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		organization, err := findOrganization(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+		if err := model.Load(ctx, &organization, "owner"); err != nil {
+			return err
+		}
+
+		contacts, err := model.Query[models.Contact]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("organization_id", organization.ID).
+			Scope(models.LiveContacts).
+			OrderBy("first_name").
+			OrderBy("id").
+			Get(ctx)
+		if err != nil {
+			return err
+		}
+
+		deals, err := model.Query[models.Deal]().
+			With("pipeline_stage", "owner").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("organization_id", organization.ID).
+			Scope(models.LiveDeals).
+			OrderByDesc("created_at").
+			OrderByDesc("id").
+			Get(ctx)
+		if err != nil {
+			return err
+		}
+
+		dealIDs := make([]uuid.UUID, 0, len(deals))
+		for _, deal := range deals {
+			dealIDs = append(dealIDs, deal.ID)
+		}
+
+		activities, err := model.Query[models.Activity]().
+			With("creator", "assignee", "deal").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			Scope(models.LiveActivities).
+			WhereGroup(func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+				return q.WhereEq("organization_id", organization.ID).
+					OrWhereGroup(func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+						return q.WhereIn("deal_id", dealIDs)
+					})
+			}).
+			OrderByDesc("created_at").
+			OrderByDesc("id").
+			Limit(100).
+			Get(ctx)
+		if err != nil {
+			return err
+		}
+
+		choices, err := lookups.Load(ctx, tenant)
+		if err != nil {
+			return err
+		}
+
+		props["organization"] = organization
+		props["contacts"] = contacts
+		props["deals"] = deals
+		props["activities"] = activities
+		props["lookups"] = choices
+
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("organizations/Show", props)
+}
+
+func StoreOrganization(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[OrganizationForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	organization := models.Organization{
+		WorkspaceID: tenant.WorkspaceID,
+		Name:        form.Name,
+		Website:     form.Website,
+		Email:       form.Email,
+		Phone:       form.Phone,
+		City:        form.City,
+		Country:     form.Country,
+		OwnerID:     form.OwnerID,
+		Notes:       form.Notes,
+	}
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		if err := lookups.EnsureMember(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
+			return err
+		}
+
+		return model.Create(ctx, &organization)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", organization.Name+" added.")
+
+	return web.Redirect(tenant.Path("/organizations/" + organization.ID.String()))
+}
+
+func UpdateOrganization(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := lookups.RouteID(r, "organization")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[OrganizationForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		if err := lookups.EnsureMember(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
+			return err
+		}
+
+		organization, err := findOrganization(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+
+		return model.Update(ctx, &organization, form.values())
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Organization saved.")
+
+	return web.Back()
+}
+
+func DestroyOrganization(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := lookups.RouteID(r, "organization")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		organization, err := findOrganization(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+
+		open, err := model.Query[models.Deal]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("organization_id", organization.ID).
+			Scope(models.OpenDeals).
+			Count(ctx)
+		if err != nil {
+			return err
+		}
+		if open > 0 {
+			return lookups.Invalid("organization", fmt.Sprintf("Close or move its %d open deals first.", open))
+		}
+
+		return model.Update(ctx, &organization, db.Values{"deleted_at": date.Now(ctx)})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Organization deleted.")
+
+	return web.Redirect(tenant.Path("/organizations"))
+}
+
+func IndexContacts(r *web.Request) *web.Response {
+	tenant, filters, err := tenantAndFilters(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var contacts *pagination.Paginator[models.Contact]
+	var choices lookups.Lookups
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		page, err := contactListing(tenant, filters).With("organization", "partner", "owner").Paginate(ctx, r.Page(50))
+		if err != nil {
+			return err
+		}
+		contacts = page.Appends(filters.appended())
+
+		choices, err = lookups.Load(ctx, tenant)
+
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("contacts/Index", inertia.Props{
+		"contacts": contacts,
+		"lookups":  choices,
+		"filters":  filters,
+	})
+}
+
+func ExportContacts(r *web.Request) *web.Response {
+	tenant, filters, err := tenantAndFilters(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	export := transfer.ExportQuery{Format: transfer.FormatCSV}
+	if err := r.QueryInto(&export); err != nil {
+		return web.Fail(err)
+	}
+
+	records, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.Contact, error) {
+		return contactListing(tenant, filters).
+			With("organization", "partner", "owner").
+			Limit(transfer.MaxExportRows).
+			Get(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return transfer.Download(r, tenant, models.TransferContacts, export.Format, transfer.NewExporter(tenant).Contacts(records))
+}
+
+func ShowContact(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := lookups.RouteID(r, "contact")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	props := inertia.Props{}
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		contact, err := findContact(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+		if err := model.Load(ctx, &contact, "organization", "partner", "owner"); err != nil {
+			return err
+		}
+
+		deals, err := model.Query[models.Deal]().
+			With("pipeline_stage", "owner", "organization").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("contact_id", contact.ID).
+			Scope(models.LiveDeals).
+			OrderByDesc("created_at").
+			OrderByDesc("id").
+			Get(ctx)
+		if err != nil {
+			return err
+		}
+
+		activities, err := model.Query[models.Activity]().
+			With("creator", "assignee", "deal").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			Scope(models.LiveActivities).
+			WhereEq("contact_id", contact.ID).
+			OrderByDesc("created_at").
+			OrderByDesc("id").
+			Limit(100).
+			Get(ctx)
+		if err != nil {
+			return err
+		}
+
+		choices, err := lookups.Load(ctx, tenant)
+		if err != nil {
+			return err
+		}
+
+		props["contact"] = contact
+		props["deals"] = deals
+		props["activities"] = activities
+		props["lookups"] = choices
+
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("contacts/Show", props)
+}
+
+func StoreContact(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[ContactForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	contact := models.Contact{
+		WorkspaceID:    tenant.WorkspaceID,
+		OrganizationID: form.OrganizationID,
+		PartnerID:      form.PartnerID,
+		FirstName:      form.FirstName,
+		LastName:       form.LastName,
+		JobTitle:       form.JobTitle,
+		Email:          form.Email,
+		Phone:          form.Phone,
+		OwnerID:        form.OwnerID,
+		Notes:          form.Notes,
+	}
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		if err := ensureContactReferences(ctx, tenant, form); err != nil {
+			return err
+		}
+
+		return model.Create(ctx, &contact)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", contact.FullName()+" added.")
+
+	return web.Back()
+}
+
+func UpdateContact(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := lookups.RouteID(r, "contact")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[ContactForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		if err := ensureContactReferences(ctx, tenant, form); err != nil {
+			return err
+		}
+
+		contact, err := findContact(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+
+		return model.Update(ctx, &contact, form.values())
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Contact saved.")
+
+	return web.Back()
+}
+
+func DestroyContact(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := lookups.RouteID(r, "contact")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		contact, err := findContact(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+
+		open, err := model.Query[models.Deal]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("contact_id", contact.ID).
+			Scope(models.OpenDeals).
+			Count(ctx)
+		if err != nil {
+			return err
+		}
+		if open > 0 {
+			return lookups.Invalid("contact", fmt.Sprintf("They are the contact on %d open deals. Change those first.", open))
+		}
+
+		return model.Update(ctx, &contact, db.Values{"deleted_at": date.Now(ctx)})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Contact deleted.")
+
+	return web.Redirect(tenant.Path("/contacts"))
+}
+
+func tenantAndFilters(r *web.Request) (tenancy.Tenant, AccountFilters, error) {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return tenant, AccountFilters{}, err
+	}
+
+	filters := AccountFilters{Page: 1}
+	err = r.QueryInto(&filters)
+
+	return tenant, filters, err
+}
+
+func organizationListing(tenant tenancy.Tenant, filters AccountFilters) *model.Builder[models.Organization] {
+	return model.Query[models.Organization]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.LiveOrganizations).
+		When(filters.Q != nil, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+			pattern := lookups.Containing(*filters.Q)
+
+			return q.WhereGroup(func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+				return q.WhereLike("name", pattern, false).
+					OrWhereLike("city", pattern, false).
+					OrWhereLike("email", pattern, false)
+			})
+		}).
+		When(filters.Owner != nil, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+			return q.WhereEq("owner_id", *filters.Owner)
+		}).
+		OrderBy("name").
+		OrderBy("id")
+}
+
+func contactListing(tenant tenancy.Tenant, filters AccountFilters) *model.Builder[models.Contact] {
+	return model.Query[models.Contact]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.LiveContacts).
+		When(filters.Q != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
+			pattern := lookups.Containing(*filters.Q)
+
+			return q.WhereGroup(func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
+				return q.WhereLike("first_name", pattern, false).
+					OrWhereLike("last_name", pattern, false).
+					OrWhereLike("email", pattern, false).
+					OrWhereLike("phone", pattern, false)
+			})
+		}).
+		When(filters.Owner != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
+			return q.WhereEq("owner_id", *filters.Owner)
+		}).
+		OrderBy("first_name").
+		OrderBy("id")
+}
+
+func ensureContactReferences(ctx context.Context, tenant tenancy.Tenant, form ContactForm) error {
+	if err := lookups.EnsureMember(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
+		return err
+	}
+	if err := lookups.EnsureOrganization(ctx, tenant, form.OrganizationID); err != nil {
+		return err
+	}
+
+	return lookups.EnsurePartner(ctx, tenant, form.PartnerID)
+}
+
+func findOrganization(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Organization, error) {
+	return model.Query[models.Organization]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", id).
+		Scope(models.LiveOrganizations).
+		First(ctx)
+}
+
+func findContact(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Contact, error) {
+	return model.Query[models.Contact]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", id).
+		Scope(models.LiveContacts).
+		First(ctx)
+}

@@ -1,14 +1,14 @@
 # Noria CRM
 
 Deals, pipelines, organizations, contacts, reseller partners and their commission, the product
-catalogue, and the tasks that keep it all moving. Built on Laravel for Rust with Inertia and React,
+catalogue, and the tasks that keep it all moving. Built on Laravel for Go with Inertia and React,
 in workspaces so a team shares one and a second business can have its own.
 
 The PHP version this replaces is archived at `norialabs/crm-legacy`.
 
 ## Running it locally
 
-You need Rust 1.99 or later, Node 24, Postgres 18 or later, and the Laravel CLI from
+You need Go 1.27 or later, Node 24, Postgres 18 or later, and the Laravel CLI 0.4 or later from
 `curl -fsSL https://laravel.com/install.sh | sh`. The Composer-installed `laravel` command has the
 same name, so put `~/.laravel/bin` first on your `PATH` or call it by its full path.
 
@@ -23,7 +23,7 @@ those passwords instead of building a second workspace, and it refuses to run in
 
 ## Email and Telegram
 
-Every email is a queued mailable in `src/mail.rs`, rendered from `resources/views/mail/` on a shared
+Every email is a queued mailable in `mails/mails.go`, rendered from `resources/views/mail/` on a shared
 layout and components, with a plain-text version generated from the same view. `MAIL_MAILER=log`
 writes them to the log locally; set `MAIL_MAILER=resend` and `RESEND_API_KEY` to send for real.
 While developing, `/dev/mail` lists a preview of each one (it is a 404 in production).
@@ -40,7 +40,7 @@ While developing, `/dev/mail` lists a preview of each one (it is a 404 in produc
 | Commission paid | Commission is marked paid, to the partner's email |
 | Task digest | 07:00 in the workspace's timezone, to anyone with tasks due |
 
-Telegram goes through `src/telegram.rs`. To switch it on:
+Telegram goes through `telegram/`. To switch it on:
 
 1. Create a bot with @BotFather and put its token in `TELEGRAM_BOT_TOKEN`.
 2. For server errors, put your ops chat's ID in `TELEGRAM_OPS_CHAT`. Every 5xx is sent there, at
@@ -56,13 +56,13 @@ Telegram goes through `src/telegram.rs`. To switch it on:
 Everything runs locally before a push:
 
 ```shell
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+test -z "$(gofmt -l .)"
+go vet ./...
+go test ./...
 npm run types:check && npm run check && npm run build
 ```
 
-CI runs formatting, clippy, the unit tests, the frontend checks and build, and a check that
+CI runs formatting, vet, the unit tests, the frontend checks and build, and a check that
 `.env.example` carries no secret values. The database suite does not run in CI.
 
 ## Deploying
@@ -70,9 +70,10 @@ CI runs formatting, clippy, the unit tests, the frontend checks and build, and a
 Not deployed yet, and putting it on a server is a decision rather than a step. Everything it
 needs is here.
 
-`docker build -t noria-crm .` produces one image, about 72 MB: the release binary, the built
-assets and the views on a distroless base, running as a non-root user with nothing else inside, not
-even a shell. The same image plays every part, chosen by its command:
+`docker build -t noria-crm .` produces one image, about 41 MB: the static binary, with its views,
+migrations and time zone data built in, the built assets, CA certificates and the MIME types table, on
+an empty base, running as a non-root user with nothing else inside, not even a shell. The same image
+plays every part, chosen by its command:
 
 | Service | Command | Does |
 | --- | --- | --- |

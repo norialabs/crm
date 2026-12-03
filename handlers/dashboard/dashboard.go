@@ -1,0 +1,283 @@
+package dashboard
+
+import (
+	"context"
+	"time"
+	"uuid"
+
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/inertia"
+	"go.laravel.com/model"
+	"go.laravel.com/web"
+
+	"app/models"
+	"app/tenancy"
+)
+
+type Pipeline struct {
+	OpenDeals          int64 `json:"open_deals"`
+	OpenValueMinor     int64 `json:"open_value_minor"`
+	WeightedValueMinor int64 `json:"weighted_value_minor"`
+}
+
+type Closed struct {
+	WonDeals      int64 `json:"won_deals"`
+	WonValueMinor int64 `json:"won_value_minor"`
+	LostDeals     int64 `json:"lost_deals"`
+}
+
+type Cycle struct {
+	WonDeals         int64    `json:"won_deals"`
+	LostDeals        int64    `json:"lost_deals"`
+	AverageWonMinor  int64    `json:"average_won_minor"`
+	AverageCycleDays *float64 `json:"average_cycle_days"`
+}
+
+type MonthTotal struct {
+	Month         date.Date `json:"month"`
+	WonDeals      int64     `json:"won_deals"`
+	WonValueMinor int64     `json:"won_value_minor"`
+}
+
+type StageTotal struct {
+	PipelineID  uuid.UUID `json:"pipeline_id"`
+	Pipeline    string    `json:"pipeline"`
+	StageID     uuid.UUID `json:"stage_id"`
+	Stage       string    `json:"stage"`
+	Probability int16     `json:"probability"`
+	Deals       int64     `json:"deals"`
+	ValueMinor  int64     `json:"value_minor"`
+}
+
+type PartnerTotal struct {
+	PartnerID      uuid.UUID `json:"partner_id"`
+	Partner        string    `json:"partner"`
+	WonDeals       int64     `json:"won_deals"`
+	WonValueMinor  int64     `json:"won_value_minor"`
+	OpenValueMinor int64     `json:"open_value_minor"`
+}
+
+type Periods struct {
+	MonthStart   time.Time `json:"month_start"`
+	QuarterStart time.Time `json:"quarter_start"`
+	Timezone     string    `json:"timezone"`
+}
+
+const closedSince = `SELECT count(*) FILTER (WHERE status = 'won')::bigint AS won_deals,
+        coalesce(sum(value_minor) FILTER (WHERE status = 'won'), 0)::bigint AS won_value_minor,
+        count(*) FILTER (WHERE status = 'lost')::bigint AS lost_deals
+ FROM deals
+ WHERE workspace_id = ? AND deleted_at IS NULL AND closed_at >= ?`
+
+func Show(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	zone, err := time.LoadLocation(tenant.Timezone)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	now := date.Now(r).UTC()
+	today := date.Of(now.In(zone))
+	firstOfMonth := date.Date{Year: today.Year, Month: today.Month, Day: 1}
+	quarterMonth := (today.Month-1)/3*3 + 1
+
+	monthStart := midnight(firstOfMonth, zone).UTC()
+	quarterStart := midnight(date.Date{Year: today.Year, Month: quarterMonth, Day: 1}, zone).UTC()
+	ninetyDaysAgo := now.AddDate(0, 0, -90)
+	sixMonthsAgo := midnight(firstOfMonth.AddMonths(-5), zone).UTC()
+	todayEnd := midnight(today.AddDays(1), zone).UTC()
+	fortnight := date.Of(now.AddDate(0, 0, 14).In(zone))
+	workspaceID := tenant.WorkspaceID
+
+	props, err := tenancy.RunValue(r, workspaceID, func(ctx context.Context) (inertia.Props, error) {
+		pipeline, err := db.SelectOne[Pipeline](ctx,
+			`SELECT count(*)::bigint AS open_deals,
+			        coalesce(sum(d.value_minor), 0)::bigint AS open_value_minor,
+			        coalesce(sum(d.value_minor * s.probability / 100), 0)::bigint AS weighted_value_minor
+			 FROM deals d
+			 JOIN pipeline_stages s ON s.workspace_id = d.workspace_id AND s.id = d.pipeline_stage_id
+			 WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = 'open'`,
+			workspaceID)
+		if err != nil {
+			return nil, err
+		}
+
+		thisMonth, err := db.SelectOne[Closed](ctx, closedSince, workspaceID, monthStart)
+		if err != nil {
+			return nil, err
+		}
+
+		thisQuarter, err := db.SelectOne[Closed](ctx, closedSince, workspaceID, quarterStart)
+		if err != nil {
+			return nil, err
+		}
+
+		cycle, err := db.SelectOne[Cycle](ctx,
+			`SELECT count(*) FILTER (WHERE status = 'won')::bigint AS won_deals,
+			        count(*) FILTER (WHERE status = 'lost')::bigint AS lost_deals,
+			        coalesce(avg(value_minor) FILTER (WHERE status = 'won'), 0)::bigint AS average_won_minor,
+			        (avg(extract(epoch FROM closed_at - created_at)) FILTER (WHERE status = 'won') / 86400)::float8
+			            AS average_cycle_days
+			 FROM deals
+			 WHERE workspace_id = ? AND deleted_at IS NULL AND closed_at >= ?`,
+			workspaceID, ninetyDaysAgo)
+		if err != nil {
+			return nil, err
+		}
+
+		months, err := db.Select[MonthTotal](ctx,
+			`SELECT date_trunc('month', closed_at AT TIME ZONE ?)::date AS month,
+			        count(*)::bigint AS won_deals,
+			        coalesce(sum(value_minor), 0)::bigint AS won_value_minor
+			 FROM deals
+			 WHERE workspace_id = ? AND deleted_at IS NULL AND status = 'won'
+			   AND closed_at >= ?
+			 GROUP BY 1
+			 ORDER BY 1`,
+			tenant.Timezone, workspaceID, sixMonthsAgo)
+		if err != nil {
+			return nil, err
+		}
+
+		stages, err := db.Select[StageTotal](ctx,
+			`SELECT p.id AS pipeline_id, p.name AS pipeline, s.id AS stage_id, s.name AS stage, s.probability,
+			        count(d.id)::bigint AS deals,
+			        coalesce(sum(d.value_minor), 0)::bigint AS value_minor
+			 FROM pipeline_stages s
+			 JOIN pipelines p ON p.workspace_id = s.workspace_id AND p.id = s.pipeline_id
+			 LEFT JOIN deals d ON d.workspace_id = s.workspace_id AND d.pipeline_stage_id = s.id
+			      AND d.deleted_at IS NULL AND d.status = 'open'
+			 WHERE s.workspace_id = ? AND s.archived_at IS NULL AND p.archived_at IS NULL
+			 GROUP BY p.id, p.name, p.position, s.id, s.name, s.probability, s.position
+			 ORDER BY p.position, p.id, s.position, s.id`,
+			workspaceID)
+		if err != nil {
+			return nil, err
+		}
+
+		partners, err := db.Select[PartnerTotal](ctx,
+			`SELECT pa.id AS partner_id, pa.name AS partner,
+			        count(d.id) FILTER (WHERE d.status = 'won' AND d.closed_at >= ?)::bigint
+			            AS won_deals,
+			        coalesce(sum(d.value_minor) FILTER (WHERE d.status = 'won' AND d.closed_at >= ?), 0)
+			            ::bigint AS won_value_minor,
+			        coalesce(sum(d.value_minor) FILTER (WHERE d.status = 'open'), 0)::bigint AS open_value_minor
+			 FROM partners pa
+			 LEFT JOIN deals d ON d.workspace_id = pa.workspace_id AND d.partner_id = pa.id AND d.deleted_at IS NULL
+			 WHERE pa.workspace_id = ? AND pa.deleted_at IS NULL
+			 GROUP BY pa.id, pa.name
+			 HAVING count(d.id) > 0
+			 ORDER BY won_value_minor DESC, open_value_minor DESC, pa.id
+			 LIMIT 6`,
+			quarterStart, quarterStart, workspaceID)
+		if err != nil {
+			return nil, err
+		}
+
+		commissionOwed, err := db.SelectOne[int64](ctx,
+			`SELECT coalesce(sum(amount_minor), 0)::bigint FROM commissions
+			 WHERE workspace_id = ? AND status IN ('accrued', 'approved')`,
+			workspaceID)
+		if err != nil {
+			return nil, err
+		}
+
+		myTasks, err := model.Query[models.Activity]().
+			With("deal", "organization", "contact", "partner").
+			WhereEq("workspace_id", workspaceID).
+			Scope(models.OpenTasks).
+			WhereEq("assignee_id", tenant.UserID).
+			WhereLt("due_at", todayEnd).
+			OrderBy("due_at").
+			OrderBy("id").
+			Limit(10).
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		staleIDs, err := db.Select[uuid.UUID](ctx,
+			`SELECT d.id FROM deals d
+			 JOIN pipeline_stages s ON s.workspace_id = d.workspace_id AND s.id = d.pipeline_stage_id
+			 WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = 'open'
+			   AND s.rot_days IS NOT NULL AND d.stage_entered_at < now() - make_interval(days => s.rot_days)
+			 ORDER BY d.stage_entered_at, d.id
+			 LIMIT 8`,
+			workspaceID)
+		if err != nil {
+			return nil, err
+		}
+
+		stale, err := model.Query[models.Deal]().
+			With("pipeline_stage", "organization", "owner").
+			WhereEq("workspace_id", workspaceID).
+			WhereIn("id", staleIDs).
+			OrderBy("stage_entered_at").
+			OrderBy("id").
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		closing, err := model.Query[models.Deal]().
+			With("pipeline_stage", "organization", "owner").
+			WhereEq("workspace_id", workspaceID).
+			Scope(models.OpenDeals).
+			WhereLe("expected_close_on", fortnight).
+			OrderBy("expected_close_on").
+			OrderBy("id").
+			Limit(8).
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		return inertia.Props{
+			"pipeline":        pipeline,
+			"this_month":      thisMonth,
+			"this_quarter":    thisQuarter,
+			"cycle":           cycle,
+			"months":          months,
+			"stages":          stages,
+			"partners":        partners,
+			"commission_owed": commissionOwed,
+			"my_tasks":        myTasks,
+			"stale":           stale,
+			"closing":         closing,
+			"periods":         Periods{MonthStart: monthStart, QuarterStart: quarterStart, Timezone: tenant.Timezone},
+		}, nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("Dashboard", props)
+}
+
+// time.Date can land either side of a DST gap or fold at midnight, and a period starts at the day's first instant...
+func midnight(day date.Date, zone *time.Location) time.Time {
+	t := time.Date(day.Year, day.Month, day.Day, 0, 0, 0, 0, zone)
+	if date.Of(t) != day {
+		_, end := t.ZoneBounds()
+
+		return end
+	}
+
+	start, _ := t.ZoneBounds()
+	if start.IsZero() {
+		return t
+	}
+
+	_, offset := t.Zone()
+	_, previous := start.Add(-time.Nanosecond).Zone()
+	if earlier := t.Add(-time.Duration(previous-offset) * time.Second); previous > offset && earlier.Before(start) {
+		return earlier
+	}
+
+	return t
+}

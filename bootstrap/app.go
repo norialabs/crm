@@ -1,0 +1,124 @@
+package bootstrap
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strings"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/auth"
+	"go.laravel.com/config"
+	"go.laravel.com/db"
+	"go.laravel.com/db/postgres"
+	"go.laravel.com/inertia"
+	"go.laravel.com/model"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/commands"
+	"app/database/migrations"
+	"app/database/schema"
+	"app/database/seeders"
+	"app/jobs"
+	"app/listeners"
+	"app/models"
+	"app/resources"
+	"app/routes"
+	"app/services"
+	"app/telegram"
+	"app/tenancy"
+)
+
+func Options() laravel.Options {
+	var proxies []string
+
+	return laravel.Options{
+		Configure: func(cfg *config.Config, env *config.Env) {
+			proxies = env.List("TRUSTED_PROXIES")
+			configureMail(cfg, env)
+		},
+		Routes: laravel.Routes{
+			Web:      routes.Web,
+			API:      routes.API,
+			Channels: routes.Channels,
+			Health:   "/up",
+		},
+		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			if len(proxies) > 0 {
+				m.Proxies = proxies
+			}
+
+			m.Web.Append(auth.Session[models.User]{})
+
+			m.Web.Append(inertia.Middleware{
+				Share:          share,
+				ErrorPage:      "Error",
+				EncryptHistory: true,
+			})
+		},
+		Views:    resources.Views,
+		Password: rule.Password.Min(10),
+		Errors:   web.Errors{Report: telegram.ReportFailure},
+		Register: registerMail,
+
+		Drivers:    []db.Driver{postgres.Driver},
+		Migrations: migrations.All,
+		Schema:     schema.Dumps,
+		Seeders:    seeders.All,
+
+		Commands:  commands.All,
+		Schedule:  commands.Schedule,
+		Listeners: listeners.All,
+		Jobs:      jobs.All,
+
+		Services: laravel.BuildServices(services.New),
+	}
+}
+
+type seat struct {
+	Slug string      `json:"slug"`
+	Name string      `json:"name"`
+	Role models.Role `json:"role"`
+}
+
+func share(r *web.Request) (inertia.Props, error) {
+	user := models.CurrentUser(r)
+
+	return inertia.Props{
+		"name":      config.From(r).App.Name,
+		"auth.user": user,
+		"tenant":    (*tenancy.Tenant)(nil),
+		"seats": inertia.Lazy(func(ctx context.Context) ([]seat, error) {
+			if user == nil {
+				return []seat{}, nil
+			}
+
+			return seats(ctx, *user)
+		}),
+	}, nil
+}
+
+func seats(ctx context.Context, user models.User) ([]seat, error) {
+	memberships, err := tenancy.AsUser(ctx, user.ID, func(ctx context.Context) ([]models.Membership, error) {
+		return model.Query[models.Membership]().
+			With("workspace").
+			WhereEq("user_id", user.ID).
+			Scope(models.LiveMemberships).
+			Get(ctx)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]seat, 0, len(memberships))
+	for _, membership := range memberships {
+		result = append(result, seat{Slug: membership.Workspace.Slug, Name: membership.Workspace.Name, Role: membership.Role})
+	}
+
+	slices.SortStableFunc(result, func(a, b seat) int {
+		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+
+	return result, nil
+}
