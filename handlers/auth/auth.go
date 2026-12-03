@@ -34,7 +34,6 @@ import (
 	"app/models"
 	"app/money"
 	"app/notifications"
-	"app/sso"
 	"app/tenancy"
 )
 
@@ -840,16 +839,6 @@ const (
 )
 
 func finishSignIn(r *web.Request, user models.User) *web.Response {
-	enforced, err := ssoRequired(r, user.Email)
-	if err != nil {
-		return web.Fail(err)
-	}
-	if enforced {
-		inertia.Flash(r, "status", "Your workspace signs in through your company's identity provider.")
-
-		return web.Redirect(urls.To(r, "/sso"))
-	}
-
 	needsFactor, err := secondFactorRequired(r, user)
 	if err != nil {
 		return web.Fail(err)
@@ -1416,137 +1405,4 @@ func DestroyOtherSessions(r *web.Request) *web.Response {
 	inertia.Flash(r, "toast", "Every other device is signed out.")
 
 	return web.Back()
-}
-
-const ssoAttemptKey = "sso_attempt"
-
-type SSOStart struct {
-	Email string `json:"email" transform:"lowercase"`
-}
-
-func (f *SSOStart) Rules() validation.Rules {
-	return validation.For(f, rule.Field(&f.Email, rule.Required, rule.Email, rule.Max(256)))
-}
-
-type ssoAttempt struct {
-	sso.Attempt
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-}
-
-func ShowSSO(r *web.Request) *web.Response {
-	return inertia.Render("auth/SSO")
-}
-
-func StartSSO(r *web.Request) *web.Response {
-	form, err := r.Validate[SSOStart]()
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	connection, found, err := connectionFor(r, form.Email)
-	if err != nil {
-		return web.Fail(err)
-	}
-	if !found {
-		return web.Invalid("email", "Single sign-on isn't set up for this email's domain. Sign in another way.")
-	}
-
-	provider, err := sso.Discover(r, connection.Issuer)
-	if err != nil {
-		return web.Invalid("email", "Your identity provider couldn't be reached. Try again shortly.")
-	}
-
-	attempt := sso.Begin(connection.Issuer)
-	r.Session().Put(ssoAttemptKey, ssoAttempt{Attempt: attempt, WorkspaceID: connection.WorkspaceID})
-
-	return inertia.Location(attempt.AuthorizationURL(provider, connection.ClientID, ssoRedirect(r), form.Email))
-}
-
-func SSOCallback(r *web.Request) *web.Response {
-	pending, ok := r.Session().Pull[ssoAttempt](ssoAttemptKey)
-	query := r.URL.Query()
-	if !ok || query.Get("state") == "" || query.Get("state") != pending.State {
-		inertia.Flash(r, "status", "That sign-in expired. Start again.")
-
-		return web.Redirect(urls.To(r, "/sso"))
-	}
-	if query.Get("error") != "" || query.Get("code") == "" {
-		inertia.Flash(r, "status", "Your identity provider didn't sign you in.")
-
-		return web.Redirect(urls.To(r, "/sso"))
-	}
-
-	connection, err := tenancy.RunValue(r, pending.WorkspaceID, func(ctx context.Context) (models.SSOConnection, error) {
-		return model.Query[models.SSOConnection]().WhereEq("workspace_id", pending.WorkspaceID).First(ctx)
-	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	provider, err := sso.Discover(r, connection.Issuer)
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	identity, err := sso.Finish(r, provider, pending.Attempt, connection.ClientID, connection.ClientSecret.Value, ssoRedirect(r), query.Get("code"), date.Now(r))
-	if err != nil {
-		inertia.Flash(r, "status", "Your identity provider's answer couldn't be verified.")
-
-		return web.Redirect(urls.To(r, "/sso"))
-	}
-	if !strings.HasSuffix(identity.Email, "@"+strings.ToLower(connection.EmailDomain)) {
-		inertia.Flash(r, "status", "That account's email isn't on this workspace's domain.")
-
-		return web.Redirect(urls.To(r, "/sso"))
-	}
-
-	user, err := model.Query[models.User]().WhereEq("email", identity.Email).First(r)
-	if db.IsNotFound(err) {
-		now := date.Now(r)
-		user = models.User{Name: identity.DisplayName(), Email: identity.Email, EmailVerifiedAt: &now}
-		err = model.Create(r, &user)
-	}
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	if _, err := actions.JoinWorkspace(r, connection.WorkspaceID, user, connection.DefaultRole); err != nil {
-		return web.Fail(err)
-	}
-
-	if err := auth.Login(r, &user, true); err != nil {
-		return web.Fail(err)
-	}
-	if err := tenancy.SwitchTo(r, user.ID, connection.WorkspaceID); err != nil {
-		return web.Fail(err)
-	}
-
-	return web.Redirect("/")
-}
-
-func connectionFor(ctx context.Context, email string) (models.SSOConnection, bool, error) {
-	at := strings.LastIndex(email, "@")
-	if at < 0 {
-		return models.SSOConnection{}, false, nil
-	}
-	domain := strings.ToLower(email[at+1:])
-
-	connection, err := tenancy.BySSODomain(ctx, domain, func(ctx context.Context) (models.SSOConnection, error) {
-		return model.Query[models.SSOConnection]().WhereRaw("lower(email_domain) = ?", domain).First(ctx)
-	})
-	if db.IsNotFound(err) {
-		return connection, false, nil
-	}
-
-	return connection, err == nil, err
-}
-
-func ssoRequired(ctx context.Context, email string) (bool, error) {
-	connection, found, err := connectionFor(ctx, email)
-
-	return found && connection.Enforced, err
-}
-
-func ssoRedirect(ctx context.Context) string {
-	return config.From(ctx).App.URL + "/sso/callback"
 }

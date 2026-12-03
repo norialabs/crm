@@ -31,7 +31,6 @@ import (
 	"app/handlers/products"
 	"app/handlers/quotes"
 	"app/handlers/records"
-	"app/handlers/scim"
 	"app/handlers/workspaces"
 	"app/models"
 	"app/tenancy"
@@ -56,9 +55,6 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/login/two-factor", authhandlers.VerifyChallenge)
 		route.Post("/login/passkey/options", authhandlers.PasskeyOptions)
 		route.Post("/login/passkey", authhandlers.PasskeySignIn)
-		route.Get("/sso", authhandlers.ShowSSO)
-		route.Post("/sso", authhandlers.StartSSO)
-		route.Get("/sso/callback", authhandlers.SSOCallback)
 	})
 
 	route.Get("/dev/mail", mailpreviews.Index)
@@ -253,8 +249,6 @@ func workspaceRoutes(route *routing.Router) {
 	route.Put("/webhooks/{webhook}", access.UpdateWebhook)
 	route.Delete("/webhooks/{webhook}", access.DestroyWebhook)
 	route.Post("/webhook-deliveries/{delivery}/retry", access.RetryDelivery)
-	route.Put("/sso", access.UpdateSSO)
-	route.Delete("/sso", access.DestroySSO)
 
 	route.Get("/settings/pipelines", pipelines.Index)
 	route.Get("/settings/imports", imports.History)
@@ -280,21 +274,4 @@ func Bare(route *routing.Router, cfg *config.Config) {
 	route.Get("/mcp", mcp.Refuse)
 	route.Middleware(api.Authenticate(events.SourceMCP, models.AbilityRead, models.AbilityWrite)).Post("/mcp", mcp.Handle)
 
-	route.Prefix("/scim/v2").
-		Middleware(api.Authenticate(events.SourceSCIM, models.AbilitySCIM)).
-		Group(func(route *routing.Router) {
-			route.Get("/ServiceProviderConfig", scim.ServiceProviderConfig)
-			route.Get("/ResourceTypes", scim.ResourceTypes)
-			route.Get("/Users", scim.ListUsers)
-			route.Post("/Users", scim.CreateUser)
-			route.Get("/Users/{user}", scim.ShowUser)
-			route.Put("/Users/{user}", scim.ReplaceUser)
-			route.Patch("/Users/{user}", scim.PatchUser)
-			route.Delete("/Users/{user}", scim.DeleteUser)
-			route.Get("/Groups", scim.ListGroups)
-			route.Post("/Groups", scim.CreateGroup)
-			route.Get("/Groups/{group}", scim.ShowGroup)
-			route.Patch("/Groups/{group}", scim.PatchGroup)
-			route.Delete("/Groups/{group}", scim.DeleteGroup)
-		})
 }

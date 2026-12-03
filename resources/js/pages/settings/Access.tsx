@@ -42,7 +42,7 @@ interface Token {
     id: string;
     name: string;
     prefix: string;
-    ability: 'read' | 'write' | 'scim';
+    ability: 'read' | 'write';
     last_used_at: string | null;
     expires_at: string | null;
     created_at: string;
@@ -69,26 +69,16 @@ interface WebhookView {
     deliveries: Delivery[];
 }
 
-interface SSO {
-    issuer: string;
-    client_id: string;
-    email_domain: string;
-    default_role: 'admin' | 'member';
-    enforced: boolean;
-}
-
 interface Props {
     visibility: Visibility;
     teams: TeamView[];
     members: Choice[];
     tokens: Token[];
     webhooks: WebhookView[];
-    sso: SSO | null;
     event_types: string[];
     can_manage: boolean;
     api_url: string;
     mcp_url: string;
-    scim_url: string;
 }
 
 const visibilities: Array<{ value: Visibility; label: string; hint: string }> = [
@@ -136,7 +126,6 @@ export default function AccessSettings(props: Props) {
                     />
                 )}
                 {props.can_manage && <WebhooksPanel webhooks={props.webhooks} eventTypes={props.event_types} />}
-                {props.can_manage && <SSOPanel sso={props.sso} scimUrl={props.scim_url} />}
             </div>
         </>
     );
@@ -663,117 +652,5 @@ function WebhookForm({
                 </Button>
             </div>
         </form>
-    );
-}
-
-function SSOPanel({ sso, scimUrl }: { sso: SSO | null; scimUrl: string }) {
-    const form = useForm({
-        issuer: sso?.issuer ?? '',
-        client_id: sso?.client_id ?? '',
-        client_secret: '',
-        email_domain: sso?.email_domain ?? '',
-        default_role: sso?.default_role ?? 'member',
-        enforced: sso?.enforced ?? false,
-    });
-    const callback = `${typeof window === 'undefined' ? '' : window.location.origin}/sso/callback`;
-
-    return (
-        <Panel title="Single sign-on and provisioning" note="OpenID Connect and SCIM 2.0">
-            <form
-                className="grid gap-3 sm:grid-cols-2"
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    form.transform((data) => ({ ...data, client_secret: data.client_secret || null }));
-                    form.put('/sso', {
-                        preserveScroll: true,
-                        onSuccess: () => form.setData('client_secret', ''),
-                    });
-                }}
-            >
-                <Field label="Issuer URL" error={form.errors.issuer} hint="Such as https://your-org.okta.com">
-                    <Input
-                        placeholder="https://your-org.okta.com"
-                        value={form.data.issuer}
-                        onChange={(event) => form.setData('issuer', event.target.value)}
-                    />
-                </Field>
-                <Field label="Email domain" error={form.errors.email_domain}>
-                    <Input
-                        placeholder="company.co.ke"
-                        value={form.data.email_domain}
-                        onChange={(event) => form.setData('email_domain', event.target.value)}
-                    />
-                </Field>
-                <Field label="Client ID" error={form.errors.client_id}>
-                    <Input
-                        placeholder="Client ID from your identity provider"
-                        value={form.data.client_id}
-                        onChange={(event) => form.setData('client_id', event.target.value)}
-                    />
-                </Field>
-                <Field
-                    label="Client secret"
-                    error={form.errors.client_secret}
-                    hint={sso ? 'Leave blank to keep the current secret.' : undefined}
-                >
-                    <Input
-                        placeholder="Client secret"
-                        type="password"
-                        value={form.data.client_secret}
-                        onChange={(event) => form.setData('client_secret', event.target.value)}
-                    />
-                </Field>
-                <Field label="New members join as">
-                    <Select
-                        value={form.data.default_role}
-                        onChange={(event) => form.setData('default_role', event.target.value as 'admin' | 'member')}
-                    >
-                        <option value="member">Member</option>
-                        <option value="admin">Admin</option>
-                    </Select>
-                </Field>
-                <label className="flex items-center gap-2 self-end pb-2 text-sm">
-                    <input
-                        type="checkbox"
-                        checked={form.data.enforced}
-                        onChange={(event) => form.setData('enforced', event.target.checked)}
-                    />
-                    Require single sign-on for this domain
-                </label>
-                <p className="text-xs text-muted-foreground sm:col-span-2">
-                    Redirect URI for your identity provider: <code className="figure text-foreground">{callback}</code>
-                </p>
-                <div className="flex justify-between gap-2 sm:col-span-2">
-                    {sso ? (
-                        <ConfirmButton
-                            icon={<Trash2 />}
-                            onConfirm={() => router.delete('/sso', { preserveScroll: true })}
-                        >
-                            Remove
-                        </ConfirmButton>
-                    ) : (
-                        <span />
-                    )}
-                    <Button type="submit" tone="primary" loading={form.processing}>
-                        Save
-                    </Button>
-                </div>
-            </form>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-                <p className="text-sm text-muted-foreground">
-                    SCIM base URL: <code className="figure text-foreground">{scimUrl}</code>. Create a SCIM token for
-                    your identity provider to add, update and remove members and teams.
-                </p>
-                <Button
-                    size="sm"
-                    icon={<KeyRound />}
-                    onClick={() =>
-                        router.post('/tokens', { name: 'SCIM provisioning', ability: 'scim' }, { preserveScroll: true })
-                    }
-                >
-                    Create SCIM token
-                </Button>
-            </div>
-        </Panel>
     );
 }

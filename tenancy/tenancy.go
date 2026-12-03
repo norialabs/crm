@@ -258,10 +258,6 @@ func ByTokenHash[T any](ctx context.Context, tokenHash string, work func(ctx con
 	return withSettingValue(ctx, "app.token_hash", tokenHash, work)
 }
 
-func BySSODomain[T any](ctx context.Context, domain string, work func(ctx context.Context) (T, error)) (T, error) {
-	return withSettingValue(ctx, "app.sso_domain", domain, work)
-}
-
 func System(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, error) {
 	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
 	if err != nil {

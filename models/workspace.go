@@ -77,7 +77,6 @@ type TokenAbility string
 const (
 	AbilityRead  TokenAbility = "read"
 	AbilityWrite TokenAbility = "write"
-	AbilitySCIM  TokenAbility = "scim"
 )
 
 type APIToken struct {
@@ -164,23 +163,6 @@ type WebhookDelivery struct {
 
 func (WebhookDelivery) TableName() string {
 	return "webhook_deliveries"
-}
-
-type SSOConnection struct {
-	ID           uuid.UUID               `json:"id"`
-	WorkspaceID  uuid.UUID               `json:"workspace_id"`
-	Issuer       string                  `json:"issuer"`
-	ClientID     string                  `json:"client_id"`
-	ClientSecret crypt.Encrypted[string] `json:"-"`
-	EmailDomain  string                  `json:"email_domain"`
-	DefaultRole  Role                    `json:"default_role" db:",default"`
-	Enforced     bool                    `json:"enforced" db:",default"`
-	CreatedAt    time.Time               `json:"created_at"`
-	UpdatedAt    time.Time               `json:"updated_at"`
-}
-
-func (SSOConnection) TableName() string {
-	return "sso_connections"
 }
 
 type Role string

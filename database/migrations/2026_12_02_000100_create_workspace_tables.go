@@ -16,8 +16,6 @@ func createWorkspaceTables(ctx context.Context) error {
         AS $$ SELECT coalesce(nullif(current_setting('app.viewer_scope', true), ''), 'everyone') $$`,
 		`CREATE FUNCTION app_token_hash() RETURNS text LANGUAGE sql STABLE
         AS $$ SELECT nullif(current_setting('app.token_hash', true), '') $$`,
-		`CREATE FUNCTION app_sso_domain() RETURNS text LANGUAGE sql STABLE
-        AS $$ SELECT nullif(current_setting('app.sso_domain', true), '') $$`,
 		`CREATE TABLE workspaces (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         name varchar(128) NOT NULL,
@@ -192,21 +190,6 @@ func createWorkspaceTables(ctx context.Context) error {
         CONSTRAINT webhook_endpoints_workspace_id_id_unique UNIQUE (workspace_id, id)
     )`,
 		`CREATE INDEX webhook_endpoints_workspace_id_creator_id_index ON webhook_endpoints (workspace_id, creator_id)`,
-		`CREATE TABLE sso_connections (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        issuer varchar(512) NOT NULL,
-        client_id varchar(256) NOT NULL,
-        client_secret text NOT NULL,
-        email_domain varchar(256) NOT NULL,
-        default_role varchar(16) NOT NULL DEFAULT 'member',
-        enforced boolean NOT NULL DEFAULT false,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL
-    )`,
-		`CREATE UNIQUE INDEX sso_connections_workspace_id_unique ON sso_connections (workspace_id)`,
-		`CREATE UNIQUE INDEX sso_connections_email_domain_unique ON sso_connections (lower(email_domain))`,
-		`CREATE POLICY sso_connections_by_domain ON sso_connections FOR SELECT USING (lower(email_domain) = app_sso_domain())`,
 		`CREATE TABLE imports (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -223,5 +206,5 @@ func createWorkspaceTables(ctx context.Context) error {
     )`,
 		`CREATE INDEX imports_workspace_id_created_at_index ON imports (workspace_id, created_at)`,
 		`CREATE INDEX imports_workspace_id_importer_id_index ON imports (workspace_id, importer_id)`,
-	}, "memberships", "invitations", "teams", "team_members", "api_tokens", "webhook_endpoints", "sso_connections", "imports")
+	}, "memberships", "invitations", "teams", "team_members", "api_tokens", "webhook_endpoints", "imports")
 }

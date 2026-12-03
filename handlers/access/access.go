@@ -112,9 +112,7 @@ func Show(r *web.Request) *web.Response {
 			"can_manage":  tenant.Role.CanManageWorkspace(),
 			"api_url":     config.From(ctx).App.URL + "/api/v1",
 			"mcp_url":     config.From(ctx).App.URL + "/mcp",
-			"scim_url":    config.From(ctx).App.URL + "/scim/v2",
 			"webhooks":    []webhookView{},
-			"sso":         nil,
 		}
 
 		if !tenant.Role.CanManageWorkspace() {
@@ -147,13 +145,6 @@ func Show(r *web.Request) *web.Response {
 			hooks = append(hooks, webhookView{WebhookEndpoint: endpoint, Deliveries: deliveries})
 		}
 		props["webhooks"] = hooks
-
-		connection, err := model.Query[models.SSOConnection]().WhereEq("workspace_id", tenant.WorkspaceID).First(ctx)
-		if err == nil {
-			props["sso"] = connection
-		} else if !db.IsNotFound(err) {
-			return nil, err
-		}
 
 		return props, nil
 	})
@@ -307,7 +298,7 @@ type NewToken struct {
 func (f *NewToken) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(64)),
-		rule.Field(&f.Ability, rule.Required, rule.In(models.AbilityRead, models.AbilityWrite, models.AbilitySCIM)),
+		rule.Field(&f.Ability, rule.Required, rule.In(models.AbilityRead, models.AbilityWrite)),
 		rule.Field(&f.ExpiresInDays, rule.Min(1), rule.Max(730)),
 	)
 }
@@ -321,11 +312,6 @@ func StoreToken(r *web.Request) *web.Response {
 	form, err := r.Validate[NewToken]()
 	if err != nil {
 		return web.Fail(err)
-	}
-	if form.Ability == models.AbilitySCIM {
-		if err := tenant.RequireManager(); err != nil {
-			return web.Fail(err)
-		}
 	}
 
 	plain, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (string, error) {
@@ -350,9 +336,6 @@ func IssueToken(workspaceID, userID uuid.UUID, name string, ability models.Token
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw)
 	prefix := "noria_"
-	if ability == models.AbilitySCIM {
-		prefix = "noria_scim_"
-	}
 	plain := prefix + base64.RawURLEncoding.EncodeToString(raw)
 
 	return plain, models.APIToken{
@@ -556,98 +539,6 @@ func RetryDelivery(r *web.Request) *web.Response {
 	}
 
 	inertia.Flash(r, "toast", "Delivery queued again.")
-
-	return web.Back()
-}
-
-type SSOForm struct {
-	Issuer       string      `json:"issuer"`
-	ClientID     string      `json:"client_id"`
-	ClientSecret *string     `json:"client_secret"`
-	EmailDomain  string      `json:"email_domain" transform:"lowercase"`
-	DefaultRole  models.Role `json:"default_role"`
-	Enforced     bool        `json:"enforced"`
-}
-
-func (f *SSOForm) Rules() validation.Rules {
-	return validation.For(f,
-		rule.Field(&f.Issuer, rule.Required, rule.URL, rule.Max(512)),
-		rule.Field(&f.ClientID, rule.Required, rule.Max(256)),
-		rule.Field(&f.ClientSecret, rule.Max(1024)),
-		rule.Field(&f.EmailDomain, rule.Required, rule.Max(256), lookups.Matches(`\A[a-z0-9.-]+\.[a-z]{2,}\z`)),
-		rule.Field(&f.DefaultRole, rule.Required, rule.In(models.RoleAdmin, models.RoleMember)),
-	)
-}
-
-func UpdateSSO(r *web.Request) *web.Response {
-	tenant, form, err := managerForm[SSOForm](r)
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	err = tenant.Scope(r, func(ctx context.Context) error {
-		existing, err := model.Query[models.SSOConnection]().WhereEq("workspace_id", tenant.WorkspaceID).First(ctx)
-		if db.IsNotFound(err) {
-			if form.ClientSecret == nil {
-				return lookups.Invalid("client_secret", "Enter the client secret from your identity provider.")
-			}
-			connection := models.SSOConnection{
-				WorkspaceID:  tenant.WorkspaceID,
-				Issuer:       strings.TrimRight(form.Issuer, "/"),
-				ClientID:     form.ClientID,
-				ClientSecret: crypt.NewEncrypted(*form.ClientSecret),
-				EmailDomain:  form.EmailDomain,
-				DefaultRole:  form.DefaultRole,
-				Enforced:     form.Enforced,
-			}
-
-			return model.Create(ctx, &connection)
-		}
-		if err != nil {
-			return err
-		}
-
-		change := db.Values{
-			"issuer":       strings.TrimRight(form.Issuer, "/"),
-			"client_id":    form.ClientID,
-			"email_domain": form.EmailDomain,
-			"default_role": form.DefaultRole,
-			"enforced":     form.Enforced,
-		}
-		if form.ClientSecret != nil {
-			change["client_secret"] = *form.ClientSecret
-		}
-
-		return model.Update(ctx, &existing, change)
-	})
-	if db.IsUniqueViolation(err) {
-		return web.Fail(lookups.Invalid("email_domain", "Another workspace already signs in with this domain."))
-	}
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", "Single sign-on saved.")
-
-	return web.Back()
-}
-
-func DestroySSO(r *web.Request) *web.Response {
-	tenant, err := manager(r)
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	err = tenant.Scope(r, func(ctx context.Context) error {
-		_, err := db.Exec(ctx, "DELETE FROM sso_connections WHERE workspace_id = ?", tenant.WorkspaceID)
-
-		return err
-	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", "Single sign-on removed.")
 
 	return web.Back()
 }

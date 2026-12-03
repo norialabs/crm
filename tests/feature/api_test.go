@@ -113,7 +113,7 @@ func TestTokensAreIssuedFromSettingsAndShownOnce(t *testing.T) {
 	back := tests.Path(workspace, "/settings/access")
 
 	client.ActingAs(&member).From(back).Post(tests.Path(workspace, "/tokens"), url.Values{"name": {"SCIM"}, "ability": {"scim"}}).
-		AssertForbidden()
+		AssertInvalid("ability")
 	client.ActingAs(&owner).From(back).Post(tests.Path(workspace, "/tokens"), url.Values{"name": {"Zapier"}, "ability": {"write"}}).
 		AssertRedirectBack()
 

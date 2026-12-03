@@ -28,7 +28,6 @@ const (
 	SourceAI         Source = "ai"
 	SourcePortal     Source = "portal"
 	SourceSync       Source = "sync"
-	SourceSCIM       Source = "scim"
 	SourceSystem     Source = "system"
 	SourcePublic     Source = "public"
 )

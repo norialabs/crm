@@ -96,7 +96,6 @@ composed = [
     "user_identities",
     "passkeys",
     "team_members",
-    "sso_connections",
     "record_event_changes",
     "custom_field_values",
     "taggings",
