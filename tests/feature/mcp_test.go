@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
 
+	"app/mails"
 	"app/models"
 	"app/tests"
 )
@@ -126,4 +129,61 @@ func TestMCPToolsReadAndWriteOnlyThisWorkspace(t *testing.T) {
 	if history := tests.Events(t, client, workspace, saved.ID); history[0].Source != "mcp" {
 		t.Errorf("source = %s, want mcp", history[0].Source)
 	}
+}
+
+func TestMCPToolsQuoteSettleMessageAndRestore(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	reseller := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
+	product := tests.Product(t, client, workspace, "PAY", 10_000)
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 0, &reseller.ID)
+	contact := tests.Contact(t, client, workspace, "Achieng", new("achieng@client.co.ke"))
+	write := apiToken(t, client, workspace, owner, models.AbilityWrite)
+	tool := func(name string, arguments map[string]any) map[string]any {
+		t.Helper()
+		text, failed := toolText(t, mcpCall(t, client, write, "tools/call", map[string]any{"name": name, "arguments": arguments}))
+		if failed {
+			t.Fatalf("%s failed: %s", name, text)
+		}
+		var result map[string]any
+		_ = json.Unmarshal([]byte(text), &result)
+		return result
+	}
+
+	tool("add_deal_product", map[string]any{"deal_id": deal.ID.String(), "product_id": product.ID.String(), "quantity": 2})
+	quote := tool("draft_quote", map[string]any{"deal_id": deal.ID.String()})
+	if quote["total_minor"] != float64(20_000) {
+		t.Errorf("the drafted quote totals %v, want 20000", quote["total_minor"])
+	}
+	sent := tool("send_quote", map[string]any{"quote_id": quote["id"], "email": "buyer@client.co.ke"})
+	if sent["link"] == "" || sent["emailed"] != true {
+		t.Errorf("send_quote = %v", sent)
+	}
+	emails.AssertQueuedTimes[mails.QuoteEmail](1)
+
+	page := "/deals/" + deal.ID.String()
+	client.ActingAs(&owner).From(page).Post(page+"/outcome", url.Values{"outcome": {"won"}}).AssertRedirectBack()
+	listed, _ := toolText(t, mcpCall(t, client, write, "tools/call", map[string]any{"name": "list_commissions", "arguments": map[string]any{"status": "accrued"}}))
+	var commissions []map[string]any
+	_ = json.Unmarshal([]byte(listed), &commissions)
+	if len(commissions) != 1 || commissions[0]["partner"] != "Savannah Systems" {
+		t.Fatalf("list_commissions = %s", listed)
+	}
+	if settled := tool("settle_commission", map[string]any{"commission_id": commissions[0]["id"], "status": "approved"}); settled["status"] != "approved" {
+		t.Errorf("settle_commission = %v", settled)
+	}
+
+	if message := tool("send_message", map[string]any{"entity": "contact", "id": contact.ID.String(), "channel": "email", "subject": "Hi", "body": "Following up."}); message["id"] == nil {
+		t.Errorf("send_message = %v", message)
+	}
+
+	task := tool("create_task", map[string]any{"subject": "Call", "due": "2026-12-10T09:00"})
+	if updated := tool("update_task", map[string]any{"task_id": task["id"], "subject": "Call the finance lead"}); updated["subject"] != "Call the finance lead" {
+		t.Errorf("update_task = %v", updated)
+	}
+
+	client.ActingAs(&owner).Delete("/contacts/" + contact.ID.String()).AssertRedirect("/contacts")
+	tool("restore_record", map[string]any{"entity": "contact", "id": contact.ID.String()})
+	client.ActingAs(&owner).Get("/contacts/" + contact.ID.String()).AssertOK()
 }

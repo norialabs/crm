@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-03, after two-way calendar sync.
+Last updated 2026-12-03, after completing the REST API and MCP tools.
 
 ## Where things stand
 
@@ -24,6 +24,9 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
 - Automations, sequences, stalled-deal and overdue alerts.
 - AI through OpenRouter: summaries, next steps, drafts, transcript to notes, Ask, enrichment, inbound
   triage. Offered models live in `ai.Offered` in `ai/ai.go`, cheapest first.
+- REST API under `/api/v1`: deals and their products, organizations, contacts, partners, products,
+  activities, quotes and their lines (draft, send, revise), commissions, messages, tags and restore.
+  The MCP tools cover the same ground.
 - MCP server at `/mcp`, partner portal at `/p/{slug}`, privacy (consent, export, erasure, retention),
   offline quick capture.
 - The current workspace lives on `users.current_workspace_id`; URLs carry no workspace.
@@ -65,43 +68,35 @@ Done when each feature works once against the real service.
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
 
-### 2. Complete the REST API
-
-`/api/v1` covers deals, organizations, contacts, partners, products and activities. Add quotes and
-their lines, commissions, a deal's products, tags and custom field values, messages, deleting a
-product, editing an activity and restoring a deleted record, so an integration can act on every
-event a webhook announces.
-The MCP tools follow the same list.
-
-### 3. In-app notifications
+### 2. In-app notifications
 
 Alerts reach people only by email and Telegram. Add a notifications table and an unread list in
 the app for assignments, stalled deals, overdue tasks, quote answers and mentions, with each
 person choosing per event which channels they get.
 
-### 4. Microsoft sign-in
+### 3. Microsoft sign-in
 
 Sign-in offers Google only (`signInProviderList` in `handlers/auth`). The framework's social driver
 supports Microsoft, and `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` are already read for
 Outlook mailboxes. Offer Microsoft beside Google, with the same verified-email linking and tests.
 
-### 5. AI-written deal health
+### 4. AI-written deal health
 
 `ai.ScoreDeal` is a free, instant rule-based score. Add an AI assessment on top through OpenRouter,
 run on demand and on the nightly `deals:health` pass when AI is on, with its reasons stored beside
 the rule-based ones and its cost recorded in `ai_usage`.
 
-### 6. Generated quote PDFs
+### 5. Generated quote PDFs
 
 Today the quote's print page is printed to PDF from the browser. Generate the PDF on the server, so
 a sent quote carries it as an attachment and the public page offers a download.
 
-### 7. Semantic search
+### 6. Semantic search
 
 Search is trigram matching, and Ask answers questions through tool use. Add embeddings for records,
 notes and messages so search and Ask find by meaning, not only by spelling.
 
-### 8. Show the new data on the dashboard
+### 7. Show the new data on the dashboard
 
 `resources/js/pages/Dashboard.tsx` predates forecast, deal health, the inbox and AI. Add, from data
 that already exists: the month's forecast against quota, the deals at risk with their reasons

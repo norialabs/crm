@@ -709,28 +709,15 @@ func ExportCommissions(r *web.Request) *web.Response {
 	return transfer.Download(r, tenant, models.TransferCommissions, export.Format, transfer.NewExporter(tenant).Commissions(records))
 }
 
-func UpdateCommission(r *web.Request) *web.Response {
-	tenant, err := tenancy.Current(r)
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	id, err := lookups.RouteID(r, "commission")
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	form, err := r.Validate[Transition]()
-	if err != nil {
-		return web.Fail(err)
-	}
-
+func Settle(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Transition) (models.Commission, error) {
 	if err := tenant.RequireManager(); err != nil {
-		return web.Fail(err)
+		return models.Commission{}, err
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
-		commission, err := model.Query[models.Commission]().
+	var commission models.Commission
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
+		var err error
+		commission, err = model.Query[models.Commission]().
 			WhereEq("workspace_id", tenant.WorkspaceID).
 			WhereEq("id", id).
 			First(ctx)
@@ -756,11 +743,34 @@ func UpdateCommission(r *web.Request) *web.Response {
 		return model.Update(ctx, &commission, change)
 	})
 	if err != nil {
-		return web.Fail(err)
+		return commission, err
 	}
 
 	if form.Status == models.CommissionPaid {
-		notifications.Settle(r, notifications.CommissionPaid(r, tenant.WorkspaceID, id))
+		notifications.Settle(ctx, notifications.CommissionPaid(ctx, tenant.WorkspaceID, id))
+	}
+
+	return commission, nil
+}
+
+func UpdateCommission(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	id, err := lookups.RouteID(r, "commission")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[Transition]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if _, err := Settle(r, tenant, id, form); err != nil {
+		return web.Fail(err)
 	}
 
 	inertia.Flash(r, "toast", "Commission updated.")

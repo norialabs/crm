@@ -217,7 +217,18 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	if _, err := Edit(r, tenant, id, form); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Quote saved.")
+
+	return web.Back()
+}
+
+func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form QuoteDetails) (models.Quote, error) {
+	var saved models.Quote
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
 		quote, err := editable(ctx, tenant, id)
 		if err != nil {
 			return err
@@ -244,17 +255,12 @@ func Update(r *web.Request) *web.Response {
 			return err
 		}
 
-		_, err = recompute(ctx, quote)
+		saved, err = recompute(ctx, quote)
 
 		return err
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
 
-	inertia.Flash(r, "toast", "Quote saved.")
-
-	return web.Back()
+	return saved, err
 }
 
 type LineForm struct {
@@ -287,7 +293,16 @@ func StoreLine(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	if _, err := AddLine(r, tenant, id, form); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+
+func AddLine(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form LineForm) (models.Quote, error) {
+	var saved models.Quote
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
 		quote, err := editable(ctx, tenant, id)
 		if err != nil {
 			return err
@@ -306,15 +321,12 @@ func StoreLine(r *web.Request) *web.Response {
 			return err
 		}
 
-		_, err = recompute(ctx, quote)
+		saved, err = recompute(ctx, quote)
 
 		return err
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
 
-	return web.Back()
+	return saved, err
 }
 
 func UpdateLine(r *web.Request) *web.Response {
@@ -332,7 +344,16 @@ func UpdateLine(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	if _, err := EditLine(r, tenant, id, lineID, form); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+
+func EditLine(ctx context.Context, tenant tenancy.Tenant, id, lineID uuid.UUID, form LineForm) (models.Quote, error) {
+	var saved models.Quote
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
 		quote, err := editable(ctx, tenant, id)
 		if err != nil {
 			return err
@@ -359,15 +380,12 @@ func UpdateLine(r *web.Request) *web.Response {
 			return err
 		}
 
-		_, err = recompute(ctx, quote)
+		saved, err = recompute(ctx, quote)
 
 		return err
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
 
-	return web.Back()
+	return saved, err
 }
 
 func DestroyLine(r *web.Request) *web.Response {
@@ -380,7 +398,16 @@ func DestroyLine(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	if _, err := RemoveLine(r, tenant, id, lineID); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+
+func RemoveLine(ctx context.Context, tenant tenancy.Tenant, id, lineID uuid.UUID) (models.Quote, error) {
+	var saved models.Quote
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
 		quote, err := editable(ctx, tenant, id)
 		if err != nil {
 			return err
@@ -393,15 +420,12 @@ func DestroyLine(r *web.Request) *web.Response {
 			return err
 		}
 
-		_, err = recompute(ctx, quote)
+		saved, err = recompute(ctx, quote)
 
 		return err
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
 
-	return web.Back()
+	return saved, err
 }
 
 type Sending struct {
@@ -433,30 +457,37 @@ func Send(r *web.Request) *web.Response {
 	}
 
 	if form.Email != nil {
-		workspace, err := model.Find[models.Workspace](r, tenant.WorkspaceID)
-		if err != nil {
+		if err := Mail(r, tenant, quote, link, *models.CurrentUser(r), *form.Email, form.Message); err != nil {
 			return web.Fail(err)
 		}
-		sender := models.CurrentUser(r)
-		email := mails.QuoteEmail{
-			Workspace: workspace.Name,
-			Sender:    sender.Name,
-			Reference: quote.Reference(),
-			Title:     quote.Title,
-			Total:     money.Display(quote.TotalMinor, quote.Currency),
-			ValidOn:   quote.ValidUntil.Format("2 January 2006"),
-			Message:   valueOr(form.Message),
-			URL:       link,
-			ReplyName: sender.Name,
-			ReplyTo:   sender.Email,
-		}
-		notifications.Settle(r, mail.To(mail.Addr(*form.Email)).Queue(r, email))
 		inertia.Flash(r, "toast", quote.Reference()+" sent to "+*form.Email+".")
 	} else {
 		inertia.Flash(r, "toast", quote.Reference()+" is ready to share.")
 	}
 
 	return web.Back()
+}
+
+func Mail(ctx context.Context, tenant tenancy.Tenant, quote models.Quote, link string, sender models.User, to string, message *string) error {
+	workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+	if err != nil {
+		return err
+	}
+
+	notifications.Settle(ctx, mail.To(mail.Addr(to)).Queue(ctx, mails.QuoteEmail{
+		Workspace: workspace.Name,
+		Sender:    sender.Name,
+		Reference: quote.Reference(),
+		Title:     quote.Title,
+		Total:     money.Display(quote.TotalMinor, quote.Currency),
+		ValidOn:   quote.ValidUntil.Format("2 January 2006"),
+		Message:   valueOr(message),
+		URL:       link,
+		ReplyName: sender.Name,
+		ReplyTo:   sender.Email,
+	}))
+
+	return nil
 }
 
 func Publish(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, string, error) {
@@ -507,7 +538,34 @@ func Revise(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	revised, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Quote, error) {
+	revised, err := Redraft(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", revised.Reference()+" drafted from the earlier quote.")
+
+	return web.Redirect(tenant.Path("/quotes/" + revised.ID.String()))
+}
+
+func Destroy(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	dealID, err := Remove(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Quote deleted.")
+
+	return web.Redirect(tenant.Path("/deals/" + dealID.String()))
+}
+
+func Redraft(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Quote, error) {
 		original, err := find(ctx, tenant, id)
 		if err != nil {
 			return original, err
@@ -551,22 +609,10 @@ func Revise(r *web.Request) *web.Response {
 
 		return recompute(ctx, copy)
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	inertia.Flash(r, "toast", revised.Reference()+" drafted from the earlier quote.")
-
-	return web.Redirect(tenant.Path("/quotes/" + revised.ID.String()))
 }
 
-func Destroy(r *web.Request) *web.Response {
-	tenant, id, err := subject(r, "quote")
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	dealID, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (uuid.UUID, error) {
+func Remove(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (uuid.UUID, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (uuid.UUID, error) {
 		quote, err := find(ctx, tenant, id)
 		if err != nil {
 			return uuid.UUID{}, err
@@ -577,13 +623,17 @@ func Destroy(r *web.Request) *web.Response {
 
 		return quote.DealID, model.Update(ctx, &quote, db.Values{"deleted_at": date.Now(ctx)})
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
+}
 
-	inertia.Flash(r, "toast", "Quote deleted.")
+func Load(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Quote, error) {
+		quote, err := find(ctx, tenant, id)
+		if err != nil {
+			return quote, err
+		}
 
-	return web.Redirect(tenant.Path("/deals/" + dealID.String()))
+		return quote, loadLines(ctx, &quote)
+	})
 }
 
 type document struct {

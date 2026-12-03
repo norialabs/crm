@@ -185,6 +185,29 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Product
 	return product, rejectTakenCode(err)
 }
 
+func Archive(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, archived bool) (models.Product, error) {
+	if err := tenant.RequireManager(); err != nil {
+		return models.Product{}, err
+	}
+
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Product, error) {
+		product, err := find(ctx, tenant, id)
+		if err != nil {
+			return product, err
+		}
+
+		var at any
+		if archived {
+			if product.ArchivedAt != nil {
+				return product, nil
+			}
+			at = date.Now(ctx)
+		}
+
+		return product, model.Update(ctx, &product, db.Values{"archived_at": at})
+	})
+}
+
 func Find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Product, error) {
 	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Product, error) {
 		return find(ctx, tenant, id)
@@ -202,26 +225,19 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := tenant.RequireManager(); err != nil {
-		return web.Fail(err)
-	}
-
-	message, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (string, error) {
-		product, err := find(ctx, tenant, id)
-		if err != nil {
-			return "", err
-		}
-
-		if product.ArchivedAt != nil {
-			return "Product restored to the catalogue.", model.Update(ctx, &product, db.Values{"archived_at": nil})
-		}
-
-		return "Product archived. Deals that sold it keep it.", model.Update(ctx, &product, db.Values{"archived_at": date.Now(ctx)})
-	})
+	current, err := Find(r, tenant, id)
 	if err != nil {
 		return web.Fail(err)
 	}
 
+	if _, err := Archive(r, tenant, id, current.ArchivedAt == nil); err != nil {
+		return web.Fail(err)
+	}
+
+	message := "Product archived. Deals that sold it keep it."
+	if current.ArchivedAt != nil {
+		message = "Product restored to the catalogue."
+	}
 	inertia.Flash(r, "toast", message)
 
 	return web.Back()

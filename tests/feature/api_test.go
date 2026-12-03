@@ -7,9 +7,12 @@ import (
 	"uuid"
 
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
+	"go.laravel.com/webtest"
 
 	"app/handlers/access"
+	"app/mails"
 	"app/models"
 	"app/tests"
 )
@@ -123,4 +126,81 @@ func TestTokensAreIssuedFromSettingsAndShownOnce(t *testing.T) {
 	if token.Name != "Zapier" || len(token.TokenHash) != 64 {
 		t.Errorf("token = %+v", token)
 	}
+}
+
+func dataID(response *webtest.Response) string {
+	return response.JSON[map[string]any]()["data"].(map[string]any)["id"].(string)
+}
+
+func TestTheAPISellsADealThroughLinesAQuoteAndItsCommission(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	reseller := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
+	product := tests.Product(t, client, workspace, "PAY", 10_000)
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 0, &reseller.ID)
+	api := client.WithToken(apiToken(t, client, workspace, owner, models.AbilityWrite))
+	path := "/api/v1/deals/" + deal.ID.String()
+
+	line := dataID(api.PostJSON(path+"/products", map[string]any{"product_id": product.ID.String(), "quantity": 3}).
+		AssertCreated().AssertJSONPath("data.quantity", float64(3)))
+	api.PatchJSON(path+"/products/"+line, map[string]any{"quantity": 2}).AssertOK().AssertJSONPath("data.quantity", float64(2))
+	api.GetJSON(path+"/products").AssertOK().AssertJSONCount("data", 1)
+	api.GetJSON(path).AssertJSONPath("data.value_minor", float64(20_000))
+
+	quote := api.PostJSON(path+"/quotes", nil).AssertCreated().AssertJSONCount("data.lines", 1)
+	quoteID := dataID(quote)
+	quotePath := "/api/v1/quotes/" + quoteID
+	api.PatchJSON(quotePath, map[string]any{"title": "Payroll for Acme", "tax_percent": "16"}).AssertOK().
+		AssertJSONPath("data.title", "Payroll for Acme").AssertJSONPath("data.tax_minor", float64(3_200))
+	setup := api.PostJSON(quotePath+"/lines", map[string]any{"name": "Setup", "quantity": 1, "unit_price": "5000"}).AssertCreated().
+		AssertJSONCount("data.lines", 2).AssertJSONPath("data.subtotal_minor", float64(25_000))
+	setupID := setup.JSON[map[string]any]()["data"].(map[string]any)["lines"].([]any)[1].(map[string]any)["id"].(string)
+	api.PatchJSON(quotePath+"/lines/"+setupID, map[string]any{"unit_price": "6000"}).AssertOK().AssertJSONPath("data.subtotal_minor", float64(26_000))
+	api.DeleteJSON(quotePath+"/lines/"+setupID, nil).AssertOK().AssertJSONCount("data.lines", 1)
+	api.GetJSON("/api/v1/quotes?deal_id="+deal.ID.String()).AssertOK().AssertJSONCount("data", 1)
+
+	sent := api.PostJSON(quotePath+"/sending", map[string]string{"email": "Buyer@Client.co.ke"}).AssertOK().AssertJSONPath("data.status", "sent")
+	if link, _ := sent.JSON[map[string]any]()["link"].(string); link == "" {
+		t.Error("sending returned no public link")
+	}
+	emails.AssertQueuedTimes[mails.QuoteEmail](1)
+	revised := dataID(api.PostJSON(quotePath+"/revision", nil).AssertCreated())
+	api.DeleteJSON("/api/v1/quotes/"+revised, nil).AssertNoContent()
+
+	api.DeleteJSON(path+"/products/"+line, nil).AssertNoContent()
+	api.PostJSON(path+"/products", map[string]any{"product_id": product.ID.String(), "quantity": 1}).AssertCreated()
+	api.PostJSON(path+"/outcome", map[string]string{"outcome": "won"}).AssertOK()
+	commissions := api.GetJSON("/api/v1/commissions?partner_id="+reseller.ID.String()).AssertOK().AssertJSONCount("data", 1)
+	commission := commissions.JSON[map[string]any]()["data"].([]any)[0].(map[string]any)["id"].(string)
+	api.PatchJSON("/api/v1/commissions/"+commission, map[string]string{"status": "approved"}).AssertOK().AssertJSONPath("data.status", "approved")
+	api.PatchJSON("/api/v1/commissions/"+commission, map[string]string{"status": "accrued"}).AssertUnprocessable()
+
+	api.DeleteJSON("/api/v1/products/"+product.ID.String(), nil).AssertNoContent()
+	api.GetJSON("/api/v1/products").AssertJSONCount("data", 0)
+}
+
+func TestTheAPIEditsTasksSendsMessagesAndRestores(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	contact := tests.Contact(t, client, workspace, "Achieng", new("achieng@client.co.ke"))
+	api := client.WithToken(apiToken(t, client, workspace, owner, models.AbilityWrite))
+
+	task := dataID(api.PostJSON("/api/v1/activities", map[string]any{"kind": "task", "subject": "Call", "due_at": "2026-12-10T09:00"}).AssertCreated())
+	api.PatchJSON("/api/v1/activities/"+task, map[string]any{"subject": "Call the finance lead"}).AssertOK().
+		AssertJSONPath("data.subject", "Call the finance lead").
+		AssertJSONPath("data.due_at", "2026-12-10T09:00:00+03:00")
+
+	api.PostJSON("/api/v1/contacts/"+contact.ID.String()+"/messages", map[string]any{
+		"channel": "email", "subject": "Proposal", "body": "Attached is the proposal.",
+	}).AssertCreated().AssertJSONPath("data.subject", "Proposal")
+	api.GetJSON("/api/v1/messages?contact_id="+contact.ID.String()).AssertOK().AssertJSONCount("data", 1)
+	api.GetJSON("/api/v1/tags").AssertOK()
+
+	api.DeleteJSON("/api/v1/contacts/"+contact.ID.String(), nil).AssertNoContent()
+	client.WithToken(apiToken(t, client, workspace, member, models.AbilityWrite)).
+		PostJSON("/api/v1/contacts/"+contact.ID.String()+"/restoration", nil).AssertNotFound()
+	api.PostJSON("/api/v1/contacts/"+contact.ID.String()+"/restoration", nil).AssertNoContent()
+	api.GetJSON("/api/v1/contacts/" + contact.ID.String()).AssertOK()
 }

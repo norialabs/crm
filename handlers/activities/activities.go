@@ -64,6 +64,20 @@ var localLayouts = []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-
 
 var ignoredOffset = regexp.MustCompile(`(?:[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)?(?:\[[^\]]*\])?$`)
 
+func LocalAt(instant time.Time, timezone string) LocalDateTime {
+	location, err := time.LoadLocation(timezone)
+	if err != nil {
+		location = time.UTC
+	}
+	local := instant.In(location)
+
+	return LocalDateTime{wall: time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), local.Minute(), local.Second(), 0, time.UTC)}
+}
+
+func (t LocalDateTime) MarshalText() ([]byte, error) {
+	return []byte(t.wall.Format("2006-01-02T15:04:05")), nil
+}
+
 func (t *LocalDateTime) UnmarshalText(text []byte) error {
 	value := string(text)
 	if len(value) > 10 && (value[10] == ' ' || value[10] == 't') {
