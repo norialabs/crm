@@ -1,9 +1,10 @@
 import { Link, useForm } from '@inertiajs/react';
-import { ArrowDownLeft, ArrowUpRight, Mail, MessageCircle, Send, Smartphone } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, CalendarPlus, Mail, MessageCircle, Send, Smartphone } from 'lucide-react';
 import { useState } from 'react';
 import { DraftButton } from '@/components/assistant';
 import { Badge, Button, Empty, Field, Input, Panel, Segmented, Textarea, cx } from '@/components/ui';
 import { ago, dateTime, fullName } from '@/lib/format';
+import { workspaceHeader } from '@/lib/http';
 import { useTenant } from '@/layouts';
 import type { Channel, Entity, Message } from '@/types';
 
@@ -82,6 +83,14 @@ export function MessagesPanel({ entity, id, messages }: { entity: Entity; id: st
                 />
                 {form.errors.body && <p className="text-xs text-destructive">{form.errors.body}</p>}
                 <div className="flex justify-end gap-2">
+                    <BookingLinkButton
+                        onPick={(link) =>
+                            form.setData(
+                                'body',
+                                form.data.body.trim() ? `${form.data.body.trimEnd()}\n\n${link}` : link,
+                            )
+                        }
+                    />
                     <DraftButton
                         entity={entity}
                         id={id}
@@ -171,6 +180,75 @@ export function MessagesPanel({ entity, id, messages }: { entity: Entity; id: st
                 </ol>
             )}
         </Panel>
+    );
+}
+
+interface BookingLink {
+    title: string;
+    minutes: number;
+    url: string;
+}
+
+function BookingLinkButton({ onPick }: { onPick: (url: string) => void }) {
+    const [open, setOpen] = useState(false);
+    const [loading, setLoading] = useState(false);
+    const [state, setState] = useState<{ connected: boolean; links: BookingLink[]; error?: string } | null>(null);
+
+    const load = async () => {
+        setOpen(!open);
+        if (state || open) return;
+        setLoading(true);
+        try {
+            const response = await fetch('/booking-links', {
+                headers: { Accept: 'application/json', ...workspaceHeader() },
+            });
+            setState(await response.json());
+        } catch {
+            setState({ connected: true, links: [], error: 'Cal.com could not be reached.' });
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    return (
+        <div className="relative">
+            <Button size="sm" tone="ghost" icon={<CalendarPlus />} loading={loading} onClick={load}>
+                Booking link
+            </Button>
+            {open && state && (
+                <div className="absolute right-0 bottom-full z-20 mb-1 w-72 rounded-md border bg-card py-1 shadow-lg">
+                    {!state.connected && (
+                        <p className="px-3 py-2 text-xs text-muted-foreground">
+                            Connect Cal.com under{' '}
+                            <Link href="/account" className="text-primary">
+                                Your account
+                            </Link>{' '}
+                            to share booking links.
+                        </p>
+                    )}
+                    {state.error && <p className="px-3 py-2 text-xs text-destructive">{state.error}</p>}
+                    {state.connected && !state.error && state.links.length === 0 && (
+                        <p className="px-3 py-2 text-xs text-muted-foreground">No public event types in Cal.com.</p>
+                    )}
+                    {state.links.map((link) => (
+                        <button
+                            key={link.url}
+                            type="button"
+                            className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-sm hover:bg-accent"
+                            onClick={() => {
+                                onPick(link.url);
+                                setOpen(false);
+                            }}
+                        >
+                            <span className="truncate">{link.title}</span>
+                            <span className="figure shrink-0 text-[11px] text-muted-foreground">
+                                {link.minutes} min
+                            </span>
+                        </button>
+                    ))}
+                </div>
+            )}
+        </div>
     );
 }
 

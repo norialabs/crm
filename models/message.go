@@ -90,3 +90,25 @@ type MailboxConnection struct {
 func LiveMailboxes(q *model.Builder[MailboxConnection]) *model.Builder[MailboxConnection] {
 	return q.WhereNull("deleted_at")
 }
+
+type BookingConnection struct {
+	ID            uuid.UUID               `json:"id"`
+	WorkspaceID   uuid.UUID               `json:"workspace_id"`
+	UserID        uuid.UUID               `json:"user_id"`
+	Provider      string                  `json:"provider"`
+	BaseURL       string                  `json:"base_url" db:"base_url"`
+	APIKey        crypt.Encrypted[string] `json:"-" db:"api_key"`
+	Username      *string                 `json:"username"`
+	WebhookID     *string                 `json:"-"`
+	WebhookSecret crypt.Encrypted[string] `json:"-"`
+	Status        string                  `json:"status" db:",default"`
+	LastError     *string                 `json:"last_error"`
+	LastBookingAt *time.Time              `json:"last_booking_at"`
+	DeletedAt     *time.Time              `json:"deleted_at"`
+	CreatedAt     time.Time               `json:"created_at"`
+	UpdatedAt     time.Time               `json:"updated_at"`
+}
+
+func LiveBookingConnections(q *model.Builder[BookingConnection]) *model.Builder[BookingConnection] {
+	return q.WhereNull("deleted_at")
+}

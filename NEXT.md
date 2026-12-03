@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-03, after the dashboard. Every code item is done; what remains needs real keys.
+Last updated 2026-12-03, after Cal.com and dropping Microsoft. Every code item is done; what remains needs real keys.
 
 ## Where things stand
 
@@ -26,6 +26,11 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   License, `pdf/fonts/OFL.txt`) subset to the glyphs used, so Latin, Greek and Cyrillic text prints
   and copies correctly. Scripts outside those, such as Chinese or Arabic, print as question marks.
 - Messages: Gmail sync and sending, two-way WhatsApp and SMS through Reach, inbox.
+- Cal.com: each person connects with an API key on Your account; the CRM registers a signed webhook
+  for them. Bookings, reschedules and cancellations become meetings on the right contact (created if
+  new, linked to their open deal), with a notification, and Booking link in the message composer
+  inserts their public event types' links. Cal.com writes to their calendar itself, so these
+  meetings are not pushed to Google again.
 - Calendars: meetings import from Google Calendar, and a meeting logged in the CRM is written to
   the assignee's calendar, updated and deleted with it (`jobs.PushMeeting`). No invitation goes to
   the contact. Mailboxes connected before calendar writes must be connected again.
@@ -72,6 +77,8 @@ once in the browser and fix what breaks.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: the Google button appears on the sign-in page. Sign in
   with Google, then connect Gmail from Your account and run a sync. Meetings with known contacts
   should land on their timelines.
+- Cal.com: connect with a real API key on a server whose `APP_URL` is public https (Cal.com refuses
+  localhost webhooks), book a slot as a guest, and check the meeting lands on the contact.
 - Reach: send a real WhatsApp or SMS from a contact, and point a Reach webhook at the address shown
   in Settings to receive replies.
 - Passkeys: add one from Your account with a real device in Chrome, sign out, and sign in with it.

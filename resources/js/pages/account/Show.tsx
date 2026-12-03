@@ -2,7 +2,15 @@ import { Head, router, useForm } from '@inertiajs/react';
 import { Check, KeyRound, Link2, Mail, Trash2, Unlink } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ProviderMark, type SignInProvider } from '@/components/auth';
-import { MailboxesPanel, PasskeysPanel, type Security, SessionsPanel, TwoFactorPanel } from '@/components/security';
+import {
+    BookingPanel,
+    type BookingConnection,
+    MailboxesPanel,
+    PasskeysPanel,
+    type Security,
+    SessionsPanel,
+    TwoFactorPanel,
+} from '@/components/security';
 import type { MailboxConnection } from '@/types';
 import {
     Badge,
@@ -38,6 +46,7 @@ interface Props {
     mailboxes: MailboxConnection[];
     mailbox_providers: Record<string, boolean>;
     notifications: NotificationPreference[];
+    booking: BookingConnection | null;
 }
 
 export default function Account({
@@ -50,6 +59,7 @@ export default function Account({
     mailboxes,
     mailbox_providers,
     notifications,
+    booking,
 }: Props) {
     const tenant = useTenant();
     const profile = useForm({ name: account.name });
@@ -149,6 +159,7 @@ export default function Account({
 
                 <PasswordPanel hasPassword={has_password} path={path} />
                 <MailboxesPanel mailboxes={mailboxes} providers={mailbox_providers} path={path} />
+                <BookingPanel booking={booking} />
                 <TwoFactorPanel security={security} path={path} />
                 <PasskeysPanel security={security} path={path} />
                 <SessionsPanel security={security} path={path} />

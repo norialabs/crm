@@ -65,6 +65,7 @@ soft_delete = [
     "tags",
     "attachments",
     "mailbox_connections",
+    "booking_connections",
     "messages",
     "sequences",
     "automations",

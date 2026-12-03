@@ -1,8 +1,20 @@
 import { router, useForm, usePage } from '@inertiajs/react';
-import { Copy, Fingerprint, Laptop, LogOut, RefreshCw, ShieldCheck, ShieldOff, Trash2 } from 'lucide-react';
+import {
+    CalendarCheck,
+    Copy,
+    Fingerprint,
+    Laptop,
+    Link2,
+    LogOut,
+    RefreshCw,
+    ShieldCheck,
+    ShieldOff,
+    Trash2,
+    Unlink,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { renderSVG } from 'uqr';
-import { Badge, Button, ConfirmButton, Empty, Field, Input, Panel } from '@/components/ui';
+import { Badge, Button, ConfirmButton, Empty, Field, FieldAction, Input, Panel } from '@/components/ui';
 import { ago } from '@/lib/format';
 import { createPasskey, passkeysSupported } from '@/lib/passkeys';
 import { RequestError } from '@/lib/http';
@@ -320,6 +332,102 @@ export function SessionsPanel({ security, path }: { security: Security; path: st
                         </li>
                     ))}
                 </ul>
+            )}
+        </Panel>
+    );
+}
+
+export interface BookingConnection {
+    id: string;
+    username: string | null;
+    base_url: string;
+    status: string;
+    last_error: string | null;
+    last_booking_at: string | null;
+}
+
+export function BookingPanel({ booking }: { booking: BookingConnection | null }) {
+    const form = useForm({ api_key: '', base_url: '' });
+    const [selfHosted, setSelfHosted] = useState(false);
+
+    return (
+        <Panel title="Cal.com" note="Bookings land on your contacts">
+            {booking ? (
+                <div className="flex flex-wrap items-center gap-3">
+                    <CalendarCheck className="size-4 text-muted-foreground" />
+                    <div className="min-w-0 flex-1">
+                        <p className="text-sm">
+                            {booking.username ?? 'Connected'}{' '}
+                            <Badge tone={booking.status === 'active' ? 'success' : 'destructive'}>
+                                {booking.status}
+                            </Badge>
+                        </p>
+                        <p className="figure text-[11px] text-muted-foreground">
+                            {booking.last_booking_at
+                                ? `last booking ${ago(booking.last_booking_at)}`
+                                : 'waiting for the first booking'}
+                        </p>
+                        {booking.last_error && <p className="text-xs text-destructive">{booking.last_error}</p>}
+                    </div>
+                    <ConfirmButton
+                        icon={<Unlink />}
+                        onConfirm={() => router.delete('/booking-connections', { preserveScroll: true })}
+                    >
+                        Disconnect
+                    </ConfirmButton>
+                </div>
+            ) : (
+                <form
+                    className="space-y-3"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        form.post('/booking-connections', { preserveScroll: true, onSuccess: () => form.reset() });
+                    }}
+                >
+                    <p className="text-sm text-muted-foreground">
+                        Paste an API key from Cal.com, Settings, Security. New, moved and cancelled bookings then appear
+                        as meetings on the right contact, and your booking links can go into messages.
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-start">
+                        <Field label="API key" error={form.errors.api_key}>
+                            <Input
+                                placeholder="cal_live_..."
+                                type="password"
+                                autoComplete="off"
+                                value={form.data.api_key}
+                                onChange={(event) => form.setData('api_key', event.target.value)}
+                            />
+                        </Field>
+                        <FieldAction>
+                            <Button
+                                type="submit"
+                                tone="primary"
+                                icon={<Link2 />}
+                                loading={form.processing}
+                                disabled={!form.data.api_key.trim()}
+                            >
+                                Connect
+                            </Button>
+                        </FieldAction>
+                    </div>
+                    {selfHosted ? (
+                        <Field label="Your Cal.com API address" error={form.errors.base_url}>
+                            <Input
+                                placeholder="https://cal.example.com/api"
+                                value={form.data.base_url}
+                                onChange={(event) => form.setData('base_url', event.target.value)}
+                            />
+                        </Field>
+                    ) : (
+                        <button
+                            type="button"
+                            className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                            onClick={() => setSelfHosted(true)}
+                        >
+                            Self-hosted Cal.com?
+                        </button>
+                    )}
+                </form>
             )}
         </Panel>
     );

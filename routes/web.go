@@ -232,6 +232,9 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/mailboxes/{mailbox}/sync", messages.SyncNow)
 	route.Delete("/mailboxes/{mailbox}", messages.Disconnect)
 	route.Put("/messaging", messages.UpdateSettings)
+	route.Post("/booking-connections", messages.ConnectBooking)
+	route.Delete("/booking-connections", messages.DisconnectBooking)
+	route.Get("/booking-links", messages.BookingLinks)
 	route.Get("/search", records.Search)
 	route.Get("/duplicates", records.ShowDuplicates)
 	route.Post("/merges", records.StoreMerge)
@@ -286,6 +289,7 @@ func workspaceRoutes(route *routing.Router) {
 
 func Bare(route *routing.Router, cfg *config.Config) {
 	route.Post("/hooks/reach/{workspace}", messages.ReachHook)
+	route.Post("/hooks/calcom/{workspace}/{connection}", messages.CalcomHook)
 	route.Get("/mcp", mcp.Refuse)
 	route.Middleware(api.Authenticate(events.SourceMCP, models.AbilityRead, models.AbilityWrite)).Post("/mcp", mcp.Handle)
 

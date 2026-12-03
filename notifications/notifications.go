@@ -781,6 +781,7 @@ const (
 	KindMemberJoined       Kind = "member_joined"
 	KindMention            Kind = "mention"
 	KindTaskDigest         Kind = "task_digest"
+	KindBooking            Kind = "booking"
 )
 
 type KindInfo struct {
@@ -801,6 +802,7 @@ var Kinds = []KindInfo{
 	{Kind: KindCommissionApproval, Label: "Commission waits for approval", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
 	{Kind: KindMemberJoined, Label: "Someone you invited joins", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
 	{Kind: KindMention, Label: "Someone mentions you", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
+	{Kind: KindBooking, Label: "Someone books, moves or cancels time with you", OffersInApp: true, OffersEmail: true, inApp: true},
 	{Kind: KindTaskDigest, Label: "Morning list of your tasks", OffersEmail: true, email: true},
 }
 
@@ -1125,4 +1127,32 @@ func optionalText(text string) *string {
 	}
 
 	return &text
+}
+
+func Booking(ctx context.Context, workspaceID uuid.UUID, userID uuid.UUID, activity models.Activity, guest string, change string) error {
+	ctx = tenancy.Without(ctx)
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	user, err := model.Find[models.User](ctx, userID)
+	if err != nil {
+		return err
+	}
+
+	when := ""
+	if activity.DueAt != nil {
+		location, err := time.LoadLocation(workspace.Timezone)
+		if err != nil {
+			location = time.UTC
+		}
+		when = activity.DueAt.In(location).Format("Mon 2 Jan, 15:04")
+	}
+	title := map[string]string{
+		"booked":      cmp.Or(guest, "Someone") + " booked " + activity.Subject,
+		"rescheduled": cmp.Or(guest, "Someone") + " moved " + activity.Subject,
+		"cancelled":   activity.Subject + " was cancelled",
+	}[change]
+
+	return notify(ctx, workspace, user, KindBooking, Notice{Title: title, Body: when, Path: aboutPath(activity)}, nil)
 }

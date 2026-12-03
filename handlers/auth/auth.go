@@ -30,6 +30,7 @@ import (
 
 	"app/actions"
 	"app/factors"
+	"app/handlers/messages"
 	"app/mailboxes"
 	"app/models"
 	"app/money"
@@ -654,6 +655,11 @@ func ShowAccount(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	booking, err := messages.Booking(r, tenant)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	connections, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.MailboxConnection, error) {
 		return model.Query[models.MailboxConnection]().
 			WhereEq("workspace_id", tenant.WorkspaceID).
@@ -678,6 +684,7 @@ func ShowAccount(r *web.Request) *web.Response {
 		"path":          tenant.Path("/account"),
 		"security":      security,
 		"notifications": preferences,
+		"booking":       booking,
 	})
 }
 
