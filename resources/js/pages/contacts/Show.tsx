@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Building2, Handshake, Mail, Pencil, Phone, Plus } from 'lucide-react';
+import { Building2, Handshake, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Composer, Timeline } from '@/components/activity';
 import { ContactForm, DealForm } from '@/components/forms';
@@ -27,10 +27,10 @@ export default function ContactShow({ contact, deals, activities, lookups }: Pro
                 title={fullName(contact)}
                 actions={
                     <>
-                        <Button tone="primary" icon={<Plus className="size-4" />} onClick={() => setSheet('deal')}>
+                        <Button tone="primary" icon={<Plus />} onClick={() => setSheet('deal')}>
                             New deal
                         </Button>
-                        <Button tone="ghost" icon={<Pencil className="size-4" />} onClick={() => setSheet('edit')}>
+                        <Button tone="ghost" icon={<Pencil />} onClick={() => setSheet('edit')}>
                             Edit
                         </Button>
                     </>
@@ -126,7 +126,7 @@ export default function ContactShow({ contact, deals, activities, lookups }: Pro
                     )}
                     <div className="flex justify-end">
                         <ConfirmButton
-                            confirmLabel="Delete contact"
+                            icon={<Trash2 />}
                             onConfirm={() => router.delete(tenant.path(`/contacts/${contact.id}`))}
                         >
                             Delete

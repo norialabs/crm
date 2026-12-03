@@ -1,0 +1,229 @@
+import { Head, router, useForm } from '@inertiajs/react';
+import { Check, KeyRound, Link2, Mail, Trash2, Unlink } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { ProviderMark, type SignInProvider } from '@/components/auth';
+import {
+    Badge,
+    Button,
+    ConfirmButton,
+    cx,
+    Field,
+    FieldAction,
+    Input,
+    PageHeader,
+    Panel,
+    PasswordInput,
+} from '@/components/ui';
+import { useTenant } from '@/layouts';
+
+interface LinkedIdentity {
+    id: string;
+    provider: string;
+    label: string;
+    email: string | null;
+}
+
+interface Props {
+    account: { name: string; email: string };
+    has_password: boolean;
+    identities: LinkedIdentity[];
+    providers: SignInProvider[];
+    path: string;
+}
+
+export default function Account({ account, has_password, identities, providers, path }: Props) {
+    const tenant = useTenant();
+    const profile = useForm({ name: account.name });
+    const unlinked = providers.filter(
+        (provider) => !identities.some((identity) => identity.provider === provider.name),
+    );
+
+    return (
+        <>
+            <Head title="Your account" />
+            <PageHeader eyebrow={tenant.name} title="Your account" />
+            <div className="grid max-w-4xl gap-4 p-4 sm:p-6">
+                <Panel title="Profile">
+                    <form
+                        className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-start"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            profile.put(path, { preserveScroll: true });
+                        }}
+                    >
+                        <Field label="Name" error={profile.errors.name}>
+                            <Input
+                                placeholder="Your full name"
+                                autoComplete="name"
+                                value={profile.data.name}
+                                onChange={(event) => profile.setData('name', event.target.value)}
+                            />
+                        </Field>
+                        <Field label="Email">
+                            <Input value={account.email} disabled readOnly className="figure" />
+                        </Field>
+                        <FieldAction>
+                            <Button
+                                type="submit"
+                                tone="primary"
+                                icon={<Check />}
+                                loading={profile.processing}
+                                disabled={!profile.isDirty}
+                            >
+                                Save
+                            </Button>
+                        </FieldAction>
+                    </form>
+                </Panel>
+
+                <Panel title="Ways to sign in" flush>
+                    <ul className="divide-y">
+                        <Method
+                            icon={<Mail className="size-[18px] text-muted-foreground" strokeWidth={1.75} />}
+                            title="Email code"
+                            detail={`A one-time code sent to ${account.email}`}
+                            action={<Badge tone="success">Always on</Badge>}
+                        />
+                        {identities.map((identity) => (
+                            <Method
+                                key={identity.id}
+                                icon={<ProviderMark name={identity.provider} />}
+                                title={identity.label}
+                                detail={identity.email ?? 'Linked'}
+                                action={
+                                    <ConfirmButton
+                                        icon={<Unlink />}
+                                        onConfirm={() =>
+                                            router.delete(`${path}/identities/${identity.id}`, { preserveScroll: true })
+                                        }
+                                    >
+                                        Unlink
+                                    </ConfirmButton>
+                                }
+                            />
+                        ))}
+                        {unlinked.map((provider) => (
+                            <Method
+                                key={provider.name}
+                                icon={<ProviderMark name={provider.name} />}
+                                title={provider.label}
+                                detail="Not linked"
+                                action={
+                                    <a
+                                        href={`/auth/${provider.name}/redirect?to=${encodeURIComponent(path)}`}
+                                        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-card px-2.5 text-xs font-medium hover:bg-accent [&_svg]:size-3.5"
+                                    >
+                                        <Link2 />
+                                        Link
+                                    </a>
+                                }
+                            />
+                        ))}
+                    </ul>
+                </Panel>
+
+                <PasswordPanel hasPassword={has_password} path={path} />
+            </div>
+        </>
+    );
+}
+
+function Method({
+    icon,
+    title,
+    detail,
+    action,
+}: {
+    icon: ReactNode;
+    title: string;
+    detail: string;
+    action: ReactNode;
+}) {
+    return (
+        <li className="flex min-h-14 items-center gap-3 px-4 py-2.5">
+            <span className="flex size-[18px] shrink-0 items-center justify-center">{icon}</span>
+            <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">{title}</p>
+                <p className="truncate text-xs text-muted-foreground">{detail}</p>
+            </div>
+            {action}
+        </li>
+    );
+}
+
+function PasswordPanel({ hasPassword, path }: { hasPassword: boolean; path: string }) {
+    const form = useForm({ current_password: '', password: '', password_confirmation: '' });
+
+    const remove = () =>
+        router.delete(`${path}/password`, {
+            data: { current_password: form.data.current_password },
+            preserveScroll: true,
+            onSuccess: () => form.reset(),
+            onError: (errors) => form.setError('current_password', errors.current_password ?? ''),
+        });
+
+    return (
+        <Panel
+            title="Password"
+            note="Optional. You can always sign in with an email code."
+            actions={
+                hasPassword ? (
+                    <ConfirmButton icon={<Trash2 />} onConfirm={remove}>
+                        Remove
+                    </ConfirmButton>
+                ) : (
+                    <Badge>None</Badge>
+                )
+            }
+        >
+            <form
+                className={cx(
+                    'grid gap-4 sm:items-start',
+                    hasPassword ? 'sm:grid-cols-[1fr_1fr_1fr_auto]' : 'sm:grid-cols-[1fr_1fr_auto]',
+                )}
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    form.put(`${path}/password`, { preserveScroll: true, onSuccess: () => form.reset() });
+                }}
+            >
+                {hasPassword && (
+                    <Field label="Current password" error={form.errors.current_password}>
+                        <PasswordInput
+                            placeholder="Current password"
+                            autoComplete="current-password"
+                            value={form.data.current_password}
+                            onChange={(event) => form.setData('current_password', event.target.value)}
+                        />
+                    </Field>
+                )}
+                <Field label={hasPassword ? 'New password' : 'Password'} error={form.errors.password}>
+                    <PasswordInput
+                        placeholder="At least 10 characters"
+                        autoComplete="new-password"
+                        value={form.data.password}
+                        onChange={(event) => form.setData('password', event.target.value)}
+                    />
+                </Field>
+                <Field label="Confirm password" error={form.errors.password_confirmation}>
+                    <PasswordInput
+                        placeholder="Repeat it"
+                        autoComplete="new-password"
+                        value={form.data.password_confirmation}
+                        onChange={(event) => form.setData('password_confirmation', event.target.value)}
+                    />
+                </Field>
+                <FieldAction>
+                    <Button
+                        type="submit"
+                        tone="primary"
+                        icon={<KeyRound />}
+                        loading={form.processing}
+                        disabled={form.data.password === ''}
+                    >
+                        {hasPassword ? 'Update' : 'Set'}
+                    </Button>
+                </FieldAction>
+            </form>
+        </Panel>
+    );
+}

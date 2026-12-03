@@ -1,3 +1,5 @@
+use laravel::db::Builder;
+use laravel::http::Download;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -5,8 +7,10 @@ use laravel::str::Uuid;
 use laravel::validation::invalid;
 
 use crate::http::handlers::lookups;
-use crate::models::{Activity, Contact, Deal, Membership, Organization, Partner};
+use crate::http::handlers::transfer::{self as transfer_handlers, ExportQuery};
+use crate::models::{Activity, Contact, Deal, Membership, Organization, Partner, TransferKind};
 use crate::tenancy::Tenant;
+use crate::transfer::{self, Exporter};
 
 #[laravel::query]
 #[derive(serde::Serialize)]
@@ -26,6 +30,7 @@ pub async fn ensure_member(tenant: &Tenant, user_id: Option<Uuid>, field: &str) 
 
     let seated = Membership::query()
         .filter(Membership::workspace_id.eq(tenant.workspace_id) & Membership::user_id.eq(user_id))
+        .filter(Membership::is_live())
         .exists()
         .await?;
 
@@ -101,20 +106,45 @@ pub mod organizations {
         notes: Option<String>,
     }
 
+    pub fn listing(tenant: &Tenant, filters: &AccountFilters) -> Builder<Organization> {
+        Organization::query()
+            .filter(Organization::workspace_id.eq(tenant.workspace_id) & Organization::is_live())
+            .filter(filters.q.as_ref().map(|q| {
+                Organization::name.contains(q) | Organization::city.contains(q) | Organization::email.contains(q)
+            }))
+            .filter(filters.owner.map(|owner| Organization::owner_id.eq(owner)))
+            .order_by(Organization::name)
+            .order_by(Organization::id)
+    }
+
+    pub async fn export(
+        tenant: Tenant,
+        Query(filters): Query<AccountFilters>,
+        Query(export): Query<ExportQuery>,
+    ) -> laravel::Result<Download> {
+        let records = tenant
+            .scope(async || {
+                listing(&tenant, &filters)
+                    .with(Organization::owner)
+                    .limit(transfer::MAX_EXPORT_ROWS)
+                    .get()
+                    .await
+            })
+            .await?;
+
+        transfer_handlers::download(
+            &tenant,
+            TransferKind::Organizations,
+            export.format,
+            Exporter::new(&tenant).organizations(records),
+        )
+    }
+
     pub async fn index(tenant: Tenant, Query(filters): Query<AccountFilters>) -> laravel::Result<Page> {
         let (organizations, members) = tenant
             .scope(async || {
-                let organizations = Organization::query()
+                let organizations = listing(&tenant, &filters)
                     .with(Organization::owner)
-                    .filter(Organization::workspace_id.eq(tenant.workspace_id) & Organization::is_live())
-                    .filter(filters.q.as_ref().map(|q| {
-                        Organization::name.contains(q)
-                            | Organization::city.contains(q)
-                            | Organization::email.contains(q)
-                    }))
-                    .filter(filters.owner.map(|owner| Organization::owner_id.eq(owner)))
-                    .order_by(Organization::name)
-                    .order_by(Organization::id)
                     .paginate(50)
                     .await?
                     .appends(&filters);
@@ -281,21 +311,48 @@ pub mod contacts {
         notes: Option<String>,
     }
 
+    pub fn listing(tenant: &Tenant, filters: &AccountFilters) -> Builder<Contact> {
+        Contact::query()
+            .filter(Contact::workspace_id.eq(tenant.workspace_id) & Contact::is_live())
+            .filter(filters.q.as_ref().map(|q| {
+                Contact::first_name.contains(q)
+                    | Contact::last_name.contains(q)
+                    | Contact::email.contains(q)
+                    | Contact::phone.contains(q)
+            }))
+            .filter(filters.owner.map(|owner| Contact::owner_id.eq(owner)))
+            .order_by(Contact::first_name)
+            .order_by(Contact::id)
+    }
+
+    pub async fn export(
+        tenant: Tenant,
+        Query(filters): Query<AccountFilters>,
+        Query(export): Query<ExportQuery>,
+    ) -> laravel::Result<Download> {
+        let records = tenant
+            .scope(async || {
+                listing(&tenant, &filters)
+                    .with((Contact::organization, Contact::partner, Contact::owner))
+                    .limit(transfer::MAX_EXPORT_ROWS)
+                    .get()
+                    .await
+            })
+            .await?;
+
+        transfer_handlers::download(
+            &tenant,
+            TransferKind::Contacts,
+            export.format,
+            Exporter::new(&tenant).contacts(records),
+        )
+    }
+
     pub async fn index(tenant: Tenant, Query(filters): Query<AccountFilters>) -> laravel::Result<Page> {
         let (contacts, lookups) = tenant
             .scope(async || {
-                let contacts = Contact::query()
+                let contacts = listing(&tenant, &filters)
                     .with((Contact::organization, Contact::partner, Contact::owner))
-                    .filter(Contact::workspace_id.eq(tenant.workspace_id) & Contact::is_live())
-                    .filter(filters.q.as_ref().map(|q| {
-                        Contact::first_name.contains(q)
-                            | Contact::last_name.contains(q)
-                            | Contact::email.contains(q)
-                            | Contact::phone.contains(q)
-                    }))
-                    .filter(filters.owner.map(|owner| Contact::owner_id.eq(owner)))
-                    .order_by(Contact::first_name)
-                    .order_by(Contact::id)
                     .paginate(50)
                     .await?
                     .appends(&filters);

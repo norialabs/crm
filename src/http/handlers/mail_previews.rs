@@ -6,6 +6,7 @@ use crate::mail::*;
 const PREVIEWS: &[&str] = &[
     "welcome",
     "invitation",
+    "sign-in-code",
     "reset-password",
     "password-changed",
     "member-joined",
@@ -37,25 +38,32 @@ pub async fn index() -> laravel::Result<Html<String>> {
 pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Response> {
     ensure_local()?;
 
-    let url = laravel::url::to("/w/noria-labs-demo");
+    let url = laravel::url::to("/w/noria-technologies-demo");
     let deal_url = format!("{url}/deals/01a23759-402a-7a36-8431-5fd604676736");
 
     Ok(match params.name.as_str() {
         "welcome" => WelcomeEmail {
             name: "Wanjiku".into(),
             email: "wanjiku@noria.co.ke".into(),
-            workspace: "Noria Labs".into(),
+            workspace: "Noria Technologies".into(),
             url,
         }
         .into_response(),
         "invitation" => InvitationEmail {
             inviter: "Wanjiku Kamau".into(),
-            workspace: "Noria Labs".into(),
+            workspace: "Noria Technologies".into(),
             role: "admin".into(),
             article: "an".into(),
             email: "baraka@noria.co.ke".into(),
             expires: "16 Dec 2026".into(),
             url: laravel::url::to("/invitations/preview-token"),
+        }
+        .into_response(),
+        "sign-in-code" => SignInCodeEmail {
+            code: "482913".into(),
+            email: "wanjiku@noria.co.ke".into(),
+            minutes: 10,
+            url: laravel::url::to("/login/code?email=wanjiku%40noria.co.ke&code=482913"),
         }
         .into_response(),
         "reset-password" => ResetPasswordEmail {
@@ -67,6 +75,7 @@ pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Resp
         .into_response(),
         "password-changed" => PasswordChangedEmail {
             name: "Wanjiku".into(),
+            change: "changed".into(),
             email: "wanjiku@noria.co.ke".into(),
             changed_at: "2 Dec 2026, 16:20 UTC".into(),
             reset_url: laravel::url::to("/forgot-password"),
@@ -77,7 +86,7 @@ pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Resp
             member: "Baraka Otieno".into(),
             member_email: "baraka@noria.co.ke".into(),
             role: "admin".into(),
-            workspace: "Noria Labs".into(),
+            workspace: "Noria Technologies".into(),
             url: format!("{url}/settings"),
         }
         .into_response(),
@@ -88,10 +97,10 @@ pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Resp
             organization: Some("Mwangaza Supermarkets".into()),
             contact: Some("Grace Wambui".into()),
             partner: Some("Savannah Systems".into()),
-            value: "KES 540,000".into(),
+            value: "Ksh 540,000".into(),
             stage: "Proposal stage, 50% likely".into(),
             expected_close: Some("19 Dec 2026".into()),
-            workspace: "Noria Labs".into(),
+            workspace: "Noria Technologies".into(),
             url: deal_url.clone(),
         }
         .into_response(),
@@ -100,11 +109,11 @@ pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Resp
             owner: "Baraka Otieno".into(),
             deal: "NoriaPOS for 12 branches".into(),
             organization: Some("Mwangaza Supermarkets".into()),
-            value: "KES 540,000".into(),
+            value: "Ksh 540,000".into(),
             closed_on: "2 Dec 2026".into(),
             partner: Some("Savannah Systems".into()),
-            commission: Some("KES 81,000 at 15%".into()),
-            workspace: "Noria Labs".into(),
+            commission: Some("Ksh 81,000 at 15%".into()),
+            workspace: "Noria Technologies".into(),
             url: deal_url.clone(),
         }
         .into_response(),
@@ -113,26 +122,26 @@ pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Resp
             partner: "Savannah Systems".into(),
             deal: "NoriaPOS for 12 branches".into(),
             organization: Some("Mwangaza Supermarkets".into()),
-            amount: "KES 81,000".into(),
+            amount: "Ksh 81,000".into(),
             rate: "15%".into(),
-            base: "KES 540,000".into(),
-            workspace: "Noria Labs".into(),
+            base: "Ksh 540,000".into(),
+            workspace: "Noria Technologies".into(),
             url: format!("{url}/commissions"),
         }
         .into_response(),
         "commission-paid" => CommissionPaidEmail {
             partner: "Savannah Systems".into(),
-            workspace: "Noria Labs".into(),
+            workspace: "Noria Technologies".into(),
             deal: "NoriaPOS for 12 branches".into(),
             organization: Some("Mwangaza Supermarkets".into()),
-            amount: "KES 81,000".into(),
+            amount: "Ksh 81,000".into(),
             reference: Some("MPESA-QX12K8L".into()),
             paid_on: "2 Dec 2026".into(),
         }
         .into_response(),
         "task-digest" => TaskDigestEmail {
             name: "Baraka".into(),
-            workspace: "Noria Labs".into(),
+            workspace: "Noria Technologies".into(),
             timezone: "Africa/Nairobi".into(),
             overdue: vec![TaskLine {
                 subject: "Send the revised proposal".into(),

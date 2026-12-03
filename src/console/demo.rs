@@ -193,7 +193,7 @@ const DEALS: &[Plan] = &[
 
 const DEMO_EMAIL: &str = "demo@noria.co.ke";
 const DEMO_PASSWORD: &str = "Demo@2026!";
-const WORKSPACE_NAME: &str = "Noria Labs Demo";
+const WORKSPACE_NAME: &str = "Noria Technologies Demo";
 
 /// Build the demo workspace, or reset the demo passwords if it already exists...
 #[command("demo:seed")]

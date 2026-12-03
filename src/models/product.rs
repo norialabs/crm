@@ -25,6 +25,7 @@ pub struct Product {
     pub price_minor: i64,
     pub currency: String,
     pub billing_period: BillingPeriod,
+    pub import_id: Option<Uuid>,
     pub archived_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

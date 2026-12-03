@@ -1,5 +1,5 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Copy } from 'lucide-react';
+import { Check, Copy, LogOut, Send, UserMinus, X } from 'lucide-react';
 import { useState } from 'react';
 import {
     Badge,
@@ -15,7 +15,7 @@ import {
     Td,
     Th,
 } from '@/components/ui';
-import { ago, date } from '@/lib/format';
+import { ago, currencySymbol, date } from '@/lib/format';
 import { SettingsTabs, useTenant } from '@/layouts';
 import type { Role, Workspace } from '@/types';
 
@@ -100,15 +100,24 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                         </Field>
                         {canManage && (
                             <FieldAction>
-                                <Button type="submit" tone="primary" disabled={general.processing || !general.isDirty}>
+                                <Button
+                                    type="submit"
+                                    tone="primary"
+                                    icon={<Check />}
+                                    loading={general.processing}
+                                    disabled={!general.isDirty}
+                                >
                                     Save
                                 </Button>
                             </FieldAction>
                         )}
                     </form>
                     <p className="mt-3 text-xs text-muted-foreground">
-                        Currency <span className="figure text-foreground">{workspace.currency}</span>. Address{' '}
-                        <span className="figure text-foreground">/w/{workspace.slug}</span>.
+                        Currency{' '}
+                        <span className="figure text-foreground">
+                            {workspace.currency} ({currencySymbol(workspace.currency)})
+                        </span>
+                        . Address <span className="figure text-foreground">/w/{workspace.slug}</span>.
                     </p>
                 </Panel>
 
@@ -136,16 +145,23 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                         </Field>
                         {canManage && (
                             <FieldAction>
-                                <Button type="submit" tone="primary" disabled={general.processing || !general.isDirty}>
+                                <Button
+                                    type="submit"
+                                    tone="primary"
+                                    icon={<Check />}
+                                    loading={general.processing}
+                                    disabled={!general.isDirty}
+                                >
                                     Save
                                 </Button>
                                 <Button
+                                    icon={<Send />}
                                     disabled={!workspace.telegram_chat || general.isDirty}
                                     onClick={() =>
                                         router.post(tenant.path('/telegram-test'), {}, { preserveScroll: true })
                                     }
                                 >
-                                    Send a test message
+                                    Send test
                                 </Button>
                             </FieldAction>
                         )}
@@ -209,7 +225,7 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                                         <Td align="right">
                                             {(editable || isMe) && (
                                                 <ConfirmButton
-                                                    confirmLabel={isMe ? 'Leave workspace' : 'Remove'}
+                                                    icon={isMe ? <LogOut /> : <UserMinus />}
                                                     onConfirm={() =>
                                                         router.delete(tenant.path(`/members/${member.id}`), {
                                                             preserveScroll: true,
@@ -263,8 +279,8 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                                 </Select>
                             </Field>
                             <FieldAction>
-                                <Button type="submit" tone="primary" disabled={invite.processing}>
-                                    Create invitation
+                                <Button type="submit" tone="primary" icon={<Send />} loading={invite.processing}>
+                                    Invite
                                 </Button>
                             </FieldAction>
                         </form>
@@ -273,7 +289,7 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                                 <code className="figure min-w-0 flex-1 truncate text-xs">{invitationUrl}</code>
                                 <Button
                                     size="sm"
-                                    icon={<Copy className="size-3.5" />}
+                                    icon={<Copy />}
                                     onClick={() => {
                                         void navigator.clipboard.writeText(invitationUrl);
                                         setCopied(true);
@@ -307,7 +323,7 @@ export default function WorkspaceSettings({ workspace, members, invitations }: P
                                     </div>
                                     {canManage && (
                                         <ConfirmButton
-                                            confirmLabel="Revoke"
+                                            icon={<X />}
                                             onConfirm={() =>
                                                 router.delete(tenant.path(`/invitations/${invitation.id}`), {
                                                     preserveScroll: true,

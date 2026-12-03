@@ -1,4 +1,5 @@
-use laravel::db;
+use laravel::db::{self, Builder};
+use laravel::http::Download;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::numeric::Decimal;
@@ -7,9 +8,11 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
 
-use crate::models::{BillingPeriod, Product};
+use crate::http::handlers::transfer::{self as transfer_handlers, ExportQuery};
+use crate::models::{BillingPeriod, Product, TransferKind};
 use crate::money::Money;
 use crate::tenancy::Tenant;
+use crate::transfer::{self, Exporter};
 
 #[derive(serde::Deserialize)]
 pub struct ProductParams {
@@ -39,26 +42,41 @@ pub struct ProductForm {
     billing_period: BillingPeriod,
 }
 
-pub async fn index(tenant: Tenant, Query(filters): Query<ProductFilters>) -> laravel::Result<Page> {
-    let products = tenant
-        .scope(async || {
-            Product::query()
-                .filter(Product::workspace_id.eq(tenant.workspace_id))
-                .filter(if filters.archived {
-                    Product::archived_at.is_not_null()
-                } else {
-                    Product::is_active()
-                })
-                .filter(
-                    (!filters.q.is_empty())
-                        .then(|| Product::name.contains(&filters.q) | Product::code.contains(filters.q.to_uppercase())),
-                )
-                .order_by(Product::name)
-                .order_by(Product::id)
-                .get()
-                .await
+pub fn listing(tenant: &Tenant, filters: &ProductFilters) -> Builder<Product> {
+    Product::query()
+        .filter(Product::workspace_id.eq(tenant.workspace_id))
+        .filter(if filters.archived {
+            Product::archived_at.is_not_null()
+        } else {
+            Product::is_active()
         })
+        .filter(
+            (!filters.q.is_empty())
+                .then(|| Product::name.contains(&filters.q) | Product::code.contains(filters.q.to_uppercase())),
+        )
+        .order_by(Product::name)
+        .order_by(Product::id)
+}
+
+pub async fn export(
+    tenant: Tenant,
+    Query(filters): Query<ProductFilters>,
+    Query(export): Query<ExportQuery>,
+) -> laravel::Result<Download> {
+    let records = tenant
+        .scope(async || listing(&tenant, &filters).limit(transfer::MAX_EXPORT_ROWS).get().await)
         .await?;
+
+    transfer_handlers::download(
+        &tenant,
+        TransferKind::Products,
+        export.format,
+        Exporter::new(&tenant).products(records),
+    )
+}
+
+pub async fn index(tenant: Tenant, Query(filters): Query<ProductFilters>) -> laravel::Result<Page> {
+    let products = tenant.scope(async || listing(&tenant, &filters).get().await).await?;
 
     Ok(inertia::render(
         "products/Index",

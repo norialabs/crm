@@ -1,5 +1,5 @@
 import { Head, Link, useForm } from '@inertiajs/react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Plus } from 'lucide-react';
 import { Button, Field, Input } from '@/components/ui';
 import type { Role } from '@/types';
 
@@ -66,8 +66,8 @@ export default function Workspaces({ workspaces }: Props) {
                             />
                         </Field>
                     </div>
-                    <Button type="submit" tone="primary" disabled={form.processing}>
-                        Create workspace
+                    <Button type="submit" tone="primary" loading={form.processing} icon={<Plus />}>
+                        Create
                     </Button>
                 </form>
             </div>

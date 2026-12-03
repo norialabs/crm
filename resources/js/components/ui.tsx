@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, LoaderCircle, Search, X } from 'lucide-react';
 import {
     type ButtonHTMLAttributes,
     type InputHTMLAttributes,
@@ -33,26 +33,52 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
     tone?: Tone;
     size?: 'sm' | 'md';
     icon?: ReactNode;
+    iconAfter?: ReactNode;
+    loading?: boolean;
+}
+
+const buttonBase =
+    'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-colors duration-150 [&_svg]:size-4 [&_svg]:shrink-0';
+
+function buttonSize(size: 'sm' | 'md') {
+    return size === 'sm' ? 'h-8 px-2.5 text-xs [&_svg]:size-3.5' : 'h-11 px-3.5 text-sm sm:h-10';
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-    { tone = 'secondary', size = 'md', icon, className, children, type = 'button', ...props },
+    {
+        tone = 'secondary',
+        size = 'md',
+        icon,
+        iconAfter,
+        loading,
+        className,
+        children,
+        disabled,
+        type = 'button',
+        ...props
+    },
     ref,
 ) {
+    const spinner = <LoaderCircle className="animate-spin" />;
+
     return (
         <button
             ref={ref}
             type={type}
+            disabled={disabled || loading}
+            aria-busy={loading || undefined}
             className={cx(
-                'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-colors duration-150 disabled:pointer-events-none disabled:opacity-50',
-                size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-11 px-3.5 text-sm sm:h-10',
+                buttonBase,
+                'disabled:pointer-events-none disabled:opacity-50',
+                buttonSize(size),
                 tones[tone],
                 className,
             )}
             {...props}
         >
-            {icon}
+            {loading && !iconAfter ? spinner : icon}
             {children}
+            {loading && iconAfter ? spinner : iconAfter}
         </button>
     );
 });
@@ -62,6 +88,7 @@ export function ButtonLink({
     tone = 'secondary',
     size = 'md',
     icon,
+    iconAfter,
     children,
     className,
 }: {
@@ -69,21 +96,15 @@ export function ButtonLink({
     tone?: Tone;
     size?: 'sm' | 'md';
     icon?: ReactNode;
+    iconAfter?: ReactNode;
     children: ReactNode;
     className?: string;
 }) {
     return (
-        <Link
-            href={href}
-            className={cx(
-                'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border font-medium whitespace-nowrap transition-colors duration-150',
-                size === 'sm' ? 'h-8 px-2.5 text-xs' : 'h-11 px-3.5 text-sm sm:h-10',
-                tones[tone],
-                className,
-            )}
-        >
+        <Link href={href} className={cx(buttonBase, buttonSize(size), tones[tone], className)}>
             {icon}
             {children}
+            {iconAfter}
         </Link>
     );
 }
@@ -91,12 +112,16 @@ export function ButtonLink({
 export function ConfirmButton({
     onConfirm,
     children,
+    icon,
     confirmLabel = 'Confirm',
     size = 'sm',
     disabled,
+    'aria-label': label,
 }: {
     onConfirm: () => void;
-    children: ReactNode;
+    children?: ReactNode;
+    icon?: ReactNode;
+    'aria-label'?: string;
     confirmLabel?: string;
     size?: 'sm' | 'md';
     disabled?: boolean;
@@ -113,7 +138,9 @@ export function ConfirmButton({
         <Button
             size={size}
             tone={armed ? 'danger' : 'ghost'}
+            icon={icon}
             disabled={disabled}
+            aria-label={label}
             onClick={() => (armed ? onConfirm() : setArmed(true))}
         >
             {armed ? confirmLabel : children}
@@ -557,12 +584,12 @@ export function Pagination<T>({ page }: { page: Paginated<T> }) {
             </span>
             <div className="flex gap-1.5">
                 {page.prev_page_url && (
-                    <ButtonLink size="sm" href={page.prev_page_url}>
+                    <ButtonLink size="sm" href={page.prev_page_url} icon={<ArrowLeft />}>
                         Previous
                     </ButtonLink>
                 )}
                 {page.next_page_url && (
-                    <ButtonLink size="sm" href={page.next_page_url}>
+                    <ButtonLink size="sm" href={page.next_page_url} iconAfter={<ArrowRight />}>
                         Next
                     </ButtonLink>
                 )}

@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Globe, Mail, MapPin, Pencil, Phone, Plus } from 'lucide-react';
+import { Globe, Mail, MapPin, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Composer, Timeline } from '@/components/activity';
 import { ContactForm, DealForm, OrganizationForm } from '@/components/forms';
@@ -40,10 +40,10 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                 title={organization.name}
                 actions={
                     <>
-                        <Button tone="primary" icon={<Plus className="size-4" />} onClick={() => setSheet('deal')}>
+                        <Button tone="primary" icon={<Plus />} onClick={() => setSheet('deal')}>
                             New deal
                         </Button>
-                        <Button tone="ghost" icon={<Pencil className="size-4" />} onClick={() => setSheet('edit')}>
+                        <Button tone="ghost" icon={<Pencil />} onClick={() => setSheet('edit')}>
                             Edit
                         </Button>
                     </>
@@ -140,7 +140,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                         title="People"
                         flush
                         actions={
-                            <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => setSheet('contact')}>
+                            <Button size="sm" icon={<Plus />} onClick={() => setSheet('contact')}>
                                 Add
                             </Button>
                         }
@@ -174,7 +174,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                     )}
                     <div className="flex justify-end">
                         <ConfirmButton
-                            confirmLabel="Delete organization"
+                            icon={<Trash2 />}
                             onConfirm={() => router.delete(tenant.path(`/organizations/${organization.id}`))}
                         >
                             Delete

@@ -8,7 +8,7 @@
 <p>Hi {{ name }}, <strong>{{ assigner }}</strong> made you the owner of this deal in {{ workspace }}.</p>
 {{ ui.figure("Deal value", value, stage) }}
 {{ ui.facts([["Organization", organization], ["Contact", contact], ["Expected close", expected_close], ["Sourced by", partner]]) }}
-{{ ui.button("Open the deal", url) }}
+{{ ui.button("Open deal", url) }}
 {% call ui.note() %}Give it a next step today, so it doesn't show up as stale on the board.{% endcall %}
 {% endblock %}
 

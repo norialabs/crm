@@ -2,6 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PartnerForm, partnerStatuses, partnerTone } from '@/components/forms';
+import { ExportMenu, ImportButton } from '@/components/transfer';
 import { Badge, Button, Dialog, Empty, Input, PageHeader, Select, Table, Td, Th } from '@/components/ui';
 import { money, percent, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
@@ -37,9 +38,13 @@ export default function PartnersIndex({ partners, members, filters }: Props) {
                 eyebrow="Resellers"
                 title="Partners"
                 actions={
-                    <Button tone="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
-                        New partner
-                    </Button>
+                    <>
+                        <ImportButton kind="partners" />
+                        <ExportMenu list="partners" />
+                        <Button tone="primary" icon={<Plus />} onClick={() => setCreating(true)}>
+                            New partner
+                        </Button>
+                    </>
                 }
             >
                 <div className="flex flex-wrap gap-2">

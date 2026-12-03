@@ -1,8 +1,14 @@
 import { Head, Link, useForm } from '@inertiajs/react';
+import { ArrowRight, KeyRound, Mail } from 'lucide-react';
+import { useState } from 'react';
+import { OrDivider, ProviderButtons, type SignInProvider, StatusNote } from '@/components/auth';
 import { Button, Field, Input, PasswordInput } from '@/components/ui';
 
-export default function Login() {
-    const form = useForm({ email: '', password: '', remember: true });
+const linkClass = 'font-medium text-primary underline-offset-4 hover:underline';
+
+export default function Login({ providers }: { providers: SignInProvider[] }) {
+    const [usePassword, setUsePassword] = useState(false);
+    const form = useForm({ email: '', password: '' });
 
     return (
         <>
@@ -13,62 +19,85 @@ export default function Login() {
                     <p className="text-[15px] text-muted-foreground">Pick up where your pipeline left off.</p>
                 </div>
 
-                <form
-                    className="space-y-5"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        form.post('/login', { onFinish: () => form.reset('password') });
-                    }}
-                >
-                    <Field label="Email" error={form.errors.email}>
-                        <Input
-                            placeholder="you@company.co.ke"
-                            type="email"
-                            autoComplete="email"
-                            autoFocus
-                            value={form.data.email}
-                            onChange={(event) => {
-                                form.setData('email', event.target.value);
-                                form.clearErrors('email');
-                            }}
-                        />
-                    </Field>
-                    <Field
-                        label="Password"
-                        error={form.errors.password}
-                        hint={
-                            <Link href="/forgot-password" className="text-primary underline-offset-4 hover:underline">
-                                Forgot your password?
-                            </Link>
-                        }
+                <StatusNote />
+
+                <div className="space-y-6">
+                    <ProviderButtons providers={providers} />
+                    {providers.length > 0 && <OrDivider />}
+
+                    <form
+                        className="space-y-5"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            if (usePassword) {
+                                form.transform((data) => data);
+                                form.post('/login', { onFinish: () => form.reset('password') });
+                            } else {
+                                form.transform(({ email }) => ({ email, password: '' }));
+                                form.post('/login/code');
+                            }
+                        }}
                     >
-                        <PasswordInput
-                            placeholder="Your password"
-                            autoComplete="current-password"
-                            value={form.data.password}
-                            onChange={(event) => {
-                                form.setData('password', event.target.value);
-                                form.clearErrors('password');
+                        <Field label="Email" error={form.errors.email}>
+                            <Input
+                                placeholder="you@company.co.ke"
+                                type="email"
+                                autoComplete="email"
+                                autoFocus
+                                value={form.data.email}
+                                onChange={(event) => {
+                                    form.setData('email', event.target.value);
+                                    form.clearErrors('email');
+                                }}
+                            />
+                        </Field>
+                        {usePassword && (
+                            <Field
+                                label="Password"
+                                error={form.errors.password}
+                                hint={
+                                    <Link href="/forgot-password" className={linkClass}>
+                                        Forgot your password?
+                                    </Link>
+                                }
+                            >
+                                <PasswordInput
+                                    placeholder="Your password"
+                                    autoComplete="current-password"
+                                    value={form.data.password}
+                                    onChange={(event) => {
+                                        form.setData('password', event.target.value);
+                                        form.clearErrors('password');
+                                    }}
+                                />
+                            </Field>
+                        )}
+                        <Button
+                            type="submit"
+                            tone="primary"
+                            className="w-full text-[15px]"
+                            loading={form.processing}
+                            iconAfter={<ArrowRight />}
+                        >
+                            {usePassword ? 'Sign in' : 'Get OTP'}
+                        </Button>
+                        <button
+                            type="button"
+                            className="mx-auto flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline [&_svg]:size-3.5"
+                            onClick={() => {
+                                setUsePassword(!usePassword);
+                                form.clearErrors();
                             }}
-                        />
-                    </Field>
-                    <label className="flex w-fit cursor-pointer items-center gap-2.5 text-sm text-muted-foreground select-none">
-                        <input
-                            type="checkbox"
-                            checked={form.data.remember}
-                            onChange={(event) => form.setData('remember', event.target.checked)}
-                            className="size-4 rounded-sm accent-[var(--primary)]"
-                        />
-                        Keep me signed in on this device
-                    </label>
-                    <Button type="submit" tone="primary" className="w-full text-[15px]" disabled={form.processing}>
-                        {form.processing ? 'Signing in' : 'Sign in'}
-                    </Button>
-                </form>
+                        >
+                            {usePassword ? <Mail /> : <KeyRound />}
+                            {usePassword ? 'Use OTP' : 'Use password'}
+                        </button>
+                    </form>
+                </div>
 
                 <p className="border-t pt-6 text-sm text-muted-foreground">
                     Setting up for a new team?{' '}
-                    <Link href="/register" className="font-medium text-primary underline-offset-4 hover:underline">
+                    <Link href="/register" className={linkClass}>
                         Create a workspace
                     </Link>
                 </p>

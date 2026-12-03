@@ -1,11 +1,11 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, Check, Pencil, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { Button, ConfirmButton, Field, FieldAction, Input, PageHeader, Panel, cx } from '@/components/ui';
 import { SettingsTabs, useTenant } from '@/layouts';
 import type { PipelineStage } from '@/types';
 
-const stageGrid = 'grid grid-cols-[1.25rem_1fr_5rem_6rem_3.5rem_9rem] items-center gap-2 px-3';
+const stageGrid = 'grid grid-cols-[1.25rem_1fr_5rem_6rem_3.5rem_11rem] items-center gap-2 px-3';
 
 interface PipelineRow {
     id: string;
@@ -63,8 +63,8 @@ export default function PipelineSettings({ pipelines }: { pipelines: PipelineRow
                                 />
                             </Field>
                             <FieldAction>
-                                <Button type="submit" tone="primary" disabled={create.processing}>
-                                    Add pipeline
+                                <Button type="submit" tone="primary" icon={<Plus />} loading={create.processing}>
+                                    Add
                                 </Button>
                             </FieldAction>
                         </form>
@@ -118,7 +118,7 @@ function PipelineCard({
                             value={rename.data.name}
                             onChange={(event) => rename.setData('name', event.target.value)}
                         />
-                        <Button size="sm" type="submit" tone="primary">
+                        <Button size="sm" type="submit" tone="primary" icon={<Check />}>
                             Save
                         </Button>
                     </form>
@@ -130,12 +130,12 @@ function PipelineCard({
                 canManage &&
                 !renaming && (
                     <>
-                        <Button size="sm" tone="ghost" onClick={() => setRenaming(true)}>
+                        <Button size="sm" tone="ghost" icon={<Pencil />} onClick={() => setRenaming(true)}>
                             Rename
                         </Button>
                         {removable && (
                             <ConfirmButton
-                                confirmLabel="Archive pipeline"
+                                icon={<Archive />}
                                 onConfirm={() =>
                                     router.delete(tenant.path(`/pipelines/${pipeline.id}`), { preserveScroll: true })
                                 }
@@ -212,8 +212,15 @@ function PipelineCard({
                     />
                     <span />
                     <div className="flex justify-end">
-                        <Button size="sm" type="submit" tone="primary" disabled={stage.processing || !stage.data.name}>
-                            Add stage
+                        <Button
+                            size="sm"
+                            type="submit"
+                            tone="primary"
+                            icon={<Plus />}
+                            loading={stage.processing}
+                            disabled={!stage.data.name}
+                        >
+                            Add
                         </Button>
                     </div>
                     {Object.values(stage.errors)[0] && (
@@ -293,7 +300,9 @@ function StageRow({
                 <div className="flex justify-end gap-1">
                     <Button
                         size="sm"
-                        disabled={!form.isDirty || form.processing}
+                        icon={<Check />}
+                        loading={form.processing}
+                        disabled={!form.isDirty}
                         onClick={() => {
                             form.transform((data) => ({ ...data, rot_days: data.rot_days || null }));
                             form.put(tenant.path(`/stages/${stage.id}`), { preserveScroll: true });
@@ -302,7 +311,7 @@ function StageRow({
                         Save
                     </Button>
                     <ConfirmButton
-                        confirmLabel="Remove"
+                        icon={<X />}
                         onConfirm={() => router.delete(tenant.path(`/stages/${stage.id}`), { preserveScroll: true })}
                     >
                         Remove

@@ -2,6 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { OrganizationForm } from '@/components/forms';
+import { ExportMenu, ImportButton } from '@/components/transfer';
 import { Button, Combobox, Dialog, Empty, Input, PageHeader, Pagination, Table, Td, Th } from '@/components/ui';
 import { ago } from '@/lib/format';
 import { useTenant } from '@/layouts';
@@ -37,9 +38,13 @@ export default function OrganizationsIndex({ organizations, members, filters }: 
                 eyebrow="Accounts"
                 title="Organizations"
                 actions={
-                    <Button tone="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>
-                        New organization
-                    </Button>
+                    <>
+                        <ImportButton kind="organizations" />
+                        <ExportMenu list="organizations" />
+                        <Button tone="primary" icon={<Plus />} onClick={() => setCreating(true)}>
+                            New organization
+                        </Button>
+                    </>
                 }
             >
                 <div className="flex flex-wrap gap-2">

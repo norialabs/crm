@@ -1,3 +1,4 @@
+import { ArrowRight } from 'lucide-react';
 import { Head, Link, useForm } from '@inertiajs/react';
 import { Button, Field, Input, PasswordInput } from '@/components/ui';
 
@@ -79,8 +80,14 @@ export default function ResetPassword({ token, email, expired }: Props) {
                             onChange={(event) => form.setData('password_confirmation', event.target.value)}
                         />
                     </Field>
-                    <Button type="submit" tone="primary" className="w-full text-[15px]" disabled={form.processing}>
-                        {form.processing ? 'Saving' : 'Save and sign in'}
+                    <Button
+                        type="submit"
+                        tone="primary"
+                        className="w-full text-[15px]"
+                        loading={form.processing}
+                        iconAfter={<ArrowRight />}
+                    >
+                        Save
                     </Button>
                 </form>
             </div>

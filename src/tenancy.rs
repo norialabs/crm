@@ -61,6 +61,7 @@ pub async fn resolve_workspace(
     let membership = run(workspace.id, async || {
         Membership::query()
             .filter(Membership::workspace_id.eq(workspace.id) & Membership::user_id.eq(user.id))
+            .filter(Membership::is_live())
             .first()
             .await
     })

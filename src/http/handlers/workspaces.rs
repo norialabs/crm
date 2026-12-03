@@ -35,7 +35,7 @@ pub async fn index(
     let memberships = tenancy::as_user(user.id, async || {
         Membership::query()
             .with(Membership::workspace)
-            .filter(Membership::user_id.eq(user.id))
+            .filter(Membership::user_id.eq(user.id) & Membership::is_live())
             .get()
             .await
     })
@@ -106,7 +106,7 @@ pub mod settings {
 
                 let members = Membership::query()
                     .with(Membership::user)
-                    .filter(Membership::workspace_id.eq(tenant.workspace_id))
+                    .filter(Membership::workspace_id.eq(tenant.workspace_id) & Membership::is_live())
                     .order_by(Membership::created_at)
                     .order_by(Membership::id)
                     .get()
@@ -176,9 +176,9 @@ pub mod telegram_test {
         let message = TelegramMessage::titled("🔔", "Noria CRM is connected")
             .headline(&workspace.name)
             .line("Deals won and lost, new deals, commission and new team members will be posted here.")
-            .button("Open the pipeline", &laravel::url::to(&tenant.path("/deals")));
+            .button("Open pipeline", &laravel::url::to(&tenant.path("/deals")));
 
-        if let Err(error) = telegram::deliver(&chat, &message).await {
+        if let Err(error) = telegram::send_now(&chat, &message).await {
             invalid!(telegram_chat => error.to_string());
         }
 
@@ -270,6 +270,7 @@ pub mod members {
     async fn find(tenant: &Tenant, id: Uuid) -> laravel::Result<Membership> {
         Membership::query()
             .filter(Membership::workspace_id.eq(tenant.workspace_id) & Membership::id.eq(id))
+            .filter(Membership::is_live())
             .first_or_fail()
             .await
     }
@@ -277,6 +278,7 @@ pub mod members {
     async fn owner_count(tenant: &Tenant) -> laravel::Result<u64> {
         Membership::query()
             .filter(Membership::workspace_id.eq(tenant.workspace_id) & Membership::role.eq(Role::Owner))
+            .filter(Membership::is_live())
             .count()
             .await
     }
@@ -284,7 +286,7 @@ pub mod members {
     async fn any_owner_except(tenant: &Tenant, user_id: Uuid) -> laravel::Result<Uuid> {
         Membership::query()
             .filter(Membership::workspace_id.eq(tenant.workspace_id) & Membership::role.eq(Role::Owner))
-            .filter(Membership::user_id.ne(user_id))
+            .filter(Membership::user_id.ne(user_id) & Membership::is_live())
             .order_by(Membership::created_at)
             .order_by(Membership::id)
             .value(Membership::user_id)
@@ -294,7 +296,6 @@ pub mod members {
 }
 
 pub mod invitations {
-    use laravel::hash::Password;
     use laravel::model::create;
 
     use super::*;
@@ -323,8 +324,6 @@ pub mod invitations {
     pub struct Acceptance {
         #[validate(max_length(128), required_without(signed_in))]
         name: Option<String>,
-        #[validate(password, confirmed)]
-        password: Option<Password>,
         #[serde(default)]
         signed_in: bool,
     }
@@ -341,6 +340,7 @@ pub mod invitations {
                 let seated = Membership::query()
                     .join("users", User::id.eq(Membership::user_id))
                     .filter(Membership::workspace_id.eq(tenant.workspace_id) & User::email.eq(&form.email))
+                    .filter(Membership::is_live())
                     .exists()
                     .await?;
 
@@ -367,10 +367,13 @@ pub mod invitations {
 
         tenant
             .scope(async || {
-                Invitation::query()
+                update!(Invitation::query()
                     .filter(Invitation::workspace_id.eq(tenant.workspace_id) & Invitation::id.eq(params.invitation))
-                    .delete()
-                    .await
+                    .filter(Invitation::deleted_at.is_null())
+                {
+                    deleted_at: laravel::now()
+                })
+                .await
             })
             .await?;
 
@@ -379,11 +382,23 @@ pub mod invitations {
         Ok(Redirect::back())
     }
 
-    pub async fn show(auth: Auth<User>, Params(params): Params<TokenParams>) -> laravel::Result<Page> {
+    pub async fn show(
+        auth: Auth<User>,
+        session: Session,
+        Params(params): Params<TokenParams>,
+    ) -> laravel::Result<Page> {
         let invitation = actions::workspaces::find_invitation(&params.token)
             .await?
             .ok_or_else(|| laravel::abort(404))?;
         let user = auth.user().await?;
+
+        if user.is_none() {
+            // The framework's Redirect::intended reads this key after any sign-in.
+            session.put(
+                "url.intended",
+                laravel::url::to(&format!("/invitations/{}", params.token)),
+            );
+        }
 
         Ok(inertia::render(
             "invitations/Accept",
@@ -413,10 +428,6 @@ pub mod invitations {
                 invalid!(signed_in => "This invitation was sent to another address. Sign out and open the link again.")
             }
             None => {
-                let Some(password) = form.password.as_ref() else {
-                    invalid!(password => "Choose a password.");
-                };
-
                 let existing = User::first_where(User::email.eq(&invitation.email)).await?;
 
                 if existing.is_some() {
@@ -426,7 +437,6 @@ pub mod invitations {
                 let user = create!(User {
                     name: form.name.clone().unwrap_or_else(|| invitation.email.clone()),
                     email: &invitation.email,
-                    password,
                     email_verified_at: laravel::now(),
                 })
                 .await?;

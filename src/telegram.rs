@@ -9,8 +9,11 @@ use serde_json::{Value, json};
 
 use crate::config::services::Telegram as TelegramConfig;
 use crate::models::Workspace;
+use crate::reach::{self, Outgoing};
 
 pub const MAX_LENGTH: usize = 4096;
+const BUTTON_LIMIT: usize = 10;
+const BUTTON_LABEL_LIMIT: usize = 64;
 
 #[derive(Clone, Copy)]
 pub struct Telegram;
@@ -23,6 +26,8 @@ pub struct Button {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TelegramMessage {
+    #[serde(default)]
+    key: String,
     lines: Vec<String>,
     buttons: Vec<Button>,
 }
@@ -30,9 +35,14 @@ pub struct TelegramMessage {
 impl TelegramMessage {
     pub fn titled(icon: &str, title: &str) -> Self {
         Self {
+            key: laravel::str::uuid7().to_string(),
             lines: vec![format!("{icon} <b>{}</b>", escape(title))],
             buttons: Vec::new(),
         }
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
     }
 
     pub fn headline(mut self, text: &str) -> Self {
@@ -82,12 +92,7 @@ impl TelegramMessage {
 
     pub fn html(&self) -> String {
         let mut text = self.lines.join("\n");
-
-        let inline_links: Vec<&Button> = self
-            .buttons
-            .iter()
-            .filter(|button| !accepts_button(&button.url))
-            .collect();
+        let (_, inline_links) = self.split_buttons();
 
         if !inline_links.is_empty() {
             text.push('\n');
@@ -103,22 +108,45 @@ impl TelegramMessage {
         text
     }
 
+    pub fn link_buttons(&self) -> Vec<&Button> {
+        self.split_buttons().0
+    }
+
     pub fn keyboard(&self) -> Option<Value> {
         let rows: Vec<Value> = self
-            .buttons
-            .iter()
-            .filter(|button| accepts_button(&button.url))
+            .link_buttons()
+            .into_iter()
             .map(|button| json!([{ "text": button.label, "url": button.url }]))
             .collect();
 
         (!rows.is_empty()).then(|| json!({ "inline_keyboard": rows }))
+    }
+
+    fn split_buttons(&self) -> (Vec<&Button>, Vec<&Button>) {
+        let mut buttons = Vec::new();
+        let mut links = Vec::new();
+
+        for button in &self.buttons {
+            let fits = buttons.len() < BUTTON_LIMIT
+                && accepts_button(&button.url)
+                && !button.label.contains('\n')
+                && button.label.chars().count() <= BUTTON_LABEL_LIMIT;
+
+            if fits {
+                buttons.push(button);
+            } else {
+                links.push(button);
+            }
+        }
+
+        (buttons, links)
     }
 }
 
 #[notification::channel(name = "telegram")]
 impl Telegram {
     async fn send(chat: String, message: TelegramMessage) -> laravel::Result<()> {
-        deliver(&chat, &message).await
+        reach::deliver(Outgoing::telegram(&chat, &message)).await
     }
 
     fn check(message: &TelegramMessage) -> laravel::Result<()> {
@@ -139,7 +167,18 @@ impl Receives<Telegram> for Workspace {
     }
 }
 
-pub async fn deliver(chat: &str, message: &TelegramMessage) -> laravel::Result<()> {
+pub async fn send_now(chat: &str, message: &TelegramMessage) -> laravel::Result<()> {
+    if !reach::configured() {
+        return deliver_direct(chat, message).await;
+    }
+
+    reach::send(&Outgoing::telegram(chat, message))
+        .await
+        .map(drop)
+        .map_err(|failure| laravel::abort_with(502, failure.to_string()))
+}
+
+pub async fn deliver_direct(chat: &str, message: &TelegramMessage) -> laravel::Result<()> {
     let config = laravel::config().section::<TelegramConfig>().clone();
 
     let Some(token) = config.bot_token.as_deref().filter(|token| !token.is_empty()) else {
@@ -220,7 +259,7 @@ pub fn report_failure(error: &laravel::Error) {
     message = message.preformatted(&detail);
 
     laravel::task::spawn(async move {
-        if let Err(failure) = deliver(&chat, &message).await {
+        if let Err(failure) = deliver_direct(&chat, &message).await {
             tracing::warn!(target: "telegram", %failure, "The failure alert did not reach Telegram");
         }
     });
@@ -290,12 +329,12 @@ mod tests {
     fn user_text_is_escaped_and_structure_is_kept() {
         let message = TelegramMessage::titled("🏆", "Deal won")
             .headline("Tills <& printers>")
-            .figure("Value", "KES 54,000")
+            .figure("Value", "Ksh 54,000")
             .field("Partner", "Savannah \"Systems\"");
 
         assert_eq!(
             message.html(),
-            "🏆 <b>Deal won</b>\n\n<b>Tills &lt;&amp; printers&gt;</b>\nValue: <code>KES 54,000</code>\nPartner: Savannah &quot;Systems&quot;"
+            "🏆 <b>Deal won</b>\n\n<b>Tills &lt;&amp; printers&gt;</b>\nValue: <code>Ksh 54,000</code>\nPartner: Savannah &quot;Systems&quot;"
         );
     }
 
@@ -319,6 +358,20 @@ mod tests {
             )
         );
         assert!(!public.html().contains("<a href"));
+    }
+
+    #[test]
+    fn only_the_buttons_reach_accepts_stay_buttons() {
+        let mut message =
+            TelegramMessage::titled("🔔", "Many links").button(&"x".repeat(65), "https://crm.noria.co.ke/a");
+        for index in 0..11 {
+            message = message.button(&format!("Link {index}"), "https://crm.noria.co.ke/b");
+        }
+
+        assert_eq!(message.link_buttons().len(), BUTTON_LIMIT);
+        assert!(message.html().contains(&"x".repeat(65)));
+        assert!(message.html().contains(">Link 10</a>"));
+        assert!(!message.key().is_empty());
     }
 
     #[test]

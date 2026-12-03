@@ -1,7 +1,8 @@
 import { Head, router } from '@inertiajs/react';
-import { Plus, Search } from 'lucide-react';
+import { Archive, ArchiveRestore, Pencil, Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ProductForm, billingPeriods } from '@/components/forms';
+import { ExportMenu, ImportButton } from '@/components/transfer';
 import { Button, ConfirmButton, Dialog, Empty, Input, PageHeader, Segmented, Table, Td, Th } from '@/components/ui';
 import { money } from '@/lib/format';
 import { useTenant } from '@/layouts';
@@ -37,11 +38,15 @@ export default function ProductsIndex({ products, filters }: Props) {
                 eyebrow="Catalogue"
                 title="Products"
                 actions={
-                    canManage && (
-                        <Button tone="primary" icon={<Plus className="size-4" />} onClick={() => setEditing('new')}>
-                            New product
-                        </Button>
-                    )
+                    <>
+                        {canManage && <ImportButton kind="products" />}
+                        <ExportMenu list="products" />
+                        {canManage && (
+                            <Button tone="primary" icon={<Plus />} onClick={() => setEditing('new')}>
+                                New product
+                            </Button>
+                        )}
+                    </>
                 }
             >
                 <div className="flex flex-wrap gap-2">
@@ -106,11 +111,16 @@ export default function ProductsIndex({ products, filters }: Props) {
                                         <Td align="right">
                                             {canManage && (
                                                 <div className="flex justify-end gap-1">
-                                                    <Button size="sm" tone="ghost" onClick={() => setEditing(product)}>
+                                                    <Button
+                                                        size="sm"
+                                                        tone="ghost"
+                                                        icon={<Pencil />}
+                                                        onClick={() => setEditing(product)}
+                                                    >
                                                         Edit
                                                     </Button>
                                                     <ConfirmButton
-                                                        confirmLabel={product.archived_at ? 'Restore' : 'Archive'}
+                                                        icon={product.archived_at ? <ArchiveRestore /> : <Archive />}
                                                         onConfirm={() =>
                                                             router.delete(tenant.path(`/products/${product.id}`), {
                                                                 preserveScroll: true,

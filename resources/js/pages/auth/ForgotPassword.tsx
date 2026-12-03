@@ -1,3 +1,4 @@
+import { Send } from 'lucide-react';
 import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { Button, Field, Input } from '@/components/ui';
 
@@ -44,8 +45,14 @@ export default function ForgotPassword() {
                             }}
                         />
                     </Field>
-                    <Button type="submit" tone="primary" className="w-full text-[15px]" disabled={form.processing}>
-                        {form.processing ? 'Sending' : 'Send the reset link'}
+                    <Button
+                        type="submit"
+                        tone="primary"
+                        className="w-full text-[15px]"
+                        loading={form.processing}
+                        iconAfter={<Send />}
+                    >
+                        Send link
                     </Button>
                 </form>
 
