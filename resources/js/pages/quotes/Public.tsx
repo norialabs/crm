@@ -1,8 +1,8 @@
 import { Head, useForm } from '@inertiajs/react';
-import { Check, Printer, X } from 'lucide-react';
+import { Check, FileDown, Printer, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Logo } from '@/components/brand';
-import { Button, Field, Input, Textarea } from '@/components/ui';
+import { Button, ButtonLink, Field, Input, Textarea } from '@/components/ui';
 import { date, money, percent } from '@/lib/format';
 import type { Quote } from '@/types';
 
@@ -126,6 +126,9 @@ export default function PublicQuote({ document: view, printing }: { document: Do
                                 <Button tone="ghost" icon={<X />} onClick={() => setAnswer('decline')}>
                                     Decline
                                 </Button>
+                                <ButtonLink tone="ghost" icon={<FileDown />} href={`/q/${view.token}/pdf`} download>
+                                    PDF
+                                </ButtonLink>
                                 <Button tone="ghost" icon={<Printer />} onClick={() => window.print()}>
                                     Print
                                 </Button>

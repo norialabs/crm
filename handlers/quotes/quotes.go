@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"strings"
@@ -28,6 +30,7 @@ import (
 	"app/models"
 	"app/money"
 	"app/notifications"
+	"app/pdf"
 	"app/tenancy"
 )
 
@@ -473,8 +476,13 @@ func Mail(ctx context.Context, tenant tenancy.Tenant, quote models.Quote, link s
 	if err != nil {
 		return err
 	}
+	document, _, err := Document(ctx, tenant.WorkspaceID, quote.ID)
+	if err != nil {
+		return err
+	}
 
 	notifications.Settle(ctx, mail.To(mail.Addr(to)).Queue(ctx, mails.QuoteEmail{
+		PDF:       document,
 		Workspace: workspace.Name,
 		Sender:    sender.Name,
 		Reference: quote.Reference(),
@@ -951,4 +959,208 @@ func valueOr(text *string) string {
 	}
 
 	return *text
+}
+
+const (
+	pageMargin = 48.0
+	pageBottom = pdf.PageHeight - 56
+)
+
+func Document(ctx context.Context, workspaceID, quoteID uuid.UUID) ([]byte, string, error) {
+	type loaded struct {
+		quote     models.Quote
+		workspace models.Workspace
+		buyer     []string
+	}
+
+	found, err := tenancy.RunValue(tenancy.Without(ctx), workspaceID, func(ctx context.Context) (loaded, error) {
+		var found loaded
+		var err error
+		if found.workspace, err = model.Find[models.Workspace](ctx, workspaceID); err != nil {
+			return found, err
+		}
+		found.quote, err = model.Query[models.Quote]().
+			With("deal", "deal.organization", "deal.contact").
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("id", quoteID).
+			Scope(models.LiveQuotes).
+			First(ctx)
+		if err != nil {
+			return found, err
+		}
+		if err := loadLines(ctx, &found.quote); err != nil {
+			return found, err
+		}
+		if deal := found.quote.Deal; deal != nil {
+			if deal.Organization != nil {
+				found.buyer = append(found.buyer, deal.Organization.Name)
+			}
+			if deal.Contact != nil {
+				found.buyer = append(found.buyer, deal.Contact.FullName())
+				if deal.Contact.Email != nil {
+					found.buyer = append(found.buyer, *deal.Contact.Email)
+				}
+			}
+		}
+
+		return found, nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+
+	return renderQuote(ctx, found.quote, found.workspace, found.buyer), found.quote.Reference() + ".pdf", nil
+}
+
+func renderQuote(ctx context.Context, quote models.Quote, workspace models.Workspace, buyer []string) []byte {
+	document := pdf.New()
+	page := document.AddPage()
+	right := pdf.PageWidth - pageMargin
+	y := pageMargin + 10.0
+	amount := func(minor int64) string { return money.Display(minor, quote.Currency) }
+	room := func(needed float64) {
+		if y+needed > pageBottom {
+			page = document.AddPage()
+			y = pageMargin + 10
+		}
+	}
+
+	page.Text(pageMargin, y, pdf.Bold, 18, workspace.Name)
+	page.TextRight(right, y, pdf.Bold, 18, "Quote "+quote.Reference())
+	y += 22
+	page.Text(pageMargin, y, pdf.Regular, 11, quote.Title)
+	issued := quote.CreatedAt
+	if quote.SentAt != nil {
+		issued = *quote.SentAt
+	}
+	page.TextRight(right, y, pdf.Regular, 10, "Issued "+issued.Format("2 January 2006"))
+	y += 15
+	page.TextRight(right, y, pdf.Regular, 10, "Valid until "+quote.ValidUntil.Format("2 January 2006"))
+	if len(buyer) > 0 {
+		y += 12
+		page.Text(pageMargin, y, pdf.Bold, 9, "PREPARED FOR")
+		for _, line := range buyer {
+			y += 13
+			page.Text(pageMargin, y, pdf.Regular, 10, line)
+		}
+	}
+	y += 28
+
+	columns := []struct {
+		label string
+		right float64
+	}{{"Qty", 340}, {"Unit price", 425}, {"Discount", 480}, {"Total", right}}
+	page.Fill(pageMargin, y-12, right-pageMargin, 18, 0.94)
+	page.Text(pageMargin+6, y, pdf.Bold, 9, "ITEM")
+	for _, column := range columns {
+		page.TextRight(column.right-6, y, pdf.Bold, 9, strings.ToUpper(column.label))
+	}
+	y += 20
+
+	for _, line := range quote.Lines {
+		description := []string{}
+		if line.Description != nil && strings.TrimSpace(*line.Description) != "" {
+			description = pdf.Wrap(*line.Description, pdf.Regular, 8.5, 260)
+		}
+		room(16 + float64(len(description))*11)
+		for index, name := range pdf.Wrap(line.Name, pdf.Regular, 10, 260) {
+			page.Text(pageMargin+6, y, pdf.Regular, 10, name)
+			if index == 0 {
+				discount := ""
+				if line.DiscountBps > 0 {
+					discount = money.DisplayBps(line.DiscountBps)
+				}
+				for column, value := range []string{fmt.Sprint(line.Quantity), amount(line.UnitPriceMinor), discount, amount(line.TotalMinor)} {
+					page.TextRight(columns[column].right-6, y, pdf.Regular, 10, value)
+				}
+			}
+			y += 13
+		}
+		for _, text := range description {
+			page.Text(pageMargin+6, y, pdf.Regular, 8.5, text)
+			y += 11
+		}
+		y += 4
+		page.Line(pageMargin, y-8, right, y-8, 0.5, 0.85)
+	}
+
+	room(90)
+	y += 8
+	totals := [][2]string{{"Subtotal", amount(quote.SubtotalMinor)}}
+	if quote.DiscountMinor > 0 {
+		totals = append(totals, [2]string{"Discount", "-" + amount(quote.DiscountMinor)})
+	}
+	if quote.TaxBps > 0 {
+		totals = append(totals, [2]string{"Tax " + money.DisplayBps(quote.TaxBps), amount(quote.TaxMinor)})
+	}
+	for _, total := range totals {
+		page.Text(360, y, pdf.Regular, 10, total[0])
+		page.TextRight(right-6, y, pdf.Regular, 10, total[1])
+		y += 15
+	}
+	page.Line(360, y-9, right, y-9, 0.8, 0.2)
+	y += 4
+	page.Text(360, y, pdf.Bold, 12, "Total")
+	page.TextRight(right-6, y, pdf.Bold, 12, amount(quote.TotalMinor))
+	y += 30
+
+	for _, section := range []struct {
+		title string
+		text  *string
+	}{{"NOTES", quote.Notes}, {"TERMS", quote.Terms}} {
+		if section.text == nil || strings.TrimSpace(*section.text) == "" {
+			continue
+		}
+		room(30)
+		page.Text(pageMargin, y, pdf.Bold, 9, section.title)
+		y += 14
+		for _, text := range pdf.Wrap(*section.text, pdf.Regular, 9.5, right-pageMargin) {
+			room(13)
+			page.Text(pageMargin, y, pdf.Regular, 9.5, text)
+			y += 13
+		}
+		y += 12
+	}
+
+	if link := publicLink(ctx, quote); link != nil {
+		room(20)
+		page.Text(pageMargin, y, pdf.Regular, 9, "Accept or decline online: "+*link)
+	}
+
+	return document.Bytes()
+}
+
+func DownloadDocument(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	body, name, err := Document(r, tenant.WorkspaceID, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return pdfResponse(body, name)
+}
+
+func DownloadPublicDocument(r *web.Request) *web.Response {
+	view, err := publicDocument(r, r.PathValue("token"))
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	body, name, err := Document(r, view.Quote.WorkspaceID, view.Quote.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return pdfResponse(body, name)
+}
+
+func pdfResponse(body []byte, name string) *web.Response {
+	return web.StreamDownload(name, func(w io.Writer) error {
+		_, err := w.Write(body)
+		return err
+	})
 }

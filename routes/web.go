@@ -77,6 +77,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 	})
 
 	route.Get("/q/{token}", quotes.ShowPublic)
+	route.Get("/q/{token}/pdf", quotes.DownloadPublicDocument)
 	route.Post("/q/{token}", quotes.AnswerPublic)
 
 	route.Get("/invitations/{token}", workspaces.ShowInvitation)
@@ -118,6 +119,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/deals/{deal}/quotes", quotes.Store)
 	route.Get("/quotes/{quote}", quotes.Show)
 	route.Get("/quotes/{quote}/print", quotes.Print)
+	route.Get("/quotes/{quote}/pdf", quotes.DownloadDocument)
 	route.Put("/quotes/{quote}", quotes.Update)
 	route.Delete("/quotes/{quote}", quotes.Destroy)
 	route.Post("/quotes/{quote}/lines", quotes.StoreLine)

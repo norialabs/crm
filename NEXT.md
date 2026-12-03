@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-03, after AI deal assessments.
+Last updated 2026-12-03, after quote PDFs.
 
 ## Where things stand
 
@@ -16,7 +16,9 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
 - Access: teams and record visibility (enforced by Postgres RLS), Google and Microsoft sign-in, emailed-code
   sign-in, password sign-in with a mandatory second step, two-factor, passkeys, signed-in devices,
   API tokens with a REST API, webhooks.
-- Sales: quotes with a public accept page, forecast categories, quotas, forecast page.
+- Sales: quotes with a public accept page and a server-made PDF (downloaded from the quote and its
+  public page, and attached when a quote is emailed), forecast categories, quotas, forecast page. The
+  PDF comes from the dependency-free writer in `pdf/`, with the standard Helvetica fonts.
 - Messages: Gmail and Outlook sync and sending, two-way WhatsApp and SMS through Reach, inbox.
 - Calendars: meetings import from Google and Outlook, and a meeting logged in the CRM is written to
   the assignee's calendar, updated and deleted with it (`jobs.PushMeeting`). No invitation goes to
@@ -75,17 +77,12 @@ Done when each feature works once against the real service.
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
 
-### 2. Generated quote PDFs
-
-Today the quote's print page is printed to PDF from the browser. Generate the PDF on the server, so
-a sent quote carries it as an attachment and the public page offers a download.
-
-### 3. Semantic search
+### 2. Semantic search
 
 Search is trigram matching, and Ask answers questions through tool use. Add embeddings for records,
 notes and messages so search and Ask find by meaning, not only by spelling.
 
-### 4. Show the new data on the dashboard
+### 3. Show the new data on the dashboard
 
 `resources/js/pages/Dashboard.tsx` predates forecast, deal health, the inbox and AI. Add, from data
 that already exists: the month's forecast against quota, the deals at risk with their reasons

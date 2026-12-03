@@ -201,12 +201,16 @@ type QuoteEmail struct {
 	URL       string
 	ReplyName string
 	ReplyTo   string
+	PDF       []byte
 }
 
 func (m QuoteEmail) Build() mail.Message {
 	built := message(m.Reference+" from "+m.Workspace+": "+m.Title, "mail.quote", m)
 	if m.ReplyTo != "" {
 		built.ReplyTo = []mail.Address{{Name: m.ReplyName, Email: m.ReplyTo}}
+	}
+	if len(m.PDF) > 0 {
+		built.Attachments = []mail.Attachment{mail.AttachData(m.PDF, m.Reference+".pdf")}
 	}
 
 	return built
