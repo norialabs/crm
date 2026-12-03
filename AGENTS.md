@@ -4,6 +4,9 @@ A full-stack Laravel for Go application with an Inertia, React, TypeScript and T
 It tracks deals through pipelines, the organizations and people behind them, reseller partners and
 the commission owed to them, the product catalogue, and the follow-ups that keep deals moving.
 
+What to build next is in `NEXT.md`: read it at the start of a session and update it when an item is
+done or changes.
+
 ## Project layout
 
 - `bootstrap/app.go` - application options: routes, middleware, migrations, mail, commands and services.

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-unformatted=$(gofmt -l $(git ls-files '*.go'))
+unformatted=$(git ls-files --cached --others --exclude-standard -- '*.go' | while read -r file; do [ -f "$file" ] && echo "$file"; done | xargs gofmt -l)
 if [ -n "$unformatted" ]; then
     echo "gofmt would change:"
     echo "$unformatted"
