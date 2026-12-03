@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-03, after the workspace and account lifecycle.
+Last updated 2026-12-03, after two-way calendar sync.
 
 ## Where things stand
 
@@ -17,8 +17,10 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   sign-in, password sign-in with a mandatory second step, two-factor, passkeys, signed-in devices,
   API tokens with a REST API, webhooks.
 - Sales: quotes with a public accept page, forecast categories, quotas, forecast page.
-- Messages: Gmail and Outlook sync and sending, calendar meetings imported, two-way WhatsApp and SMS
-  through Reach, inbox.
+- Messages: Gmail and Outlook sync and sending, two-way WhatsApp and SMS through Reach, inbox.
+- Calendars: meetings import from Google and Outlook, and a meeting logged in the CRM is written to
+  the assignee's calendar, updated and deleted with it (`jobs.PushMeeting`). No invitation goes to
+  the contact. Mailboxes connected before calendar writes must be connected again.
 - Automations, sequences, stalled-deal and overdue alerts.
 - AI through OpenRouter: summaries, next steps, drafts, transcript to notes, Ask, enrichment, inbound
   triage. Offered models live in `ai.Offered` in `ai/ai.go`, cheapest first.
@@ -63,15 +65,7 @@ Done when each feature works once against the real service.
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
 
-### 2. Two-way calendar sync
-
-Meetings come in from Google and Microsoft calendars (`mailboxes.Events`), but a meeting logged in
-the CRM does not create a calendar event. Add event creation and updates through the Google Calendar
-API and Microsoft Graph for activities of kind `meeting`, using the connected mailbox's token
-(`jobs/mailboxes.go`). Store the provider's event id in `activities.external_id` so the next import
-does not duplicate it.
-
-### 3. Complete the REST API
+### 2. Complete the REST API
 
 `/api/v1` covers deals, organizations, contacts, partners, products and activities. Add quotes and
 their lines, commissions, a deal's products, tags and custom field values, messages, deleting a
@@ -79,35 +73,35 @@ product, editing an activity and restoring a deleted record, so an integration c
 event a webhook announces.
 The MCP tools follow the same list.
 
-### 4. In-app notifications
+### 3. In-app notifications
 
 Alerts reach people only by email and Telegram. Add a notifications table and an unread list in
 the app for assignments, stalled deals, overdue tasks, quote answers and mentions, with each
 person choosing per event which channels they get.
 
-### 5. Microsoft sign-in
+### 4. Microsoft sign-in
 
 Sign-in offers Google only (`signInProviderList` in `handlers/auth`). The framework's social driver
 supports Microsoft, and `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` are already read for
 Outlook mailboxes. Offer Microsoft beside Google, with the same verified-email linking and tests.
 
-### 6. AI-written deal health
+### 5. AI-written deal health
 
 `ai.ScoreDeal` is a free, instant rule-based score. Add an AI assessment on top through OpenRouter,
 run on demand and on the nightly `deals:health` pass when AI is on, with its reasons stored beside
 the rule-based ones and its cost recorded in `ai_usage`.
 
-### 7. Generated quote PDFs
+### 6. Generated quote PDFs
 
 Today the quote's print page is printed to PDF from the browser. Generate the PDF on the server, so
 a sent quote carries it as an attachment and the public page offers a download.
 
-### 8. Semantic search
+### 7. Semantic search
 
 Search is trigram matching, and Ask answers questions through tool use. Add embeddings for records,
 notes and messages so search and Ask find by meaning, not only by spelling.
 
-### 9. Show the new data on the dashboard
+### 8. Show the new data on the dashboard
 
 `resources/js/pages/Dashboard.tsx` predates forecast, deal health, the inbox and AI. Add, from data
 that already exists: the month's forecast against quota, the deals at risk with their reasons

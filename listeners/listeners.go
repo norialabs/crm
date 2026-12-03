@@ -26,7 +26,23 @@ var All = append(audits(),
 	laravel.Listen(DeliverWebhooks),
 	laravel.Listen(automations.Dispatch),
 	laravel.Listen(ai.QueueTriage),
+	laravel.Listen(QueueCalendarPush),
 )
+
+var calendarFields = []string{"subject", "body", "due_at", "kind", "deleted_at", "assignee_id"}
+
+func QueueCalendarPush(ctx context.Context, e events.Happened) error {
+	if e.Entity != models.EntityActivity || e.Source == events.SourceSync {
+		return nil
+	}
+	if e.Type != "activity.created" && !slices.ContainsFunc(calendarFields, e.Changed) {
+		return nil
+	}
+
+	_, err := queue.Dispatch(ctx, jobs.PushMeeting{WorkspaceID: e.WorkspaceID, ActivityID: e.RecordID})
+
+	return err
+}
 
 type webhookPayload struct {
 	ID         uuid.UUID       `json:"id"`

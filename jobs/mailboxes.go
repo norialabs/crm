@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 	"uuid"
 
@@ -12,6 +13,7 @@ import (
 	"go.laravel.com/queue"
 
 	"app/actions"
+	"app/events"
 	"app/mailboxes"
 	"app/models"
 	"app/tenancy"
@@ -173,4 +175,132 @@ func QueueMailboxSyncs(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+const meetingMinutes = 30
+
+type PushMeeting struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ActivityID  uuid.UUID `json:"activity_id"`
+}
+
+func (PushMeeting) JobName() string { return "calendar.push" }
+
+func (PushMeeting) JobOptions() queue.Options {
+	return queue.Options{Tries: 3, Backoff: []time.Duration{time.Minute, 5 * time.Minute}, Timeout: time.Minute}
+}
+
+func (j PushMeeting) Handle(ctx context.Context) error {
+	ctx = tenancy.Without(ctx)
+
+	activity, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.Activity, error) {
+		return model.Query[models.Activity]().
+			With("contact").
+			WhereEq("workspace_id", j.WorkspaceID).
+			WhereEq("id", j.ActivityID).
+			First(ctx)
+	})
+	if db.IsNotFound(err) {
+		return queue.Delete()
+	}
+	if err != nil {
+		return err
+	}
+
+	provider := ""
+	if activity.Source != nil {
+		var found bool
+		if provider, found = strings.CutSuffix(*activity.Source, "_calendar"); !found {
+			return nil
+		}
+	}
+	gone := activity.DeletedAt != nil || activity.Kind != models.ActivityMeeting || activity.DueAt == nil
+	if gone && activity.ExternalID == nil {
+		return nil
+	}
+
+	owner := activity.CreatorID
+	if activity.AssigneeID != nil {
+		owner = *activity.AssigneeID
+	}
+	connection, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.MailboxConnection, error) {
+		return model.Query[models.MailboxConnection]().
+			WhereEq("workspace_id", j.WorkspaceID).
+			WhereEq("user_id", owner).
+			When(provider != "", func(q *model.Builder[models.MailboxConnection]) *model.Builder[models.MailboxConnection] {
+				return q.WhereEq("provider", provider)
+			}).
+			Scope(models.LiveMailboxes).
+			OrderBy("created_at").
+			First(ctx)
+	})
+	if db.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	token, err := Token(ctx, &connection)
+	if err != nil {
+		return fail(ctx, connection, err)
+	}
+
+	if gone {
+		err := mailboxes.DeleteEvent(ctx, connection.Provider, token, *activity.ExternalID)
+		if errors.Is(err, mailboxes.ErrCalendarAccess) {
+			return fail(ctx, connection, err)
+		}
+
+		return err
+	}
+
+	externalID := ""
+	if activity.ExternalID != nil {
+		externalID = *activity.ExternalID
+	}
+	saved, err := mailboxes.SaveEvent(ctx, connection.Provider, token, externalID, meetingEvent(activity))
+	if errors.Is(err, mailboxes.ErrCalendarAccess) {
+		return fail(ctx, connection, err)
+	}
+	if err != nil {
+		return err
+	}
+	if saved == externalID {
+		return nil
+	}
+
+	source := connection.Provider + "_calendar"
+	return tenancy.Run(events.As(ctx, nil, events.SourceSync), j.WorkspaceID, func(ctx context.Context) error {
+		return model.Update(ctx, &activity, db.Values{"source": source, "external_id": saved})
+	})
+}
+
+func meetingEvent(activity models.Activity) mailboxes.Event {
+	var lines []string
+	if activity.Body != nil && strings.TrimSpace(*activity.Body) != "" {
+		lines = append(lines, *activity.Body)
+	}
+	if contact := activity.Contact; contact != nil {
+		with := strings.TrimSpace(contact.FirstName + " " + valueOr(contact.LastName))
+		if contact.Email != nil {
+			with += " <" + *contact.Email + ">"
+		}
+		lines = append(lines, "With "+with)
+	}
+
+	return mailboxes.Event{
+		Subject:     activity.Subject,
+		Description: strings.Join(lines, "\n\n"),
+		Start:       *activity.DueAt,
+		End:         activity.DueAt.Add(meetingMinutes * time.Minute),
+	}
+}
+
+func valueOr(text *string) string {
+	if text == nil {
+		return ""
+	}
+
+	return *text
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"mime"
+	"net/http"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -100,7 +101,7 @@ func AuthorizationURL(ctx context.Context, provider, redirect, state string) (st
 				"openid", "email",
 				"https://www.googleapis.com/auth/gmail.readonly",
 				"https://www.googleapis.com/auth/gmail.send",
-				"https://www.googleapis.com/auth/calendar.readonly",
+				"https://www.googleapis.com/auth/calendar.events",
 			}, " ")},
 		}.Encode(), nil
 	default:
@@ -110,7 +111,7 @@ func AuthorizationURL(ctx context.Context, provider, redirect, state string) (st
 			"response_type": {"code"},
 			"response_mode": {"query"},
 			"state":         {state},
-			"scope":         {"offline_access openid email User.Read Mail.Read Mail.Send Calendars.Read"},
+			"scope":         {"offline_access openid email User.Read Mail.Read Mail.Send Calendars.ReadWrite"},
 		}.Encode(), nil
 	}
 }
@@ -397,6 +398,81 @@ func graphMessages(ctx context.Context, token string, since time.Time, limit int
 	}
 
 	return messages, nil
+}
+
+var ErrCalendarAccess = errors.New("the calendar refused the change; connect the mailbox again to allow calendar writes")
+
+func SaveEvent(ctx context.Context, provider, accessToken, externalID string, event Event) (string, error) {
+	request := httpclient.Token(accessToken).AcceptJSON()
+	var endpoint string
+	var body map[string]any
+
+	if provider == Google {
+		endpoint = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+		body = map[string]any{
+			"summary":     event.Subject,
+			"description": event.Description,
+			"start":       map[string]string{"dateTime": event.Start.UTC().Format(time.RFC3339)},
+			"end":         map[string]string{"dateTime": event.End.UTC().Format(time.RFC3339)},
+		}
+	} else {
+		endpoint = "https://graph.microsoft.com/v1.0/me/events"
+		body = map[string]any{
+			"subject": event.Subject,
+			"body":    map[string]string{"contentType": "Text", "content": event.Description},
+			"start":   map[string]string{"dateTime": event.Start.UTC().Format("2006-01-02T15:04:05"), "timeZone": "UTC"},
+			"end":     map[string]string{"dateTime": event.End.UTC().Format("2006-01-02T15:04:05"), "timeZone": "UTC"},
+		}
+	}
+
+	var response *httpclient.Response
+	var err error
+	if externalID == "" {
+		response, err = request.JSON(body).Post(ctx, endpoint)
+	} else {
+		response, err = request.JSON(body).Patch(ctx, endpoint+"/"+url.PathEscape(externalID))
+	}
+	if err != nil {
+		return "", err
+	}
+	if response.Status == http.StatusForbidden || response.Status == http.StatusUnauthorized {
+		return "", ErrCalendarAccess
+	}
+	if externalID != "" && (response.Status == http.StatusNotFound || response.Status == http.StatusGone) {
+		return SaveEvent(ctx, provider, accessToken, "", event)
+	}
+	if !response.Successful() {
+		return "", fmt.Errorf("%s refused the calendar event (%d)", provider, response.Status)
+	}
+
+	saved, err := response.JSON[struct {
+		ID string `json:"id"`
+	}]()
+	if err != nil || saved.ID == "" {
+		return externalID, err
+	}
+
+	return saved.ID, nil
+}
+
+func DeleteEvent(ctx context.Context, provider, accessToken, externalID string) error {
+	endpoint := "https://graph.microsoft.com/v1.0/me/events/"
+	if provider == Google {
+		endpoint = "https://www.googleapis.com/calendar/v3/calendars/primary/events/"
+	}
+
+	response, err := httpclient.Token(accessToken).Delete(ctx, endpoint+url.PathEscape(externalID))
+	if err != nil {
+		return err
+	}
+	if response.Status == http.StatusForbidden || response.Status == http.StatusUnauthorized {
+		return ErrCalendarAccess
+	}
+	if !response.Successful() && response.Status != http.StatusNotFound && response.Status != http.StatusGone {
+		return fmt.Errorf("%s refused to delete the calendar event (%d)", provider, response.Status)
+	}
+
+	return nil
 }
 
 func googleEvents(ctx context.Context, token string, from, until time.Time) ([]Event, error) {

@@ -351,3 +351,110 @@ func TestTheInboxShowsOnlyMessagesOnRecordsThePersonCanSee(t *testing.T) {
 		props.Count("messages.data", 3).Equals("filters.channel", nil)
 	})
 }
+
+func connectedMailbox(t *testing.T, client *laraveltest.Client, workspace models.Workspace, user models.User, provider string) models.MailboxConnection {
+	t.Helper()
+
+	expires := client.Now().Add(time.Hour)
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.MailboxConnection, error) {
+		connection := models.MailboxConnection{
+			WorkspaceID: workspace.ID, UserID: user.ID, Provider: provider, Email: "me@acme.co.ke",
+			AccessToken: crypt.NewEncrypted("token"), ExpiresAt: &expires,
+		}
+		return connection, model.Create(ctx, &connection)
+	})
+}
+
+func TestAMeetingLoggedInTheCRMLandsOnTheCalendarOnce(t *testing.T) {
+	client := tests.New(t)
+	calendar := "www.googleapis.com/calendar/v3/calendars/primary/events"
+	http := httpclienttest.New(client).
+		Respond(calendar+"/evt-1", httpclienttest.JSON(map[string]any{"id": "evt-1"})).
+		Respond(calendar+"?*", httpclienttest.JSON(map[string]any{"items": []map[string]any{{
+			"id": "evt-1", "status": "confirmed", "summary": "Pricing call, moved",
+			"start":     map[string]string{"dateTime": "2026-12-10T09:00:00+03:00"},
+			"end":       map[string]string{"dateTime": "2026-12-10T09:30:00+03:00"},
+			"attendees": []map[string]string{{"email": "achieng@client.co.ke"}},
+		}}})).
+		Respond(calendar, httpclienttest.JSON(map[string]any{"id": "evt-1"})).
+		Respond("gmail.googleapis.com/*", httpclienttest.JSON(map[string]any{"messages": []any{}}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	contact := tests.Contact(t, client, workspace, "Achieng", new("achieng@client.co.ke"))
+	connection := connectedMailbox(t, client, workspace, owner, "google")
+	meeting := url.Values{
+		"kind": {"meeting"}, "subject": {"Pricing call"}, "due_at": {"2026-12-10T09:00"}, "contact_id": {contact.ID.String()},
+	}
+
+	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{"kind": {"task"}, "subject": {"Send deck"}, "due_at": {"2026-12-10T09:00"}}).
+		AssertRedirectBackWithoutErrors()
+	http.AssertNothingSent()
+
+	client.ActingAs(&owner).From("/activities").Post("/activities", meeting).AssertRedirectBackWithoutErrors()
+	http.AssertSent(func(req *httpclienttest.Request) bool {
+		var body map[string]any
+		_ = json.Unmarshal(req.Body, &body)
+		start, _ := body["start"].(map[string]any)
+
+		return req.Method == "POST" && req.URL == "https://"+calendar && body["summary"] == "Pricing call" &&
+			start["dateTime"] == "2026-12-10T06:00:00Z" && strings.Contains(fmt.Sprint(body["description"]), "achieng@client.co.ke")
+	})
+	activity := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("kind", models.ActivityMeeting).First(ctx)
+	})
+	if activity.Source == nil || *activity.Source != "google_calendar" || activity.ExternalID == nil || *activity.ExternalID != "evt-1" {
+		t.Fatalf("the meeting kept source %v and external id %v", activity.Source, activity.ExternalID)
+	}
+
+	meeting.Set("subject", "Pricing call, moved")
+	client.ActingAs(&owner).From("/activities").Put("/activities/"+activity.ID.String(), meeting).AssertRedirectBackWithoutErrors()
+	http.AssertSent(func(req *httpclienttest.Request) bool {
+		return req.Method == "PATCH" && req.URL == "https://"+calendar+"/evt-1" && strings.Contains(string(req.Body), "Pricing call, moved")
+	})
+
+	if err := jobs.SyncConnection(client.Context(), connection); err != nil {
+		t.Fatal(err)
+	}
+	meetings := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("kind", models.ActivityMeeting).Scope(models.LiveActivities).Count(ctx)
+	})
+	if meetings != 1 {
+		t.Errorf("after the next import there are %d meetings, want 1", meetings)
+	}
+
+	client.ActingAs(&owner).From("/activities").Delete("/activities/" + activity.ID.String()).AssertRedirectBack()
+	http.AssertSent(func(req *httpclienttest.Request) bool {
+		return req.Method == "DELETE" && req.URL == "https://"+calendar+"/evt-1"
+	})
+}
+
+func TestAMeetingGoesToOutlookAndARefusalAsksForAReconnect(t *testing.T) {
+	client := tests.New(t)
+	http := httpclienttest.New(client).Respond("graph.microsoft.com/v1.0/me/events", httpclienttest.NewSequence(
+		httpclienttest.JSON(map[string]any{"id": "AAMk-1"}),
+		httpclienttest.Status(403),
+	))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	connection := connectedMailbox(t, client, workspace, owner, "microsoft")
+	meeting := func(subject string) {
+		client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+			"kind": {"meeting"}, "subject": {subject}, "due_at": {"2026-12-10T09:00"},
+		}).AssertRedirectBackWithoutErrors()
+	}
+
+	meeting("Board review")
+	http.AssertSent(func(req *httpclienttest.Request) bool {
+		var body map[string]any
+		_ = json.Unmarshal(req.Body, &body)
+		start, _ := body["start"].(map[string]any)
+
+		return body["subject"] == "Board review" && start["dateTime"] == "2026-12-10T06:00:00" && start["timeZone"] == "UTC"
+	})
+
+	meeting("Second review")
+	refused := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.MailboxConnection, error) {
+		return model.Find[models.MailboxConnection](ctx, connection.ID)
+	})
+	if refused.Status != "error" || refused.LastError == nil || !strings.Contains(*refused.LastError, "connect the mailbox again") {
+		t.Errorf("after a refusal the mailbox is %s: %v", refused.Status, refused.LastError)
+	}
+}

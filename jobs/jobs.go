@@ -6,4 +6,5 @@ var All = []any{
 	reach.Outbox{},
 	DeliverWebhook{},
 	SyncMailbox{},
+	PushMeeting{},
 }
