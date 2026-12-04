@@ -121,7 +121,9 @@ thirty minutes ahead (`meetings:prep`), the hygiene agent (duplicates, enrichmen
 suggested once) and custom agents from plain instructions. The follow-up writer drafts sequence
 steps marked for it per contact (sent or proposed by the approval switches) and reads replies: out
 of office resumes in a week, asking to stop records the opt-out, interest and wrong-person replies
-suggest a task. Cmd-K sends a typed request straight to the assistant. Still to build: evals.
+suggest a task. Cmd-K sends a typed request straight to the assistant. Evals in
+`tests/feature/ai_evals_test.go` (build tag `evals`) check tool choice, triage and reply reading
+against live OpenRouter; they have not run yet, as no key is set locally.
 
 One agent runtime, used everywhere. An agent has instructions, tools, a trigger (asked, an event,
 a schedule) and an approval mode per kind of action (suggest, ask, do). Its tools are the typed
@@ -295,4 +297,6 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 - Never add a forward migration: edit the file that owns the table. Locally, `go run . migrate:fresh`
   then `go run . demo:seed` rebuilds; production is rebuilt with `./rebuild-db <tag>`, which reloads
   every row. Drop the `crm_go_test_*` databases so tests rebuild them.
+- Evals: `OPENROUTER_API_KEY=... go test -tags evals ./tests/feature -run Eval -v`, with
+  `EVAL_MODEL=<id>` to try one model. Run them after changing a prompt, a tool or the offered models.
 - Sign in as `demo@noria.co.ke`. Local Reach delivers email to the Mailpit on port 8035, not 8025.
