@@ -159,6 +159,7 @@ export interface Deal {
     owner_id: Uuid;
     value_minor: number;
     currency: string;
+    base_value_minor: number;
     expected_close_on: CalendarDate | null;
     status: DealStatus;
     stage_entered_at: Instant;
@@ -278,6 +279,7 @@ export interface Lookups {
     products: ProductChoice[];
     pipelines: PipelineChoice[];
     close_reasons: CloseReason[];
+    currencies: string[];
 }
 
 export interface CloseReason {

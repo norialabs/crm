@@ -28,6 +28,7 @@ interface Props {
         stage: string;
         status: DealStatus;
         value_minor: number;
+        base_value_minor: number;
         currency: string;
         expected_close_on: string | null;
     }>;
@@ -76,7 +77,7 @@ export default function PortalHome({ deals, commissions, totals, registrations }
                     <Readout
                         label="Open pipeline"
                         value={money(
-                            open.reduce((sum, deal) => sum + deal.value_minor, 0),
+                            open.reduce((sum, deal) => sum + deal.base_value_minor, 0),
                             currency,
                             { compact: true },
                         )}

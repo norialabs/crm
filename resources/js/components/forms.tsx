@@ -77,6 +77,7 @@ export function DealForm({
         partner_id: deal?.partner_id ?? partnerId ?? null,
         owner_id: deal?.owner_id ?? tenant.user_id,
         value: deal ? toMajor(deal.value_minor, deal.currency) : '',
+        currency: deal?.currency ?? tenant.currency,
         expected_close_on: deal?.expected_close_on ?? '',
         description: deal?.description ?? '',
         stay: true,
@@ -123,14 +124,34 @@ export function DealForm({
                 </Field>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={`Value (${currencySymbol(tenant.currency)})`} error={form.errors.value}>
-                    <Input
-                        inputMode="decimal"
-                        className="figure"
-                        placeholder="0"
-                        value={form.data.value}
-                        onChange={(event) => form.setData('value', event.target.value)}
-                    />
+                <Field
+                    label={`Value (${currencySymbol(form.data.currency)})`}
+                    error={form.errors.value ?? form.errors.currency}
+                >
+                    <div className="flex gap-2">
+                        {(lookups.currencies?.length ?? 0) > 1 && (
+                            <div className="w-26 shrink-0">
+                                <Select
+                                    aria-label="Currency"
+                                    value={form.data.currency}
+                                    onChange={(event) => form.setData('currency', event.target.value)}
+                                >
+                                    {lookups.currencies.map((code) => (
+                                        <option key={code} value={code}>
+                                            {code}
+                                        </option>
+                                    ))}
+                                </Select>
+                            </div>
+                        )}
+                        <Input
+                            inputMode="decimal"
+                            className="figure"
+                            placeholder="0"
+                            value={form.data.value}
+                            onChange={(event) => form.setData('value', event.target.value)}
+                        />
+                    </div>
                 </Field>
                 <Field label="Expected close" error={form.errors.expected_close_on}>
                     <Input

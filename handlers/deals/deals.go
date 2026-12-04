@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"uuid"
 
 	"go.laravel.com/date"
@@ -67,7 +68,7 @@ var dealSorting = lookups.Sorting{
 		"status":       "deals.status",
 		"owner":        "(SELECT lower(u.name) FROM users u WHERE u.id = deals.owner_id)",
 		"close":        "deals.expected_close_on",
-		"value":        "deals.value_minor",
+		"value":        "deals.base_value_minor",
 		"updated":      "deals.updated_at",
 		"created":      "deals.created_at",
 	},
@@ -93,6 +94,7 @@ type NewDeal struct {
 	PartnerID       *uuid.UUID       `json:"partner_id"`
 	OwnerID         *uuid.UUID       `json:"owner_id"`
 	Value           *numeric.Decimal `json:"value"`
+	Currency        *string          `json:"currency" transform:"uppercase"`
 	ExpectedCloseOn *date.Date       `json:"expected_close_on"`
 	Description     *string          `json:"description"`
 	Stay            bool             `json:"stay"`
@@ -115,6 +117,7 @@ type DealDetails struct {
 	PartnerID       *uuid.UUID       `json:"partner_id"`
 	OwnerID         uuid.UUID        `json:"owner_id"`
 	Value           *numeric.Decimal `json:"value"`
+	Currency        *string          `json:"currency" transform:"uppercase"`
 	ExpectedCloseOn *date.Date       `json:"expected_close_on"`
 	Description     *string          `json:"description"`
 }
@@ -458,12 +461,15 @@ func Store(r *web.Request) *web.Response {
 }
 
 func Create(ctx context.Context, tenant tenancy.Tenant, form NewDeal) (models.Deal, error) {
-	value, err := amount(form.Value, tenant)
-	if err != nil {
-		return models.Deal{}, err
-	}
-
 	deal, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Deal, error) {
+		currency, err := Priceable(ctx, tenant, form.Currency)
+		if err != nil {
+			return models.Deal{}, err
+		}
+		value, err := amount(form.Value, currency)
+		if err != nil {
+			return models.Deal{}, err
+		}
 		stage, err := findStage(ctx, tenant, form.PipelineStageID)
 		if err != nil {
 			return models.Deal{}, err
@@ -535,11 +541,6 @@ func Update(r *web.Request) *web.Response {
 }
 
 func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDetails) (models.Deal, error) {
-	value, err := amount(form.Value, tenant)
-	if err != nil {
-		return models.Deal{}, err
-	}
-
 	var reassigned bool
 	deal, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Deal, error) {
 		partnerID := form.PartnerID
@@ -556,6 +557,16 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDet
 			return deal, err
 		}
 		reassigned = deal.OwnerID != form.OwnerID
+		currency := deal.Currency
+		if form.Currency != nil {
+			if currency, err = Priceable(ctx, tenant, form.Currency); err != nil {
+				return deal, err
+			}
+		}
+		value, err := amount(form.Value, currency)
+		if err != nil {
+			return deal, err
+		}
 
 		hasLines, err := model.Query[models.DealProduct]().
 			WhereEq("workspace_id", tenant.WorkspaceID).
@@ -576,7 +587,9 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDet
 			"description":       form.Description,
 		}
 		if !hasLines {
-			change["value_minor"] = value.Minor
+			change["value_minor"], change["currency"] = value.Minor, currency
+		} else if currency != deal.Currency {
+			return deal, lookups.Invalid("currency", "This deal's value comes from its products. Remove them to price it in another currency.")
 		}
 		if !tenant.Partners {
 			delete(change, "partner_id")
@@ -817,19 +830,22 @@ func StoreLine(r *web.Request) *web.Response {
 }
 
 func AddLine(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Line) (models.DealProduct, error) {
-	discountBps, unitPrice, err := pricing(form, tenant)
-	if err != nil {
-		return models.DealProduct{}, err
-	}
-
 	var line models.DealProduct
-	err = tenant.Scope(ctx, func(ctx context.Context) error {
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
 		deal, err := find(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+		discountBps, unitPrice, err := pricing(form, deal.Currency)
 		if err != nil {
 			return err
 		}
 
 		product, err := findProduct(ctx, tenant, form.ProductID)
+		if err != nil {
+			return err
+		}
+		price, err := unitPriceMinor(unitPrice, product, deal.Currency)
 		if err != nil {
 			return err
 		}
@@ -839,7 +855,7 @@ func AddLine(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Line
 			DealID:         deal.ID,
 			ProductID:      product.ID,
 			Quantity:       form.Quantity,
-			UnitPriceMinor: unitPriceMinor(unitPrice, product),
+			UnitPriceMinor: price,
 			Currency:       deal.Currency,
 			DiscountBps:    discountBps,
 		}
@@ -881,14 +897,13 @@ func UpdateLine(r *web.Request) *web.Response {
 }
 
 func EditLine(ctx context.Context, tenant tenancy.Tenant, dealID, lineID uuid.UUID, form Line) (models.DealProduct, error) {
-	discountBps, unitPrice, err := pricing(form, tenant)
-	if err != nil {
-		return models.DealProduct{}, err
-	}
-
 	var line models.DealProduct
-	err = tenant.Scope(ctx, func(ctx context.Context) error {
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
 		deal, err := find(ctx, tenant, dealID)
+		if err != nil {
+			return err
+		}
+		discountBps, unitPrice, err := pricing(form, deal.Currency)
 		if err != nil {
 			return err
 		}
@@ -903,10 +918,14 @@ func EditLine(ctx context.Context, tenant tenancy.Tenant, dealID, lineID uuid.UU
 			return err
 		}
 
+		price, err := unitPriceMinor(unitPrice, product, deal.Currency)
+		if err != nil {
+			return err
+		}
 		err = model.Update(ctx, &line, db.Values{
 			"product_id":       product.ID,
 			"quantity":         form.Quantity,
-			"unit_price_minor": unitPriceMinor(unitPrice, product),
+			"unit_price_minor": price,
 			"discount_bps":     discountBps,
 		})
 		if err != nil {
@@ -1142,12 +1161,27 @@ func findProduct(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (mode
 	return product, err
 }
 
-func amount(value *numeric.Decimal, tenant tenancy.Tenant) (money.Money, error) {
-	if value == nil {
-		return money.New(0, tenant.Currency), nil
+func Priceable(ctx context.Context, tenant tenancy.Tenant, currency *string) (string, error) {
+	if currency == nil || *currency == "" || *currency == tenant.Currency {
+		return tenant.Currency, nil
+	}
+	rated, err := model.Query[models.ExchangeRate]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("currency", *currency).Exists(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !rated {
+		return "", lookups.Invalid("currency", "Add an exchange rate for "+*currency+" under Settings before pricing deals in it.")
 	}
 
-	parsed, ok := money.FromDecimal(*value, tenant.Currency)
+	return *currency, nil
+}
+
+func amount(value *numeric.Decimal, currency string) (money.Money, error) {
+	if value == nil {
+		return money.New(0, currency), nil
+	}
+
+	parsed, ok := money.FromDecimal(*value, currency)
 	if !ok {
 		return parsed, lookups.Invalid("value", "Enter an amount with at most two decimal places.")
 	}
@@ -1155,7 +1189,7 @@ func amount(value *numeric.Decimal, tenant tenancy.Tenant) (money.Money, error) 
 	return parsed, nil
 }
 
-func pricing(form Line, tenant tenancy.Tenant) (int32, *money.Money, error) {
+func pricing(form Line, currency string) (int32, *money.Money, error) {
 	var discountBps int32
 	if form.DiscountPercent != nil {
 		bps, ok := money.BpsFromPercent(*form.DiscountPercent)
@@ -1169,20 +1203,23 @@ func pricing(form Line, tenant tenancy.Tenant) (int32, *money.Money, error) {
 		return discountBps, nil, nil
 	}
 
-	price, err := amount(form.UnitPrice, tenant)
+	price, err := amount(form.UnitPrice, currency)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, lookups.Invalid("unit_price", "Enter a price with at most "+strconv.Itoa(money.Exponent(currency))+" decimal places.")
 	}
 
 	return discountBps, &price, nil
 }
 
-func unitPriceMinor(price *money.Money, product models.Product) int64 {
-	if price == nil {
-		return product.PriceMinor
+func unitPriceMinor(price *money.Money, product models.Product, currency string) (int64, error) {
+	if price != nil {
+		return price.Minor, nil
+	}
+	if product.Currency != currency {
+		return 0, lookups.Invalid("unit_price", product.Name+" is priced in "+product.Currency+". Enter its price in "+currency+".")
 	}
 
-	return price.Minor
+	return product.PriceMinor, nil
 }
 
 func routeID(r *web.Request, name string) (uuid.UUID, error) {

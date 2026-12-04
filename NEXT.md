@@ -240,8 +240,11 @@ Later: PDF and Word files, and refreshing web pages on a schedule.
 
 ### 12. Sales depth
 
-- Multi-currency: exchange rates per workspace, so pipeline, forecast and reports total in the
-  workspace currency.
+- Done, multiple currencies: a workspace keeps a rate for each other supported currency (Settings,
+  Currencies), a deal can be priced in any of them, and a trigger keeps each deal's value in the
+  workspace currency for every total: board, dashboard, forecast, reports, partners and the tools.
+  Open deals follow a changed rate; closed deals keep the rate they closed at. Products priced in
+  another currency need a price in the deal's or quote's currency.
 - Done, quote approvals and signature: a workspace sets the discount above which a quote needs a
   manager (Settings, Quotes). The discount counts line discounts and the quote discount against list
   value. A member asks for approval and managers are told; a manager approves, sends back, or

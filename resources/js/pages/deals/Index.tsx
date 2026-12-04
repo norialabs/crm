@@ -210,7 +210,7 @@ function Board({
                 return {
                     stage,
                     deals: inStage,
-                    total: inStage.reduce((sum, deal) => sum + deal.value_minor, 0),
+                    total: inStage.reduce((sum, deal) => sum + deal.base_value_minor, 0),
                 };
             }),
         [deals, stages, placement],

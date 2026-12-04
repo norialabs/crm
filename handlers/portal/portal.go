@@ -269,6 +269,7 @@ type dealRow struct {
 	Status          string     `json:"status"`
 	ValueMinor      int64      `json:"value_minor"`
 	Currency        string     `json:"currency"`
+	BaseValueMinor  int64      `json:"base_value_minor"`
 	ExpectedCloseOn *date.Date `json:"expected_close_on"`
 	ClosedAt        *time.Time `json:"closed_at"`
 }
@@ -323,7 +324,7 @@ func Home(r *web.Request) *web.Response {
 }
 
 func partnerDeals(ctx context.Context, visitor Visitor) ([]dealRow, error) {
-	return db.Select[dealRow](ctx, `SELECT d.id, d.title, o.name AS organization, s.name AS stage, d.status, d.value_minor, d.currency,
+	return db.Select[dealRow](ctx, `SELECT d.id, d.title, o.name AS organization, s.name AS stage, d.status, d.value_minor, d.currency, d.base_value_minor,
             d.expected_close_on, d.closed_at
         FROM deals d JOIN pipeline_stages s ON s.workspace_id = d.workspace_id AND s.id = d.pipeline_stage_id
         LEFT JOIN organizations o ON o.workspace_id = d.workspace_id AND o.id = d.organization_id

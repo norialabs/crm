@@ -41,9 +41,9 @@ var partnerSorting = lookups.Sorting{
 		"status":  "partners.status",
 		"rate":    "partners.commission_bps",
 		"manager": "(SELECT lower(u.name) FROM users u WHERE u.id = partners.owner_id)",
-		"open": "(SELECT coalesce(sum(d.value_minor), 0) FROM deals d WHERE d.workspace_id = partners.workspace_id " +
+		"open": "(SELECT coalesce(sum(d.base_value_minor), 0) FROM deals d WHERE d.workspace_id = partners.workspace_id " +
 			"AND d.partner_id = partners.id AND d.status = 'open' AND d.deleted_at IS NULL)",
-		"won": "(SELECT coalesce(sum(d.value_minor), 0) FROM deals d WHERE d.workspace_id = partners.workspace_id " +
+		"won": "(SELECT coalesce(sum(d.base_value_minor), 0) FROM deals d WHERE d.workspace_id = partners.workspace_id " +
 			"AND d.partner_id = partners.id AND d.status = 'won' AND d.deleted_at IS NULL)",
 		"owed": "(SELECT coalesce(sum(c.amount_minor), 0) FROM commissions c WHERE c.workspace_id = partners.workspace_id " +
 			"AND c.partner_id = partners.id AND c.status IN ('accrued', 'approved'))",
@@ -882,13 +882,13 @@ func figuresOf(ctx context.Context, tenant tenancy.Tenant, partnerID uuid.UUID) 
 	if figures.OpenDeals, err = deals(models.DealOpen).Count(ctx); err != nil {
 		return figures, err
 	}
-	if figures.OpenValueMinor, err = deals(models.DealOpen).Sum[int64](ctx, "value_minor"); err != nil {
+	if figures.OpenValueMinor, err = deals(models.DealOpen).Sum[int64](ctx, "base_value_minor"); err != nil {
 		return figures, err
 	}
 	if figures.WonDeals, err = deals(models.DealWon).Count(ctx); err != nil {
 		return figures, err
 	}
-	if figures.WonValueMinor, err = deals(models.DealWon).Sum[int64](ctx, "value_minor"); err != nil {
+	if figures.WonValueMinor, err = deals(models.DealWon).Sum[int64](ctx, "base_value_minor"); err != nil {
 		return figures, err
 	}
 	if figures.UnpaidCommissionMinor, err = commissions().Scope(models.UnpaidCommissions).Sum[int64](ctx, "amount_minor"); err != nil {

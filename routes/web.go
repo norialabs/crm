@@ -228,6 +228,8 @@ func workspaceRoutes(route *routing.Router) {
 
 	route.Get("/settings", workspaces.ShowSettings)
 	route.Put("/settings", workspaces.UpdateSettings)
+	route.Put("/exchange-rates", workspaces.UpdateRate)
+	route.Delete("/exchange-rates/{currency}", workspaces.DestroyRate)
 	route.Put("/features", workspaces.UpdateFeatures)
 	route.Post("/telegram-test", workspaces.StoreTelegramTest)
 	route.Put("/members/{member}", workspaces.UpdateMember)

@@ -7,7 +7,7 @@ import (
 
 var amountColumns = map[string][]string{
 	"products":            {"price_minor"},
-	"deals":               {"value_minor"},
+	"deals":               {"value_minor", "base_value_minor"},
 	"deal_products":       {"unit_price_minor"},
 	"commissions":         {"base_minor", "amount_minor"},
 	"quotes":              {"subtotal_minor", "discount_minor", "tax_minor", "total_minor"},

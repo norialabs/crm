@@ -113,7 +113,7 @@ type Periods struct {
 }
 
 const closedSince = `SELECT count(*) FILTER (WHERE status = 'won')::bigint AS won_deals,
-        coalesce(sum(value_minor) FILTER (WHERE status = 'won'), 0)::bigint AS won_value_minor,
+        coalesce(sum(base_value_minor) FILTER (WHERE status = 'won'), 0)::bigint AS won_value_minor,
         count(*) FILTER (WHERE status = 'lost')::bigint AS lost_deals
  FROM deals
  WHERE workspace_id = ? AND deleted_at IS NULL AND closed_at >= ?`
@@ -145,8 +145,8 @@ func Show(r *web.Request) *web.Response {
 	props, err := tenancy.RunValue(r, workspaceID, func(ctx context.Context) (inertia.Props, error) {
 		pipeline, err := db.SelectOne[Pipeline](ctx,
 			`SELECT count(*)::bigint AS open_deals,
-			        coalesce(sum(d.value_minor), 0)::bigint AS open_value_minor,
-			        coalesce(sum(round(d.value_minor * s.probability / 100.0)), 0)::bigint AS weighted_value_minor
+			        coalesce(sum(d.base_value_minor), 0)::bigint AS open_value_minor,
+			        coalesce(sum(round(d.base_value_minor * s.probability / 100.0)), 0)::bigint AS weighted_value_minor
 			 FROM deals d
 			 JOIN pipeline_stages s ON s.workspace_id = d.workspace_id AND s.id = d.pipeline_stage_id
 			 WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = 'open'`,
@@ -168,7 +168,7 @@ func Show(r *web.Request) *web.Response {
 		cycle, err := db.SelectOne[Cycle](ctx,
 			`SELECT count(*) FILTER (WHERE status = 'won')::bigint AS won_deals,
 			        count(*) FILTER (WHERE status = 'lost')::bigint AS lost_deals,
-			        coalesce(avg(value_minor) FILTER (WHERE status = 'won'), 0)::bigint AS average_won_minor,
+			        coalesce(avg(base_value_minor) FILTER (WHERE status = 'won'), 0)::bigint AS average_won_minor,
 			        (avg(extract(epoch FROM closed_at - created_at)) FILTER (WHERE status = 'won') / 86400)::float8
 			            AS average_cycle_days
 			 FROM deals
@@ -181,7 +181,7 @@ func Show(r *web.Request) *web.Response {
 		months, err := db.Select[MonthTotal](ctx,
 			`SELECT date_trunc('month', closed_at AT TIME ZONE ?)::date AS month,
 			        count(*)::bigint AS won_deals,
-			        coalesce(sum(value_minor), 0)::bigint AS won_value_minor
+			        coalesce(sum(base_value_minor), 0)::bigint AS won_value_minor
 			 FROM deals
 			 WHERE workspace_id = ? AND deleted_at IS NULL AND status = 'won'
 			   AND closed_at >= ?
@@ -195,7 +195,7 @@ func Show(r *web.Request) *web.Response {
 		stages, err := db.Select[StageTotal](ctx,
 			`SELECT p.id AS pipeline_id, p.name AS pipeline, s.id AS stage_id, s.name AS stage, s.probability,
 			        count(d.id)::bigint AS deals,
-			        coalesce(sum(d.value_minor), 0)::bigint AS value_minor
+			        coalesce(sum(d.base_value_minor), 0)::bigint AS value_minor
 			 FROM pipeline_stages s
 			 JOIN pipelines p ON p.workspace_id = s.workspace_id AND p.id = s.pipeline_id
 			 LEFT JOIN deals d ON d.workspace_id = s.workspace_id AND d.pipeline_stage_id = s.id
@@ -215,9 +215,9 @@ func Show(r *web.Request) *web.Response {
 				`SELECT pa.id AS partner_id, pa.name AS partner,
 				        count(d.id) FILTER (WHERE d.status = 'won' AND d.closed_at >= ?)::bigint
 				            AS won_deals,
-				        coalesce(sum(d.value_minor) FILTER (WHERE d.status = 'won' AND d.closed_at >= ?), 0)
+				        coalesce(sum(d.base_value_minor) FILTER (WHERE d.status = 'won' AND d.closed_at >= ?), 0)
 				            ::bigint AS won_value_minor,
-				        coalesce(sum(d.value_minor) FILTER (WHERE d.status = 'open'), 0)::bigint AS open_value_minor
+				        coalesce(sum(d.base_value_minor) FILTER (WHERE d.status = 'open'), 0)::bigint AS open_value_minor
 				 FROM partners pa
 				 LEFT JOIN deals d ON d.workspace_id = pa.workspace_id AND d.partner_id = pa.id AND d.deleted_at IS NULL
 				 WHERE pa.workspace_id = ? AND pa.deleted_at IS NULL
@@ -303,12 +303,12 @@ func Show(r *web.Request) *web.Response {
 		}
 
 		atRisk, err := db.Select[AtRisk](ctx,
-			`SELECT d.id, d.title, o.name AS organization, u.name AS owner, d.value_minor, d.health_score, d.health_reasons AS reasons
+			`SELECT d.id, d.title, o.name AS organization, u.name AS owner, d.base_value_minor AS value_minor, d.health_score, d.health_reasons AS reasons
 			 FROM deals d
 			 JOIN users u ON u.id = d.owner_id
 			 LEFT JOIN organizations o ON o.workspace_id = d.workspace_id AND o.id = d.organization_id
 			 WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = 'open' AND d.health_score IS NOT NULL AND d.health_score < 60
-			 ORDER BY d.health_score, d.value_minor DESC, d.id
+			 ORDER BY d.health_score, d.base_value_minor DESC, d.id
 			 LIMIT 6`,
 			workspaceID)
 		if err != nil {

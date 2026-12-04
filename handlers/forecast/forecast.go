@@ -49,6 +49,7 @@ type Line struct {
 	Title           string                  `json:"title"`
 	OwnerID         uuid.UUID               `json:"owner_id"`
 	ValueMinor      int64                   `json:"value_minor"`
+	Currency        string                  `json:"currency"`
 	ExpectedCloseOn *date.Date              `json:"expected_close_on"`
 	Stage           string                  `json:"stage"`
 	Probability     int16                   `json:"probability"`
@@ -135,7 +136,7 @@ func Build(ctx context.Context, tenant tenancy.Tenant, period Period) ([]Row, []
 		OwnerID uuid.UUID `json:"owner_id"`
 		Total   int64     `json:"total"`
 	}
-	wins, err := db.Select[won](ctx, `SELECT owner_id, coalesce(sum(value_minor), 0)::bigint AS total FROM deals
+	wins, err := db.Select[won](ctx, `SELECT owner_id, coalesce(sum(base_value_minor), 0)::bigint AS total FROM deals
         WHERE workspace_id = ? AND deleted_at IS NULL AND status = 'won' AND closed_at >= ? AND closed_at < ?
         GROUP BY owner_id`, tenant.WorkspaceID, from, until)
 	if err != nil {
@@ -168,7 +169,7 @@ func Build(ctx context.Context, tenant tenancy.Tenant, period Period) ([]Row, []
 		}
 		category := models.CategoryFor(deal, probability)
 		lines = append(lines, Line{
-			ID: deal.ID, Title: deal.Title, OwnerID: deal.OwnerID, ValueMinor: deal.ValueMinor,
+			ID: deal.ID, Title: deal.Title, OwnerID: deal.OwnerID, ValueMinor: deal.ValueMinor, Currency: deal.Currency,
 			ExpectedCloseOn: deal.ExpectedCloseOn, Stage: stage, Probability: probability,
 			Category: category, Chosen: deal.ForecastCategory != nil,
 		})
@@ -179,13 +180,13 @@ func Build(ctx context.Context, tenant tenancy.Tenant, period Period) ([]Row, []
 		}
 		switch category {
 		case models.ForecastCommit:
-			rows[position].CommitMinor += deal.ValueMinor
+			rows[position].CommitMinor += deal.BaseValueMinor
 		case models.ForecastBestCase:
-			rows[position].BestCaseMinor += deal.ValueMinor
+			rows[position].BestCaseMinor += deal.BaseValueMinor
 		default:
-			rows[position].PipelineMinor += deal.ValueMinor
+			rows[position].PipelineMinor += deal.BaseValueMinor
 		}
-		rows[position].WeightedMinor += models.Share(deal.ValueMinor, int32(probability)*100)
+		rows[position].WeightedMinor += models.Share(deal.BaseValueMinor, int32(probability)*100)
 	}
 
 	return rows, lines, nil

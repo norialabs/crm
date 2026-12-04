@@ -611,3 +611,65 @@ func TestDealsCloseWithTheWorkspacesOwnReasonsAndReportOnThem(t *testing.T) {
 		props.Count("close_reasons", len(models.DefaultCloseReasons[models.DealWon])+len(models.DefaultCloseReasons[models.DealLost]))
 	})
 }
+
+func TestDealsInOtherCurrenciesTotalInTheWorkspaceCurrency(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	stage := tests.Stages(t, client, workspace)[0]
+	deals := tests.Path(workspace, "/deals")
+	create := func(title, value, currency string) models.Deal {
+		client.ActingAs(&owner).From(deals).PostJSON(deals, map[string]any{"title": title, "pipeline_stage_id": stage.ID, "value": value, "currency": currency, "stay": true}).AssertRedirect(deals)
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+			return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).WhereEq("title", title).First(ctx)
+		})
+	}
+
+	client.ActingAs(&owner).From(deals).PostJSON(deals, map[string]any{"title": "Too soon", "pipeline_stage_id": stage.ID, "value": "10", "currency": "USD"}).AssertInvalid("currency")
+	client.ActingAs(&member).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "129.5"}).AssertForbidden()
+	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "KES", "rate": "1"}).AssertInvalid("currency")
+	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "0"}).AssertInvalid("rate")
+	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "129.5"}).AssertRedirect("/settings")
+	client.ActingAs(&owner).Get("/settings").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("rates.0.currency", "USD").Equals("rates.0.rate", "129.5")
+	})
+
+	local := create("Local", "100000", "KES")
+	open := create("Open in dollars", "1000.50", "USD")
+	won := create("Won in dollars", "1000", "USD")
+	if open.ValueMinor != 100_050 || open.Currency != "USD" || open.BaseValueMinor != 129_565 || local.BaseValueMinor != 100_000 {
+		t.Fatalf("open = %d %s -> %d, local -> %d", open.ValueMinor, open.Currency, open.BaseValueMinor, local.BaseValueMinor)
+	}
+	wonPage := tests.Path(workspace, "/deals/"+won.ID.String())
+	client.ActingAs(&owner).From(wonPage).PostJSON(wonPage+"/outcome", map[string]any{"outcome": "won"}).AssertRedirect(wonPage)
+
+	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "130"}).AssertRedirect("/settings")
+	reload := func(deal models.Deal) models.Deal {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+			return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).WhereEq("id", deal.ID).First(ctx)
+		})
+	}
+	if got := reload(open).BaseValueMinor; got != 130_065 {
+		t.Errorf("open deals follow a new rate, got %d", got)
+	}
+	if got := reload(won).BaseValueMinor; got != 129_500 {
+		t.Errorf("closed deals keep the rate they closed at, got %d", got)
+	}
+
+	total := client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/reports/preview"), map[string]any{"spec": map[string]any{"object": "deals", "measure": "value", "group_by": "none", "status": "open"}}).
+		AssertOK().JSON[reportResult]()
+	if total.Total != 230_065 {
+		t.Errorf("open pipeline totals %v, want 230065 in KES", total.Total)
+	}
+
+	product := tests.Product(t, client, workspace, "LAP", 50_000)
+	openPage := tests.Path(workspace, "/deals/"+open.ID.String())
+	client.ActingAs(&owner).From(openPage).PostJSON(openPage+"/products", map[string]any{"product_id": product.ID, "quantity": 1}).AssertInvalid("unit_price")
+	client.ActingAs(&owner).From(openPage).PostJSON(openPage+"/products", map[string]any{"product_id": product.ID, "quantity": 2, "unit_price": "400"}).AssertRedirect(openPage)
+	if got := reload(open); got.ValueMinor != 80_000 || got.BaseValueMinor != 104_000 {
+		t.Errorf("a dollar deal's products total in dollars: %d -> %d", got.ValueMinor, got.BaseValueMinor)
+	}
+	client.ActingAs(&owner).From(openPage).PutJSON(openPage, map[string]any{"title": "Open in dollars", "owner_id": owner.ID, "currency": "KES"}).AssertInvalid("currency")
+
+	client.ActingAs(&owner).From("/settings").Delete("/exchange-rates/USD").AssertInvalid("currency")
+}

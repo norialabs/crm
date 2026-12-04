@@ -443,6 +443,11 @@ func demoAutomations(ctx context.Context, workspaceID uuid.UUID, owner models.Us
 		}
 	}
 
+	if _, err := db.Exec(ctx, "INSERT INTO exchange_rates (id, workspace_id, currency, minor_rate, created_at, updated_at) VALUES (?, ?, 'USD', 1.295, ?, ?)",
+		uuid.NewV7(), workspaceID, date.Now(ctx), date.Now(ctx)); err != nil {
+		return err
+	}
+
 	subject := "Your quote from {{workspace}}"
 	templates := []models.MessageTemplate{
 		{Name: "Quote follow-up", Channel: models.ChannelEmail, Subject: &subject,

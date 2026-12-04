@@ -219,9 +219,9 @@ func Run(ctx context.Context, tenant tenancy.Tenant, spec Spec) (Result, error) 
 
 	measure := map[string]string{
 		"count":          "count(*)::float8",
-		"value":          "coalesce(sum(t.value_minor), 0)::float8",
-		"average_value":  "coalesce(avg(t.value_minor), 0)::float8",
-		"weighted_value": "coalesce(sum(t.value_minor * s.probability / 100.0), 0)::float8",
+		"value":          "coalesce(sum(t.base_value_minor), 0)::float8",
+		"average_value":  "coalesce(avg(t.base_value_minor), 0)::float8",
+		"weighted_value": "coalesce(sum(t.base_value_minor * s.probability / 100.0), 0)::float8",
 		"win_rate":       "coalesce(100.0 * count(*) FILTER (WHERE t.status = 'won') / nullif(count(*) FILTER (WHERE t.status IN ('won', 'lost')), 0), 0)::float8",
 	}[spec.Measure]
 

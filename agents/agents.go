@@ -1197,7 +1197,7 @@ func suggestCheckIns(ctx context.Context, tenant tenancy.Tenant, rules policy, t
               AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.workspace_id = d.workspace_id AND m.deal_id = d.id AND m.sent_at >= ?)
               AND NOT EXISTS (SELECT 1 FROM agent_actions x WHERE x.workspace_id = d.workspace_id AND x.tool = 'create_task'
                   AND x.arguments @> jsonb_build_object('entity', 'deal', 'id', d.id::text) AND x.created_at >= ?)
-            ORDER BY d.value_minor DESC, d.id LIMIT 10`,
+            ORDER BY d.base_value_minor DESC, d.id LIMIT 10`,
 			tenant.WorkspaceID, cutoff, cutoff, now, cutoff, now.AddDate(0, 0, -30))
 	})
 	if err != nil {

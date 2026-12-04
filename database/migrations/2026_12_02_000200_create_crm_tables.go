@@ -168,6 +168,29 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX pipeline_stages_workspace_id_pipeline_id_index ON pipeline_stages (workspace_id, pipeline_id)`,
 		`CREATE INDEX pipeline_stages_workspace_id_pipeline_id_position_index
         ON pipeline_stages (workspace_id, pipeline_id, position)`,
+		`CREATE TABLE exchange_rates (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        currency varchar(3) NOT NULL,
+        minor_rate numeric(24, 12) NOT NULL CHECK (minor_rate > 0),
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT exchange_rates_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT exchange_rates_workspace_id_currency_unique UNIQUE (workspace_id, currency)
+    )`,
+		`CREATE FUNCTION deal_base_value(workspace uuid, currency varchar, minor bigint) RETURNS bigint LANGUAGE sql STABLE AS $$
+        SELECT coalesce((SELECT round(minor * r.minor_rate)::bigint FROM exchange_rates r
+            WHERE r.workspace_id = workspace AND r.currency = deal_base_value.currency), minor)
+    $$`,
+		`CREATE FUNCTION set_deal_base_value() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF TG_OP = 'INSERT' OR NEW.status = 'open' OR NEW.status IS DISTINCT FROM OLD.status
+                OR NEW.value_minor IS DISTINCT FROM OLD.value_minor OR NEW.currency IS DISTINCT FROM OLD.currency THEN
+                NEW.base_value_minor := deal_base_value(NEW.workspace_id, NEW.currency, NEW.value_minor);
+            END IF;
+            RETURN NEW;
+        END
+    $$`,
 		`CREATE TABLE deals (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -180,6 +203,7 @@ func createCRMTables(ctx context.Context) error {
         owner_id uuid NOT NULL,
         value_minor bigint NOT NULL DEFAULT 0,
         currency varchar(3) NOT NULL,
+        base_value_minor bigint NOT NULL DEFAULT 0,
         expected_close_on date,
         status varchar(8) NOT NULL DEFAULT 'open',
         forecast_category varchar(16),
@@ -213,6 +237,7 @@ func createCRMTables(ctx context.Context) error {
         CONSTRAINT deals_import_id_foreign FOREIGN KEY (workspace_id, import_id)
             REFERENCES imports (workspace_id, id) ON DELETE SET NULL (import_id)
     )`,
+		`CREATE TRIGGER deals_base_value BEFORE INSERT OR UPDATE ON deals FOR EACH ROW EXECUTE FUNCTION set_deal_base_value()`,
 		`CREATE INDEX deals_workspace_id_import_id_index ON deals (workspace_id, import_id)`,
 		`CREATE INDEX deals_workspace_id_status_closed_at_index ON deals (workspace_id, status, closed_at)`,
 		`CREATE INDEX deals_workspace_id_expected_close_on_index ON deals (workspace_id, expected_close_on)`,
@@ -568,6 +593,6 @@ func createCRMTables(ctx context.Context) error {
 	},
 		"products", "organizations", "partners", "contacts", "partner_products", "pipelines", "pipeline_stages",
 		"deals", "deal_products", "deal_stage_changes", "commissions", "activities", "quotes", "quote_lines", "quotas",
-		"portal_users", "deal_registrations", "contact_consents", "data_requests", "object_types", "objects", "close_reasons",
+		"portal_users", "deal_registrations", "contact_consents", "data_requests", "object_types", "objects", "close_reasons", "exchange_rates",
 	)
 }

@@ -854,6 +854,9 @@ func lineFrom(ctx context.Context, tenant tenancy.Tenant, quote models.Quote, fo
 		if err != nil {
 			return line, lookups.Invalid("product_id", "Pick a product in this workspace.")
 		}
+		if product.Currency != quote.Currency && form.UnitPrice == nil {
+			return line, lookups.Invalid("unit_price", product.Name+" is priced in "+product.Currency+". Enter its price in "+quote.Currency+".")
+		}
 		line.Name = product.Name
 		line.UnitPriceMinor = product.PriceMinor
 		if line.Description == nil {

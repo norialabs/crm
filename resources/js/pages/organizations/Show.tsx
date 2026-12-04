@@ -21,7 +21,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
     const tenant = useTenant();
     const [sheet, setSheet] = useState<'edit' | 'deal' | 'contact' | null>(null);
     const sum = (status: Deal['status']) =>
-        deals.filter((deal) => deal.status === status).reduce((total, deal) => total + deal.value_minor, 0);
+        deals.filter((deal) => deal.status === status).reduce((total, deal) => total + deal.base_value_minor, 0);
 
     return (
         <>

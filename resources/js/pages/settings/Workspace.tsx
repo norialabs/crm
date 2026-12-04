@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { Check, Copy, Crown, LogOut, Mail, Phone, Send, Trash2, UserMinus, X } from 'lucide-react';
+import { Check, Copy, Crown, LogOut, Mail, Phone, Plus, Send, Trash2, UserMinus, X } from 'lucide-react';
 import { useState } from 'react';
 import {
     ActionsTd,
@@ -43,7 +43,15 @@ interface Invitation {
     inviter?: { name: string };
 }
 
+interface Rate {
+    currency: string;
+    rate: string;
+    deals: number;
+}
+
 interface Props {
+    rates: Rate[];
+    currencies: string[];
     workspace: Workspace;
     members: Member[];
     invitations: Invitation[];
@@ -103,7 +111,16 @@ function perMillion(price: number) {
     return `${currencySymbol('USD')}${price < 1 ? price.toFixed(3).replace(/0$/, '') : price.toFixed(2)}`;
 }
 
-export default function WorkspaceSettings({ workspace, members, invitations, messaging, ai, privacy }: Props) {
+export default function WorkspaceSettings({
+    rates,
+    currencies,
+    workspace,
+    members,
+    invitations,
+    messaging,
+    ai,
+    privacy,
+}: Props) {
     const tenant = useTenant();
     const canManage = tenant.role !== 'member';
     const page = usePage();
@@ -264,6 +281,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                 <Features partners={tenant.partners} canManage={canManage} />
                 <TextAlerts workspace={workspace} whatsappReady={messaging.whatsapp_ready} canManage={canManage} />
                 {canManage && <QuoteDefaults workspace={workspace} />}
+                {canManage && <ExchangeRates workspace={workspace} rates={rates} currencies={currencies} />}
                 {canManage && <Messaging messaging={messaging} />}
                 {canManage && <Assistant ai={ai} />}
                 {canManage && <Privacy privacy={privacy} />}
@@ -646,6 +664,119 @@ function DeleteWorkspace({ name }: { name: string }) {
                 </FieldAction>
             </form>
         </Panel>
+    );
+}
+
+function ExchangeRates({
+    workspace,
+    rates,
+    currencies,
+}: {
+    workspace: Workspace;
+    rates: Rate[];
+    currencies: string[];
+}) {
+    const open = currencies.filter(
+        (code) => code !== workspace.currency && !rates.some((rate) => rate.currency === code),
+    );
+    const form = useForm({ currency: open[0] ?? '', rate: '' });
+
+    return (
+        <Panel title="Currencies" note={`Deals in other currencies total in ${workspace.currency} at these rates`}>
+            <div className="space-y-3">
+                {rates.length > 0 && (
+                    <ul className="divide-y rounded-md border">
+                        {rates.map((rate) => (
+                            <RateRow key={rate.currency} rate={rate} base={workspace.currency} />
+                        ))}
+                    </ul>
+                )}
+                {open.length > 0 ? (
+                    <form
+                        className="grid gap-3 sm:grid-cols-[8rem_1fr_auto] sm:items-start"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            form.put('/exchange-rates', { preserveScroll: true, onSuccess: () => form.reset('rate') });
+                        }}
+                    >
+                        <Field label="Currency" error={form.errors.currency}>
+                            <Select
+                                value={form.data.currency}
+                                onChange={(event) => form.setData('currency', event.target.value)}
+                            >
+                                {open.map((code) => (
+                                    <option key={code} value={code}>
+                                        {code}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                        <Field label={`1 ${form.data.currency} in ${workspace.currency}`} error={form.errors.rate}>
+                            <Input
+                                inputMode="decimal"
+                                className="figure"
+                                placeholder="129.50"
+                                value={form.data.rate}
+                                onChange={(event) => form.setData('rate', event.target.value)}
+                            />
+                        </Field>
+                        <FieldAction>
+                            <Button
+                                type="submit"
+                                icon={<Plus />}
+                                loading={form.processing}
+                                disabled={!form.data.rate.trim()}
+                            >
+                                Add
+                            </Button>
+                        </FieldAction>
+                    </form>
+                ) : (
+                    <p className="text-xs text-muted-foreground">Every supported currency has a rate.</p>
+                )}
+            </div>
+        </Panel>
+    );
+}
+
+function RateRow({ rate, base }: { rate: Rate; base: string }) {
+    const form = useForm({ currency: rate.currency, rate: rate.rate });
+
+    return (
+        <li className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
+            <span className="figure">1 {rate.currency} =</span>
+            <form
+                className="flex flex-1 items-center gap-2"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    form.put('/exchange-rates', { preserveScroll: true });
+                }}
+            >
+                <Input
+                    inputMode="decimal"
+                    className="figure max-w-40"
+                    placeholder="129.50"
+                    aria-label={`${rate.currency} rate`}
+                    value={form.data.rate}
+                    onChange={(event) => form.setData('rate', event.target.value)}
+                />
+                <span className="text-muted-foreground">{base}</span>
+                <Button type="submit" size="sm" icon={<Check />} loading={form.processing} disabled={!form.isDirty}>
+                    Save
+                </Button>
+            </form>
+            <span className="text-xs text-muted-foreground">{rate.deals === 1 ? '1 deal' : `${rate.deals} deals`}</span>
+            {rate.deals === 0 && (
+                <Button
+                    size="sm"
+                    tone="ghost"
+                    icon={<X />}
+                    aria-label={`Remove ${rate.currency}`}
+                    onClick={() => router.delete(`/exchange-rates/${rate.currency}`, { preserveScroll: true })}
+                />
+            )}
+            {form.errors.rate && <p className="w-full text-xs text-destructive">{form.errors.rate}</p>}
+        </li>
     );
 }
 

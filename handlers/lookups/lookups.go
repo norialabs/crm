@@ -51,6 +51,7 @@ type Lookups struct {
 	Products      []ProductChoice      `json:"products"`
 	Pipelines     []PipelineChoice     `json:"pipelines"`
 	CloseReasons  []models.CloseReason `json:"close_reasons"`
+	Currencies    []string             `json:"currencies"`
 }
 
 func Invalid(field, message string) error {
@@ -203,7 +204,11 @@ func Load(ctx context.Context, tenant tenancy.Tenant) (Lookups, error) {
 	if lookups.Pipelines, err = Pipelines(ctx, tenant); err != nil {
 		return lookups, err
 	}
-	lookups.CloseReasons, err = CloseReasons(ctx, tenant)
+	if lookups.CloseReasons, err = CloseReasons(ctx, tenant); err != nil {
+		return lookups, err
+	}
+	rated, err := db.Select[string](ctx, "SELECT currency FROM exchange_rates WHERE workspace_id = ? ORDER BY currency", tenant.WorkspaceID)
+	lookups.Currencies = append([]string{tenant.Currency}, rated...)
 
 	return lookups, err
 }

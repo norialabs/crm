@@ -29,6 +29,7 @@ type Deal struct {
 	OwnerID          uuid.UUID         `json:"owner_id"`
 	ValueMinor       int64             `json:"value_minor" db:",default"`
 	Currency         string            `json:"currency"`
+	BaseValueMinor   int64             `json:"base_value_minor" db:",default"`
 	ExpectedCloseOn  *date.Date        `json:"expected_close_on"`
 	Status           DealStatus        `json:"status" db:",default"`
 	StageEnteredAt   time.Time         `json:"stage_entered_at"`
@@ -144,4 +145,13 @@ type CloseReason struct {
 var DefaultCloseReasons = map[DealStatus][]string{
 	DealWon:  {"Price", "Product fit", "Relationship", "Speed", "Referral"},
 	DealLost: {"Price", "Went with a competitor", "No budget", "No decision", "Timing", "Not a fit"},
+}
+
+type ExchangeRate struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Currency    string    `json:"currency"`
+	MinorRate   string    `json:"-"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }

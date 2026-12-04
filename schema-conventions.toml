@@ -105,6 +105,7 @@ retire = [
 ]
 composed = [
     "close_reasons",
+    "exchange_rates",
     "form_submissions",
     "knowledge_chunks",
     "user_identities",

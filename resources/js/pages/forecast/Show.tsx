@@ -40,6 +40,7 @@ interface Line {
     title: string;
     owner_id: string;
     value_minor: number;
+    currency: string;
     expected_close_on: string | null;
     stage: string;
     probability: number;
@@ -253,7 +254,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                         </Td>
                                         <Td className="figure text-xs">{date(deal.expected_close_on)}</Td>
                                         <Td align="right" className="figure">
-                                            {money(deal.value_minor, currency)}
+                                            {money(deal.value_minor, deal.currency)}
                                         </Td>
                                         <Td>
                                             <div className="w-44">

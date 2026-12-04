@@ -1101,6 +1101,7 @@ func ListDeals(ctx context.Context, tenant tenancy.Tenant, input DealsInput) ([]
 		ID              uuid.UUID  `json:"id"`
 		Title           string     `json:"title"`
 		ValueMinor      int64      `json:"value_minor"`
+		Currency        string     `json:"currency"`
 		Stage           string     `json:"stage"`
 		Owner           string     `json:"owner"`
 		Status          string     `json:"status"`
@@ -1118,7 +1119,7 @@ func ListDeals(ctx context.Context, tenant tenancy.Tenant, input DealsInput) ([]
 		limit = 25
 	}
 
-	sql := `SELECT d.id, d.title, d.value_minor, s.name AS stage, u.name AS owner, d.status, d.expected_close_on, d.health_score, d.health_reasons
+	sql := `SELECT d.id, d.title, d.value_minor, d.currency, s.name AS stage, u.name AS owner, d.status, d.expected_close_on, d.health_score, d.health_reasons
         FROM deals d JOIN pipeline_stages s ON s.workspace_id = d.workspace_id AND s.id = d.pipeline_stage_id
         JOIN users u ON u.id = d.owner_id
         WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = ?`
@@ -1140,13 +1141,13 @@ func ListDeals(ctx context.Context, tenant tenancy.Tenant, input DealsInput) ([]
 		args = append(args, day)
 	}
 	if input.MinValue > 0 {
-		sql += " AND d.value_minor >= ?"
+		sql += " AND d.base_value_minor >= ?"
 		args = append(args, input.MinValue*unit(tenant.Currency))
 	}
 	if input.Unhealthy {
 		sql += " AND d.health_score < 60"
 	}
-	sql += " ORDER BY d.value_minor DESC, d.id LIMIT ?"
+	sql += " ORDER BY d.base_value_minor DESC, d.id LIMIT ?"
 	args = append(args, limit)
 
 	rows, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]row, error) {
@@ -1249,7 +1250,7 @@ func PipelineSummary(ctx context.Context, tenant tenancy.Tenant) ([]map[string]a
 			Weighted int64  `json:"weighted"`
 		}
 		stages, err := db.Select[stage](ctx, `SELECT p.name AS pipeline, s.name AS stage, count(d.id) AS deals,
-                    coalesce(sum(d.value_minor), 0)::bigint AS value, coalesce(sum(d.value_minor * s.probability / 100), 0)::bigint AS weighted
+                    coalesce(sum(d.base_value_minor), 0)::bigint AS value, coalesce(sum(d.base_value_minor * s.probability / 100), 0)::bigint AS weighted
                     FROM pipeline_stages s JOIN pipelines p ON p.workspace_id = s.workspace_id AND p.id = s.pipeline_id
                     LEFT JOIN deals d ON d.workspace_id = s.workspace_id AND d.pipeline_stage_id = s.id AND d.status = 'open' AND d.deleted_at IS NULL
                     WHERE s.workspace_id = ? AND s.archived_at IS NULL AND p.archived_at IS NULL
