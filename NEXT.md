@@ -242,7 +242,11 @@ Later: PDF and Word files, and refreshing web pages on a schedule.
 
 - Multi-currency: exchange rates per workspace, so pipeline, forecast and reports total in the
   workspace currency.
-- Quote approvals above a discount set per workspace, and a typed-name signature on the accept page.
+- Done, quote approvals and signature: a workspace sets the discount above which a quote needs a
+  manager (Settings, Quotes). The discount counts line discounts and the quote discount against list
+  value. A member asks for approval and managers are told; a manager approves, sends back, or
+  approves by sending. Raising the discount after approval asks again. The accept page shows the
+  typed name as the signature and asks the buyer to agree to the terms.
 - Pay on the quote (needs Noria Pay's API and keys, so it waits with item 1): an accepted quote
   offers M-Pesa or card through Noria Pay, payment marks the deal won, and the invoice goes to
   NoriaBooks or BillGrid for eTIMS. Integration, not billing in the CRM.

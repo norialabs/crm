@@ -164,7 +164,7 @@ function AnswerForm({
     decision: 'accept' | 'decline';
     onCancel: () => void;
 }) {
-    const form = useForm({ decision, name: '', email: '', reason: '' });
+    const form = useForm({ decision, name: '', email: '', agree: false, reason: '' });
 
     return (
         <form
@@ -193,6 +193,22 @@ function AnswerForm({
                             onChange={(event) => form.setData('email', event.target.value)}
                         />
                     </Field>
+                    {form.data.name.trim() && (
+                        <div className="rounded-md border border-dashed px-4 py-3">
+                            <p className="font-serif text-2xl italic">{form.data.name.trim()}</p>
+                            <p className="text-xs text-muted-foreground">Your typed name is your signature</p>
+                        </div>
+                    )}
+                    <label className="flex items-start gap-2 text-sm">
+                        <input
+                            type="checkbox"
+                            className="mt-0.5"
+                            checked={form.data.agree}
+                            onChange={(event) => form.setData('agree', event.target.checked)}
+                        />
+                        <span>I accept this quote and its terms on behalf of my organization.</span>
+                    </label>
+                    {form.errors.agree && <p className="text-xs text-destructive">{form.errors.agree}</p>}
                 </>
             ) : (
                 <Field label="Anything we should know? (optional)" error={form.errors.reason}>

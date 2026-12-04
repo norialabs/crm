@@ -172,8 +172,13 @@ func Show(r *web.Request) *web.Response {
 		if err != nil {
 			return nil, err
 		}
+		approval, err := approvalFor(ctx, tenant, quote)
+		if err != nil {
+			return nil, err
+		}
 
 		return inertia.Props{
+			"approval":  approval,
 			"quote":     quote,
 			"reference": quote.Reference(),
 			"link":      publicLink(ctx, quote),
@@ -517,6 +522,17 @@ func Publish(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Q
 		}
 
 		change := db.Values{"status": models.QuoteSent}
+		approval, err := approvalFor(ctx, tenant, quote)
+		if err != nil {
+			return quote, err
+		}
+		if approval.Needed {
+			if !tenant.Role.CanManageWorkspace() {
+				return quote, lookups.Invalid("quote", fmt.Sprintf("A %s discount needs a manager's approval before this quote goes out.", money.DisplayBps(approval.DiscountBps)))
+			}
+			change["approved_at"], change["approver_id"], change["approved_discount_bps"] = date.Now(ctx), tenant.UserID, approval.DiscountBps
+			change["approval_requested_at"], change["approval_requester_id"] = nil, nil
+		}
 		if quote.SentAt == nil {
 			change["sent_at"] = date.Now(ctx)
 		}
@@ -689,6 +705,7 @@ type Answer struct {
 	Decision string  `json:"decision"`
 	Name     *string `json:"name"`
 	Email    *string `json:"email" transform:"lowercase"`
+	Agree    bool    `json:"agree"`
 	Reason   *string `json:"reason"`
 }
 
@@ -697,6 +714,7 @@ func (f *Answer) Rules() validation.Rules {
 		rule.Field(&f.Decision, rule.Required, rule.In("accept", "decline")),
 		rule.Field(&f.Name, rule.When(f.Decision == "accept", rule.Required), rule.Max(128)),
 		rule.Field(&f.Email, rule.When(f.Decision == "accept", rule.Required), rule.Email, rule.Max(256)),
+		rule.Field(&f.Agree, rule.When(f.Decision == "accept", rule.Accepted)).Label("Agreement"),
 		rule.Field(&f.Reason, rule.Max(256)),
 	)
 }
@@ -1163,4 +1181,137 @@ func pdfResponse(body []byte, name string) *web.Response {
 		_, err := w.Write(body)
 		return err
 	})
+}
+
+type Approval struct {
+	DiscountBps  int32  `json:"discount_bps"`
+	ThresholdBps *int32 `json:"threshold_bps"`
+	Needed       bool   `json:"needed"`
+}
+
+func approvalFor(ctx context.Context, tenant tenancy.Tenant, quote models.Quote) (Approval, error) {
+	var approval Approval
+	workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+	if err != nil {
+		return approval, err
+	}
+	approval.ThresholdBps = workspace.QuoteApprovalBps
+
+	gross, err := db.SelectOne[int64](ctx, "SELECT coalesce(sum(unit_price_minor * quantity), 0) FROM quote_lines WHERE workspace_id = ? AND quote_id = ?",
+		tenant.WorkspaceID, quote.ID)
+	if err != nil {
+		return approval, err
+	}
+	if net := quote.SubtotalMinor - quote.DiscountMinor; gross > 0 && net < gross {
+		approval.DiscountBps = int32((gross - net) * 10_000 / gross)
+	}
+	approved := quote.ApprovedAt != nil && quote.ApprovedDiscountBps != nil && approval.DiscountBps <= *quote.ApprovedDiscountBps
+	approval.Needed = approval.ThresholdBps != nil && approval.DiscountBps > *approval.ThresholdBps && !approved
+
+	return approval, nil
+}
+
+func RequestApproval(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var reference string
+	var discount int32
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		quote, err := editableOrSent(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+		approval, err := approvalFor(ctx, tenant, quote)
+		if err != nil {
+			return err
+		}
+		if !approval.Needed {
+			return lookups.Invalid("quote", "This quote does not need approval.")
+		}
+		reference, discount = quote.Reference(), approval.DiscountBps
+		return model.Update(ctx, &quote, db.Values{"approval_requested_at": date.Now(ctx), "approval_requester_id": tenant.UserID})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	requester := models.CurrentUser(r)
+	notifications.Settle(r, notifications.QuoteApproval(r, tenant.WorkspaceID, id, nil,
+		reference+" needs your approval", requester.Name+" asks to send it with a "+money.DisplayBps(discount)+" discount."))
+	inertia.Flash(r, "toast", "Approval requested. Managers have been told.")
+
+	return web.Back()
+}
+
+func Approve(r *web.Request) *web.Response {
+	return answerApproval(r, true)
+}
+
+func DeclineApproval(r *web.Request) *web.Response {
+	return answerApproval(r, false)
+}
+
+func answerApproval(r *web.Request, approve bool) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	var quote models.Quote
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		if quote, err = editableOrSent(ctx, tenant, id); err != nil {
+			return err
+		}
+		if quote.ApprovalRequestedAt == nil {
+			return lookups.Invalid("quote", "Nobody has asked to approve this quote.")
+		}
+		change := db.Values{"approval_requested_at": nil}
+		if approve {
+			approval, err := approvalFor(ctx, tenant, quote)
+			if err != nil {
+				return err
+			}
+			change["approved_at"], change["approver_id"], change["approved_discount_bps"] = date.Now(ctx), tenant.UserID, approval.DiscountBps
+		}
+		requester := quote.ApprovalRequesterID
+		if err := model.Update(ctx, &quote, change); err != nil {
+			return err
+		}
+		quote.ApprovalRequesterID = requester
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	approver := models.CurrentUser(r)
+	if quote.ApprovalRequesterID != nil && *quote.ApprovalRequesterID != tenant.UserID {
+		title, body := quote.Reference()+" was approved", approver.Name+" approved the discount. You can send it now."
+		if !approve {
+			title, body = quote.Reference()+" was not approved", approver.Name+" declined the discount. Change it and ask again."
+		}
+		notifications.Settle(r, notifications.QuoteApproval(r, tenant.WorkspaceID, id, quote.ApprovalRequesterID, title, body))
+	}
+	if approve {
+		inertia.Flash(r, "toast", quote.Reference()+" approved.")
+	} else {
+		inertia.Flash(r, "toast", quote.Reference()+" sent back.")
+	}
+
+	return web.Back()
+}
+
+func editableOrSent(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, error) {
+	quote, err := find(ctx, tenant, id)
+	if err == nil && quote.Status != models.QuoteDraft && quote.Status != models.QuoteSent {
+		return quote, lookups.Invalid("quote", "This quote already has an answer.")
+	}
+
+	return quote, err
 }

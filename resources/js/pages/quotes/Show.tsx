@@ -9,7 +9,10 @@ import {
     Plus,
     Printer,
     Send,
+    ShieldAlert,
+    ShieldCheck,
     Trash2,
+    Undo2,
 } from 'lucide-react';
 import { useState } from 'react';
 import {
@@ -35,13 +38,88 @@ import { currencySymbol, date, dateTime, fullName, money, percent, toMajor } fro
 import { useShared, useTenant } from '@/layouts';
 import type { Contact, ProductChoice, Quote, QuoteLine, QuoteStatus } from '@/types';
 
+interface Approval {
+    discount_bps: number;
+    threshold_bps: number | null;
+    needed: boolean;
+}
+
 interface Props {
+    approval: Approval;
     quote: Quote;
     reference: string;
     link: string | null;
     expired: boolean;
     products: ProductChoice[];
     contact: Contact | null;
+}
+
+function ApprovalBar({
+    approval,
+    quote,
+    base,
+    manager,
+}: {
+    approval: Approval;
+    quote: Quote;
+    base: string;
+    manager: boolean;
+}) {
+    const discount = percent(approval.discount_bps);
+    if (!approval.needed) {
+        if (!quote.approved_at || !quote.approved_discount_bps) return null;
+        return (
+            <p className="flex items-center gap-2 rounded-md border border-success/30 bg-success/5 px-3 py-2 text-sm">
+                <Check className="size-4 text-success" />
+                Discount up to {percent(quote.approved_discount_bps)} approved {date(quote.approved_at)}.
+            </p>
+        );
+    }
+    const limit =
+        approval.threshold_bps === null ? '' : ` Discounts above ${percent(approval.threshold_bps)} need a manager.`;
+
+    return (
+        <div className="flex flex-wrap items-center gap-3 rounded-md border border-warning/40 bg-warning/5 px-3 py-2 text-sm">
+            <ShieldAlert className="size-4 text-warning" />
+            <p className="min-w-0 flex-1">
+                {quote.approval_requested_at
+                    ? `Waiting for approval of a ${discount} discount.`
+                    : `This quote gives a ${discount} discount.${limit}`}
+                {manager && !quote.approval_requested_at && ' Sending it approves it.'}
+            </p>
+            {quote.approval_requested_at && manager ? (
+                <>
+                    <Button
+                        size="sm"
+                        tone="ghost"
+                        icon={<Undo2 />}
+                        onClick={() => router.delete(`${base}/approval-request`, { preserveScroll: true })}
+                    >
+                        Send back
+                    </Button>
+                    <Button
+                        size="sm"
+                        tone="primary"
+                        icon={<Check />}
+                        onClick={() => router.post(`${base}/approval`, {}, { preserveScroll: true })}
+                    >
+                        Approve
+                    </Button>
+                </>
+            ) : (
+                !manager &&
+                !quote.approval_requested_at && (
+                    <Button
+                        size="sm"
+                        icon={<ShieldCheck />}
+                        onClick={() => router.post(`${base}/approval-request`, {}, { preserveScroll: true })}
+                    >
+                        Ask for approval
+                    </Button>
+                )
+            )}
+        </div>
+    );
 }
 
 export function quoteTone(status: QuoteStatus, expired = false) {
@@ -55,8 +133,10 @@ export function quoteTone(status: QuoteStatus, expired = false) {
             : 'neutral';
 }
 
-export default function QuoteShow({ quote, reference, link, expired, products, contact }: Props) {
+export default function QuoteShow({ approval, quote, reference, link, expired, products, contact }: Props) {
     const tenant = useTenant();
+    const manager = tenant.role !== 'member';
+    const blocked = approval.needed && !manager;
     const [sending, setSending] = useState(false);
     const draft = quote.status === 'draft';
     const base = `/quotes/${quote.id}`;
@@ -91,7 +171,7 @@ export default function QuoteShow({ quote, reference, link, expired, products, c
                             </Button>
                         )}
                         {quote.status !== 'accepted' && quote.status !== 'declined' && (
-                            <Button tone="primary" icon={<Send />} onClick={() => setSending(true)}>
+                            <Button tone="primary" icon={<Send />} disabled={blocked} onClick={() => setSending(true)}>
                                 {draft ? 'Send' : 'Send again'}
                             </Button>
                         )}
@@ -100,6 +180,9 @@ export default function QuoteShow({ quote, reference, link, expired, products, c
             />
             <div className="grid gap-4 p-4 sm:p-6 xl:grid-cols-[1fr_22rem]">
                 <div className="min-w-0 space-y-4">
+                    {(quote.status === 'draft' || quote.status === 'sent') && (
+                        <ApprovalBar approval={approval} quote={quote} base={base} manager={manager} />
+                    )}
                     <Panel title="Lines" flush>
                         <Table>
                             <thead>

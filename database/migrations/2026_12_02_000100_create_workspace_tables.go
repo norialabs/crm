@@ -42,6 +42,7 @@ func createWorkspaceTables(ctx context.Context) error {
         ai_budget_minor bigint,
         ai_budget_currency varchar(3) NOT NULL DEFAULT 'USD',
         ideal_customer text,
+        quote_approval_bps integer CHECK (quote_approval_bps BETWEEN 0 AND 10000),
         message_retention_days integer,
         outreach_needs_consent boolean NOT NULL DEFAULT false,
         partners_enabled boolean NOT NULL DEFAULT false,

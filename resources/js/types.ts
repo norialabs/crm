@@ -70,6 +70,7 @@ export interface Workspace {
     telegram_automations_topic?: number | null;
     tax_bps?: number;
     quote_terms?: string | null;
+    quote_approval_bps: number | null;
     sms_alerts?: boolean;
     whatsapp_alerts?: boolean;
 }
@@ -488,6 +489,11 @@ export interface Quote {
     accepted_email: string | null;
     declined_at: Instant | null;
     declined_reason: string | null;
+    approval_requested_at: string | null;
+    approval_requester_id: Uuid | null;
+    approved_at: string | null;
+    approver_id: Uuid | null;
+    approved_discount_bps: number | null;
     created_at: Instant;
     deal?: Deal;
     creator?: User;

@@ -102,7 +102,8 @@ func TestASentQuoteIsAnsweredOnItsPublicPage(t *testing.T) {
 	visitor.Get("/q/not-a-real-token").AssertNotFound()
 
 	visitor.From(path).Post(path, url.Values{"decision": {"accept"}}).AssertInvalid("name", "email")
-	visitor.From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Jane Buyer"}, "email": {"jane@client.co.ke"}}).AssertRedirectBack()
+	visitor.From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Jane Buyer"}, "email": {"jane@client.co.ke"}}).AssertInvalid("agree")
+	visitor.From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Jane Buyer"}, "email": {"jane@client.co.ke"}, "agree": {"1"}}).AssertRedirectBack()
 	visitor.From(path).Post(path, url.Values{"decision": {"decline"}}).AssertInvalid("decision")
 
 	accepted := latestQuote(t, client, workspace)
@@ -131,7 +132,7 @@ func TestAnExpiredQuoteCannotBeAccepted(t *testing.T) {
 	path := "/q/" + sent.PublicToken.Value
 	client.Travel(31 * 24 * time.Hour)
 
-	client.NewBrowser().From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Late"}, "email": {"late@client.co.ke"}}).
+	client.NewBrowser().From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Late"}, "email": {"late@client.co.ke"}, "agree": {"1"}}).
 		AssertInvalid("decision")
 
 	client.ActingAs(&owner).Post(editor+"/revision", nil).AssertRedirectContains(tests.Path(workspace, "/quotes/"))
@@ -275,5 +276,56 @@ func TestALongQuoteRunsOntoMorePages(t *testing.T) {
 	}
 	if text := pdf.Text([]byte(body)); !strings.Contains(text, "Vehicle tracker 60") || !strings.Contains(text, "Ksh 60,000") {
 		t.Error("the last line or the total is missing")
+	}
+}
+
+func TestBigDiscountsWaitForAManagersApproval(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	client.ActingAs(&owner).From("/settings").PutJSON("/settings", map[string]any{"name": "Acme", "timezone": "Africa/Nairobi", "quote_approval_percent": "150"}).
+		AssertInvalid("quote_approval_percent")
+	client.ActingAs(&owner).From("/settings").PutJSON("/settings", map[string]any{"name": "Acme", "timezone": "Africa/Nairobi", "quote_approval_percent": "10"}).
+		AssertRedirect("/settings")
+
+	deal := tests.Deal(t, client, workspace, member, "Payroll", 10_000, nil)
+	quote := draftQuote(t, client, member, workspace, deal)
+	editor := tests.Path(workspace, "/quotes/"+quote.ID.String())
+	discount := func(user models.User, amount string) {
+		client.ActingAs(&user).From(editor).PutJSON(editor, map[string]any{"title": "Payroll", "valid_until": "2027-01-31", "discount": amount}).AssertRedirect(editor)
+	}
+
+	discount(member, "500")
+	client.ActingAs(&member).Get(editor).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("approval.needed", false).Equals("approval.discount_bps", float64(500))
+	})
+	discount(member, "2000")
+	client.ActingAs(&member).From(editor).PostJSON(editor+"/sending", map[string]any{}).AssertInvalid("quote")
+	client.ActingAs(&member).From(editor).PostJSON(editor+"/approval", map[string]any{}).AssertForbidden()
+	client.ActingAs(&owner).From(editor).PostJSON(editor+"/approval", map[string]any{}).AssertInvalid("quote")
+
+	client.ActingAs(&member).From(editor).PostJSON(editor+"/approval-request", map[string]any{}).AssertRedirect(editor)
+	if asked := notificationsOf(t, client, workspace, owner, "quote_approval"); len(asked) != 1 || !strings.Contains(asked[0].Title, "needs your approval") {
+		t.Fatalf("the owner is asked to approve: %+v", asked)
+	}
+	client.ActingAs(&owner).From(editor).PostJSON(editor+"/approval", map[string]any{}).AssertRedirect(editor)
+	if told := notificationsOf(t, client, workspace, member, "quote_approval"); len(told) != 1 || !strings.Contains(told[0].Title, "was approved") {
+		t.Errorf("the requester hears back: %+v", told)
+	}
+
+	discount(member, "3000")
+	client.ActingAs(&member).Get(editor).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("approval.needed", true).Equals("quote.approved_discount_bps", float64(2000))
+	})
+	discount(member, "2000")
+	client.ActingAs(&member).From(editor).PostJSON(editor+"/sending", map[string]any{}).AssertRedirect(editor)
+
+	other := draftQuote(t, client, member, workspace, deal)
+	otherEditor := tests.Path(workspace, "/quotes/"+other.ID.String())
+	client.ActingAs(&member).From(otherEditor).PutJSON(otherEditor, map[string]any{"title": "Payroll", "valid_until": "2027-01-31", "discount": "4000"}).AssertRedirect(otherEditor)
+	client.ActingAs(&owner).From(otherEditor).PostJSON(otherEditor+"/sending", map[string]any{}).AssertRedirect(otherEditor)
+	sent := latestQuote(t, client, workspace)
+	if sent.Status != models.QuoteSent || sent.ApproverID == nil || *sent.ApproverID != owner.ID || sent.ApprovedDiscountBps == nil || *sent.ApprovedDiscountBps != 4000 {
+		t.Errorf("a manager sending a big discount approves it: %+v", sent)
 	}
 }

@@ -824,6 +824,7 @@ const (
 	KindMeetingPrep        Kind = "meeting_prep"
 	KindAgentReport        Kind = "agent_report"
 	KindLeadReceived       Kind = "lead_received"
+	KindQuoteApproval      Kind = "quote_approval"
 )
 
 type KindInfo struct {
@@ -849,6 +850,7 @@ var Kinds = []KindInfo{
 	{Kind: KindTaskDigest, Label: "Morning list of your tasks", OffersEmail: true, email: true},
 	{Kind: KindDailyBrief, Label: "The assistant's morning brief", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
 	{Kind: KindMeetingPrep, Label: "A brief before each of your meetings", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
+	{Kind: KindQuoteApproval, Label: "A quote waits for approval, or yours is answered", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
 	{Kind: KindLeadReceived, Label: "A new lead from a form is yours", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
 	{Kind: KindAgentReport, Label: "An agent you run reports back", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
 }
@@ -1286,4 +1288,33 @@ func Booking(ctx context.Context, workspaceID uuid.UUID, userID uuid.UUID, activ
 	}[change]
 
 	return notify(ctx, workspace, user, KindBooking, Notice{Title: title, Body: when, Path: aboutPath(activity)}, nil)
+}
+
+func QuoteApproval(ctx context.Context, workspaceID, quoteID uuid.UUID, recipientID *uuid.UUID, title, body string) error {
+	ctx = tenancy.Without(ctx)
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+
+	var recipients []models.User
+	if recipientID == nil {
+		if recipients, err = managers(ctx, workspaceID); err != nil {
+			return err
+		}
+	} else {
+		user, err := model.Find[models.User](ctx, *recipientID)
+		if err != nil {
+			return err
+		}
+		recipients = []models.User{user}
+	}
+
+	for _, user := range recipients {
+		if err := notify(ctx, workspace, user, KindQuoteApproval, Notice{Title: title, Body: body, Path: "/quotes/" + quoteID.String()}, nil); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }

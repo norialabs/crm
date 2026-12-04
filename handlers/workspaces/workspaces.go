@@ -60,6 +60,7 @@ type WorkspaceSettings struct {
 	TelegramAutomations validation.Sometimes[*string]          `json:"telegram_automations_topic"`
 	TaxPercent          validation.Sometimes[*numeric.Decimal] `json:"tax_percent"`
 	QuoteTerms          validation.Sometimes[*string]          `json:"quote_terms"`
+	ApprovalPercent     validation.Sometimes[*numeric.Decimal] `json:"quote_approval_percent"`
 }
 
 func (f *WorkspaceSettings) topics() map[models.AlertTopic]validation.Sometimes[*string] {
@@ -84,6 +85,7 @@ func (f *WorkspaceSettings) Rules() validation.Rules {
 		rule.Field(&f.TelegramAutomations, rule.Max(512)).Label("Automations topic"),
 		rule.Field(&f.TaxPercent, rule.Min(0), rule.Max(100)),
 		rule.Field(&f.QuoteTerms, rule.Max(20000)),
+		rule.Field(&f.ApprovalPercent, rule.Min(0), rule.Max(100)).Label("Approval above"),
 	)
 }
 
@@ -429,6 +431,16 @@ func UpdateSettings(r *web.Request) *web.Response {
 				return lookups.Invalid("tax_percent", "Enter a tax rate between 0 and 100.")
 			}
 			change["tax_bps"] = bps
+		}
+		if percent, sent := form.ApprovalPercent.Get(); sent {
+			change["quote_approval_bps"] = nil
+			if percent != nil {
+				bps, ok := money.BpsFromPercent(*percent)
+				if !ok {
+					return lookups.Invalid("quote_approval_percent", "Enter a discount between 0 and 100.")
+				}
+				change["quote_approval_bps"] = bps
+			}
 		}
 
 		return model.Update(ctx, &workspace, change)

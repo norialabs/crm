@@ -46,35 +46,40 @@ const (
 )
 
 type Quote struct {
-	ID             uuid.UUID                `json:"id"`
-	WorkspaceID    uuid.UUID                `json:"workspace_id"`
-	DealID         uuid.UUID                `json:"deal_id"`
-	Number         int32                    `json:"number"`
-	Title          string                   `json:"title"`
-	Status         QuoteStatus              `json:"status" db:",default"`
-	Currency       string                   `json:"currency"`
-	SubtotalMinor  int64                    `json:"subtotal_minor" db:",default"`
-	DiscountMinor  int64                    `json:"discount_minor" db:",default"`
-	TaxBps         int32                    `json:"tax_bps" db:",default"`
-	TaxMinor       int64                    `json:"tax_minor" db:",default"`
-	TotalMinor     int64                    `json:"total_minor" db:",default"`
-	ValidUntil     date.Date                `json:"valid_until"`
-	Notes          *string                  `json:"notes"`
-	Terms          *string                  `json:"terms"`
-	PublicToken    *crypt.Encrypted[string] `json:"-"`
-	TokenHash      *string                  `json:"-"`
-	CreatorID      uuid.UUID                `json:"creator_id"`
-	SentAt         *time.Time               `json:"sent_at"`
-	ViewedAt       *time.Time               `json:"viewed_at"`
-	AcceptedAt     *time.Time               `json:"accepted_at"`
-	AcceptedName   *string                  `json:"accepted_name"`
-	AcceptedEmail  *string                  `json:"accepted_email"`
-	AcceptedIP     *string                  `json:"-" db:"accepted_ip"`
-	DeclinedAt     *time.Time               `json:"declined_at"`
-	DeclinedReason *string                  `json:"declined_reason"`
-	DeletedAt      *time.Time               `json:"deleted_at"`
-	CreatedAt      time.Time                `json:"created_at"`
-	UpdatedAt      time.Time                `json:"updated_at"`
+	ID                  uuid.UUID                `json:"id"`
+	WorkspaceID         uuid.UUID                `json:"workspace_id"`
+	DealID              uuid.UUID                `json:"deal_id"`
+	Number              int32                    `json:"number"`
+	Title               string                   `json:"title"`
+	Status              QuoteStatus              `json:"status" db:",default"`
+	Currency            string                   `json:"currency"`
+	SubtotalMinor       int64                    `json:"subtotal_minor" db:",default"`
+	DiscountMinor       int64                    `json:"discount_minor" db:",default"`
+	TaxBps              int32                    `json:"tax_bps" db:",default"`
+	TaxMinor            int64                    `json:"tax_minor" db:",default"`
+	TotalMinor          int64                    `json:"total_minor" db:",default"`
+	ValidUntil          date.Date                `json:"valid_until"`
+	Notes               *string                  `json:"notes"`
+	Terms               *string                  `json:"terms"`
+	PublicToken         *crypt.Encrypted[string] `json:"-"`
+	TokenHash           *string                  `json:"-"`
+	CreatorID           uuid.UUID                `json:"creator_id"`
+	SentAt              *time.Time               `json:"sent_at"`
+	ViewedAt            *time.Time               `json:"viewed_at"`
+	AcceptedAt          *time.Time               `json:"accepted_at"`
+	AcceptedName        *string                  `json:"accepted_name"`
+	AcceptedEmail       *string                  `json:"accepted_email"`
+	AcceptedIP          *string                  `json:"-" db:"accepted_ip"`
+	DeclinedAt          *time.Time               `json:"declined_at"`
+	DeclinedReason      *string                  `json:"declined_reason"`
+	ApprovalRequestedAt *time.Time               `json:"approval_requested_at"`
+	ApprovalRequesterID *uuid.UUID               `json:"approval_requester_id"`
+	ApprovedAt          *time.Time               `json:"approved_at"`
+	ApproverID          *uuid.UUID               `json:"approver_id"`
+	ApprovedDiscountBps *int32                   `json:"approved_discount_bps"`
+	DeletedAt           *time.Time               `json:"deleted_at"`
+	CreatedAt           time.Time                `json:"created_at"`
+	UpdatedAt           time.Time                `json:"updated_at"`
 
 	Deal    *Deal       `json:"deal,omitzero" model:"belongs_to"`
 	Creator *User       `json:"creator,omitzero" model:"belongs_to,foreign_key=creator_id"`

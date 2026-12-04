@@ -653,12 +653,13 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
     const form = useForm({
         tax_percent: String((workspace.tax_bps ?? 0) / 100),
         quote_terms: workspace.quote_terms ?? '',
+        quote_approval_percent: workspace.quote_approval_bps === null ? '' : String(workspace.quote_approval_bps / 100),
     });
 
     return (
         <Panel title="Quotes" note="Defaults for new quotes">
             <form
-                className="grid gap-4 sm:grid-cols-[10rem_1fr_auto] sm:items-start"
+                className="grid gap-4 sm:grid-cols-[10rem_10rem_1fr_auto] sm:items-start"
                 onSubmit={(event) => {
                     event.preventDefault();
                     form.transform((data) => ({
@@ -667,6 +668,7 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
                         telegram_chat: workspace.telegram_chat,
                         tax_percent: data.tax_percent || '0',
                         quote_terms: data.quote_terms || null,
+                        quote_approval_percent: data.quote_approval_percent.trim() || null,
                     }));
                     form.put('/settings', { preserveScroll: true });
                 }}
@@ -677,6 +679,14 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
                         inputMode="decimal"
                         value={form.data.tax_percent}
                         onChange={(event) => form.setData('tax_percent', event.target.value)}
+                    />
+                </Field>
+                <Field label="Approval above %" error={form.errors.quote_approval_percent} hint="Blank for no limit">
+                    <Input
+                        placeholder="15"
+                        inputMode="decimal"
+                        value={form.data.quote_approval_percent}
+                        onChange={(event) => form.setData('quote_approval_percent', event.target.value)}
                     />
                 </Field>
                 <Field label="Terms" error={form.errors.quote_terms}>
