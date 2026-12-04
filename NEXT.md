@@ -72,6 +72,18 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
 Every integration has only run against fakes in tests. Set the keys in `.env`, then use each feature
 once in the browser and fix what breaks.
 
+Production runs at `https://crm.noria.co.ke` (README, Deploying). Its `~/docker/crm/.env` on
+`norialabs-vm1` still needs:
+
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` from the `noria-crm-prod` client in the `noria-crm`
+  Google Cloud project. The consent screen declares no scopes yet: saving the Gmail and Calendar
+  scopes is Google's verification submission (a justification per scope and a demo video), so until
+  then Gmail shows the unverified-app warning and the 100-user cap applies.
+- `REACH_KEY` from the production Reach, then `MAIL_MAILER=reach`. Until then mail goes to the log,
+  so emailed sign-in codes only appear in `docker compose -p noria-crm logs worker web-blue web-green`.
+- `OPENROUTER_API_KEY`, and a `noria-crm-local` client for `http://localhost:8600` in the same Google
+  project for local work.
+
 - `OPENROUTER_API_KEY`: switch AI on in Settings, then run Summarize, Draft, Notes, Ask and
   Enrich on a demo record. Check that `ai_usage` rows show the answering model.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: the Google button appears on the sign-in page. Sign in
