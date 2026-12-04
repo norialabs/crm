@@ -2,6 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { AlertTriangle, CalendarClock, CalendarPlus, Plus, ThumbsDown, Trophy, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { scheduleTask } from '@/components/activity';
+import { confirmFirst } from '@/lib/http';
 import { DealForm } from '@/components/forms';
 import { HealthBadge } from '@/components/assistant';
 import { BulkBar, ListTools, SelectBox, TagChips, dealActions, useSelection } from '@/components/records';
@@ -218,7 +219,19 @@ function Board({
     const move = (dealId: string, stageId: string) => {
         const deal = deals.find((entry) => entry.id === dealId);
         if (!deal || (placement[dealId] ?? deal.pipeline_stage_id) === stageId) return;
+        const target = stages.find((stage) => stage.id === stageId)?.name ?? 'that stage';
 
+        confirmFirst(
+            {
+                title: `Move ${deal.title} to ${target}?`,
+                description: 'The move is recorded in its history.',
+                confirmLabel: 'Move',
+            },
+            () => place(dealId, stageId),
+        );
+    };
+
+    const place = (dealId: string, stageId: string) => {
         setPlacement((current) => ({ ...current, [dealId]: stageId }));
         router.put(
             `/deals/${dealId}/stage`,
@@ -258,7 +271,15 @@ function Board({
         setDragging(null);
         const deal = deals.find((entry) => entry.id === dealId);
         if (!deal) return;
-        if (outcome === 'won') close(deal.id, 'won');
+        if (outcome === 'won')
+            confirmFirst(
+                {
+                    title: `Mark ${deal.title} won?`,
+                    description: 'It closes as won and leaves the board. You can reopen it later.',
+                    confirmLabel: 'Mark won',
+                },
+                () => close(deal.id, 'won'),
+            );
         else {
             setReason('');
             setLosing(deal);
@@ -521,8 +542,26 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
         { key: 'updated', label: 'Updated' },
     ]);
     const shows = picker.shows;
-    const bulk = (deal: Deal, change: Record<string, string>) =>
-        router.post('/bulk', { entity: 'deal', ids: [deal.id], ...change }, { preserveScroll: true });
+    const bulk = (deal: Deal, change: Record<string, string>) => {
+        const stage = lookups.pipelines
+            .flatMap((pipeline) => pipeline.stages)
+            .find((entry) => entry.id === change.stage_id);
+        const owner = lookups.members.find((member) => member.id === change.owner_id);
+        confirmFirst(
+            stage
+                ? {
+                      title: `Move ${deal.title} to ${stage.name}?`,
+                      description: 'The move is recorded in its history.',
+                      confirmLabel: 'Move',
+                  }
+                : {
+                      title: `Hand ${deal.title} to ${owner?.label ?? 'them'}?`,
+                      description: 'They become its owner and are told.',
+                      confirmLabel: 'Change owner',
+                  },
+            () => router.post('/bulk', { entity: 'deal', ids: [deal.id], ...change }, { preserveScroll: true }),
+        );
+    };
     const stages = lookups.pipelines.flatMap((pipeline) =>
         pipeline.stages.map((stage) => ({
             id: stage.id,

@@ -28,6 +28,7 @@ import {
     type MaybeAction,
 } from '@/components/ui';
 import { ago, dateTime, fullName, localInput } from '@/lib/format';
+import { confirmFirst } from '@/lib/http';
 import { useShared, useTenant } from '@/layouts';
 import type { Activity, ActivityKind, Choice } from '@/types';
 
@@ -429,38 +430,46 @@ export function ScheduleNext() {
 export function CompleteToggle({ activity }: { activity: Activity }) {
     const done = activity.completed_at !== null;
     const linked = activity.deal_id || activity.contact_id || activity.organization_id || activity.partner_id;
+    const complete = () => {
+        const url = `/activities/${activity.id}/completion`;
+        if (done) {
+            router.delete(url, { preserveScroll: true });
+            return;
+        }
+        router.post(
+            url,
+            {},
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    if (!linked) return;
+                    window.dispatchEvent(
+                        new CustomEvent<Links>(scheduleNextEvent, {
+                            detail: {
+                                deal_id: activity.deal_id,
+                                contact_id: activity.contact_id,
+                                organization_id: activity.organization_id,
+                                partner_id: activity.partner_id,
+                            },
+                        }),
+                    );
+                },
+            },
+        );
+    };
 
     return (
         <button
             type="button"
             title={done ? 'Mark as not done' : 'Mark as done'}
-            onClick={() => {
-                const url = `/activities/${activity.id}/completion`;
-                if (done) {
-                    router.delete(url, { preserveScroll: true });
-                    return;
-                }
-                router.post(
-                    url,
-                    {},
-                    {
-                        preserveScroll: true,
-                        onSuccess: () => {
-                            if (!linked) return;
-                            window.dispatchEvent(
-                                new CustomEvent<Links>(scheduleNextEvent, {
-                                    detail: {
-                                        deal_id: activity.deal_id,
-                                        contact_id: activity.contact_id,
-                                        organization_id: activity.organization_id,
-                                        partner_id: activity.partner_id,
-                                    },
-                                }),
-                            );
-                        },
-                    },
-                );
-            }}
+            onClick={() =>
+                confirmFirst(
+                    done
+                        ? { title: `Mark "${activity.subject}" not done?`, confirmLabel: 'Mark not done' }
+                        : { title: `Mark "${activity.subject}" done?`, confirmLabel: 'Mark done' },
+                    () => complete(),
+                )
+            }
             className={cx(
                 'flex size-7 items-center justify-center rounded-md transition-colors',
                 done ? 'text-success' : 'text-muted-foreground hover:bg-accent hover:text-foreground',

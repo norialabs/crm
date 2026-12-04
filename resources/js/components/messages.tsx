@@ -3,6 +3,7 @@ import {
     ArrowDownLeft,
     ArrowUpRight,
     CalendarPlus,
+    ChevronUp,
     Copy,
     ExternalLink,
     Eye,
@@ -15,7 +16,18 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { DraftButton } from '@/components/assistant';
-import { Badge, Button, Field, Input, RowActions, Segmented, Textarea, cx, type MaybeAction } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Field,
+    Input,
+    MenuHeader,
+    RowActions,
+    Segmented,
+    Textarea,
+    cx,
+    type MaybeAction,
+} from '@/components/ui';
 import { ago, dateTime, fullName } from '@/lib/format';
 import { workspaceHeader } from '@/lib/http';
 import { useTenant } from '@/layouts';
@@ -171,6 +183,13 @@ export function MessageItem({ message }: { message: Message }) {
                     </span>
                 </span>
             </button>
+            {open && (
+                <div className="mt-1 flex justify-end">
+                    <Button size="sm" tone="ghost" icon={<ChevronUp />} onClick={() => setOpen(false)}>
+                        Show less
+                    </Button>
+                </div>
+            )}
         </li>
     );
 }
@@ -208,7 +227,8 @@ function BookingLinkButton({ onPick }: { onPick: (url: string) => void }) {
                 Booking link
             </Button>
             {open && state && (
-                <div className="absolute right-0 bottom-full z-20 mb-1 w-72 rounded-md border bg-card py-1 shadow-lg">
+                <div className="absolute right-0 bottom-full z-20 mb-1 w-72 rounded-md border bg-card pb-1 shadow-lg">
+                    <MenuHeader title="Booking links" onClose={() => setOpen(false)} />
                     {!state.connected && (
                         <p className="px-3 py-2 text-xs text-muted-foreground">
                             Connect Cal.com under{' '}

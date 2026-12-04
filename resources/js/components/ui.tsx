@@ -1,4 +1,5 @@
 import { Link, router, usePage } from '@inertiajs/react';
+import { type Confirmation, confirmFirst, onConfirmRequest, runApproved } from '@/lib/http';
 import {
     ArrowDown,
     ArrowUp,
@@ -142,6 +143,42 @@ export function ButtonLink({
     );
 }
 
+export function CloseButton({
+    onClose,
+    label = 'Close',
+    className,
+}: {
+    onClose: () => void;
+    label?: string;
+    className?: string;
+}) {
+    return (
+        <button
+            type="button"
+            aria-label={label}
+            title={label}
+            onClick={onClose}
+            className={cx(
+                'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                className,
+            )}
+        >
+            <X className="size-4" />
+        </button>
+    );
+}
+
+export function MenuHeader({ title, onClose }: { title: ReactNode; onClose: () => void }) {
+    return (
+        <div className="flex items-center justify-between gap-2 border-b py-1 pr-1 pl-3">
+            <span className="min-w-0 truncate text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                {title}
+            </span>
+            <CloseButton onClose={onClose} />
+        </div>
+    );
+}
+
 export function ConfirmButton({
     onConfirm,
     children,
@@ -149,6 +186,8 @@ export function ConfirmButton({
     confirmLabel = 'Confirm',
     size = 'sm',
     disabled,
+    title,
+    description,
     'aria-label': label,
 }: {
     onConfirm: () => void;
@@ -158,25 +197,31 @@ export function ConfirmButton({
     confirmLabel?: string;
     size?: 'sm' | 'md';
     disabled?: boolean;
+    title?: string;
+    description?: string;
 }) {
-    const [armed, setArmed] = useState(false);
-
-    useEffect(() => {
-        if (!armed) return;
-        const timer = setTimeout(() => setArmed(false), 3500);
-        return () => clearTimeout(timer);
-    }, [armed]);
+    const name = typeof children === 'string' ? children : (label ?? confirmLabel);
 
     return (
         <Button
             size={size}
-            tone={armed ? 'danger' : 'ghost'}
+            tone="ghost"
             icon={icon}
             disabled={disabled}
             aria-label={label}
-            onClick={() => (armed ? onConfirm() : setArmed(true))}
+            onClick={() =>
+                confirmFirst(
+                    {
+                        title: title ?? `${name}?`,
+                        description: description ?? 'This change takes effect at once.',
+                        confirmLabel,
+                        destructive: true,
+                    },
+                    onConfirm,
+                )
+            }
         >
-            {armed ? confirmLabel : children}
+            {children}
         </Button>
     );
 }
@@ -382,6 +427,7 @@ export function Combobox({
                             placeholder="Search"
                             className="h-10 w-full bg-transparent text-sm outline-none"
                         />
+                        <CloseButton onClose={() => setOpen(false)} />
                     </div>
                     <ul id={listId} role="listbox" className="max-h-64 overflow-y-auto py-1">
                         {allowEmpty && (
@@ -639,13 +685,13 @@ export function PageHeader({
                     className="flex h-10 items-center gap-2 rounded-md border bg-card px-3 text-sm text-muted-foreground sm:hidden"
                 >
                     <Search className="size-4" />
-                    <span className="flex-1 text-left">Search and filter</span>
+                    <span className="flex-1 text-left">{open ? 'Hide search and filter' : 'Search and filter'}</span>
                     {active > 0 && (
                         <span className="figure rounded-full bg-primary px-1.5 text-[11px] leading-5 font-semibold text-primary-foreground">
                             {active}
                         </span>
                     )}
-                    <ChevronDown className={cx('size-4 transition-transform', open && 'rotate-180')} />
+                    {open ? <X className="size-4" /> : <ChevronDown className="size-4" />}
                 </button>
             )}
             {children && (
@@ -930,20 +976,23 @@ export function ColumnsMenu({ picker }: { picker: ReturnType<typeof useColumns> 
                 Columns
             </Button>
             {open && (
-                <div className="absolute top-full right-0 z-40 mt-1 w-52 animate-settle rounded-md border bg-card p-1 shadow-lg shadow-black/10">
-                    {picker.columns.map((column) => (
-                        <label
-                            key={column.key}
-                            className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-accent"
-                        >
-                            <input
-                                type="checkbox"
-                                checked={picker.shows(column.key)}
-                                onChange={() => picker.toggle(column.key)}
-                            />
-                            {column.label}
-                        </label>
-                    ))}
+                <div className="absolute top-full right-0 z-40 mt-1 w-52 animate-settle rounded-md border bg-card shadow-lg shadow-black/10">
+                    <MenuHeader title="Columns" onClose={() => setOpen(false)} />
+                    <div className="p-1">
+                        {picker.columns.map((column) => (
+                            <label
+                                key={column.key}
+                                className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-accent"
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={picker.shows(column.key)}
+                                    onChange={() => picker.toggle(column.key)}
+                                />
+                                {column.label}
+                            </label>
+                        ))}
+                    </div>
                 </div>
             )}
         </div>
@@ -1154,6 +1203,38 @@ export function StatusBadge({ status }: { status: DealStatus }) {
     return <Badge tone={tone}>{status}</Badge>;
 }
 
+export function ConfirmHost() {
+    const [request, setRequest] = useState<(Confirmation & { run: () => void }) | null>(null);
+
+    useEffect(() => onConfirmRequest(setRequest), []);
+
+    return (
+        <Dialog open={request !== null} onClose={() => setRequest(null)} title={request?.title ?? ''}>
+            {request && (
+                <form
+                    className="space-y-4 text-left"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        const confirmed = request;
+                        setRequest(null);
+                        runApproved(confirmed.run);
+                    }}
+                >
+                    {request.description && <p className="text-sm text-muted-foreground">{request.description}</p>}
+                    <div className="flex justify-end gap-2">
+                        <Button tone="ghost" onClick={() => setRequest(null)}>
+                            Cancel
+                        </Button>
+                        <Button type="submit" tone={request.destructive ? 'danger' : 'primary'} autoFocus>
+                            {request.confirmLabel ?? 'Confirm'}
+                        </Button>
+                    </div>
+                </form>
+            )}
+        </Dialog>
+    );
+}
+
 export interface RowAction {
     label: string;
     icon?: ComponentType<{ className?: string }>;
@@ -1178,7 +1259,6 @@ export function RowActions({
 }) {
     const present = actions.filter((action): action is RowAction => Boolean(action));
     const [place, setPlace] = useState<{ top: number; right: number; up: boolean } | null>(null);
-    const [confirming, setConfirming] = useState<RowAction | null>(null);
     const trigger = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
 
@@ -1211,7 +1291,7 @@ export function RowActions({
         }
         const box = trigger.current?.getBoundingClientRect();
         if (!box) return;
-        const up = box.bottom + 44 * present.length + 24 > window.innerHeight;
+        const up = box.bottom + 44 * present.length + 64 > window.innerHeight;
         setPlace({ top: up ? box.top - 4 : box.bottom + 4, right: window.innerWidth - box.right, up });
     };
 
@@ -1219,7 +1299,11 @@ export function RowActions({
         setPlace(null);
         if (action.disabledReason) return;
         if (action.confirm) {
-            setConfirming(action);
+            const { title, description, confirmLabel } = action.confirm;
+            confirmFirst(
+                { title, description, confirmLabel: confirmLabel ?? action.label, destructive: action.destructive },
+                () => action.onSelect?.(),
+            );
             return;
         }
         action.onSelect?.();
@@ -1303,45 +1387,18 @@ export function RowActions({
                         role="menu"
                         style={{ top: place.top, right: place.right }}
                         className={cx(
-                            'fixed z-50 min-w-48 animate-settle overflow-hidden rounded-md border bg-card py-1 shadow-lg shadow-black/10',
+                            'fixed z-50 max-w-72 min-w-52 animate-settle overflow-hidden rounded-md border bg-card pb-1 shadow-lg shadow-black/10',
                             place.up && '-translate-y-full',
                         )}
                     >
+                        <MenuHeader title={label.replace(/^Actions for /, '')} onClose={() => setPlace(null)} />
+                        <div className="h-1" />
                         {safe.map(item)}
                         {safe.length > 0 && destructive.length > 0 && <div className="my-1 border-t" />}
                         {destructive.map(item)}
                     </div>,
                     document.body,
                 )}
-            <Dialog
-                open={confirming !== null}
-                onClose={() => setConfirming(null)}
-                title={confirming?.confirm?.title ?? ''}
-            >
-                {confirming && (
-                    <div className="space-y-4 text-left">
-                        {confirming.confirm?.description && (
-                            <p className="text-sm text-muted-foreground">{confirming.confirm.description}</p>
-                        )}
-                        <div className="flex justify-end gap-2">
-                            <Button tone="ghost" onClick={() => setConfirming(null)}>
-                                Cancel
-                            </Button>
-                            <Button
-                                tone={confirming.destructive ? 'danger' : 'primary'}
-                                icon={confirming.icon ? <confirming.icon /> : undefined}
-                                onClick={() => {
-                                    const action = confirming;
-                                    setConfirming(null);
-                                    action.onSelect?.();
-                                }}
-                            >
-                                {confirming.confirm?.confirmLabel ?? confirming.label}
-                            </Button>
-                        </div>
-                    </div>
-                )}
-            </Dialog>
         </>
     );
 }

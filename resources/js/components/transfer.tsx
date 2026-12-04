@@ -1,7 +1,7 @@
 import { usePage } from '@inertiajs/react';
 import { ChevronDown, Download, FileJson, FileSpreadsheet, FileText, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { ButtonLink, cx } from '@/components/ui';
+import { ButtonLink, cx, MenuHeader } from '@/components/ui';
 
 export type TransferKind = 'organizations' | 'contacts' | 'partners' | 'products' | 'deals' | 'activities';
 
@@ -68,8 +68,9 @@ export function ExportMenu({ list }: { list: string }) {
             {open && (
                 <div
                     role="menu"
-                    className="absolute right-0 z-30 mt-1 w-44 overflow-hidden rounded-md border bg-card py-1 shadow-lg"
+                    className="absolute right-0 z-30 mt-1 w-48 overflow-hidden rounded-md border bg-card pb-1 shadow-lg"
                 >
+                    <MenuHeader title="Export as" onClose={() => setOpen(false)} />
                     {formats.map(({ value, label, icon: Icon }) => (
                         <a
                             key={value}

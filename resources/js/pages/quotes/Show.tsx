@@ -263,19 +263,24 @@ function LineRow({ line, quote, base, editable }: { line: QuoteLine; quote: Quot
                 </Td>
                 <Td align="right" />
                 <Td align="right">
-                    <Button
-                        size="sm"
-                        tone="primary"
-                        icon={<Check />}
-                        onClick={() =>
-                            form.put(`${base}/lines/${line.id}`, {
-                                preserveScroll: true,
-                                onSuccess: () => setEditing(false),
-                            })
-                        }
-                    >
-                        Save
-                    </Button>
+                    <span className="inline-flex gap-1">
+                        <Button size="sm" tone="ghost" onClick={() => setEditing(false)}>
+                            Cancel
+                        </Button>
+                        <Button
+                            size="sm"
+                            tone="primary"
+                            icon={<Check />}
+                            onClick={() =>
+                                form.put(`${base}/lines/${line.id}`, {
+                                    preserveScroll: true,
+                                    onSuccess: () => setEditing(false),
+                                })
+                            }
+                        >
+                            Save
+                        </Button>
+                    </span>
                 </Td>
             </tr>
         );

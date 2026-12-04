@@ -2,7 +2,8 @@ import '../css/app.css';
 import { createInertiaApp, http, router } from '@inertiajs/react';
 import { AppLayout, GuestLayout, PlatformLayout, PortalGuestLayout, PortalLayout } from '@/layouts';
 import { registerCurrencies } from '@/lib/format';
-import { followWorkspace, workspaceHeader } from '@/lib/http';
+import { ConfirmHost } from '@/components/ui';
+import { followWorkspace, guardChanges, workspaceHeader } from '@/lib/http';
 import { registerOffline } from '@/lib/offline';
 import type { SharedProps } from '@/types';
 
@@ -16,7 +17,12 @@ void createInertiaApp({
     withApp: (app, { page }) => {
         registerCurrencies((page.props as unknown as SharedProps).currencies);
         followWorkspace((page.props as unknown as SharedProps).tenant?.workspace_id);
-        return app;
+        return (
+            <>
+                {app}
+                <ConfirmHost />
+            </>
+        );
     },
     layout: (name) => {
         if (name === 'Error' || name === 'quotes/Public') return undefined;
@@ -28,6 +34,7 @@ void createInertiaApp({
 });
 
 registerOffline();
+guardChanges();
 
 router.on('navigate', (event) =>
     followWorkspace((event.detail.page.props as unknown as SharedProps).tenant?.workspace_id),

@@ -5,6 +5,7 @@ import {
     Building2,
     CalendarClock,
     ArrowLeftRight,
+    Check,
     CheckCheck,
     ChevronsUpDown,
     Handshake,
@@ -13,9 +14,9 @@ import {
     KanbanSquare,
     Keyboard,
     LayoutDashboard,
-    LayoutGrid,
     ListChecks,
     LogOut,
+    Menu,
     NotebookPen,
     Monitor,
     Moon,
@@ -37,7 +38,7 @@ import { BrandMark, Logo } from '@/components/brand';
 import { EditActivity, ScheduleNext } from '@/components/activity';
 import { AskButton, AskDrawer } from '@/components/assistant';
 import { CommandPalette, SearchButton } from '@/components/records';
-import { Avatar, Dialog, Readout, ReadoutGrid, cx, modifierKey } from '@/components/ui';
+import { Avatar, CloseButton, Dialog, MenuHeader, Readout, ReadoutGrid, cx, modifierKey } from '@/components/ui';
 import { ago } from '@/lib/format';
 import type { SharedProps } from '@/types';
 
@@ -151,7 +152,8 @@ function QuickAdd() {
                 <kbd className="figure rounded-sm bg-white/15 px-1.5 text-[10px] leading-4">N</kbd>
             </button>
             {open && (
-                <div className="absolute inset-x-0 top-full z-40 mt-1 animate-settle rounded-md border bg-card py-1 shadow-lg shadow-black/5">
+                <div className="absolute inset-x-0 top-full z-40 mt-1 animate-settle rounded-md border bg-card pb-1 shadow-lg shadow-black/5">
+                    <MenuHeader title="Add" onClose={() => setOpen(false)} />
                     {quickAdds.map(({ key, label, href, icon: Icon }) => (
                         <Link
                             key={key}
@@ -246,7 +248,14 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <div className="flex min-w-0 flex-1 flex-col">
                 <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b bg-card/90 px-4 backdrop-blur sm:px-6">
                     <BrandMark className="size-6 lg:hidden" />
-                    <span className="truncate text-sm font-semibold lg:hidden">{tenant.name}</span>
+                    <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new Event('noria:workspaces'))}
+                        className="flex min-w-0 items-center gap-1 rounded-md py-1 text-left text-sm font-semibold lg:hidden"
+                    >
+                        <span className="truncate">{tenant.name}</span>
+                        <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+                    </button>
                     <button
                         type="button"
                         onClick={() => window.dispatchEvent(new Event('open-search'))}
@@ -318,7 +327,8 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
                 <ChevronsUpDown className="size-4 text-muted-foreground" />
             </button>
             {open && (
-                <div className="absolute inset-x-2 top-full z-40 mt-1 animate-settle rounded-md border bg-card py-1 shadow-lg shadow-black/5">
+                <div className="absolute inset-x-2 top-full z-40 mt-1 animate-settle rounded-md border bg-card pb-1 shadow-lg shadow-black/5">
+                    <MenuHeader title="Switch workspace" onClose={() => setOpen(false)} />
                     {seats.map((seat) => (
                         <Link
                             key={seat.slug}
@@ -388,7 +398,10 @@ function BottomSheet({
             <div className="absolute inset-x-0 bottom-0 max-h-[85dvh] animate-sheet-up overflow-y-auto rounded-t-2xl border-t bg-card pb-[calc(env(safe-area-inset-bottom)+1rem)] shadow-2xl">
                 <div className="sticky top-0 bg-card pt-2.5 pb-1">
                     <span className="mx-auto block h-1 w-10 rounded-full bg-border" />
-                    <p className="px-5 pt-3 text-sm font-semibold">{title}</p>
+                    <div className="flex items-center justify-between gap-2 pt-2 pr-3 pl-5">
+                        <p className="text-sm font-semibold">{title}</p>
+                        <CloseButton onClose={onClose} className="size-9" />
+                    </div>
                 </div>
                 {children}
             </div>
@@ -425,12 +438,76 @@ function SheetTile({
     );
 }
 
-function MobileNav({ current, partners, unread }: { current: string; partners: boolean; unread: number }) {
-    const { auth, tenant } = useShared();
-    const [sheet, setSheet] = useState<'more' | 'add' | null>(null);
-    const close = useCallback(() => setSheet(null), []);
+function WorkspaceList({ seats, slug, onPick }: { seats: SharedProps['seats']; slug: string; onPick?: () => void }) {
+    return (
+        <ul className="space-y-1">
+            {seats.map((seat) => {
+                const current = seat.slug === slug;
+                return (
+                    <li key={seat.slug}>
+                        <Link
+                            href={current ? '#' : `/workspaces/${seat.id}/switch`}
+                            method={current ? undefined : 'post'}
+                            as="button"
+                            disabled={current}
+                            onClick={onPick}
+                            className={cx(
+                                'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left',
+                                current ? 'bg-secondary' : 'active:bg-accent',
+                            )}
+                        >
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary font-display text-sm font-bold text-primary-foreground">
+                                {seat.name[0]?.toUpperCase()}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                                <span className="block truncate text-sm font-medium">{seat.name}</span>
+                                <span className="block text-xs text-muted-foreground capitalize">{seat.role}</span>
+                            </span>
+                            {current && <Check className="size-4 text-primary" />}
+                        </Link>
+                    </li>
+                );
+            })}
+            <li>
+                <Link
+                    href="/workspaces?all=1"
+                    className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-sm text-muted-foreground active:bg-accent"
+                >
+                    <span className="flex size-8 items-center justify-center rounded-md border border-dashed">
+                        <Plus className="size-4" />
+                    </span>
+                    New workspace
+                </Link>
+            </li>
+        </ul>
+    );
+}
 
-    useEffect(() => router.on('navigate', () => setSheet(null)), []);
+function MobileNav({ current, partners, unread }: { current: string; partners: boolean; unread: number }) {
+    const { auth, tenant, seats } = useShared();
+    const [open, setOpen] = useState<'menu' | 'add' | 'workspaces' | null>(null);
+    const close = useCallback(() => setOpen(null), []);
+
+    useEffect(() => router.on('navigate', () => setOpen(null)), []);
+
+    useEffect(() => {
+        const show = () => setOpen('workspaces');
+        window.addEventListener('noria:workspaces', show);
+        return () => window.removeEventListener('noria:workspaces', show);
+    }, []);
+
+    useEffect(() => {
+        if (open !== 'menu') return;
+        const onKey = (event: globalThis.KeyboardEvent) => event.key === 'Escape' && close();
+        document.addEventListener('keydown', onKey);
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.removeEventListener('keydown', onKey);
+            document.body.style.overflow = '';
+        };
+    }, [open, close]);
+
+    if (!tenant) return null;
 
     const on = (path: string) =>
         path === '' ? current === '/' || current === '' : current === path || current.startsWith(`${path}/`);
@@ -440,25 +517,7 @@ function MobileNav({ current, partners, unread }: { current: string; partners: b
         null,
         { label: 'Tasks', href: '/activities', icon: ListChecks, active: on('/activities') },
     ];
-    const moreActive = !tabs.some((tab) => tab?.active);
-    const more = [
-        { label: 'Contacts', href: '/contacts', icon: Users },
-        { label: 'Organizations', href: '/organizations', icon: Building2 },
-        { label: 'Inbox', href: '/inbox', icon: Inbox },
-        { label: 'Notifications', href: '/notifications', icon: Bell, badge: unread },
-        { label: 'Forecast', href: '/forecast', icon: Target },
-        { label: 'Products', href: '/products', icon: Package },
-        ...(partners
-            ? [
-                  { label: 'Partners', href: '/partners', icon: Handshake },
-                  { label: 'Commissions', href: '/commissions', icon: BadgePercent },
-              ]
-            : []),
-        { label: 'Automations', href: '/automations', icon: Zap },
-        { label: 'Settings', href: '/settings', icon: Settings },
-        { label: 'Account', href: '/account', icon: UserRound },
-        { label: 'Workspaces', href: '/workspaces?all=1', icon: ArrowLeftRight },
-    ];
+    const menuActive = !tabs.some((tab) => tab?.active) || open === 'menu';
     const tab =
         'flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[11px] leading-[14px] font-medium transition-colors active:opacity-70';
     const pill = 'flex h-7 w-14 items-center justify-center rounded-full transition-colors duration-200';
@@ -488,7 +547,7 @@ function MobileNav({ current, partners, unread }: { current: string; partners: b
                                 key={`add-${index}`}
                                 type="button"
                                 aria-label="Add"
-                                onClick={() => setSheet('add')}
+                                onClick={() => setOpen('add')}
                                 className="flex items-center justify-center active:opacity-80"
                             >
                                 <span className="flex size-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30">
@@ -499,51 +558,102 @@ function MobileNav({ current, partners, unread }: { current: string; partners: b
                     )}
                     <button
                         type="button"
-                        onClick={() => setSheet('more')}
-                        aria-expanded={sheet === 'more'}
-                        className={cx(tab, moreActive || sheet === 'more' ? 'text-primary' : 'text-muted-foreground')}
+                        onClick={() => setOpen('menu')}
+                        aria-expanded={open === 'menu'}
+                        className={cx(tab, menuActive ? 'text-primary' : 'text-muted-foreground')}
                     >
-                        <span className={cx(pill, 'relative', (moreActive || sheet === 'more') && 'bg-primary/12')}>
-                            <LayoutGrid className="size-[22px]" strokeWidth={moreActive ? 2.3 : 1.9} />
+                        <span className={cx(pill, 'relative', menuActive && 'bg-primary/12')}>
+                            <Menu className="size-[22px]" strokeWidth={menuActive ? 2.3 : 1.9} />
                             {unread > 0 && (
                                 <span className="absolute top-0.5 right-3 size-2 rounded-full bg-primary ring-2 ring-card" />
                             )}
                         </span>
-                        <span>More</span>
+                        <span>Menu</span>
                     </button>
                 </div>
             </nav>
-            <BottomSheet open={sheet === 'add'} onClose={close} title="Add">
+            {open === 'menu' && (
+                <div className="fixed inset-0 z-[60] lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+                    <button
+                        type="button"
+                        aria-label="Close menu"
+                        className="absolute inset-0 animate-fade-in bg-black/40"
+                        onClick={close}
+                    />
+                    <aside className="absolute inset-y-0 left-0 flex w-[min(22rem,88vw)] animate-slide-in flex-col bg-card shadow-2xl">
+                        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b pr-2 pl-4 pt-[env(safe-area-inset-top)]">
+                            <Logo className="h-7" />
+                            <CloseButton onClose={close} label="Close menu" className="size-10" />
+                        </div>
+                        <div className="flex-1 overflow-y-auto px-3 py-3">
+                            <p className="eyebrow px-2 pb-1.5">Workspace</p>
+                            <WorkspaceList seats={seats} slug={tenant.slug} />
+                            {navigation
+                                .filter((group) => !group.partners || partners)
+                                .map((group) => (
+                                    <div key={group.group ?? 'main'} className="mt-4">
+                                        {group.group && <p className="eyebrow px-2 pb-1.5">{group.group}</p>}
+                                        {group.items.map(({ label, path, icon: Icon }) => (
+                                            <Link
+                                                key={path}
+                                                href={path || '/'}
+                                                aria-current={on(path) ? 'page' : undefined}
+                                                className={cx(
+                                                    'flex h-11 items-center gap-3 rounded-lg px-2 text-[15px]',
+                                                    on(path)
+                                                        ? 'bg-secondary font-medium text-foreground'
+                                                        : 'text-foreground/85 active:bg-accent',
+                                                )}
+                                            >
+                                                <Icon className="size-5 text-muted-foreground" strokeWidth={1.75} />
+                                                <span className="flex-1">{label}</span>
+                                                {path === '/notifications' && unread > 0 && (
+                                                    <span className="figure rounded-full bg-primary px-1.5 text-[11px] leading-5 font-semibold text-primary-foreground">
+                                                        {unread}
+                                                    </span>
+                                                )}
+                                            </Link>
+                                        ))}
+                                    </div>
+                                ))}
+                        </div>
+                        {auth.user && (
+                            <div className="flex shrink-0 items-center gap-3 border-t px-4 py-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+                                <Link href="/account" className="flex min-w-0 flex-1 items-center gap-3">
+                                    <Avatar user={auth.user} size="lg" />
+                                    <span className="min-w-0">
+                                        <span className="block truncate text-sm font-semibold">{auth.user.name}</span>
+                                        <span className="figure block truncate text-xs text-muted-foreground">
+                                            {auth.user.email}
+                                        </span>
+                                    </span>
+                                </Link>
+                                <Link
+                                    href="/logout"
+                                    method="post"
+                                    as="button"
+                                    title="Sign out"
+                                    className="rounded-md p-2.5 text-muted-foreground active:bg-accent"
+                                >
+                                    <LogOut className="size-5" />
+                                    <span className="sr-only">Sign out</span>
+                                </Link>
+                            </div>
+                        )}
+                    </aside>
+                </div>
+            )}
+            <BottomSheet open={open === 'add'} onClose={close} title="Add">
                 <div className="grid grid-cols-4 gap-1 px-3 pt-2">
                     {quickCreates.map((entry) => (
                         <SheetTile key={entry.label} {...entry} />
                     ))}
                 </div>
             </BottomSheet>
-            <BottomSheet open={sheet === 'more'} onClose={close} title={tenant?.name ?? 'More'}>
-                <div className="grid grid-cols-4 gap-1 px-3 pt-2">
-                    {more.map((entry) => (
-                        <SheetTile key={entry.href} {...entry} />
-                    ))}
+            <BottomSheet open={open === 'workspaces'} onClose={close} title="Switch workspace">
+                <div className="px-3 pt-1">
+                    <WorkspaceList seats={seats} slug={tenant.slug} />
                 </div>
-                {auth.user && (
-                    <div className="mx-4 mt-3 flex items-center gap-3 rounded-xl border p-3">
-                        <Avatar user={auth.user} size="lg" />
-                        <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-semibold">{auth.user.name}</p>
-                            <p className="figure truncate text-xs text-muted-foreground">{auth.user.email}</p>
-                        </div>
-                        <Link
-                            href="/logout"
-                            method="post"
-                            as="button"
-                            className="rounded-md px-2.5 py-1.5 text-sm text-muted-foreground active:bg-accent"
-                        >
-                            <LogOut className="size-4" />
-                            <span className="sr-only">Sign out</span>
-                        </Link>
-                    </div>
-                )}
             </BottomSheet>
         </>
     );
@@ -630,6 +740,7 @@ function NotificationsBell({ unread }: { unread: number }) {
                         >
                             <CheckCheck className="size-3.5" /> Mark all read
                         </button>
+                        <CloseButton onClose={() => setOpen(false)} className="-mr-2" />
                     </div>
                     <ul className="max-h-[min(28rem,70vh)] overflow-y-auto">
                         {items === null && (
@@ -847,7 +958,8 @@ function AccountMenu({ placement, compact }: { placement: 'up' | 'down'; compact
                         placement === 'up' ? 'bottom-full left-0 mb-2' : 'top-full right-0 mt-2',
                     )}
                 >
-                    <div className="flex items-center gap-3 px-2 pt-1.5 pb-3">
+                    <div className="relative flex items-center gap-3 px-2 pt-1.5 pb-3">
+                        <CloseButton onClose={() => setOpen(false)} className="absolute -top-0.5 -right-0.5" />
                         <Avatar user={user} size="lg" />
                         <div className="min-w-0">
                             <p className="truncate text-sm font-semibold">{user.name}</p>

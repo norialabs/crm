@@ -1,3 +1,5 @@
+import { router } from '@inertiajs/react';
+
 let pageWorkspace: string | undefined;
 
 export function followWorkspace(id: string | undefined) {
@@ -46,4 +48,157 @@ export async function postJSON<T>(url: string, body: unknown = {}, method = 'POS
     }
 
     return data as T;
+}
+
+export interface Confirmation {
+    title: string;
+    description?: string;
+    confirmLabel?: string;
+    destructive?: boolean;
+}
+
+const confirmEvent = 'noria:confirm';
+let approved = false;
+let submitting = false;
+
+export function confirmFirst(confirmation: Confirmation, run: () => void) {
+    window.dispatchEvent(new CustomEvent(confirmEvent, { detail: { ...confirmation, run } }));
+}
+
+export function onConfirmRequest(listen: (request: Confirmation & { run: () => void }) => void): () => void {
+    const handler = (event: Event) => listen((event as CustomEvent<Confirmation & { run: () => void }>).detail);
+    window.addEventListener(confirmEvent, handler);
+    return () => window.removeEventListener(confirmEvent, handler);
+}
+
+export function runApproved(run: () => void) {
+    approved = true;
+    try {
+        run();
+    } finally {
+        approved = false;
+    }
+}
+
+const unguarded = [
+    /^\/logout$/,
+    /^\/workspaces\/[^/]+\/switch$/,
+    /^\/notifications\/[^/]+\/reading$/,
+    /^\/p\/[^/]+\/logout$/,
+];
+
+type Payload = Record<string, unknown> | FormData | undefined;
+
+function field(data: Payload, key: string): unknown {
+    if (!data) return undefined;
+    return data instanceof FormData ? data.get(key) : data[key];
+}
+
+function describe(method: string, path: string, data: Payload): Confirmation {
+    const count = (field(data, 'ids') as unknown[] | undefined)?.length ?? 1;
+    const records = count === 1 ? 'this record' : `${count} records`;
+
+    if (path.endsWith('/outcome'))
+        return method === 'delete'
+            ? {
+                  title: 'Reopen this deal?',
+                  description: 'It goes back on the board in the stage it closed from.',
+                  confirmLabel: 'Reopen',
+              }
+            : field(data, 'outcome') === 'won'
+              ? {
+                    title: 'Mark this deal won?',
+                    description: 'It closes as won and leaves the board. You can reopen it later.',
+                    confirmLabel: 'Mark won',
+                }
+              : {
+                    title: 'Mark this deal lost?',
+                    description: 'It closes as lost and leaves the board. You can reopen it later.',
+                    confirmLabel: 'Mark lost',
+                    destructive: true,
+                };
+    if (path.endsWith('/completion'))
+        return method === 'delete'
+            ? {
+                  title: 'Mark this not done?',
+                  description: 'It goes back on the list of things to do.',
+                  confirmLabel: 'Mark not done',
+              }
+            : { title: 'Mark this done?', confirmLabel: 'Mark done' };
+    if (path === '/bulk') {
+        const action = field(data, 'action');
+        if (action === 'stage')
+            return {
+                title: count === 1 ? 'Move this deal to that stage?' : `Move ${count} deals to that stage?`,
+                confirmLabel: 'Move',
+            };
+        if (action === 'owner') return { title: `Change the owner of ${records}?`, confirmLabel: 'Change owner' };
+        if (action === 'tag') return { title: `Tag ${records}?`, confirmLabel: 'Tag' };
+        if (action === 'untag') return { title: `Remove the tag from ${records}?`, confirmLabel: 'Remove tag' };
+        if (action === 'delete')
+            return {
+                title: `Delete ${records}?`,
+                description: 'They move to Settings, Deleted, where you can restore them.',
+                confirmLabel: 'Delete',
+                destructive: true,
+            };
+    }
+    if (path.endsWith('/stage') && field(data, 'pipeline_stage_id'))
+        return {
+            title: 'Move this deal to that stage?',
+            description: 'The move is recorded in its history.',
+            confirmLabel: 'Move',
+        };
+    if (path.endsWith('/stage-order')) return { title: 'Reorder the stages?', confirmLabel: 'Reorder' };
+    if (path === '/notifications/reading')
+        return { title: 'Mark every notification read?', confirmLabel: 'Mark all read' };
+    if (path.endsWith('/reading') && method === 'delete')
+        return { title: 'Mark this notification unread?', confirmLabel: 'Mark unread' };
+    if (path.endsWith('/restoration'))
+        return {
+            title: 'Restore this?',
+            description: 'It comes back where it was before it was deleted.',
+            confirmLabel: 'Restore',
+        };
+    if (path.endsWith('/revisions')) return { title: 'Start a new revision of this quote?', confirmLabel: 'Revise' };
+    if (path.endsWith('/quotes')) return { title: 'Draft a quote from this deal?', confirmLabel: 'Draft quote' };
+    if (/\/ai\//.test(path))
+        return {
+            title: 'Ask the assistant to do this?',
+            description: 'It uses your AI allowance and saves what it writes on the record.',
+            confirmLabel: 'Go ahead',
+        };
+    if (path.endsWith('telegram-test')) return { title: 'Send a test alert to Telegram?', confirmLabel: 'Send test' };
+    if (method === 'delete')
+        return {
+            title: 'Remove this?',
+            description: 'This change takes effect at once.',
+            confirmLabel: 'Remove',
+            destructive: true,
+        };
+
+    return { title: 'Save this change?', description: 'This change takes effect at once.', confirmLabel: 'Save' };
+}
+
+export function guardChanges() {
+    document.addEventListener(
+        'submit',
+        () => {
+            submitting = true;
+            setTimeout(() => {
+                submitting = false;
+            });
+        },
+        true,
+    );
+
+    const visit = router.visit.bind(router);
+    router.visit = ((href, options = {}) => {
+        const method = (options.method ?? 'get').toLowerCase();
+        const url = new URL(typeof href === 'string' || href instanceof URL ? href : href.url, window.location.origin);
+        if (method === 'get' || approved || submitting || unguarded.some((pattern) => pattern.test(url.pathname))) {
+            return visit(href, options);
+        }
+        confirmFirst(describe(method, url.pathname, options.data as Payload), () => visit(href, options));
+    }) as typeof router.visit;
 }

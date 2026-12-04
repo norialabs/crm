@@ -120,6 +120,9 @@ function PipelineCard({
                         <Button size="sm" type="submit" tone="primary" icon={<Check />}>
                             Save
                         </Button>
+                        <Button size="sm" tone="ghost" onClick={() => setRenaming(false)}>
+                            Cancel
+                        </Button>
                     </form>
                 ) : (
                     pipeline.name

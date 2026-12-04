@@ -1,3 +1,4 @@
+import { confirmFirst } from '@/lib/http';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
     ArrowRightLeft,
@@ -100,10 +101,18 @@ export default function DealShow({
                                     tone="primary"
                                     icon={<Trophy />}
                                     onClick={() =>
-                                        router.post(
-                                            `/deals/${deal.id}/outcome`,
-                                            { outcome: 'won' },
-                                            { preserveScroll: true },
+                                        confirmFirst(
+                                            {
+                                                title: `Mark ${deal.title} won?`,
+                                                description: `It closes as won at ${money(deal.value_minor, deal.currency)}. You can reopen it later.`,
+                                                confirmLabel: 'Mark won',
+                                            },
+                                            () =>
+                                                router.post(
+                                                    `/deals/${deal.id}/outcome`,
+                                                    { outcome: 'won' },
+                                                    { preserveScroll: true },
+                                                ),
                                         )
                                     }
                                 >
@@ -151,10 +160,18 @@ export default function DealShow({
                                 <button
                                     disabled={!open || current}
                                     onClick={() =>
-                                        router.put(
-                                            `/deals/${deal.id}/stage`,
-                                            { pipeline_stage_id: stage.id },
-                                            { preserveScroll: true },
+                                        confirmFirst(
+                                            {
+                                                title: `Move ${deal.title} to ${stage.name}?`,
+                                                description: 'The move is recorded in its history.',
+                                                confirmLabel: 'Move',
+                                            },
+                                            () =>
+                                                router.put(
+                                                    `/deals/${deal.id}/stage`,
+                                                    { pipeline_stage_id: stage.id },
+                                                    { preserveScroll: true },
+                                                ),
                                         )
                                     }
                                     className={cx(
