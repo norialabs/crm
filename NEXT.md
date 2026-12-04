@@ -161,12 +161,20 @@ an AI score with reasons on demand and nightly for changed records. Lists sort a
 ### 8. Each workspace sends as itself
 
 Today one `REACH_KEY` and one sender per channel serve every workspace, so a customer's WhatsApp,
-SMS and email would leave from Noria's number, sender ID and domain. Each workspace connects its
-own Reach account instead: created for it through Reach's `/ops` API, or by pasting a key from an
-account it already has. Its WhatsApp numbers, sender IDs and SES domains come with it, Settings
-shows them and their delivery state, and replies come back through that account's webhook.
+SMS and email would leave from Noria's number, sender ID and domain. A merchant never signs up to
+Reach or sees it: the CRM creates a Reach account for each workspace the first time it turns a
+channel on, and drives everything from a Channels page in Settings.
+
+- Email works at once from a shared Noria sending domain under the workspace's name, replies to
+  the workspace. "Use your own domain" shows the DNS records and verifies them.
+- SMS works at once from a shared Noria sender ID. "Request your own sender ID" walks Reach's
+  sender ID request (documents, Pay checkout, staff approval) inside the CRM.
+- WhatsApp stays off until the workspace connects its own number with Meta Embedded Signup. No
+  shared WhatsApp number.
+
 Noria's own account stays for the CRM's notifications. Reach keeps owning the providers; the CRM
-never talks to SES, Onfon or Meta for workspace messages.
+never talks to SES, Onfon or Meta for workspace messages. This needs three things in Reach first
+(see Outside this repo).
 
 Sign-in codes get a direct Amazon SES fallback, used only when Reach refuses or cannot be reached,
 so emailed sign-in survives a Reach outage. Nothing else bypasses Reach.
@@ -242,6 +250,15 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 `mailboxes/`, the `MICROSOFT_*` settings in `services/`, the Outlook mark and button, and their tests.
 
 ## Outside this repo
+
+- Reach, for item 8. Its `/ops` API takes only a staff session, SES senders need the customer's
+  own AWS keys, and WhatsApp needs a Meta system-user token, so none of it works for a merchant
+  as it stands. It needs:
+  - A partner key: one key the CRM holds that creates accounts under it and issues their keys.
+  - Managed email, like NoriaSMS: Noria's SES account sends for the customer from a shared domain,
+    and verifies a customer's own domain from DNS records it hands back.
+  - WhatsApp Embedded Signup, so a merchant connects a number by signing in with Facebook. Noria
+    has to be approved as a Meta Tech Provider first; start that early, it is paperwork, not code.
 
 - The schema checker fix (version 1.2.2) waits as https://github.com/thekiharani/claude-standards/pull/2.
   Its `main` is protected, so it needs approving or merging by hand. Then update the installed
