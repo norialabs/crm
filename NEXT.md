@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-03, after Cal.com and dropping Microsoft. Every code item is done; what remains needs real keys.
+Last updated 2026-12-04, after the table and row-menu overhaul (PR #14, open). What remains needs real keys, plus the UI items below.
 
 ## Where things stand
 
@@ -59,9 +59,14 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
 - Workspace and account lifecycle: members leave on their own, an owner hands the workspace over
   and steps down in one step, an owner deletes a workspace (locked at once, purged after 30 days by
   `workspaces:purge`, any owner can keep it until then), and a person deletes their own account
-  (anonymised and retired, refused while they are a workspace's only owner). Deleted records are
+  (anonymized and retired, refused while they are a workspace's only owner). Deleted records are
   never purged on their own: they stay restorable until their workspace is deleted, and personal
   data goes through erasure.
+- Lists: deals, contacts, organizations, partners, products, commissions, tasks (Table view) and the
+  inbox search every word typed across the columns a person expects, sort on the server, page at 10,
+  25, 50 or 100, and keep all of it in the address. Deals, contacts and organizations choose their
+  columns (remembered per device) and change stage and owner in place. Every row, card and list item
+  ends in the same actions menu, destructive actions confirmed.
 - Every route in `routes/web.go` is called by a feature test, and every page renders in
   `TestEveryScreenRendersForAFreshWorkspace`.
 
@@ -98,6 +103,13 @@ SMS, the Telegram ops chat and OpenRouter keys set. `reach:send --user <email> -
 
 Done when each feature works once against the real service.
 
+### 2. Finish the UI overhaul
+
+- Phone and tablet layouts: check every list, record page and the board at narrow widths.
+- Dashboard polish.
+- Tasks are edited in a dialog; deals, contacts and organizations still edit only stage and owner in
+  place. Expected close and value would need a single-field update path.
+
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
 
@@ -122,7 +134,7 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 
 - `npm run verify` runs every check. Run `git config core.hooksPath .githooks` once per clone so it
   runs before each push. GitHub Actions only runs the light checks.
-- Production holds real data: change the schema with a new migration, never by editing one that has
-  run. Locally, `go run . migrate:fresh` then `go run . demo:seed` rebuilds from all of them. Drop the
-  `crm_go_test_*` databases so tests rebuild them.
+- Never add a forward migration: edit the file that owns the table. Locally, `go run . migrate:fresh`
+  then `go run . demo:seed` rebuilds; production is rebuilt with `./rebuild-db <tag>`, which reloads
+  every row. Drop the `crm_go_test_*` databases so tests rebuild them.
 - Sign in as `demo@noria.co.ke`. Local Reach delivers email to the Mailpit on port 8035, not 8025.
