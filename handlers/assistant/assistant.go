@@ -22,11 +22,8 @@ import (
 	engine "app/automations"
 	"app/events"
 	"app/handlers/deals"
-	"app/handlers/forecast"
 	"app/handlers/lookups"
-	"app/handlers/records"
 	"app/models"
-	"app/money"
 	"app/tenancy"
 )
 
@@ -43,7 +40,7 @@ func Summarize(r *web.Request) *web.Response {
 	}
 
 	if _, err := ai.Summarize(r, tenant, entity, id); err != nil {
-		return web.Fail(explain(err))
+		return web.Fail(Explain(err))
 	}
 
 	inertia.Flash(r, "toast", "Summary written.")
@@ -65,7 +62,7 @@ func AssessHealth(r *web.Request) *web.Response {
 	}
 
 	if _, err := ai.AssessDeal(r, tenant, id, &tenant.UserID); err != nil {
-		return web.Fail(explain(err))
+		return web.Fail(Explain(err))
 	}
 
 	inertia.Flash(r, "toast", "Deal assessed.")
@@ -103,7 +100,7 @@ func Draft(r *web.Request) *web.Response {
 
 	draft, err := ai.DraftMessage(r, tenant, entity, id, form.Channel, instruction)
 	if err != nil {
-		return web.Fail(explain(err))
+		return web.Fail(Explain(err))
 	}
 
 	return web.JSON(draft)
@@ -161,7 +158,7 @@ func Notes(r *web.Request) *web.Response {
 
 	notes, err := ai.MeetingNotes(r, tenant, entity, id, transcript)
 	if err != nil {
-		return web.Fail(explain(err))
+		return web.Fail(Explain(err))
 	}
 
 	body := notes.Summary
@@ -212,7 +209,7 @@ func Enrich(r *web.Request) *web.Response {
 
 	profile, err := ai.Enrich(r, tenant, organization)
 	if err != nil {
-		return web.Fail(explain(err))
+		return web.Fail(Explain(err))
 	}
 
 	filled := 0
@@ -264,267 +261,16 @@ func Enrich(r *web.Request) *web.Response {
 	return web.Back()
 }
 
-type AskRequest struct {
-	Question string    `json:"question"`
-	History  []ai.Turn `json:"history"`
-}
-
-func (f *AskRequest) Rules() validation.Rules {
-	return validation.For(f,
-		rule.Field(&f.Question, rule.Required, rule.Max(4000)),
-		rule.Field(&f.History, rule.Max(20)),
-	)
-}
-
-func Ask(r *web.Request) *web.Response {
-	tenant, err := tenancy.Current(r)
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	form, err := r.Validate[AskRequest]()
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	answer, err := Answer(r, tenant, form.Question, form.History)
-	if err != nil {
-		return web.Fail(explain(err))
-	}
-
-	return web.JSON(map[string]string{"answer": answer})
-}
-
-func Answer(ctx context.Context, tenant tenancy.Tenant, question string, history []ai.Turn) (string, error) {
-	return ai.Converse(ctx, ai.Call{
-		WorkspaceID: tenant.WorkspaceID,
-		UserID:      &tenant.UserID,
-		Feature:     "ask",
-		System: fmt.Sprintf(`Answer questions about the %s workspace using the tools. Look things up rather than guessing.
-Amounts are in %s. When you mention a record, link it as a markdown link using the path the tools return, like [Deal title](/w/%s/deals/ID).
-Keep answers short: a sentence or two, or a short list.`, tenant.Name, tenant.Currency, tenant.Slug),
-		Prompt: question,
-	}, history, Tools(tenant))
-}
-
-type searchInput struct {
-	Query string `json:"query" jsonschema:"required,description=Words to look for in names\\, titles\\, emails and phones"`
-}
-
-type DealsInput struct {
-	Status        string `json:"status,omitempty" jsonschema:"enum=open,enum=won,enum=lost,description=Defaults to open"`
-	Owner         string `json:"owner,omitempty" jsonschema:"description=Part of the owner's name"`
-	Stage         string `json:"stage,omitempty" jsonschema:"description=Part of the stage name"`
-	ClosingBefore string `json:"closing_before,omitempty" jsonschema:"description=Expected close on or before this date\\, YYYY-MM-DD"`
-	ClosedAfter   string `json:"closed_after,omitempty" jsonschema:"description=For won or lost deals\\, closed on or after this date\\, YYYY-MM-DD"`
-	MinValue      int64  `json:"min_value,omitempty" jsonschema:"description=Minimum value in major currency units"`
-	Unhealthy     bool   `json:"unhealthy,omitempty" jsonschema:"description=Only deals with a health score under 60"`
-	Limit         int    `json:"limit,omitempty" jsonschema:"description=At most this many\\, default 25"`
-}
-
-type recordInput struct {
-	Entity string `json:"entity" jsonschema:"required,enum=deal,enum=organization,enum=contact,enum=partner"`
-	ID     string `json:"id" jsonschema:"required"`
-}
-
-type forecastInput struct {
-	Month string `json:"month,omitempty" jsonschema:"description=YYYY-MM\\, defaults to this month"`
-}
-
-type TasksInput struct {
-	Scope    string `json:"scope" jsonschema:"required,enum=overdue,enum=today,enum=next_7_days"`
-	Assignee string `json:"assignee,omitempty" jsonschema:"description=Part of the assignee's name"`
-}
-
-type empty struct{}
-
-func Tools(tenant tenancy.Tenant) []ai.Tool {
-	return []ai.Tool{
-		ai.NewTool("search_crm", "Find deals, organizations, contacts, partners, products, notes and messages by words, and by meaning when the workspace is indexed.",
-			func(ctx context.Context, input searchInput) (any, error) {
-				return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]records.Hit, error) {
-					return records.Find(ctx, tenant, input.Query, 15)
-				})
-			}),
-		ai.NewTool("list_deals", "List deals with filters. Returns title, value, stage, owner, expected close, health and path.",
-			func(ctx context.Context, input DealsInput) (any, error) {
-				return ListDeals(ctx, tenant, input)
-			}),
-		ai.NewTool("get_record", "Read one record in full, with its recent activity and messages.",
-			func(ctx context.Context, input recordInput) (any, error) {
-				id, err := uuid.Parse(input.ID)
-				entity := models.Entity(input.Entity)
-				if err != nil || !entity.Linkable() {
-					return nil, errors.New("give an entity and the record's id")
-				}
-				brief, err := ai.Brief(ctx, tenant, entity, id)
-				return map[string]string{"path": tenant.Path("/" + entity.Table() + "/" + id.String()), "record": brief}, err
-			}),
-		ai.NewTool("pipeline_summary", "Open deals by pipeline stage: count, total value and weighted value.",
-			func(ctx context.Context, _ empty) (any, error) {
-				return PipelineSummary(ctx, tenant)
-			}),
-		ai.NewTool("forecast", "This month's (or a given month's) quota, wins, commit, best case and pipeline per person.",
-			func(ctx context.Context, input forecastInput) (any, error) {
-				return ForecastSummary(ctx, tenant, input.Month)
-			}),
-		ai.NewTool("list_tasks", "Open tasks that are overdue, due today or due in the next 7 days.",
-			func(ctx context.Context, input TasksInput) (any, error) {
-				return ListTasks(ctx, tenant, input)
-			}),
-	}
-}
-
-func ListDeals(ctx context.Context, tenant tenancy.Tenant, input DealsInput) ([]map[string]any, error) {
-	type row struct {
-		ID              uuid.UUID  `json:"id"`
-		Title           string     `json:"title"`
-		ValueMinor      int64      `json:"value_minor"`
-		Stage           string     `json:"stage"`
-		Owner           string     `json:"owner"`
-		Status          string     `json:"status"`
-		ExpectedCloseOn *date.Date `json:"expected_close_on"`
-		HealthScore     *int16     `json:"health_score"`
-		HealthReasons   *string    `json:"health_reasons"`
-	}
-
-	status := input.Status
-	if status == "" {
-		status = "open"
-	}
-	limit := input.Limit
-	if limit <= 0 || limit > 100 {
-		limit = 25
-	}
-
-	sql := `SELECT d.id, d.title, d.value_minor, s.name AS stage, u.name AS owner, d.status, d.expected_close_on, d.health_score, d.health_reasons
-        FROM deals d JOIN pipeline_stages s ON s.workspace_id = d.workspace_id AND s.id = d.pipeline_stage_id
-        JOIN users u ON u.id = d.owner_id
-        WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = ?`
-	args := []any{tenant.WorkspaceID, status}
-	if input.Owner != "" {
-		sql += " AND u.name ILIKE ?"
-		args = append(args, lookups.Containing(input.Owner))
-	}
-	if input.Stage != "" {
-		sql += " AND s.name ILIKE ?"
-		args = append(args, lookups.Containing(input.Stage))
-	}
-	if day, err := date.Parse(input.ClosingBefore); err == nil {
-		sql += " AND d.expected_close_on <= ?"
-		args = append(args, day)
-	}
-	if day, err := date.Parse(input.ClosedAfter); err == nil {
-		sql += " AND d.closed_at >= ?"
-		args = append(args, day)
-	}
-	if input.MinValue > 0 {
-		sql += " AND d.value_minor >= ?"
-		args = append(args, input.MinValue*unit(tenant.Currency))
-	}
-	if input.Unhealthy {
-		sql += " AND d.health_score < 60"
-	}
-	sql += " ORDER BY d.value_minor DESC, d.id LIMIT ?"
-	args = append(args, limit)
-
-	rows, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]row, error) {
-		return db.Select[row](ctx, sql, args...)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	out := make([]map[string]any, 0, len(rows))
-	for _, deal := range rows {
-		entry := map[string]any{
-			"title": deal.Title, "value": money.Display(deal.ValueMinor, tenant.Currency), "stage": deal.Stage,
-			"owner": deal.Owner, "status": deal.Status, "path": tenant.Path("/deals/" + deal.ID.String()), "id": deal.ID,
-		}
-		if deal.ExpectedCloseOn != nil {
-			entry["expected_close"] = deal.ExpectedCloseOn.String()
-		}
-		if deal.HealthScore != nil {
-			entry["health"] = *deal.HealthScore
-			entry["health_reasons"] = deal.HealthReasons
-		}
-		out = append(out, entry)
-	}
-
-	return out, nil
-}
-
-func ListTasks(ctx context.Context, tenant tenancy.Tenant, input TasksInput) ([]map[string]any, error) {
-	zone, err := time.LoadLocation(tenant.Timezone)
-	if err != nil {
-		zone = time.UTC
-	}
-	now := date.Now(ctx).In(zone)
-	startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
-
-	sql := `SELECT a.id, a.subject, a.due_at, coalesce(u.name, '') AS assignee, a.deal_id FROM activities a
-        LEFT JOIN users u ON u.id = a.assignee_id
-        WHERE a.workspace_id = ? AND a.deleted_at IS NULL AND a.completed_at IS NULL AND a.due_at IS NOT NULL`
-	args := []any{tenant.WorkspaceID}
-	switch input.Scope {
-	case "overdue":
-		sql += " AND a.due_at < ?"
-		args = append(args, now)
-	case "today":
-		sql += " AND a.due_at >= ? AND a.due_at < ?"
-		args = append(args, startOfDay, startOfDay.AddDate(0, 0, 1))
-	default:
-		sql += " AND a.due_at >= ? AND a.due_at < ?"
-		args = append(args, now, startOfDay.AddDate(0, 0, 8))
-	}
-	if input.Assignee != "" {
-		sql += " AND u.name ILIKE ?"
-		args = append(args, lookups.Containing(input.Assignee))
-	}
-	sql += " ORDER BY a.due_at LIMIT 50"
-
-	type row struct {
-		ID       uuid.UUID  `json:"id"`
-		Subject  string     `json:"subject"`
-		DueAt    time.Time  `json:"due_at"`
-		Assignee string     `json:"assignee"`
-		DealID   *uuid.UUID `json:"deal_id"`
-	}
-	rows, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]row, error) {
-		return db.Select[row](ctx, sql, args...)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	out := make([]map[string]any, 0, len(rows))
-	for _, task := range rows {
-		entry := map[string]any{"subject": task.Subject, "due": task.DueAt.In(zone).Format("Mon 2 Jan 15:04"), "assignee": task.Assignee}
-		if task.DealID != nil {
-			entry["deal_path"] = tenant.Path("/deals/" + task.DealID.String())
-		}
-		out = append(out, entry)
-	}
-
-	return out, nil
-}
-
-func unit(currency string) int64 {
-	value := int64(1)
-	for range money.Exponent(currency) {
-		value *= 10
-	}
-
-	return value
-}
-
 type Settings struct {
-	Enabled *bool   `json:"enabled"`
-	Model   *string `json:"model"`
+	Enabled        *bool   `json:"enabled"`
+	Model          *string `json:"model"`
+	QuickModel     *string `json:"quick_model"`
+	AppliesChanges *bool   `json:"applies_changes"`
+	SendsMessages  *bool   `json:"sends_messages"`
 }
 
 func (f *Settings) Rules() validation.Rules {
-	return validation.For(f, rule.Field(&f.Model, rule.Max(64)))
+	return validation.For(f, rule.Field(&f.Model, rule.Max(64)), rule.Field(&f.QuickModel, rule.Max(64)))
 }
 
 func UpdateSettings(r *web.Request) *web.Response {
@@ -551,14 +297,23 @@ func UpdateSettings(r *web.Request) *web.Response {
 		if form.Enabled != nil {
 			change["ai_enabled"] = *form.Enabled
 		}
-		if form.Model != nil {
-			if *form.Model == "" {
-				change["ai_model"] = nil
-			} else if ai.Offers(*form.Model) {
-				change["ai_model"] = *form.Model
-			} else {
-				return lookups.Invalid("model", "Pick one of the offered models.")
+		for column, picked := range map[string]*string{"ai_model": form.Model, "ai_quick_model": form.QuickModel} {
+			if picked == nil {
+				continue
 			}
+			if *picked == "" {
+				change[column] = nil
+			} else if ai.Offers(*picked) {
+				change[column] = *picked
+			} else {
+				return lookups.Invalid(strings.TrimPrefix(column, "ai_"), "Pick one of the offered models.")
+			}
+		}
+		if form.AppliesChanges != nil {
+			change["ai_applies_changes"] = *form.AppliesChanges
+		}
+		if form.SendsMessages != nil {
+			change["ai_sends_messages"] = *form.SendsMessages
 		}
 		if len(change) == 0 {
 			return nil
@@ -571,8 +326,16 @@ func UpdateSettings(r *web.Request) *web.Response {
 	}
 
 	switch {
-	case form.Model != nil:
+	case form.Model != nil, form.QuickModel != nil:
 		inertia.Flash(r, "toast", "AI model saved.")
+	case form.AppliesChanges != nil && *form.AppliesChanges:
+		inertia.Flash(r, "toast", "The assistant now makes changes without asking.")
+	case form.AppliesChanges != nil:
+		inertia.Flash(r, "toast", "The assistant now asks before making changes.")
+	case form.SendsMessages != nil && *form.SendsMessages:
+		inertia.Flash(r, "toast", "The assistant now sends messages and quotes without asking.")
+	case form.SendsMessages != nil:
+		inertia.Flash(r, "toast", "The assistant now asks before sending anything.")
 	case form.Enabled != nil && *form.Enabled:
 		inertia.Flash(r, "toast", "AI features are on.")
 	case form.Enabled != nil:
@@ -701,7 +464,7 @@ func subject(r *web.Request) (tenancy.Tenant, models.Entity, uuid.UUID, error) {
 	return tenant, entity, id, err
 }
 
-func explain(err error) error {
+func Explain(err error) error {
 	switch {
 	case errors.Is(err, ai.ErrNotConfigured):
 		return lookups.Invalid("ai", "AI isn't set up on this server yet.")
@@ -724,44 +487,4 @@ func explain(err error) error {
 	}
 
 	return err
-}
-
-func PipelineSummary(ctx context.Context, tenant tenancy.Tenant) ([]map[string]any, error) {
-	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]map[string]any, error) {
-		type stage struct {
-			Pipeline string `json:"pipeline"`
-			Stage    string `json:"stage"`
-			Deals    int64  `json:"deals"`
-			Value    int64  `json:"value"`
-			Weighted int64  `json:"weighted"`
-		}
-		stages, err := db.Select[stage](ctx, `SELECT p.name AS pipeline, s.name AS stage, count(d.id) AS deals,
-                    coalesce(sum(d.value_minor), 0)::bigint AS value, coalesce(sum(d.value_minor * s.probability / 100), 0)::bigint AS weighted
-                    FROM pipeline_stages s JOIN pipelines p ON p.workspace_id = s.workspace_id AND p.id = s.pipeline_id
-                    LEFT JOIN deals d ON d.workspace_id = s.workspace_id AND d.pipeline_stage_id = s.id AND d.status = 'open' AND d.deleted_at IS NULL
-                    WHERE s.workspace_id = ? AND s.archived_at IS NULL AND p.archived_at IS NULL
-                    GROUP BY p.name, p.position, s.name, s.position ORDER BY p.position, s.position`, tenant.WorkspaceID)
-		out := make([]map[string]any, 0, len(stages))
-		for _, row := range stages {
-			out = append(out, map[string]any{"pipeline": row.Pipeline, "stage": row.Stage, "deals": row.Deals,
-				"value": money.Display(row.Value, tenant.Currency), "weighted": money.Display(row.Weighted, tenant.Currency)})
-		}
-		return out, err
-	})
-}
-
-func ForecastSummary(ctx context.Context, tenant tenancy.Tenant, month string) (map[string]any, error) {
-	period := forecast.PeriodFor(ctx, tenant, month, "month")
-	rows, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]forecast.Row, error) {
-		rows, _, err := forecast.Build(ctx, tenant, period)
-		return rows, err
-	})
-	out := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, map[string]any{"person": row.Name, "quota": money.Display(row.QuotaMinor, tenant.Currency),
-			"won": money.Display(row.WonMinor, tenant.Currency), "commit": money.Display(row.CommitMinor, tenant.Currency),
-			"best_case": money.Display(row.BestCaseMinor, tenant.Currency), "pipeline": money.Display(row.PipelineMinor, tenant.Currency)})
-	}
-
-	return map[string]any{"period": period.Label, "people": out}, err
 }

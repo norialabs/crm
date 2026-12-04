@@ -1,10 +1,12 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 	"uuid"
 
 	"go.laravel.com/date"
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
 )
@@ -276,4 +278,33 @@ type AIUsage struct {
 
 func (AIUsage) TableName() string {
 	return "ai_usage"
+}
+
+type ActionStatus string
+
+const (
+	ActionProposed  ActionStatus = "proposed"
+	ActionApplied   ActionStatus = "applied"
+	ActionDismissed ActionStatus = "dismissed"
+	ActionFailed    ActionStatus = "failed"
+	ActionUndone    ActionStatus = "undone"
+)
+
+type AgentAction struct {
+	ID          uuid.UUID                `json:"id"`
+	WorkspaceID uuid.UUID                `json:"workspace_id"`
+	RequesterID uuid.UUID                `json:"requester_id"`
+	Tool        string                   `json:"tool"`
+	Arguments   db.JSON[json.RawMessage] `json:"-"`
+	Summary     string                   `json:"summary"`
+	Status      ActionStatus             `json:"status"`
+	Model       *string                  `json:"model"`
+	Entity      *Entity                  `json:"entity"`
+	RecordID    *uuid.UUID               `json:"record_id"`
+	Previous    *string                  `json:"-" db:"previous_value"`
+	Error       *string                  `json:"error"`
+	DeciderID   *uuid.UUID               `json:"decider_id"`
+	DecidedAt   *time.Time               `json:"decided_at"`
+	CreatedAt   time.Time                `json:"created_at"`
+	UpdatedAt   time.Time                `json:"updated_at"`
 }

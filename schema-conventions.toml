@@ -47,7 +47,7 @@ token_hash = { width = 64, standard = "hex-encoded SHA-256" }
 content_hash = { width = 64, standard = "hex-encoded SHA-256" }
 
 [columns.json]
-allowed = []
+allowed = ["agent_actions.arguments"]
 
 [lifecycle]
 soft_delete = [
@@ -93,6 +93,7 @@ retire = [
     "api_tokens",
     "sequence_enrollments",
     "deal_registrations",
+    "agent_actions",
 ]
 composed = [
     "user_identities",

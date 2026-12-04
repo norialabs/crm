@@ -1699,9 +1699,9 @@ export function CommandPalette() {
         const ask: PaletteItem = {
             id: 'ask-typed',
             group: 'Ask',
-            label: `Ask the assistant: "${typed}"`,
+            label: `Ask or tell the assistant: "${typed}"`,
             icon: Sparkles,
-            run: () => window.dispatchEvent(new CustomEvent<string>('open-ask', { detail: typed })),
+            run: () => window.dispatchEvent(new CustomEvent('open-ask', { detail: { text: typed, send: true } })),
         };
 
         return [...matched, ...found, ask];

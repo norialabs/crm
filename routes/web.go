@@ -13,6 +13,7 @@ import (
 	"app/handlers/access"
 	"app/handlers/accounts"
 	"app/handlers/activities"
+	"app/handlers/agents"
 	"app/handlers/api"
 	"app/handlers/assistant"
 	authhandlers "app/handlers/auth"
@@ -236,7 +237,11 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/records/{entity}/{record}/ai/notes", assistant.Notes)
 	route.Post("/deals/{deal}/ai/health", assistant.AssessHealth)
 	route.Post("/organizations/{organization}/enrichment", assistant.Enrich)
-	route.Post("/ask", assistant.Ask).Timeout(3 * time.Minute)
+	route.Post("/ask", agents.Ask).Timeout(3 * time.Minute)
+	route.Get("/suggestions", agents.Index)
+	route.Post("/agent-actions/{action}", agents.Store)
+	route.Delete("/agent-actions/{action}", agents.Destroy)
+	route.Post("/agent-actions/{action}/undo", agents.StoreUndo)
 	route.Put("/ai", assistant.UpdateSettings)
 	route.Post("/contacts/{contact}/consents", privacy.StoreConsent)
 	route.Get("/contacts/{contact}/personal-data", privacy.Export)

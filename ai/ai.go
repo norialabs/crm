@@ -211,15 +211,26 @@ func Offers(id string) bool {
 	return slices.Contains(Offered, id)
 }
 
-func routing(ctx context.Context, workspace models.Workspace) []string {
+type Tier string
+
+const (
+	TierSmart Tier = "smart"
+	TierQuick Tier = "quick"
+)
+
+func routing(ctx context.Context, workspace models.Workspace, tier Tier) []string {
 	catalog := Catalog(ctx)
 	if len(catalog) == 0 {
 		return []string{Offered[0]}
 	}
 
+	picked := workspace.AIModel
+	if tier == TierQuick {
+		picked = workspace.AIQuickModel
+	}
 	chosen := catalog[0]
-	if workspace.AIModel != nil {
-		if index := slices.IndexFunc(catalog, func(m Model) bool { return m.ID == *workspace.AIModel }); index >= 0 {
+	if picked != nil {
+		if index := slices.IndexFunc(catalog, func(m Model) bool { return m.ID == *picked }); index >= 0 {
 			chosen = catalog[index]
 		}
 	}
@@ -277,6 +288,7 @@ type Call struct {
 	Prompt      string
 	Effort      string
 	MaxTokens   int
+	Tier        Tier
 }
 
 type message struct {
@@ -409,7 +421,7 @@ func structured[T any](ctx context.Context, call Call) (T, string, error) {
 		return result, "", err
 	}
 
-	body := call.request(routing(ctx, workspace), []message{text("user", call.Prompt)})
+	body := call.request(routing(ctx, workspace, call.Tier), []message{text("user", call.Prompt)})
 	format := &responseFormat{Type: "json_schema"}
 	format.JSONSchema.Name = call.Feature
 	format.JSONSchema.Strict = true
@@ -602,6 +614,7 @@ func Enrich(ctx context.Context, tenant tenancy.Tenant, organization models.Orga
 		WorkspaceID: tenant.WorkspaceID,
 		UserID:      &tenant.UserID,
 		Feature:     "enrich",
+		Tier:        TierQuick,
 		System:      "Fill in the company's public profile from the text of its own website. Use only what the site states.",
 		Prompt:      "Company: " + organization.Name + "\nWebsite: " + *organization.Website + "\n\n" + pages,
 		Effort:      "low",
@@ -655,6 +668,7 @@ func TriageMessage(ctx context.Context, workspaceID uuid.UUID, message models.Me
 	return Structured[Triage](ctx, Call{
 		WorkspaceID: workspaceID,
 		Feature:     "triage",
+		Tier:        TierQuick,
 		System:      "Classify an incoming message from a customer or prospect.",
 		Prompt: fmt.Sprintf("Channel: %s\nFrom: %s\nSubject: %s\n<message>\n%s\n</message>",
 			message.Channel, valueOr(message.FromName, valueOr(message.FromAddress, "")), valueOr(message.Subject, ""), clip(valueOr(message.BodyText, ""), 8000)),
@@ -859,12 +873,17 @@ func NewTool[T any](name, description string, run func(context.Context, T) (any,
 	}}
 }
 
-const maxToolRounds = 8
+const maxToolRounds = 12
 
-func Converse(ctx context.Context, call Call, history []Turn, tools []Tool) (string, error) {
+type Reply struct {
+	Text  string
+	Model string
+}
+
+func Converse(ctx context.Context, call Call, history []Turn, tools []Tool) (Reply, error) {
 	workspace, err := ready(ctx, call.WorkspaceID)
 	if err != nil {
-		return "", err
+		return Reply{}, err
 	}
 
 	var messages []message
@@ -889,18 +908,18 @@ func Converse(ctx context.Context, call Call, history []Turn, tools []Tool) (str
 		byName[tool.Name] = tool
 	}
 
-	route := routing(ctx, workspace)
+	route := routing(ctx, workspace, call.Tier)
 	for range maxToolRounds {
 		body := call.request(route, messages)
 		body.Tools = specs
 
 		answer, err := send(ctx, call, body)
 		if err != nil {
-			return "", err
+			return Reply{}, err
 		}
 		reply := answer.Choices[0].Message
 		if len(reply.ToolCalls) == 0 {
-			return contentOf(reply), nil
+			return Reply{Text: contentOf(reply), Model: answer.Model}, nil
 		}
 
 		messages = append(messages, message{Role: "assistant", Content: reply.Content, ToolCalls: reply.ToolCalls})
@@ -909,7 +928,7 @@ func Converse(ctx context.Context, call Call, history []Turn, tools []Tool) (str
 		}
 	}
 
-	return "", errors.New("the assistant needed too many steps to answer")
+	return Reply{}, errors.New("the assistant needed too many steps to answer")
 }
 
 func runTool(ctx context.Context, tools map[string]Tool, requested toolCall) string {

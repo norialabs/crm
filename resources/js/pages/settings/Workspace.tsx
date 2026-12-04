@@ -52,6 +52,9 @@ interface Props {
         configured: boolean;
         enabled: boolean;
         model: string | null;
+        quick_model: string | null;
+        applies_changes: boolean;
+        sends_messages: boolean;
         models: AIModel[];
         usage: Array<{ feature: string; model: string; calls: number; input_tokens: number; output_tokens: number }>;
     };
@@ -799,28 +802,39 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                         </span>
                     </span>
                 </label>
-                <Field label="Model">
-                    <Select
-                        disabled={!ai.configured}
-                        value={ai.model ?? ''}
-                        onChange={(event) => router.put('/ai', { model: event.target.value }, { preserveScroll: true })}
-                    >
-                        <option value="">Cheapest available{ai.models[0] ? ` (${ai.models[0].name})` : ''}</option>
-                        {ai.models.map((option) => (
-                            <option key={option.id} value={option.id}>
-                                {providerNames[option.provider] ?? option.provider} {option.name}
-                                {option.priced
-                                    ? ` - ${perMillion(option.input_price)} in, ${perMillion(option.output_price)} out`
-                                    : ''}
-                            </option>
-                        ))}
-                    </Select>
-                </Field>
+                <ModelChoice
+                    label="Model for writing and reasoning"
+                    note="Ask, drafts, summaries, notes and deal assessments"
+                    field="model"
+                    value={ai.model}
+                    ai={ai}
+                />
+                <ModelChoice
+                    label="Model for quick work"
+                    note="Sorting incoming messages and reading websites"
+                    field="quick_model"
+                    value={ai.quick_model}
+                    ai={ai}
+                />
                 <p className="text-xs text-muted-foreground">
                     Cheapest first. Prices are per million tokens, as OpenRouter lists them. If{' '}
-                    {chosen?.name ?? 'the model'} is down, the next cheapest models from two other providers answer
+                    {chosen?.name ?? 'a model'} is down, the next cheapest models from two other providers answer
                     instead.
                 </p>
+                <Autonomy
+                    field="applies_changes"
+                    checked={ai.applies_changes}
+                    disabled={!ai.configured}
+                    label="Let the assistant make changes without asking"
+                    note="Creating and updating deals, contacts, organizations and tasks, moving stages and logging activity. Each change is recorded in the record's history as made by the assistant, and can be undone."
+                />
+                <Autonomy
+                    field="sends_messages"
+                    checked={ai.sends_messages}
+                    disabled={!ai.configured}
+                    label="Let the assistant send messages and quotes without asking"
+                    note="Email, WhatsApp, SMS and quotes reach your customers and cannot be taken back. Leave this off to confirm each one."
+                />
                 {ai.usage.length > 0 && (
                     <table className="w-full text-xs">
                         <thead>
@@ -857,6 +871,70 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                 )}
             </div>
         </Panel>
+    );
+}
+
+function ModelChoice({
+    label,
+    note,
+    field,
+    value,
+    ai,
+}: {
+    label: string;
+    note: string;
+    field: 'model' | 'quick_model';
+    value: string | null;
+    ai: Props['ai'];
+}) {
+    return (
+        <Field label={label} hint={note}>
+            <Select
+                disabled={!ai.configured}
+                value={value ?? ''}
+                onChange={(event) => router.put('/ai', { [field]: event.target.value }, { preserveScroll: true })}
+            >
+                <option value="">Cheapest available{ai.models[0] ? ` (${ai.models[0].name})` : ''}</option>
+                {ai.models.map((option) => (
+                    <option key={option.id} value={option.id}>
+                        {providerNames[option.provider] ?? option.provider} {option.name}
+                        {option.priced
+                            ? ` - ${perMillion(option.input_price)} in, ${perMillion(option.output_price)} out`
+                            : ''}
+                    </option>
+                ))}
+            </Select>
+        </Field>
+    );
+}
+
+function Autonomy({
+    field,
+    checked,
+    disabled,
+    label,
+    note,
+}: {
+    field: 'applies_changes' | 'sends_messages';
+    checked: boolean;
+    disabled: boolean;
+    label: string;
+    note: string;
+}) {
+    return (
+        <label className="flex items-start gap-2">
+            <input
+                type="checkbox"
+                className="mt-1"
+                disabled={disabled}
+                checked={checked}
+                onChange={(event) => router.put('/ai', { [field]: event.target.checked }, { preserveScroll: true })}
+            />
+            <span>
+                {label}
+                <span className="block text-xs text-muted-foreground">{note}</span>
+            </span>
+        </label>
     );
 }
 

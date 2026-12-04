@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"uuid"
 
+	"go.laravel.com/auth"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -322,4 +323,48 @@ func System(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, error) 
 		Visibility:  models.VisibleToEveryone,
 		Partners:    workspace.PartnersEnabled,
 	}, nil
+}
+
+func Member(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, models.User, error) {
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return Tenant{}, models.User{}, err
+	}
+	if workspace.Closing() {
+		return Tenant{}, models.User{}, ErrClosing
+	}
+	if workspace.Suspended() {
+		return Tenant{}, models.User{}, ErrSuspended
+	}
+
+	membership, err := RunValue(Without(ctx), workspaceID, func(ctx context.Context) (models.Membership, error) {
+		return model.Query[models.Membership]().
+			With("user").
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("user_id", userID).
+			Scope(models.LiveMemberships).
+			First(ctx)
+	})
+	if err != nil {
+		return Tenant{}, models.User{}, err
+	}
+
+	return Tenant{
+		WorkspaceID: workspace.ID,
+		Slug:        workspace.Slug,
+		Name:        workspace.Name,
+		Currency:    workspace.Currency,
+		Timezone:    workspace.Timezone,
+		UserID:      membership.UserID,
+		Role:        membership.Role,
+		Visibility:  workspace.Visibility,
+		Partners:    workspace.PartnersEnabled,
+	}, *membership.User, nil
+}
+
+func ActAs(ctx context.Context, tenant Tenant, user *models.User, source events.Source) context.Context {
+	ctx = With(ctx, tenant)
+	ctx = events.As(ctx, &user.ID, source)
+
+	return auth.WithUser(ctx, user)
 }

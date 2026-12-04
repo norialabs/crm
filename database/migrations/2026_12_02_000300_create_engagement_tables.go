@@ -427,6 +427,27 @@ func createEngagementTables(ctx context.Context) error {
         created_at timestamptz NOT NULL
     )`,
 		`CREATE INDEX ai_usage_workspace_id_created_at_index ON ai_usage (workspace_id, created_at)`,
+		`CREATE TABLE agent_actions (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        requester_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        tool varchar(64) NOT NULL,
+        arguments jsonb NOT NULL,
+        summary varchar(512) NOT NULL,
+        status varchar(16) NOT NULL,
+        model varchar(64),
+        entity varchar(32),
+        record_id uuid,
+        previous_value varchar(256),
+        error varchar(1024),
+        decider_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        decided_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT agent_actions_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX agent_actions_workspace_id_requester_id_status_index ON agent_actions (workspace_id, requester_id, status)`,
+		`CREATE INDEX agent_actions_workspace_id_decider_id_index ON agent_actions (workspace_id, decider_id)`,
 		`CREATE INDEX ai_usage_workspace_id_user_id_index ON ai_usage (workspace_id, user_id)`,
 		`CREATE TABLE booking_connections (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -502,6 +523,6 @@ func createEngagementTables(ctx context.Context) error {
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
 		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
-		"automation_actions", "automation_runs", "ai_insights", "ai_usage", "notifications", "notification_preferences", "embeddings", "booking_connections",
+		"automation_actions", "automation_runs", "ai_insights", "ai_usage", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
 	)
 }

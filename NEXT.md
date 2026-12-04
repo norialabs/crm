@@ -110,6 +110,13 @@ Done when every row has worked once against the real service.
 
 ### 2. Agents
 
+Done so far: the tools MCP serves live in `tools/` and Ask uses the same ones, write tools included.
+A write the workspace has not allowed becomes a proposal (`agent_actions`) shown as a card in Ask and
+on Suggestions, to confirm, dismiss or undo; applied changes are recorded with source `ai`. Settings
+has the two approval switches (changes, and messages and quotes) and a model for quick work beside
+the one for writing and reasoning. Cmd-K sends a typed request straight to the assistant. Still to
+build: the agent runtime with schedules and events, the built-in agents, evals and per-agent spend caps.
+
 One agent runtime, used everywhere. An agent has instructions, tools, a trigger (asked, an event,
 a schedule) and an approval mode per kind of action (suggest, ask, do). Its tools are the typed
 tools the REST API and MCP use, run inside `tenancy.Run` as the person it acts for.

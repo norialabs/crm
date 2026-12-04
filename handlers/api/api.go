@@ -9,7 +9,6 @@ import (
 	"time"
 	"uuid"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -89,9 +88,7 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 			})
 		}
 
-		ctx := tenancy.With(r.Context(), tenant)
-		ctx = events.As(ctx, &user.ID, source)
-		ctx = auth.WithUser(ctx, &user)
+		ctx := tenancy.ActAs(r.Context(), tenant, &user, source)
 		ctx = context.WithValue(ctx, tokenKey{}, token)
 
 		return next(r.WithContext(ctx))
@@ -99,40 +96,7 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 }
 
 func tenantOf(ctx context.Context, token models.APIToken) (tenancy.Tenant, models.User, error) {
-	workspace, err := model.Find[models.Workspace](ctx, token.WorkspaceID)
-	if err != nil {
-		return tenancy.Tenant{}, models.User{}, err
-	}
-	if workspace.Closing() {
-		return tenancy.Tenant{}, models.User{}, tenancy.ErrClosing
-	}
-	if workspace.Suspended() {
-		return tenancy.Tenant{}, models.User{}, tenancy.ErrSuspended
-	}
-
-	membership, err := tenancy.RunValue(ctx, token.WorkspaceID, func(ctx context.Context) (models.Membership, error) {
-		return model.Query[models.Membership]().
-			With("user").
-			WhereEq("workspace_id", token.WorkspaceID).
-			WhereEq("user_id", token.UserID).
-			Scope(models.LiveMemberships).
-			First(ctx)
-	})
-	if err != nil {
-		return tenancy.Tenant{}, models.User{}, err
-	}
-
-	return tenancy.Tenant{
-		WorkspaceID: workspace.ID,
-		Slug:        workspace.Slug,
-		Name:        workspace.Name,
-		Currency:    workspace.Currency,
-		Timezone:    workspace.Timezone,
-		UserID:      membership.UserID,
-		Role:        membership.Role,
-		Visibility:  workspace.Visibility,
-		Partners:    workspace.PartnersEnabled,
-	}, *membership.User, nil
+	return tenancy.Member(ctx, token.WorkspaceID, token.UserID)
 }
 
 func containsAbility(abilities []models.TokenAbility, ability models.TokenAbility) bool {

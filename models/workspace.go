@@ -27,6 +27,9 @@ type Workspace struct {
 	ReachSigningSecret   *crypt.Encrypted[string] `json:"-"`
 	AIEnabled            bool                     `json:"ai_enabled" db:"ai_enabled,default"`
 	AIModel              *string                  `json:"ai_model" db:"ai_model"`
+	AIQuickModel         *string                  `json:"ai_quick_model" db:"ai_quick_model"`
+	AIAppliesChanges     bool                     `json:"ai_applies_changes" db:"ai_applies_changes,default"`
+	AISendsMessages      bool                     `json:"ai_sends_messages" db:"ai_sends_messages,default"`
 	MessageRetentionDays *int32                   `json:"message_retention_days"`
 	OutreachNeedsConsent bool                     `json:"outreach_needs_consent" db:",default"`
 	PartnersEnabled      bool                     `json:"partners_enabled" db:"partners_enabled,default"`

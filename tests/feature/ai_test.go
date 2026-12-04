@@ -302,6 +302,43 @@ func TestIncomingMessagesAreTriaged(t *testing.T) {
 	}
 }
 
+func TestQuickWorkAndReasoningEachUseTheirOwnModel(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	settings := tests.Path(workspace, "/settings")
+	secret := reachSecret(t, client, workspace)
+
+	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]string{"quick_model": "openai/gpt-5-nano"}).AssertUnprocessable()
+	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]string{"quick_model": "anthropic/claude-haiku-5.5"}).AssertRedirectBack()
+	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]string{"model": "anthropic/claude-sonnet-5.5"}).AssertRedirectBack()
+	client.ActingAs(&owner).Get(settings).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("ai.quick_model", "anthropic/claude-haiku-5.5").Equals("ai.model", "anthropic/claude-sonnet-5.5")
+	})
+
+	fake.replies = []any{fake.text(map[string]any{"intent": "buying", "sentiment": "positive", "summary": "Wants pricing."})}
+	payload, _ := json.Marshal(map[string]any{
+		"id": "evt_q", "type": "message.received", "created_at": client.Now(),
+		"data": map[string]any{"id": "quick-1", "channel": "sms", "direction": "inbound", "from": "+254722000444", "text": "Price?"},
+	})
+	timestamp := fmt.Sprint(client.Now().Unix())
+	client.WithHeader("Reach-Signature", "t="+timestamp+",v1="+jobs.Sign(secret, timestamp, string(payload))).
+		PostBody("/hooks/reach/"+workspace.ID.String(), "application/json", payload).AssertNoContent()
+
+	fake.replies = []any{fake.reply("Nothing open.")}
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Anything open?"}).AssertOK()
+
+	if len(fake.requests) != 2 {
+		t.Fatalf("made %d requests, want 2", len(fake.requests))
+	}
+	if first := fake.requests[0]["models"].([]any)[0]; first != "anthropic/claude-haiku-5.5" {
+		t.Errorf("triage led with %v, want the quick model", first)
+	}
+	if first := fake.requests[1]["models"].([]any)[0]; first != "anthropic/claude-sonnet-5.5" {
+		t.Errorf("ask led with %v, want the reasoning model", first)
+	}
+}
+
 func TestHealthScoresFallAsDealsGoQuiet(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
@@ -461,4 +498,141 @@ func TestTheNightlyPassAssessesOnlyDealsThatChanged(t *testing.T) {
 	if nightly.RequesterID != nil {
 		t.Errorf("a nightly assessment names requester %v", nightly.RequesterID)
 	}
+}
+
+type askedAction struct {
+	ID       string `json:"id"`
+	Status   string `json:"status"`
+	Summary  string `json:"summary"`
+	Path     string `json:"path"`
+	Undoable bool   `json:"undoable"`
+}
+
+func tasksOn(t *testing.T, client *laraveltest.Client, workspace models.Workspace, deal models.Deal) []models.Activity {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("deal_id", deal.ID).WhereNull("deleted_at").Get(ctx)
+	})
+}
+
+func TestTheAssistantProposesAChangeAndMakesItOnlyOnceConfirmed(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
+
+	fake.replies = []any{
+		fake.reply("", fake.call("call_1", "create_task", map[string]any{
+			"subject": "Call Wanjiku", "due": "2026-12-11T10:00", "entity": "deal", "id": deal.ID.String(),
+		})),
+		fake.reply("I proposed a task to call Wanjiku on Friday."),
+	}
+
+	reply := client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Remind me to call Wanjiku on Friday"}).
+		AssertOK().
+		AssertJSONPath("answer", "I proposed a task to call Wanjiku on Friday.").
+		JSON[struct {
+		Actions []askedAction `json:"actions"`
+	}]()
+
+	if len(reply.Actions) != 1 || reply.Actions[0].Status != "proposed" {
+		t.Fatalf("actions = %+v, want one proposal", reply.Actions)
+	}
+	if !strings.Contains(reply.Actions[0].Summary, "Call Wanjiku") || !strings.Contains(reply.Actions[0].Summary, "Fleet tracking") {
+		t.Errorf("summary = %q, want the task and the deal it is on", reply.Actions[0].Summary)
+	}
+	if told := fmt.Sprint(fake.requests[1]["messages"]); !strings.Contains(told, "waiting for the person to confirm") {
+		t.Errorf("the model must hear the change is waiting: %s", told)
+	}
+	if got := tasksOn(t, client, workspace, deal); len(got) != 0 {
+		t.Fatalf("a proposal must not change anything, found %d tasks", len(got))
+	}
+
+	action := tests.Path(workspace, "/agent-actions/"+reply.Actions[0].ID)
+	client.ActingAs(&owner).PostJSON(action, nil).AssertOK().AssertJSONPath("status", "applied").AssertJSONPath("undoable", true)
+	client.ActingAs(&owner).PostJSON(action, nil).AssertUnprocessable()
+
+	made := tasksOn(t, client, workspace, deal)
+	if len(made) != 1 || made[0].Subject != "Call Wanjiku" {
+		t.Fatalf("tasks = %+v, want the confirmed task", made)
+	}
+	if events := tests.Events(t, client, workspace, made[0].ID); len(events) == 0 || events[0].Source != "ai" || events[0].ActorID == nil || *events[0].ActorID != owner.ID {
+		t.Errorf("the history must say the assistant made it for the person who confirmed: %+v", events)
+	}
+
+	client.ActingAs(&owner).PostJSON(action+"/undo", nil).AssertOK().AssertJSONPath("status", "undone")
+	if got := tasksOn(t, client, workspace, deal); len(got) != 0 {
+		t.Errorf("undo must delete the task it made, found %d", len(got))
+	}
+}
+
+func TestAWorkspaceDecidesWhatTheAssistantDoesWithoutAsking(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	contact := tests.Contact(t, client, workspace, "Achieng", new("achieng@example.com"))
+	settings := tests.Path(workspace, "/settings")
+
+	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"applies_changes": true}).AssertRedirect(settings)
+
+	fake.replies = []any{
+		fake.reply("",
+			fake.call("call_1", "create_organization", map[string]any{"name": "Kilimo Traders"}),
+			fake.call("call_2", "send_message", map[string]any{"entity": "contact", "id": contact.ID.String(), "channel": "email", "subject": "Hello", "body": "Hi Achieng"}),
+		),
+		fake.reply("Added Kilimo Traders. The email waits for you."),
+	}
+
+	reply := client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Add Kilimo Traders and email Achieng"}).
+		AssertOK().
+		JSON[struct {
+		Actions []askedAction `json:"actions"`
+	}]()
+
+	if len(reply.Actions) != 2 {
+		t.Fatalf("actions = %+v", reply.Actions)
+	}
+	if reply.Actions[0].Status != "applied" || !strings.HasPrefix(reply.Actions[0].Path, "/organizations/") {
+		t.Errorf("a change is made at once when the workspace allows it: %+v", reply.Actions[0])
+	}
+	if reply.Actions[1].Status != "proposed" {
+		t.Errorf("a message still waits for a confirm unless sending is allowed too: %+v", reply.Actions[1])
+	}
+	if told := fmt.Sprint(fake.requests[1]["messages"]); !strings.Contains(told, `"status":"done"`) || !strings.Contains(told, "/organizations/") {
+		t.Errorf("the model must hear what was done and where: %s", told)
+	}
+}
+
+func TestOnlyThePersonWhoAskedCanDecideTheirProposals(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	colleague := tests.MemberOf(t, client, workspace, models.RoleMember)
+	otherOwner, other := tests.OwnerWithWorkspace(t, client, "Globex")
+	enableAI(t, client, workspace)
+
+	fake.replies = []any{
+		fake.reply("", fake.call("call_1", "create_organization", map[string]any{"name": "Kilimo Traders"})),
+		fake.reply("Proposed."),
+	}
+	reply := client.ActingAs(&member).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Add Kilimo Traders"}).
+		AssertOK().
+		JSON[struct {
+		Actions []askedAction `json:"actions"`
+	}]()
+	action := tests.Path(workspace, "/agent-actions/"+reply.Actions[0].ID)
+
+	client.ActingAs(&colleague).PostJSON(action, nil).AssertNotFound()
+	client.ActingAs(&otherOwner).PostJSON(tests.Path(other, "/agent-actions/"+reply.Actions[0].ID), nil).AssertNotFound()
+
+	client.ActingAs(&member).Get(tests.Path(workspace, "/suggestions")).AssertOK().
+		AssertInertia("suggestions/Index").AssertInertiaMatches(func(props *webtest.JSON) { props.Count("actions", 1) })
+	client.ActingAs(&colleague).Get(tests.Path(workspace, "/suggestions")).AssertOK().
+		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("actions", 0) })
+
+	client.ActingAs(&owner).DeleteJSON(action, nil).AssertOK().AssertJSONPath("status", "dismissed")
+	client.ActingAs(&member).PostJSON(action, nil).AssertUnprocessable()
+	client.ActingAs(&member).Get(tests.Path(workspace, "/suggestions")).AssertOK().
+		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("actions", 0) })
 }

@@ -49,6 +49,7 @@ const navigation = [
             { label: 'Dashboard', path: '', icon: LayoutDashboard },
             { label: 'Inbox', path: '/inbox', icon: Inbox },
             { label: 'Notifications', path: '/notifications', icon: Bell },
+            { label: 'Suggestions', path: '/suggestions', icon: Sparkles },
             { label: 'Tasks', path: '/activities', icon: ListChecks },
         ],
     },

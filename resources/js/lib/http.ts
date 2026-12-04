@@ -168,6 +168,25 @@ function describe(method: string, path: string, data: Payload): Confirmation {
             description: 'It uses your AI allowance and saves what it writes on the record.',
             confirmLabel: 'Go ahead',
         };
+    if (path === '/ai' && field(data, 'applies_changes') !== undefined)
+        return field(data, 'applies_changes')
+            ? {
+                  title: 'Let the assistant make changes without asking?',
+                  description:
+                      'It will create and update records as soon as you ask, without a confirm. Every change stays in the history and can be undone.',
+                  confirmLabel: 'Allow',
+              }
+            : { title: 'Make the assistant ask before each change?', confirmLabel: 'Ask first' };
+    if (path === '/ai' && field(data, 'sends_messages') !== undefined)
+        return field(data, 'sends_messages')
+            ? {
+                  title: 'Let the assistant send without asking?',
+                  description:
+                      'Messages and quotes will reach customers as soon as you ask, without a confirm. They cannot be taken back.',
+                  confirmLabel: 'Allow sending',
+                  destructive: true,
+              }
+            : { title: 'Make the assistant ask before sending anything?', confirmLabel: 'Ask first' };
     if (path.endsWith('telegram-test')) return { title: 'Send a test alert to Telegram?', confirmLabel: 'Send test' };
     if (method === 'delete')
         return {

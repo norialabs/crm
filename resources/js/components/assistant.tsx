@@ -1,11 +1,11 @@
 import { Link, router, usePage } from '@inertiajs/react';
-import { Activity, FileText, ListPlus, Send, Sparkles, Wand2 } from 'lucide-react';
+import { Activity, Check, FileText, ListPlus, Send, Sparkles, Undo2, Wand2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Dialog, Field, Panel, Textarea, cx } from '@/components/ui';
 import { ago } from '@/lib/format';
-import { RequestError, postJSON } from '@/lib/http';
+import { RequestError, confirmFirst, postJSON } from '@/lib/http';
 import { useShared, useTenant } from '@/layouts';
-import type { AISuggestion, Channel, Entity, Insight } from '@/types';
+import type { AISuggestion, AgentAction, AgentActionStatus, Channel, Entity, Insight } from '@/types';
 
 interface HealthContent {
     score: number;
@@ -346,11 +346,112 @@ export function DraftButton({
 interface Turn {
     role: 'user' | 'assistant';
     content: string;
+    actions?: AgentAction[];
+}
+
+const actionTones: Record<AgentActionStatus, 'warning' | 'success' | 'neutral' | 'destructive'> = {
+    proposed: 'warning',
+    applied: 'success',
+    dismissed: 'neutral',
+    failed: 'destructive',
+    undone: 'neutral',
+};
+
+const actionLabels: Record<AgentActionStatus, string> = {
+    proposed: 'Waiting',
+    applied: 'Done',
+    dismissed: 'Dismissed',
+    failed: 'Failed',
+    undone: 'Undone',
+};
+
+export function ActionCard({ action, onChange }: { action: AgentAction; onChange: (next: AgentAction) => void }) {
+    const [busy, setBusy] = useState<'apply' | 'dismiss' | 'undo' | null>(null);
+    const [error, setError] = useState<string | null>(null);
+
+    const decide = async (kind: 'apply' | 'dismiss' | 'undo') => {
+        setBusy(kind);
+        setError(null);
+        try {
+            const url = `/agent-actions/${action.id}${kind === 'undo' ? '/undo' : ''}`;
+            onChange(await postJSON<AgentAction>(url, {}, kind === 'dismiss' ? 'DELETE' : 'POST'));
+        } catch (failure) {
+            setError(failure instanceof RequestError ? failure.message : 'That did not work. Try again.');
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    return (
+        <div className="space-y-2 rounded-md border bg-background px-3 py-2">
+            <div className="flex items-start gap-2">
+                <p className="flex-1 text-xs leading-5">
+                    {action.path ? (
+                        <Link href={action.path} className="hover:underline">
+                            {action.summary}
+                        </Link>
+                    ) : (
+                        action.summary
+                    )}
+                </p>
+                <Badge tone={actionTones[action.status]}>{actionLabels[action.status]}</Badge>
+            </div>
+            {action.error && <p className="text-xs text-destructive">{action.error}</p>}
+            {error && <p className="text-xs text-destructive">{error}</p>}
+            {action.status === 'proposed' && (
+                <div className="flex gap-2">
+                    <Button
+                        size="sm"
+                        tone="primary"
+                        icon={<Check />}
+                        loading={busy === 'apply'}
+                        disabled={busy !== null}
+                        onClick={() => void decide('apply')}
+                    >
+                        Confirm
+                    </Button>
+                    <Button
+                        size="sm"
+                        tone="ghost"
+                        icon={<X />}
+                        loading={busy === 'dismiss'}
+                        disabled={busy !== null}
+                        onClick={() => void decide('dismiss')}
+                    >
+                        Dismiss
+                    </Button>
+                </div>
+            )}
+            {action.undoable && (
+                <Button
+                    size="sm"
+                    tone="ghost"
+                    icon={<Undo2 />}
+                    loading={busy === 'undo'}
+                    disabled={busy !== null}
+                    onClick={() =>
+                        confirmFirst(
+                            {
+                                title: 'Undo this change?',
+                                description:
+                                    'Anything it created moves to Settings, Deleted, where it can be restored.',
+                                confirmLabel: 'Undo',
+                                destructive: true,
+                            },
+                            () => void decide('undo'),
+                        )
+                    }
+                >
+                    Undo
+                </Button>
+            )}
+        </div>
+    );
 }
 
 function Answer({ text }: { text: string }) {
     const parts: ReactNode[] = [];
-    const pattern = /\[([^\]]+)\]\((\/w\/[^)\s]+)\)/g;
+    const pattern = /\[([^\]]+)\]\((\/[^)\s]+)\)/g;
     let last = 0;
     for (const match of text.matchAll(pattern)) {
         parts.push(text.slice(last, match.index));
@@ -366,6 +467,12 @@ function Answer({ text }: { text: string }) {
     return <p className="whitespace-pre-line">{parts}</p>;
 }
 
+function spoken(turn: Turn): string {
+    if (!turn.actions?.length) return turn.content;
+    const states = turn.actions.map((action) => `${actionLabels[action.status]}: ${action.summary}`);
+    return `${turn.content}\n\n${states.join('\n')}`;
+}
+
 export function AskDrawer() {
     const { tenant } = useShared();
     const [open, setOpen] = useState(false);
@@ -373,12 +480,14 @@ export function AskDrawer() {
     const [question, setQuestion] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [queued, setQueued] = useState<string | null>(null);
     const end = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
         const opener = (event: Event) => {
-            const typed = (event as CustomEvent<string | undefined>).detail;
-            if (typeof typed === 'string') setQuestion(typed);
+            const detail = (event as CustomEvent<string | { text: string; send: boolean } | undefined>).detail;
+            if (typeof detail === 'string') setQuestion(detail);
+            if (typeof detail === 'object' && detail.send) setQueued(detail.text);
             setOpen(true);
         };
         window.addEventListener('open-ask', opener);
@@ -389,28 +498,37 @@ export function AskDrawer() {
         end.current?.scrollIntoView({ behavior: 'smooth' });
     }, [turns, busy]);
 
+    useEffect(() => {
+        if (!queued || busy) return;
+        setQueued(null);
+        void ask(queued);
+    });
+
     if (!tenant) return null;
 
-    const ask = async () => {
-        const text = question.trim();
+    async function ask(typed?: string) {
+        const text = (typed ?? question).trim();
         if (!text) return;
-        setQuestion('');
+        if (typed === undefined) setQuestion('');
         setError(null);
         setBusy(true);
-        const history = turns.slice(-10);
+        const history = turns.slice(-10).map((turn) => ({ role: turn.role, content: spoken(turn) }));
         setTurns([...turns, { role: 'user', content: text }]);
         try {
-            const result = await postJSON<{ answer: string }>('/ask', { question: text, history });
-            setTurns((current) => [...current, { role: 'assistant', content: result.answer }]);
+            const result = await postJSON<{ answer: string; actions: AgentAction[] }>('/ask', {
+                question: text,
+                history,
+            });
+            setTurns((current) => [...current, { role: 'assistant', content: result.answer, actions: result.actions }]);
         } catch (failure) {
             setError(failure instanceof RequestError ? failure.message : 'The assistant could not answer.');
         } finally {
             setBusy(false);
         }
-    };
+    }
 
     return (
-        <Dialog open={open} onClose={() => setOpen(false)} title="Ask about your pipeline" side>
+        <Dialog open={open} onClose={() => setOpen(false)} title="Ask or tell the assistant" side>
             <div className="flex h-full flex-col gap-3">
                 <div className="flex-1 space-y-3 overflow-y-auto text-sm">
                     {turns.length === 0 && (
@@ -419,7 +537,7 @@ export function AskDrawer() {
                             {[
                                 'Which deals over 500k have gone quiet?',
                                 'What is overdue for me this week?',
-                                'How are we tracking against quota this month?',
+                                'Move the biggest open deal to the next stage and remind me to call them Friday',
                             ].map((example) => (
                                 <button
                                     key={example}
@@ -441,6 +559,30 @@ export function AskDrawer() {
                             )}
                         >
                             {turn.role === 'assistant' ? <Answer text={turn.content} /> : <p>{turn.content}</p>}
+                            {turn.actions && turn.actions.length > 0 && (
+                                <div className="mt-2 space-y-2">
+                                    {turn.actions.map((action) => (
+                                        <ActionCard
+                                            key={action.id}
+                                            action={action}
+                                            onChange={(next) =>
+                                                setTurns((current) =>
+                                                    current.map((entry, at) =>
+                                                        at === index
+                                                            ? {
+                                                                  ...entry,
+                                                                  actions: entry.actions?.map((old) =>
+                                                                      old.id === next.id ? next : old,
+                                                                  ),
+                                                              }
+                                                            : entry,
+                                                    ),
+                                                )
+                                            }
+                                        />
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     ))}
                     {busy && <p className="text-xs text-muted-foreground">Looking through the CRM...</p>}
@@ -457,7 +599,7 @@ export function AskDrawer() {
                     <Textarea
                         rows={2}
                         value={question}
-                        placeholder="Ask a question"
+                        placeholder="Ask a question or say what to change"
                         onChange={(event) => setQuestion(event.target.value)}
                         onKeyDown={(event) => {
                             if (event.key === 'Enter' && !event.shiftKey) {

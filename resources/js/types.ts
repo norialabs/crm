@@ -387,6 +387,19 @@ export interface Insight {
     created_at: Instant;
 }
 
+export type AgentActionStatus = 'proposed' | 'applied' | 'dismissed' | 'failed' | 'undone';
+
+export interface AgentAction {
+    id: Uuid;
+    tool: string;
+    summary: string;
+    status: AgentActionStatus;
+    path: string | null;
+    undoable: boolean;
+    error: string | null;
+    created_at: Instant;
+}
+
 export interface AISuggestion {
     subject: string;
     due_in_days: number;
