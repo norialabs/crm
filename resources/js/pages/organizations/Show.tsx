@@ -107,6 +107,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
 
             <RecordPage
                 entity="organization"
+                phone={organization.phone}
                 id={organization.id}
                 extras={extras}
                 lookups={lookups}

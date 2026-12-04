@@ -192,6 +192,10 @@ export interface StageChange {
     changer: User;
 }
 
+export type CallDirection = 'outbound' | 'inbound';
+
+export type CallOutcome = 'connected' | 'no_answer' | 'left_voicemail' | 'busy' | 'wrong_number';
+
 export interface Activity {
     id: Uuid;
     kind: ActivityKind;
@@ -200,6 +204,9 @@ export interface Activity {
     due_at: Instant | null;
     ends_at?: Instant | null;
     invite_contact?: boolean;
+    call_direction?: CallDirection | null;
+    call_outcome?: CallOutcome | null;
+    duration_seconds?: number | null;
     completed_at: Instant | null;
     assignee_id: Uuid | null;
     creator_id: Uuid;

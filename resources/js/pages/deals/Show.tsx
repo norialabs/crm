@@ -200,6 +200,7 @@ export default function DealShow({
 
             <RecordPage
                 entity="deal"
+                phone={deal.contact?.phone ?? deal.organization?.phone}
                 id={deal.id}
                 extras={{
                     ...extras,

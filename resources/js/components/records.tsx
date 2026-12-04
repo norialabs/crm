@@ -142,6 +142,7 @@ export function RecordPage({
     side,
     main,
     history,
+    phone,
 }: {
     entity: Entity;
     id: string;
@@ -149,6 +150,7 @@ export function RecordPage({
     lookups: Lookups;
     activities: Activity[];
     links: Links;
+    phone?: string | null;
     side?: ReactNode;
     main?: ReactNode;
     history?: HistoryExtra[];
@@ -162,7 +164,7 @@ export function RecordPage({
                 <FilesPanel entity={entity} id={id} attachments={extras.attachments} />
             </aside>
             <div className="min-w-0 space-y-4">
-                <RecordComposer entity={entity} id={id} links={links} members={lookups.members} />
+                <RecordComposer entity={entity} id={id} links={links} members={lookups.members} phone={phone} />
                 <NextUp activities={activities} />
                 {main}
                 <AssistantPanel entity={entity} id={id} summary={extras.summary} health={extras.health} />
@@ -184,13 +186,15 @@ export function RecordComposer({
     id,
     links,
     members,
+    phone,
 }: {
     entity: Entity;
     id: string;
     links: Links;
     members: Choice[];
+    phone?: string | null;
 }) {
-    const [mode, setMode] = useState<'activity' | 'message'>('activity');
+    const [mode, setMode] = useState<'activity' | 'message' | 'logged-email'>('activity');
 
     return (
         <Panel
@@ -208,7 +212,7 @@ export function RecordComposer({
                             onClick={() => setMode(value)}
                             className={cx(
                                 'rounded-md px-2.5 py-1 text-sm transition-colors',
-                                mode === value
+                                (mode === 'logged-email' ? 'activity' : mode) === value
                                     ? 'bg-secondary font-semibold text-foreground'
                                     : 'font-normal text-muted-foreground hover:text-foreground',
                             )}
@@ -219,10 +223,29 @@ export function RecordComposer({
                 </span>
             }
         >
-            {mode === 'activity' ? (
-                <Composer links={links} members={members} />
+            {mode === 'message' ? (
+                <div className="space-y-2">
+                    <MessageComposer entity={entity} id={id} />
+                    <p className="text-right text-xs text-muted-foreground">
+                        Sent it from somewhere else?{' '}
+                        <button
+                            type="button"
+                            onClick={() => setMode('logged-email')}
+                            className="font-medium text-primary hover:underline"
+                        >
+                            Log it
+                        </button>
+                    </p>
+                </div>
             ) : (
-                <MessageComposer entity={entity} id={id} />
+                <Composer
+                    key={mode}
+                    links={links}
+                    members={members}
+                    phone={phone}
+                    defaultKind={mode === 'logged-email' ? 'email' : 'note'}
+                    onEmail={() => setMode('message')}
+                />
             )}
         </Panel>
     );

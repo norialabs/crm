@@ -139,6 +139,7 @@ export default function PartnerShow(props: Props) {
 
             <RecordPage
                 entity="partner"
+                phone={partner.phone}
                 id={partner.id}
                 extras={extras}
                 lookups={lookups}

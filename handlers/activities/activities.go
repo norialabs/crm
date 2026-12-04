@@ -146,18 +146,21 @@ func (t *LocalDateTime) UnmarshalText(text []byte) error {
 }
 
 type ActivityForm struct {
-	Kind           models.ActivityKind `json:"kind"`
-	Subject        string              `json:"subject"`
-	Body           *string             `json:"body"`
-	DueAt          *LocalDateTime      `json:"due_at"`
-	EndsAt         *LocalDateTime      `json:"ends_at"`
-	InviteContact  bool                `json:"invite_contact"`
-	AssigneeID     *uuid.UUID          `json:"assignee_id"`
-	DealID         *uuid.UUID          `json:"deal_id"`
-	OrganizationID *uuid.UUID          `json:"organization_id"`
-	ContactID      *uuid.UUID          `json:"contact_id"`
-	PartnerID      *uuid.UUID          `json:"partner_id"`
-	Done           bool                `json:"done"`
+	Kind           models.ActivityKind   `json:"kind"`
+	Subject        string                `json:"subject"`
+	Body           *string               `json:"body"`
+	DueAt          *LocalDateTime        `json:"due_at"`
+	EndsAt         *LocalDateTime        `json:"ends_at"`
+	InviteContact  bool                  `json:"invite_contact"`
+	CallDirection  *models.CallDirection `json:"call_direction"`
+	CallOutcome    *models.CallOutcome   `json:"call_outcome"`
+	CallMinutes    *int32                `json:"call_minutes"`
+	AssigneeID     *uuid.UUID            `json:"assignee_id"`
+	DealID         *uuid.UUID            `json:"deal_id"`
+	OrganizationID *uuid.UUID            `json:"organization_id"`
+	ContactID      *uuid.UUID            `json:"contact_id"`
+	PartnerID      *uuid.UUID            `json:"partner_id"`
+	Done           bool                  `json:"done"`
 
 	captureID *string
 }
@@ -167,7 +170,37 @@ func (f *ActivityForm) Rules() validation.Rules {
 		rule.Field(&f.Kind, rule.Required, rule.In(models.ActivityKinds...)),
 		rule.Field(&f.Subject, rule.Required, rule.Max(256)),
 		rule.Field(&f.Body, rule.Max(20000)),
+		rule.Field(&f.CallDirection, rule.In(models.CallDirections...)).Label("direction"),
+		rule.Field(&f.CallOutcome, rule.In(models.CallOutcomes...)).Label("outcome"),
+		rule.Field(&f.CallMinutes, rule.Min(0), rule.Max(1440)).Label("duration"),
 	)
+}
+
+type callDetails struct {
+	direction *models.CallDirection
+	outcome   *models.CallOutcome
+	seconds   *int32
+}
+
+func callOf(form ActivityForm, dueAt *time.Time, now time.Time) callDetails {
+	if form.Kind != models.ActivityCall {
+		return callDetails{}
+	}
+	direction := form.CallDirection
+	if direction == nil {
+		outbound := models.CallOutbound
+		direction = &outbound
+	}
+	if dueAt != nil && dueAt.After(now) {
+		return callDetails{direction: direction}
+	}
+	var seconds *int32
+	if form.CallMinutes != nil {
+		total := *form.CallMinutes * 60
+		seconds = &total
+	}
+
+	return callDetails{direction: direction, outcome: form.CallOutcome, seconds: seconds}
 }
 
 type agenda struct {
@@ -377,31 +410,35 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 			now := date.Now(ctx)
 			completedAt = &now
 		}
-		if form.Kind == models.ActivityMeeting && dueAt != nil && completedAt == nil {
+		if form.Kind != models.ActivityTask && dueAt != nil && completedAt == nil {
 			finish := *dueAt
 			if endsAt != nil {
 				finish = *endsAt
 			}
-			if finish.Before(date.Now(ctx)) {
+			if !finish.After(date.Now(ctx)) {
 				completedAt = &finish
 			}
 		}
+		call := callOf(form, dueAt, date.Now(ctx))
 
 		activity := models.Activity{
-			WorkspaceID:    tenant.WorkspaceID,
-			Kind:           form.Kind,
-			Subject:        form.Subject,
-			Body:           form.Body,
-			DueAt:          dueAt,
-			EndsAt:         endsAt,
-			InviteContact:  form.InviteContact && form.Kind == models.ActivityMeeting,
-			CompletedAt:    completedAt,
-			AssigneeID:     assigneeID,
-			CreatorID:      tenant.UserID,
-			DealID:         form.DealID,
-			OrganizationID: form.OrganizationID,
-			ContactID:      form.ContactID,
-			PartnerID:      form.PartnerID,
+			WorkspaceID:     tenant.WorkspaceID,
+			Kind:            form.Kind,
+			Subject:         form.Subject,
+			Body:            form.Body,
+			DueAt:           dueAt,
+			EndsAt:          endsAt,
+			InviteContact:   form.InviteContact && form.Kind == models.ActivityMeeting,
+			CallDirection:   call.direction,
+			CallOutcome:     call.outcome,
+			DurationSeconds: call.seconds,
+			CompletedAt:     completedAt,
+			AssigneeID:      assigneeID,
+			CreatorID:       tenant.UserID,
+			DealID:          form.DealID,
+			OrganizationID:  form.OrganizationID,
+			ContactID:       form.ContactID,
+			PartnerID:       form.PartnerID,
 		}
 		if form.captureID != nil {
 			source := "capture"
@@ -460,19 +497,23 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 			return activity, err
 		}
 		before := activity.Body
+		call := callOf(form, dueAt, date.Now(ctx))
 
 		err = model.Update(ctx, &activity, db.Values{
-			"kind":            form.Kind,
-			"subject":         form.Subject,
-			"body":            form.Body,
-			"due_at":          dueAt,
-			"ends_at":         endsAt,
-			"invite_contact":  form.InviteContact && form.Kind == models.ActivityMeeting,
-			"assignee_id":     form.AssigneeID,
-			"deal_id":         form.DealID,
-			"organization_id": form.OrganizationID,
-			"contact_id":      form.ContactID,
-			"partner_id":      form.PartnerID,
+			"call_direction":   call.direction,
+			"call_outcome":     call.outcome,
+			"duration_seconds": call.seconds,
+			"kind":             form.Kind,
+			"subject":          form.Subject,
+			"body":             form.Body,
+			"due_at":           dueAt,
+			"ends_at":          endsAt,
+			"invite_contact":   form.InviteContact && form.Kind == models.ActivityMeeting,
+			"assignee_id":      form.AssigneeID,
+			"deal_id":          form.DealID,
+			"organization_id":  form.OrganizationID,
+			"contact_id":       form.ContactID,
+			"partner_id":       form.PartnerID,
 		})
 		if err != nil {
 			return activity, err

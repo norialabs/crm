@@ -10,6 +10,9 @@ import {
     MessageSquareText,
     Pencil,
     Phone,
+    PhoneCall,
+    PhoneIncoming,
+    PhoneOutgoing,
     RotateCcw,
     SquareCheck,
     Trash2,
@@ -17,12 +20,14 @@ import {
 } from 'lucide-react';
 import {
     Avatar,
+    Badge,
     Button,
     Combobox,
     Dialog,
     Input,
     Panel,
     RowActions,
+    Segmented,
     Textarea,
     cx,
     type MaybeAction,
@@ -30,7 +35,7 @@ import {
 import { ago, dateTime, fullName, localInput } from '@/lib/format';
 import { confirmFirst } from '@/lib/http';
 import { useShared, useTenant } from '@/layouts';
-import type { Activity, ActivityKind, Choice } from '@/types';
+import type { Activity, ActivityKind, CallDirection, CallOutcome, Choice } from '@/types';
 
 const kinds: Array<{ value: ActivityKind; label: string; icon: typeof Phone }> = [
     { value: 'note', label: 'Note', icon: MessageSquareText },
@@ -167,16 +172,132 @@ export interface Links {
     partner_id?: string | null;
 }
 
+export const callOutcomes: Array<{
+    value: CallOutcome;
+    label: string;
+    tone: 'success' | 'warning' | 'neutral' | 'destructive';
+}> = [
+    { value: 'connected', label: 'Connected', tone: 'success' },
+    { value: 'no_answer', label: 'No answer', tone: 'warning' },
+    { value: 'left_voicemail', label: 'Left voicemail', tone: 'neutral' },
+    { value: 'busy', label: 'Busy', tone: 'warning' },
+    { value: 'wrong_number', label: 'Wrong number', tone: 'destructive' },
+];
+
+function nowLocal(timezone: string): string {
+    return localInput(new Date().toISOString(), timezone);
+}
+
+function CallFields({
+    data,
+    setData,
+    errors,
+    phone,
+}: {
+    data: { due_at: string; call_direction: CallDirection; call_outcome: CallOutcome | null; call_minutes: string };
+    setData: (key: 'due_at' | 'call_direction' | 'call_outcome' | 'call_minutes', value: string | null) => void;
+    errors: Partial<Record<string, string>>;
+    phone?: string | null;
+}) {
+    const tenant = useTenant();
+    const later = data.due_at !== '' && data.due_at > nowLocal(tenant.timezone);
+
+    return (
+        <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+                <Segmented<CallDirection>
+                    value={data.call_direction}
+                    onChange={(value) => setData('call_direction', value)}
+                    options={[
+                        { value: 'outbound', label: 'Outbound' },
+                        { value: 'inbound', label: 'Inbound' },
+                    ]}
+                />
+                {phone && (
+                    <a
+                        href={`tel:${phone}`}
+                        className="inline-flex h-10 items-center gap-2 rounded-md border bg-card px-3 text-sm font-medium hover:bg-accent"
+                    >
+                        <PhoneCall className="size-4 text-primary" />
+                        Call <span className="figure text-muted-foreground">{phone}</span>
+                    </a>
+                )}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                    <Input
+                        type="datetime-local"
+                        aria-label="When"
+                        placeholder="When"
+                        value={data.due_at}
+                        onChange={(event) => setData('due_at', event.target.value)}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                        {data.due_at === ''
+                            ? 'Leave empty for now. A future time schedules the call.'
+                            : later
+                              ? 'Scheduled: it shows in Tasks until it happens.'
+                              : 'Logged at this time.'}
+                    </p>
+                    {errors.due_at && <p className="text-xs text-destructive">{errors.due_at}</p>}
+                </div>
+                {!later && (
+                    <div className="space-y-1">
+                        <Input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            max={1440}
+                            aria-label="Duration in minutes"
+                            placeholder="Minutes on the call"
+                            value={data.call_minutes}
+                            onChange={(event) => setData('call_minutes', event.target.value)}
+                        />
+                        {errors.call_minutes && <p className="text-xs text-destructive">{errors.call_minutes}</p>}
+                    </div>
+                )}
+            </div>
+            {!later && (
+                <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Outcome">
+                    {callOutcomes.map((outcome) => (
+                        <button
+                            key={outcome.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={data.call_outcome === outcome.value}
+                            onClick={() =>
+                                setData('call_outcome', data.call_outcome === outcome.value ? null : outcome.value)
+                            }
+                            className={cx(
+                                'h-8 rounded-full border px-3 text-xs font-medium transition-colors',
+                                data.call_outcome === outcome.value
+                                    ? 'border-primary bg-primary/10 text-primary'
+                                    : 'text-muted-foreground hover:border-ring/40 hover:text-foreground',
+                            )}
+                        >
+                            {outcome.label}
+                        </button>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
 export function Composer({
     links,
     members,
     defaultKind = 'note',
     onDone,
+    onEmail,
+    phone,
 }: {
     links: Links;
     members: Choice[];
     defaultKind?: ActivityKind;
     onDone?: () => void;
+    onEmail?: () => void;
+    phone?: string | null;
 }) {
     const tenant = useTenant();
     const form = useForm({
@@ -186,6 +307,9 @@ export function Composer({
         due_at: '',
         ends_at: '',
         invite_contact: false,
+        call_direction: 'outbound' as CallDirection,
+        call_outcome: null as CallOutcome | null,
+        call_minutes: '',
         assignee_id: tenant.user_id as string | null,
         deal_id: links.deal_id ?? null,
         organization_id: links.organization_id ?? null,
@@ -195,6 +319,9 @@ export function Composer({
 
     const isTask = form.data.kind === 'task';
     const isMeeting = form.data.kind === 'meeting';
+    const isCall = form.data.kind === 'call';
+    const scheduled = isTask || ((isMeeting || isCall) && form.data.due_at > nowLocal(tenant.timezone));
+    const offered = kinds.filter((kind) => kind.value !== 'email' || onEmail || form.data.kind === 'email');
 
     return (
         <form
@@ -206,23 +333,38 @@ export function Composer({
                     due_at: data.due_at || null,
                     ends_at: data.kind === 'meeting' ? data.ends_at || null : null,
                     invite_contact: data.kind === 'meeting' && data.invite_contact,
+                    call_direction: data.kind === 'call' ? data.call_direction : null,
+                    call_outcome: data.kind === 'call' ? data.call_outcome : null,
+                    call_minutes: data.kind === 'call' && data.call_minutes !== '' ? Number(data.call_minutes) : null,
                 }));
                 form.post('/activities', {
                     preserveScroll: true,
                     onSuccess: () => {
-                        form.reset('subject', 'body', 'due_at', 'ends_at', 'invite_contact');
+                        form.reset(
+                            'subject',
+                            'body',
+                            'due_at',
+                            'ends_at',
+                            'invite_contact',
+                            'call_outcome',
+                            'call_minutes',
+                        );
                         onDone?.();
                     },
                 });
             }}
         >
             <div className="@container">
-                <div className="grid grid-cols-5 gap-1">
-                    {kinds.map(({ value, label, icon: Icon }) => (
+                <div
+                    className="grid gap-1"
+                    style={{ gridTemplateColumns: `repeat(${offered.length}, minmax(0, 1fr))` }}
+                >
+                    {offered.map(({ value, label, icon: Icon }) => (
                         <button
                             key={value}
                             type="button"
-                            onClick={() => form.setData('kind', value)}
+                            title={value === 'email' && onEmail ? 'Write and send an email' : undefined}
+                            onClick={() => (value === 'email' && onEmail ? onEmail() : form.setData('kind', value))}
                             className={cx(
                                 'inline-flex h-8 min-w-0 items-center justify-center gap-1 rounded-md px-0.5 text-xs font-medium transition-colors',
                                 form.data.kind === value
@@ -236,8 +378,13 @@ export function Composer({
                     ))}
                 </div>
             </div>
+            {form.data.kind === 'email' && (
+                <p className="rounded-md bg-secondary/60 px-3 py-2 text-xs text-muted-foreground">
+                    Logging an email sent from somewhere else. Nothing is sent.
+                </p>
+            )}
             <Input
-                placeholder={isTask ? 'What needs doing' : 'Summary'}
+                placeholder={isTask ? 'What needs doing' : isCall ? 'What was it about' : 'Summary'}
                 value={form.data.subject}
                 onChange={(event) => form.setData('subject', event.target.value)}
             />
@@ -247,6 +394,14 @@ export function Composer({
                 value={form.data.body}
                 onChange={(value) => form.setData('body', value)}
             />
+            {isCall && (
+                <CallFields
+                    data={form.data}
+                    setData={(key, value) => form.setData(key, value as never)}
+                    errors={form.errors}
+                    phone={phone}
+                />
+            )}
             {isMeeting && (
                 <div className="space-y-2">
                     <div className="grid gap-3 sm:grid-cols-2">
@@ -308,14 +463,28 @@ export function Composer({
                     type="submit"
                     size="sm"
                     tone="primary"
-                    icon={isTask ? <CalendarPlus /> : <Check />}
+                    icon={scheduled ? <CalendarPlus /> : <Check />}
                     loading={form.processing}
                     disabled={!form.data.subject}
                 >
-                    {isTask ? 'Schedule' : 'Log'}
+                    {scheduled ? 'Schedule' : 'Log'}
                 </Button>
             </div>
         </form>
+    );
+}
+
+function CallSummary({ activity }: { activity: Activity }) {
+    const outcome = callOutcomes.find((entry) => entry.value === activity.call_outcome);
+    const Direction = activity.call_direction === 'inbound' ? PhoneIncoming : PhoneOutgoing;
+    const minutes = activity.duration_seconds ? Math.round(activity.duration_seconds / 60) : null;
+
+    return (
+        <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <Direction className="size-3" aria-label={activity.call_direction === 'inbound' ? 'Inbound' : 'Outbound'} />
+            {outcome && <Badge tone={outcome.tone}>{outcome.label}</Badge>}
+            {minutes !== null && <span className="figure">{minutes} min</span>}
+        </span>
     );
 }
 
@@ -335,8 +504,9 @@ export function ActivityItem({ activity }: { activity: Activity }) {
                 <Icon className="size-3.5" />
             </span>
             <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-baseline gap-x-2">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-sm font-medium">{activity.subject}</span>
+                    {activity.kind === 'call' && <CallSummary activity={activity} />}
                     {activity.deal && (
                         <Link href={`/deals/${activity.deal.id}`} className="text-xs text-primary hover:underline">
                             {activity.deal.title}
@@ -353,14 +523,18 @@ export function ActivityItem({ activity }: { activity: Activity }) {
                         }${activity.invite_contact ? ', contact invited' : ''}`}
                     {activity.due_at &&
                         activity.kind !== 'meeting' &&
-                        ` - due ${dateTime(activity.due_at, tenant.timezone)}${
-                            activity.assignee ? ` for ${activity.assignee.name}` : ''
-                        }`}
-                    {activity.completed_at && activity.due_at && ' - done'}
+                        (activity.kind !== 'task' && activity.completed_at
+                            ? ` - happened ${dateTime(activity.due_at, tenant.timezone)}`
+                            : ` - due ${dateTime(activity.due_at, tenant.timezone)}${
+                                  activity.assignee ? ` for ${activity.assignee.name}` : ''
+                              }`)}
+                    {activity.completed_at && activity.due_at && activity.kind === 'task' && ' - done'}
                 </p>
             </div>
             <div className="flex items-start gap-1">
-                {activity.due_at && <CompleteToggle activity={activity} />}
+                {activity.due_at && (activity.kind === 'task' || !activity.completed_at) && (
+                    <CompleteToggle activity={activity} />
+                )}
                 <RowActions
                     label={`Actions for ${activity.subject}`}
                     actions={activityActions(activity, tenant.timezone)}
@@ -531,6 +705,9 @@ function payloadOf(activity: Activity, timezone: string) {
         due_at: localInput(activity.due_at, timezone),
         ends_at: localInput(activity.ends_at ?? null, timezone),
         invite_contact: activity.invite_contact ?? false,
+        call_direction: (activity.call_direction ?? 'outbound') as CallDirection,
+        call_outcome: (activity.call_outcome ?? null) as CallOutcome | null,
+        call_minutes: activity.duration_seconds ? String(Math.round(activity.duration_seconds / 60)) : '',
         assignee_id: activity.assignee_id,
         deal_id: activity.deal_id,
         organization_id: activity.organization_id,
@@ -556,7 +733,12 @@ function reschedule(activity: Activity, timezone: string, offsetDays: number) {
     const time = localInput(activity.due_at, timezone).slice(11) || '09:00';
     router.put(
         `/activities/${activity.id}`,
-        { ...payloadOf(activity, timezone), due_at: `${dayIn(timezone, offsetDays)}T${time}`, ends_at: null },
+        {
+            ...payloadOf(activity, timezone),
+            due_at: `${dayIn(timezone, offsetDays)}T${time}`,
+            ends_at: null,
+            call_minutes: activity.duration_seconds ? Math.round(activity.duration_seconds / 60) : null,
+        },
         { preserveScroll: true },
     );
 }
@@ -571,8 +753,8 @@ function recordOf(activity: Activity, partners: boolean): { label: string; href:
 }
 
 export function activityActions(activity: Activity, timezone: string, partners = false): MaybeAction[] {
-    const scheduled = activity.due_at !== null;
     const done = activity.completed_at !== null;
+    const scheduled = activity.due_at !== null && (activity.kind === 'task' || !done);
     const movable = scheduled && !done && activity.kind !== 'meeting';
     const record = recordOf(activity, partners);
     const completion = `/activities/${activity.id}/completion`;
@@ -620,7 +802,8 @@ function ActivityEditor({ activity, members, onDone }: { activity: Activity; mem
     const tenant = useTenant();
     const form = useForm(payloadOf(activity, tenant.timezone));
     const isMeeting = form.data.kind === 'meeting';
-    const scheduled = form.data.kind === 'task' || isMeeting || form.data.due_at !== '';
+    const isCall = form.data.kind === 'call';
+    const scheduled = !isCall && (form.data.kind === 'task' || isMeeting || form.data.due_at !== '');
 
     return (
         <form
@@ -632,6 +815,9 @@ function ActivityEditor({ activity, members, onDone }: { activity: Activity; mem
                     due_at: data.due_at || null,
                     ends_at: data.kind === 'meeting' ? data.ends_at || null : null,
                     invite_contact: data.kind === 'meeting' && data.invite_contact,
+                    call_direction: data.kind === 'call' ? data.call_direction : null,
+                    call_outcome: data.kind === 'call' ? data.call_outcome : null,
+                    call_minutes: data.kind === 'call' && data.call_minutes !== '' ? Number(data.call_minutes) : null,
                 }));
                 form.put(`/activities/${activity.id}`, { preserveScroll: true, onSuccess: onDone });
             }}
@@ -666,6 +852,13 @@ function ActivityEditor({ activity, members, onDone }: { activity: Activity; mem
                 value={form.data.body}
                 onChange={(value) => form.setData('body', value)}
             />
+            {isCall && (
+                <CallFields
+                    data={form.data}
+                    setData={(key, value) => form.setData(key, value as never)}
+                    errors={form.errors}
+                />
+            )}
             {scheduled && (
                 <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1">

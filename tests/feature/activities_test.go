@@ -259,3 +259,52 @@ func TestATaskCanBeRescheduledAndReassigned(t *testing.T) {
 		t.Errorf("task = %+v", moved)
 	}
 }
+
+func TestACallIsLoggedWithItsOutcomeOrScheduledForLater(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	nairobi, err := time.LoadLocation("Africa/Nairobi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.TravelTo(time.Date(2026, 12, 2, 10, 0, 0, 0, nairobi))
+	deal := tests.Deal(t, client, workspace, owner, "Branch laptops", 50_000, nil)
+	log := func(values url.Values) *webtest.Response {
+		values.Set("deal_id", deal.ID.String())
+		return client.ActingAs(&owner).From("/deals/"+deal.ID.String()).Post("/activities", values)
+	}
+	find := func(subject string) models.Activity {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+			return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("subject", subject).First(ctx)
+		})
+	}
+
+	log(url.Values{"kind": {"call"}, "subject": {"Pricing questions"}, "call_outcome": {"connected"}, "call_minutes": {"12"}}).AssertRedirectBack()
+	logged := find("Pricing questions")
+	if logged.CompletedAt == nil || logged.CallOutcome == nil || *logged.CallOutcome != models.CallConnected ||
+		logged.CallDirection == nil || *logged.CallDirection != models.CallOutbound || logged.DurationSeconds == nil || *logged.DurationSeconds != 720 {
+		t.Fatalf("logged call = %+v", logged)
+	}
+
+	log(url.Values{"kind": {"call"}, "subject": {"Returned their call"}, "call_direction": {"inbound"}, "call_outcome": {"left_voicemail"}, "due_at": {"2026-12-01T16:30"}}).AssertRedirectBack()
+	earlier := find("Returned their call")
+	if earlier.CompletedAt == nil || !earlier.CompletedAt.Equal(time.Date(2026, 12, 1, 16, 30, 0, 0, nairobi)) || *earlier.CallDirection != models.CallInbound {
+		t.Fatalf("back-dated call = %+v", earlier)
+	}
+
+	log(url.Values{"kind": {"call"}, "subject": {"Call to close"}, "call_outcome": {"connected"}, "call_minutes": {"5"}, "due_at": {"2026-12-03T09:00"}}).AssertRedirectBack()
+	later := find("Call to close")
+	if later.CompletedAt != nil || later.CallOutcome != nil || later.DurationSeconds != nil || later.DueAt == nil {
+		t.Fatalf("scheduled call = %+v", later)
+	}
+	client.ActingAs(&owner).Get("/activities").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("agenda.upcoming", 1).Equals("agenda.upcoming.0.subject", "Call to close")
+	})
+
+	log(url.Values{"kind": {"call"}, "subject": {"Bad"}, "call_outcome": {"hung_up"}}).AssertInvalid("call_outcome")
+	log(url.Values{"kind": {"call"}, "subject": {"Bad"}, "call_minutes": {"5000"}}).AssertInvalid("call_minutes")
+	log(url.Values{"kind": {"note"}, "subject": {"Just a note"}, "call_outcome": {"connected"}}).AssertRedirectBack()
+	if note := find("Just a note"); note.CallOutcome != nil || note.CallDirection != nil {
+		t.Errorf("a note kept call details: %+v", note)
+	}
+}

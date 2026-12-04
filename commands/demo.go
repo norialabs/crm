@@ -364,14 +364,18 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 			}
 
 			call := models.Activity{
-				WorkspaceID:    workspaceID,
-				Kind:           models.ActivityCall,
-				Subject:        "Discovery call",
-				Body:           new("Walked through their current process and where it hurts."),
-				CompletedAt:    &openedAt,
-				CreatorID:      dealOwner,
-				DealID:         &deal.ID,
-				OrganizationID: deal.OrganizationID,
+				WorkspaceID:     workspaceID,
+				Kind:            models.ActivityCall,
+				Subject:         "Discovery call",
+				Body:            new("Walked through their current process and where it hurts."),
+				CallDirection:   new(models.CallOutbound),
+				CallOutcome:     new(models.CallConnected),
+				DurationSeconds: new(int32(25 * 60)),
+				DueAt:           &openedAt,
+				CompletedAt:     &openedAt,
+				CreatorID:       dealOwner,
+				DealID:          &deal.ID,
+				OrganizationID:  deal.OrganizationID,
 			}
 			if err := model.Create(ctx, &call); err != nil {
 				return err
