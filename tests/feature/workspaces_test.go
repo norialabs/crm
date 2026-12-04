@@ -11,12 +11,16 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/mail"
+	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
 	"app/actions"
 	"app/commands"
+	"app/mails"
 	"app/models"
+	"app/tenancy"
 	"app/tests"
 )
 
@@ -416,5 +420,178 @@ func assertPruned(t *testing.T, client *laraveltest.Client, want int64) {
 	}
 	if pruned != want {
 		t.Errorf("pruned = %d, want %d", pruned, want)
+	}
+}
+
+func TestAMemberLeavesAndTheirDealsGoToAnOwner(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	seller := tests.MemberOf(t, client, workspace, models.RoleMember)
+	theirs := tests.Deal(t, client, workspace, seller, "Payroll", 1_000, nil)
+	seat := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Membership, error) {
+		return model.Query[models.Membership]().WhereEq("workspace_id", workspace.ID).WhereEq("user_id", seller.ID).First(ctx)
+	})
+
+	client.WithoutRedirects().ActingAs(&seller).From("/settings").Delete("/members/" + seat.ID.String()).AssertRedirect("/workspaces?all=1")
+
+	client.ActingAs(&seller).Get("/deals").AssertOK().AssertInertia("workspaces/Index")
+	handed := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+		return model.Find[models.Deal](ctx, theirs.ID)
+	})
+	if handed.OwnerID != owner.ID {
+		t.Errorf("the leaver's deal belongs to %s, want the owner", handed.OwnerID)
+	}
+}
+
+func TestAnOwnerHandsTheWorkspaceToSomeoneAndStepsDown(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	admin := tests.MemberOf(t, client, workspace, models.RoleAdmin)
+	successor := tests.MemberOf(t, client, workspace, models.RoleMember)
+	outsider, _ := tests.OwnerWithWorkspace(t, client, "Other")
+	seatOf := func(user models.User) models.Membership {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Membership, error) {
+			return model.Query[models.Membership]().WhereEq("workspace_id", workspace.ID).WhereEq("user_id", user.ID).First(ctx)
+		})
+	}
+	handOver := "/members/" + seatOf(successor).ID.String() + "/ownership"
+
+	client.ActingAs(&admin).Post(handOver, nil).AssertForbidden()
+	client.ActingAs(&outsider).Post(handOver, nil).AssertNotFound()
+	client.ActingAs(&owner).From("/settings").Post("/members/"+seatOf(owner).ID.String()+"/ownership", nil).AssertInvalid("member")
+	client.ActingAs(&owner).From("/settings").Post(handOver, nil).AssertRedirectBack().AssertValid()
+
+	if role := seatOf(successor).Role; role != models.RoleOwner {
+		t.Errorf("the successor is %s, want owner", role)
+	}
+	if role := seatOf(owner).Role; role != models.RoleAdmin {
+		t.Errorf("the previous owner is %s, want admin", role)
+	}
+	client.ActingAs(&owner).From("/settings").Post(handOver, nil).AssertForbidden()
+}
+
+func TestADeletedWorkspaceLocksAtOnceAndIsPurgedAfterItsGrace(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	partner := tests.MemberOf(t, client, workspace, models.RoleOwner)
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	globexOwner, globex := tests.OwnerWithWorkspace(t, client, "Globex")
+	tests.Scoped(t, client, globex, func(ctx context.Context) (models.Membership, error) {
+		seat := models.Membership{WorkspaceID: globex.ID, UserID: owner.ID, Role: models.RoleMember}
+		return seat, model.Create(ctx, &seat)
+	})
+	kept := tests.Deal(t, client, globex, globexOwner, "Globex deal", 1_000, nil)
+	gone := tests.Deal(t, client, workspace, owner, "Acme deal", 1_000, nil)
+	tests.Contact(t, client, workspace, "Achieng", nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Workspace, error) {
+		return workspace, tenancy.SwitchTo(ctx, owner.ID, workspace.ID)
+	})
+	token := apiToken(t, client, workspace, owner, models.AbilityRead)
+	client.WithToken(token).GetJSON("/api/v1/me").AssertOK()
+
+	client.ActingAs(&member).DeleteJSON("/workspace", map[string]string{"confirm": "Acme"}).AssertForbidden()
+	client.ActingAs(&owner).From("/settings").DeleteJSON("/workspace", map[string]string{"confirm": "acme"}).AssertInvalid("confirm")
+	client.WithoutRedirects().ActingAs(&owner).From("/settings").DeleteJSON("/workspace", map[string]string{"confirm": "Acme"}).
+		AssertRedirect("/workspaces?all=1")
+	for _, who := range []models.User{owner, partner} {
+		emails.AssertQueued(func(m mails.WorkspaceClosingEmail, email mail.QueuedEmail) bool {
+			return email.HasTo(who.Email) && m.Workspace == "Acme"
+		})
+	}
+	emails.AssertQueuedTimes[mails.WorkspaceClosingEmail](2)
+
+	client.ActingAs(&member).Get("/deals").AssertInertia("workspaces/Index").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("workspaces", 0)
+	})
+	client.ActingAs(&owner).Get("/workspaces?all=1").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("workspaces", 2).Where("workspaces", func(list []any) bool {
+			for _, item := range list {
+				entry := item.(map[string]any)
+				if entry["name"] == "Acme" && entry["purge_on"] != nil {
+					return true
+				}
+			}
+			return false
+		})
+	})
+	client.WithToken(token).GetJSON("/api/v1/me").AssertUnauthorized()
+	client.ActingAs(&member).Post("/workspaces/"+workspace.ID.String()+"/keeping", nil).AssertNotFound()
+
+	client.WithoutRedirects().ActingAs(&partner).Post("/workspaces/"+workspace.ID.String()+"/keeping", nil).AssertRedirect("/")
+	client.ActingAs(&member).Get("/deals").AssertInertia("deals/Index")
+	client.WithToken(token).GetJSON("/api/v1/me").AssertOK()
+
+	client.ActingAs(&owner).Get("/settings")
+	client.WithoutRedirects().ActingAs(&owner).From("/settings").DeleteJSON("/workspace", map[string]string{"confirm": "Acme"}).
+		AssertRedirect("/workspaces?all=1")
+
+	client.Travel(29 * 24 * time.Hour)
+	if purged, err := actions.PurgeWorkspaces(client.Context()); err != nil || purged != 0 {
+		t.Fatalf("purged %d workspaces inside the grace period, err %v", purged, err)
+	}
+	client.Travel(2 * 24 * time.Hour)
+	if purged, err := actions.PurgeWorkspaces(client.Context()); err != nil || purged != 1 {
+		t.Fatalf("purged %d workspaces after the grace period, err %v", purged, err)
+	}
+
+	client.AssertDatabaseMissing("workspaces", db.Values{"id": workspace.ID})
+	if left := tests.Events(t, client, workspace, gone.ID); len(left) != 0 {
+		t.Errorf("%d audit events of the purged workspace remain", len(left))
+	}
+	if found := findDeal(t, client, globex, kept); found.Title != "Globex deal" {
+		t.Errorf("the other workspace lost its deal")
+	}
+	client.ActingAs(&owner).Get("/deals").AssertInertia("deals/Index").AssertProp("tenant.name", "Globex")
+}
+
+func TestPurgingAFullWorkspaceLeavesNoRowBehind(t *testing.T) {
+	client := tests.New(t)
+	client.Command("demo:seed purge@example.com").AssertSuccessful()
+	owner, err := model.Query[models.User]().WhereEq("email", "purge@example.com").First(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seat, err := tenancy.AsUser(client.Context(), owner.ID, func(ctx context.Context) (models.Membership, error) {
+		return model.Query[models.Membership]().WhereEq("user_id", owner.ID).First(ctx)
+	})
+	if err != nil {
+		t.Fatalf("the demo owner has no workspace: %v", err)
+	}
+	workspace := models.Workspace{ID: seat.WorkspaceID}
+	tables, err := db.Select[string](client.Context(), `SELECT table_name FROM information_schema.columns
+        WHERE table_schema = current_schema() AND column_name = 'workspace_id' ORDER BY table_name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rowsLeft := func() map[string]int {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (map[string]int, error) {
+			counts := map[string]int{}
+			for _, table := range tables {
+				count, err := db.SelectOne[int](ctx, "SELECT count(*) FROM "+table+" WHERE workspace_id = ?", workspace.ID)
+				if err != nil {
+					return nil, err
+				}
+				if count > 0 {
+					counts[table] = count
+				}
+			}
+			return counts, nil
+		})
+	}
+	if before := rowsLeft(); len(before) < 10 {
+		t.Fatalf("the demo workspace fills only %d tables, too few to prove the purge", len(before))
+	}
+
+	if err := actions.ScheduleWorkspaceDeletion(client.Context(), workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	client.Travel(31 * 24 * time.Hour)
+	if _, err := actions.PurgeWorkspaces(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if left := rowsLeft(); len(left) > 0 {
+		t.Errorf("rows survived the purge: %v", left)
 	}
 }

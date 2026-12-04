@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,14 +20,17 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/notificationtest"
 	"go.laravel.com/queuetest"
+	"go.laravel.com/webtest"
 
 	"app/actions"
+	"app/automations"
 	"app/database/factories"
 	"app/mails"
 	"app/models"
 	"app/notifications"
 	"app/reach"
 	"app/telegram"
+	"app/tenancy"
 	"app/tests"
 )
 
@@ -631,4 +635,242 @@ func TestEveryEmailPreviewRendersAndNoneInProduction(t *testing.T) {
 	production := tests.New(t, laraveltest.Env(map[string]string{"APP_ENV": "production", "APP_DEBUG": "false", "APP_URL": "http://example.com"}))
 	production.Get("/dev/mail").AssertNotFound()
 	production.Get("/dev/mail/" + names[0][1]).AssertNotFound()
+}
+
+func inAppNotices(t *testing.T, client *laraveltest.Client, workspace models.Workspace, user models.User) []models.Notification {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Notification, error) {
+		return model.Query[models.Notification]().WhereEq("workspace_id", workspace.ID).WhereEq("user_id", user.ID).OrderBy("created_at").Get(ctx)
+	})
+}
+
+func TestAHandedOverDealArrivesInTheAppAndOpensWhereItPoints(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	stage := tests.Stages(t, client, workspace)[0]
+
+	client.ActingAs(&owner).Post("/deals", url.Values{
+		"title": {"Fleet tracking"}, "pipeline_stage_id": {stage.ID.String()}, "owner_id": {member.ID.String()},
+	}).AssertRedirectContains("/deals/")
+	emails.AssertQueuedTimes[mails.DealAssignedEmail](1)
+
+	notices := inAppNotices(t, client, workspace, member)
+	if len(notices) != 1 || notices[0].Kind != "deal_assigned" || !strings.Contains(notices[0].Title, "Fleet tracking") {
+		t.Fatalf("notices = %+v", notices)
+	}
+	client.ActingAs(&member).Get("/activities").AssertProp("unread", float64(1))
+	client.ActingAs(&member).Get("/notifications").AssertInertia("notifications/Index").
+		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("notifications", 1) })
+	client.ActingAs(&owner).Post("/notifications/"+notices[0].ID.String()+"/reading", nil).AssertNotFound()
+
+	client.WithoutRedirects().ActingAs(&member).Post("/notifications/"+notices[0].ID.String()+"/reading", nil).
+		AssertRedirectContains("/workspaces/" + workspace.ID.String() + "/open?to=%2Fdeals%2F")
+	client.ActingAs(&member).Get("/activities").AssertProp("unread", float64(0))
+}
+
+func TestEachPersonChoosesHowTheyHearAboutEachKind(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	stage := tests.Stages(t, client, workspace)[0]
+	handOver := func(title string) {
+		client.ActingAs(&owner).Post("/deals", url.Values{
+			"title": {title}, "pipeline_stage_id": {stage.ID.String()}, "owner_id": {member.ID.String()},
+		}).AssertRedirectContains("/deals/")
+	}
+
+	client.ActingAs(&member).From("/account").Put("/notification-preferences", url.Values{"kind": {"deal_assigned"}, "in_app": {"1"}, "email": {"0"}}).
+		AssertRedirectBack()
+	handOver("In the app only")
+	emails.AssertQueuedTimes[mails.DealAssignedEmail](0)
+	if notices := inAppNotices(t, client, workspace, member); len(notices) != 1 {
+		t.Fatalf("got %d notices, want 1", len(notices))
+	}
+
+	client.ActingAs(&member).From("/account").Put("/notification-preferences", url.Values{"kind": {"deal_assigned"}, "in_app": {"0"}, "email": {"1"}}).
+		AssertRedirectBack()
+	handOver("By email only")
+	emails.AssertQueuedTimes[mails.DealAssignedEmail](1)
+	if notices := inAppNotices(t, client, workspace, member); len(notices) != 1 {
+		t.Fatalf("got %d notices after switching the app off, want still 1", len(notices))
+	}
+
+	client.ActingAs(&member).From("/account").Put("/notification-preferences", url.Values{"kind": {"task_digest"}, "in_app": {"1"}, "email": {"0"}}).
+		AssertRedirectBack()
+	client.ActingAs(&member).From("/account").Put("/notification-preferences", url.Values{"kind": {"gossip"}}).AssertInvalid("kind")
+	client.ActingAs(&member).Get("/account").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Where("notifications", func(list []any) bool {
+			for _, item := range list {
+				entry := item.(map[string]any)
+				if entry["kind"] == "task_digest" {
+					return entry["in_app"] == false && entry["email"] == false
+				}
+			}
+			return false
+		})
+	})
+	client.ActingAs(&owner).Get("/account").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Where("notifications", func(list []any) bool { return list[0].(map[string]any)["email"] == true })
+	})
+}
+
+func TestStalledDealsOverdueTasksAndDeclinedQuotesReachTheirPeople(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	stage := tests.Stages(t, client, workspace)[0]
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.PipelineStage, error) {
+		return stage, model.Update(ctx, &stage, db.Values{"rot_days": int16(3)})
+	})
+	deal := tests.Deal(t, client, workspace, member, "Quiet deal", 5_000, nil)
+	client.ActingAs(&member).From("/activities").Post("/activities", url.Values{
+		"kind": {"task"}, "subject": {"Send the proposal"}, "due_at": {client.Now().Add(24 * time.Hour).Format("2006-01-02T15:04")},
+	}).AssertRedirectBackWithoutErrors()
+
+	client.Travel(4 * 24 * time.Hour)
+	if err := automations.DetectStalled(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	kinds := func(user models.User) []string {
+		var list []string
+		for _, notice := range inAppNotices(t, client, workspace, user) {
+			list = append(list, notice.Kind)
+		}
+		return list
+	}
+	if got := kinds(member); !slices.Contains(got, "deal_stalled") || !slices.Contains(got, "task_overdue") {
+		t.Errorf("the member was told %v", got)
+	}
+	emails.AssertQueuedTimes[mails.NoticeEmail](0)
+
+	quote := draftQuote(t, client, owner, workspace, deal)
+	client.ActingAs(&owner).Post("/quotes/"+quote.ID.String()+"/lines", url.Values{"name": {"Setup"}, "quantity": {"1"}, "unit_price": {"5000"}})
+	client.ActingAs(&owner).From("/quotes/"+quote.ID.String()).Post("/quotes/"+quote.ID.String()+"/sending", nil).AssertRedirectBack()
+	token := tests.Scoped(t, client, workspace, func(ctx context.Context) (string, error) {
+		sent, err := model.Find[models.Quote](ctx, quote.ID)
+		return sent.PublicToken.Value, err
+	})
+	client.NewBrowser().From("/q/"+token).Post("/q/"+token, url.Values{"decision": {"decline"}, "reason": {"Too expensive"}}).AssertRedirectBack()
+	for _, who := range []models.User{owner, member} {
+		if got := kinds(who); !slices.Contains(got, "quote_answered") {
+			t.Errorf("%s was not told the quote was declined: %v", who.Name, got)
+		}
+	}
+}
+
+func TestMentionsInANoteTellThePersonOnce(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	achieng := tests.MemberOf(t, client, workspace, models.RoleMember)
+	baraka := tests.MemberOf(t, client, workspace, models.RoleMember)
+	twin := tests.MemberOf(t, client, workspace, models.RoleMember)
+	for user, name := range map[*models.User]string{&achieng: "Achieng Odhiambo", &baraka: "Baraka Otieno", &twin: "Baraka Mwangi"} {
+		if err := model.Update(client.Context(), user, db.Values{"name": name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 1_000, nil)
+	note := url.Values{"kind": {"note"}, "subject": {"Pricing"}, "body": {"@achieng can you call them? @baraka too."}, "deal_id": {deal.ID.String()}}
+
+	client.ActingAs(&owner).From("/deals/"+deal.ID.String()).Post("/activities", note).AssertRedirectBackWithoutErrors()
+	notices := inAppNotices(t, client, workspace, achieng)
+	if len(notices) != 1 || notices[0].Kind != "mention" || !strings.Contains(notices[0].Title, owner.Name) {
+		t.Fatalf("achieng got %+v", notices)
+	}
+	if got := inAppNotices(t, client, workspace, baraka); len(got) != 0 {
+		t.Errorf("an ambiguous @baraka told %d people", len(got))
+	}
+	emails.AssertQueuedTimes[mails.NoticeEmail](1)
+
+	activity := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("subject", "Pricing").First(ctx)
+	})
+	note.Set("body", "@achieng can you call them? Adding @baraka.otieno.")
+	client.ActingAs(&owner).From("/deals/"+deal.ID.String()).Put("/activities/"+activity.ID.String(), note).AssertRedirectBackWithoutErrors()
+	if got := inAppNotices(t, client, workspace, achieng); len(got) != 1 {
+		t.Errorf("editing the note told achieng again: %d notices", len(got))
+	}
+	if got := inAppNotices(t, client, workspace, baraka); len(got) != 1 {
+		t.Errorf("@baraka.otieno told baraka %d times, want 1", len(got))
+	}
+}
+
+func TestReadNotificationsArePrunedAfterNinetyDays(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		read := date.Now(ctx)
+		for _, notice := range []models.Notification{
+			{WorkspaceID: workspace.ID, UserID: owner.ID, Kind: "deal_won", Title: "Read", URL: "/", ReadAt: &read},
+			{WorkspaceID: workspace.ID, UserID: owner.ID, Kind: "deal_won", Title: "Unread", URL: "/"},
+		} {
+			if err := model.Create(ctx, &notice); err != nil {
+				return 0, err
+			}
+		}
+		return 2, nil
+	})
+
+	client.Travel(91 * 24 * time.Hour)
+	if err := notifications.PruneNotifications(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if left := inAppNotices(t, client, workspace, owner); len(left) != 1 || left[0].Title != "Unread" {
+		t.Errorf("after pruning, left = %+v", left)
+	}
+}
+
+func TestNotificationsFromEveryWorkspaceReachThePersonWhereverTheyAre(t *testing.T) {
+	client := tests.New(t)
+	owner, acme := tests.OwnerWithWorkspace(t, client, "Acme")
+	boss, globex := tests.OwnerWithWorkspace(t, client, "Globex")
+	tests.Scoped(t, client, globex, func(ctx context.Context) (models.Membership, error) {
+		seat := models.Membership{WorkspaceID: globex.ID, UserID: owner.ID, Role: models.RoleMember}
+		return seat, model.Create(ctx, &seat)
+	})
+	stage := tests.Stages(t, client, globex)[0]
+	client.ActingAs(&boss).Post("/deals", url.Values{
+		"title": {"Globex fleet"}, "pipeline_stage_id": {stage.ID.String()}, "owner_id": {owner.ID.String()},
+	}).AssertRedirectContains("/deals/")
+	tests.Scoped(t, client, acme, func(ctx context.Context) (models.Workspace, error) {
+		return acme, tenancy.SwitchTo(ctx, owner.ID, acme.ID)
+	})
+
+	client.ActingAs(&owner).Get("/activities").AssertProp("tenant.name", "Acme").AssertProp("unread", float64(1))
+	client.ActingAs(&owner).Get("/notifications").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("notifications", 1).Equals("notifications.0.workspace", "Globex").Equals("workspaces", float64(2))
+	})
+	notice := inAppNotices(t, client, globex, owner)[0]
+	client.WithoutRedirects().ActingAs(&owner).Post("/notifications/"+notice.ID.String()+"/reading", nil).
+		AssertRedirectContains("/workspaces/" + globex.ID.String() + "/open")
+	client.ActingAs(&owner).Get("/activities").AssertProp("unread", float64(0))
+
+	client.ActingAs(&boss).Post("/deals", url.Values{
+		"title": {"Globex trucks"}, "pipeline_stage_id": {stage.ID.String()}, "owner_id": {owner.ID.String()},
+	}).AssertRedirectContains("/deals/")
+	client.ActingAs(&owner).From("/notifications").Post("/notifications/reading", nil).AssertRedirectBack()
+	client.ActingAs(&owner).Get("/activities").AssertProp("unread", float64(0))
+}
+
+func TestAMentionHandleDropsPunctuationFromTheName(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	brian := tests.MemberOf(t, client, workspace, models.RoleMember)
+	if err := model.Update(client.Context(), &brian, db.Values{"name": "Brian O'Neill"}); err != nil {
+		t.Fatal(err)
+	}
+
+	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+		"kind": {"note"}, "subject": {"Renewal"}, "body": {"Over to @brian.oneill for the renewal."},
+	}).AssertRedirectBackWithoutErrors()
+
+	if got := inAppNotices(t, client, workspace, brian); len(got) != 1 || got[0].Kind != "mention" {
+		t.Errorf("Brian O'Neill got %+v", got)
+	}
 }

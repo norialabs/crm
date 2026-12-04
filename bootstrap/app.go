@@ -29,6 +29,7 @@ import (
 	"app/listeners"
 	"app/models"
 	"app/money"
+	"app/notifications"
 	"app/resources"
 	"app/routes"
 	"app/services"
@@ -40,6 +41,7 @@ func Options() laravel.Options {
 	var proxies []string
 	automations.Assist = assistant.Assist
 	automations.Consented = outreachAllowed
+	tenancy.Unread = notifications.Unread
 
 	return laravel.Options{
 		Configure: func(cfg *config.Config, env *config.Env) {

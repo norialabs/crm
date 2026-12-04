@@ -7,6 +7,7 @@ import (
 
 	"go.laravel.com/auth"
 	"go.laravel.com/crypt"
+	"go.laravel.com/model"
 )
 
 type User struct {
@@ -22,8 +23,9 @@ type User struct {
 	TwoFactorConfirmedAt   *time.Time                 `json:"two_factor_confirmed_at"`
 	TwoFactorLastStep      *int64                     `json:"-"`
 
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	RetiredAt *time.Time `json:"-"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 func CurrentUser(ctx context.Context) *User {
@@ -59,4 +61,32 @@ type Passkey struct {
 	LastUsedAt   *time.Time `json:"last_used_at"`
 	CreatedAt    time.Time  `json:"created_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+type Notification struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	UserID      uuid.UUID  `json:"user_id"`
+	Kind        string     `json:"kind"`
+	Title       string     `json:"title"`
+	Body        *string    `json:"body"`
+	URL         string     `json:"url" db:"url"`
+	ReadAt      *time.Time `json:"read_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+func UnreadNotifications(q *model.Builder[Notification]) *model.Builder[Notification] {
+	return q.WhereNull("read_at")
+}
+
+type NotificationPreference struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Kind        string    `json:"kind"`
+	InApp       bool      `json:"in_app" db:"in_app"`
+	Email       bool      `json:"email"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }

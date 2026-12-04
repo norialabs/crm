@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -18,14 +19,17 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/events"
 	"app/handlers/access"
 	"app/handlers/accounts"
 	"app/handlers/activities"
 	"app/handlers/deals"
 	"app/handlers/lookups"
+	"app/handlers/messages"
 	"app/handlers/partners"
 	"app/handlers/products"
+	"app/handlers/quotes"
 	"app/handlers/records"
 	"app/models"
 	"app/money"
@@ -98,6 +102,9 @@ func tenantOf(ctx context.Context, token models.APIToken) (tenancy.Tenant, model
 	workspace, err := model.Find[models.Workspace](ctx, token.WorkspaceID)
 	if err != nil {
 		return tenancy.Tenant{}, models.User{}, err
+	}
+	if workspace.Closing() {
+		return tenancy.Tenant{}, models.User{}, tenancy.ErrClosing
 	}
 
 	membership, err := tenancy.RunValue(ctx, token.WorkspaceID, func(ctx context.Context) (models.Membership, error) {
@@ -1078,4 +1085,447 @@ func fieldIDs(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, 
 	}
 
 	return keyed, nil
+}
+
+func UpdateActivity(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "activity")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	current, err := activities.Find(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form := activities.ActivityForm{
+		Kind: current.Kind, Subject: current.Subject, Body: current.Body, AssigneeID: current.AssigneeID,
+		DealID: current.DealID, OrganizationID: current.OrganizationID, ContactID: current.ContactID, PartnerID: current.PartnerID,
+		Done: current.CompletedAt != nil,
+	}
+	if current.DueAt != nil {
+		due := activities.LocalAt(*current.DueAt, tenant.Timezone)
+		form.DueAt = &due
+	}
+	form, _, err = merged(r, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	activity, err := activities.Edit(r, tenant, id, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": activity})
+}
+
+func DeleteProduct(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "product")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if _, err := products.Archive(r, tenant, id, true); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+func ListDealProducts(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	lines, err := deals.Lines(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": lines})
+}
+
+func CreateDealProduct(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[deals.Line]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	line, err := deals.AddLine(r, tenant, id, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": line}).WithStatus(http.StatusCreated)
+}
+
+func UpdateDealProduct(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+	lineID, err := lookups.RouteID(r, "line")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	lines, err := deals.Lines(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+	index := slices.IndexFunc(lines, func(line models.DealProduct) bool { return line.ID == lineID })
+	if index < 0 {
+		return web.Abort(http.StatusNotFound)
+	}
+	current := lines[index]
+
+	price := majorOf(current.UnitPriceMinor, current.Currency)
+	discount := percentOf(current.DiscountBps)
+	form, _, err := merged(r, deals.Line{ProductID: current.ProductID, Quantity: current.Quantity, UnitPrice: &price, DiscountPercent: &discount})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	line, err := deals.EditLine(r, tenant, id, lineID, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": line})
+}
+
+func DeleteDealProduct(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+	lineID, err := lookups.RouteID(r, "line")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := deals.RemoveLine(r, tenant, id, lineID); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+func ListQuotes(r *web.Request) *web.Response {
+	tenant, query, err := page(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
+		return since(model.Query[models.Quote]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveQuotes), query).
+			When(query.Deal != nil, func(q *model.Builder[models.Quote]) *model.Builder[models.Quote] {
+				return q.WhereEq("deal_id", *query.Deal)
+			}).
+			When(query.Status != nil, func(q *model.Builder[models.Quote]) *model.Builder[models.Quote] {
+				return q.WhereEq("status", *query.Status)
+			}).
+			OrderByDesc("number").
+			OrderByDesc("id").
+			Paginate(ctx, r.Page(query.PerPage))
+	})
+}
+
+func showQuote(r *web.Request, tenant tenancy.Tenant, id uuid.UUID, status int) *web.Response {
+	quote, err := quotes.Load(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": quote, "reference": quote.Reference()}).WithStatus(status)
+}
+
+func ShowQuote(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return showQuote(r, tenant, id, http.StatusOK)
+}
+
+func CreateQuote(r *web.Request) *web.Response {
+	tenant, dealID, err := subject(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	quote, err := quotes.Draft(r, tenant, dealID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return showQuote(r, tenant, quote.ID, http.StatusCreated)
+}
+
+func UpdateQuote(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	current, err := quotes.Load(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+	tax := percentOf(current.TaxBps)
+	discount := majorOf(current.DiscountMinor, current.Currency)
+	form, _, err := merged(r, quotes.QuoteDetails{
+		Title: current.Title, ValidUntil: current.ValidUntil, TaxPercent: &tax, Discount: &discount, Notes: current.Notes, Terms: current.Terms,
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if _, err := quotes.Edit(r, tenant, id, form); err != nil {
+		return web.Fail(err)
+	}
+
+	return showQuote(r, tenant, id, http.StatusOK)
+}
+
+func DeleteQuote(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if _, err := quotes.Remove(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+func CreateQuoteLine(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[quotes.LineForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if _, err := quotes.AddLine(r, tenant, id, form); err != nil {
+		return web.Fail(err)
+	}
+
+	return showQuote(r, tenant, id, http.StatusCreated)
+}
+
+func UpdateQuoteLine(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+	lineID, err := lookups.RouteID(r, "line")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	current, err := quotes.Load(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+	index := slices.IndexFunc(current.Lines, func(line models.QuoteLine) bool { return line.ID == lineID })
+	if index < 0 {
+		return web.Abort(http.StatusNotFound)
+	}
+	line := current.Lines[index]
+	price := majorOf(line.UnitPriceMinor, line.Currency)
+	discount := percentOf(line.DiscountBps)
+	form, _, err := merged(r, quotes.LineForm{
+		ProductID: line.ProductID, Name: &line.Name, Description: line.Description, Quantity: line.Quantity,
+		UnitPrice: &price, DiscountPercent: &discount,
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if _, err := quotes.EditLine(r, tenant, id, lineID, form); err != nil {
+		return web.Fail(err)
+	}
+
+	return showQuote(r, tenant, id, http.StatusOK)
+}
+
+func DeleteQuoteLine(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+	lineID, err := lookups.RouteID(r, "line")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if _, err := quotes.RemoveLine(r, tenant, id, lineID); err != nil {
+		return web.Fail(err)
+	}
+
+	return showQuote(r, tenant, id, http.StatusOK)
+}
+
+func SendQuote(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[quotes.Sending]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	quote, link, err := quotes.Publish(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if form.Email != nil {
+		if err := quotes.Mail(r, tenant, quote, link, *models.CurrentUser(r), *form.Email, form.Message); err != nil {
+			return web.Fail(err)
+		}
+	}
+
+	return web.JSON(map[string]any{"data": quote, "reference": quote.Reference(), "link": link})
+}
+
+func ReviseQuote(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	revised, err := quotes.Redraft(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return showQuote(r, tenant, revised.ID, http.StatusCreated)
+}
+
+func ListCommissions(r *web.Request) *web.Response {
+	tenant, query, err := page(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
+		return since(model.Query[models.Commission]().WhereEq("workspace_id", tenant.WorkspaceID), query).
+			When(query.Partner != nil, func(q *model.Builder[models.Commission]) *model.Builder[models.Commission] {
+				return q.WhereEq("partner_id", *query.Partner)
+			}).
+			When(query.Deal != nil, func(q *model.Builder[models.Commission]) *model.Builder[models.Commission] {
+				return q.WhereEq("deal_id", *query.Deal)
+			}).
+			When(query.Status != nil, func(q *model.Builder[models.Commission]) *model.Builder[models.Commission] {
+				return q.WhereEq("status", *query.Status)
+			}).
+			OrderByDesc("created_at").
+			OrderByDesc("id").
+			Paginate(ctx, r.Page(query.PerPage))
+	})
+}
+
+func UpdateCommission(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "commission")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[partners.Transition]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	commission, err := partners.Settle(r, tenant, id, form)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": commission})
+}
+
+func ListMessages(r *web.Request) *web.Response {
+	tenant, query, err := page(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
+		filtered := since(model.Query[models.Message]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveMessages), query)
+		for column, value := range map[string]*uuid.UUID{
+			"deal_id": query.Deal, "contact_id": query.Contact, "organization_id": query.Organization, "partner_id": query.Partner,
+		} {
+			if value != nil {
+				filtered = filtered.WhereEq(column, *value)
+			}
+		}
+
+		return filtered.OrderByDesc("sent_at").OrderByDesc("id").Paginate(ctx, r.Page(query.PerPage))
+	})
+}
+
+func SendMessage(entity models.Entity) func(*web.Request) *web.Response {
+	return func(r *web.Request) *web.Response {
+		tenant, id, err := subject(r, "record")
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		form, err := r.Validate[messages.Outgoing]()
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		message, err := messages.Send(r, tenant, entity, id, form)
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		return web.JSON(map[string]any{"data": message}).WithStatus(http.StatusCreated)
+	}
+}
+
+func Restore(entity models.Entity) func(*web.Request) *web.Response {
+	return func(r *web.Request) *web.Response {
+		tenant, id, err := subject(r, "record")
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		err = tenant.Scope(r, func(ctx context.Context) error {
+			return actions.Restore(ctx, tenant.WorkspaceID, entity, id, tenant.UserID, tenant.Role.CanManageWorkspace())
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+
+		return web.NoContent()
+	}
+}
+
+func ListTags(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	tags, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.Tag, error) {
+		return records.Tags(ctx, tenant)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"data": tags})
 }

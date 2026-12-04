@@ -24,6 +24,7 @@ import (
 	"app/handlers/mailpreviews"
 	"app/handlers/mcp"
 	"app/handlers/messages"
+	notificationhandlers "app/handlers/notifications"
 	"app/handlers/partners"
 	"app/handlers/pipelines"
 	"app/handlers/portal"
@@ -76,6 +77,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 	})
 
 	route.Get("/q/{token}", quotes.ShowPublic)
+	route.Get("/q/{token}/pdf", quotes.DownloadPublicDocument)
 	route.Post("/q/{token}", quotes.AnswerPublic)
 
 	route.Get("/invitations/{token}", workspaces.ShowInvitation)
@@ -88,6 +90,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/workspaces", workspaces.Store)
 		route.Post("/workspaces/{workspace}/switch", workspaces.Switch)
 		route.Get("/workspaces/{workspace}/open", workspaces.Open)
+		route.Post("/workspaces/{workspace}/keeping", workspaces.Keep)
 
 		route.Middleware(web.MiddlewareFunc(tenancy.Resolve)).Group(workspaceRoutes)
 	})
@@ -116,6 +119,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/deals/{deal}/quotes", quotes.Store)
 	route.Get("/quotes/{quote}", quotes.Show)
 	route.Get("/quotes/{quote}/print", quotes.Print)
+	route.Get("/quotes/{quote}/pdf", quotes.DownloadDocument)
 	route.Put("/quotes/{quote}", quotes.Update)
 	route.Delete("/quotes/{quote}", quotes.Destroy)
 	route.Post("/quotes/{quote}/lines", quotes.StoreLine)
@@ -171,6 +175,7 @@ func workspaceRoutes(route *routing.Router) {
 
 	route.Get("/account", authhandlers.ShowAccount)
 	route.Put("/account", authhandlers.UpdateAccount)
+	route.Delete("/account", authhandlers.DestroyAccount)
 	route.Put("/account/password", authhandlers.SetPassword)
 	route.Delete("/account/password", authhandlers.RemovePassword)
 	route.Delete("/account/identities/{identity}", authhandlers.UnlinkIdentity)
@@ -189,6 +194,8 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/telegram-test", workspaces.StoreTelegramTest)
 	route.Put("/members/{member}", workspaces.UpdateMember)
 	route.Delete("/members/{member}", workspaces.DestroyMember)
+	route.Post("/members/{member}/ownership", workspaces.HandOver)
+	route.Delete("/workspace", workspaces.Destroy)
 	route.Post("/invitations", workspaces.StoreInvitation)
 	route.Delete("/invitations/{invitation}", workspaces.DestroyInvitation)
 
@@ -204,6 +211,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/records/{entity}/{record}/ai/summary", assistant.Summarize)
 	route.Post("/records/{entity}/{record}/ai/draft", assistant.Draft)
 	route.Post("/records/{entity}/{record}/ai/notes", assistant.Notes)
+	route.Post("/deals/{deal}/ai/health", assistant.AssessHealth)
 	route.Post("/organizations/{organization}/enrichment", assistant.Enrich)
 	route.Post("/ask", assistant.Ask).Timeout(3 * time.Minute)
 	route.Put("/ai", assistant.UpdateSettings)
@@ -215,11 +223,18 @@ func workspaceRoutes(route *routing.Router) {
 	route.Delete("/portal-users/{portal_user}", portal.Revoke)
 	route.Put("/registrations/{registration}", portal.Decide)
 	route.Get("/inbox", messages.Inbox)
+	route.Get("/notifications", notificationhandlers.Index)
+	route.Post("/notifications/reading", notificationhandlers.ReadAll)
+	route.Post("/notifications/{notification}/reading", notificationhandlers.Read)
+	route.Put("/notification-preferences", notificationhandlers.UpdatePreference)
 	route.Post("/records/{entity}/{record}/messages", messages.Store)
 	route.Get("/mailboxes/{provider}/connect", messages.Connect)
 	route.Post("/mailboxes/{mailbox}/sync", messages.SyncNow)
 	route.Delete("/mailboxes/{mailbox}", messages.Disconnect)
 	route.Put("/messaging", messages.UpdateSettings)
+	route.Post("/booking-connections", messages.ConnectBooking)
+	route.Delete("/booking-connections", messages.DisconnectBooking)
+	route.Get("/booking-links", messages.BookingLinks)
 	route.Get("/search", records.Search)
 	route.Get("/duplicates", records.ShowDuplicates)
 	route.Post("/merges", records.StoreMerge)
@@ -274,6 +289,7 @@ func workspaceRoutes(route *routing.Router) {
 
 func Bare(route *routing.Router, cfg *config.Config) {
 	route.Post("/hooks/reach/{workspace}", messages.ReachHook)
+	route.Post("/hooks/calcom/{workspace}/{connection}", messages.CalcomHook)
 	route.Get("/mcp", mcp.Refuse)
 	route.Middleware(api.Authenticate(events.SourceMCP, models.AbilityRead, models.AbilityWrite)).Post("/mcp", mcp.Handle)
 

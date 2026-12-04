@@ -37,6 +37,9 @@ func createSchemaGuards(ctx context.Context) error {
 		`CREATE EXTENSION IF NOT EXISTS btree_gin`,
 		`CREATE FUNCTION reject_append_only_change() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
+            IF TG_OP = 'DELETE' AND OLD.workspace_id::text = current_setting('app.purging_workspace', true) THEN
+                RETURN OLD;
+            END IF;
             RAISE EXCEPTION '% is append-only', TG_TABLE_NAME USING ERRCODE = 'restrict_violation';
         END
     $$`,

@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 
+	"app/calcom"
 	"app/events"
 	"app/mailboxes"
 	"app/models"
@@ -176,11 +177,18 @@ func RecordMeeting(ctx context.Context, connection models.MailboxConnection, eve
 		subject = "Meeting"
 	}
 
+	var ends *time.Time
+	if event.End.After(start) {
+		end := event.End
+		ends = &end
+	}
+
 	if found {
 		return true, model.Update(ctx, &existing, db.Values{
 			"subject":      subject,
 			"body":         optional(clipText(event.Description, 10000)),
 			"due_at":       start,
+			"ends_at":      ends,
 			"completed_at": completed,
 			"deleted_at":   nil,
 		})
@@ -192,6 +200,7 @@ func RecordMeeting(ctx context.Context, connection models.MailboxConnection, eve
 		Subject:        subject,
 		Body:           optional(clipText(event.Description, 10000)),
 		DueAt:          &start,
+		EndsAt:         ends,
 		CompletedAt:    completed,
 		AssigneeID:     &connection.UserID,
 		CreatorID:      connection.UserID,
@@ -383,4 +392,188 @@ func stopSequencesOnReply(ctx context.Context, workspaceID, contactID uuid.UUID)
 		date.Now(ctx), workspaceID, contactID)
 
 	return err
+}
+
+const BookingSource = "calcom"
+
+type BookingOutcome struct {
+	Activity models.Activity
+	Contact  models.Contact
+	Kind     string
+}
+
+func RecordBooking(ctx context.Context, connection models.BookingConnection, event calcom.Event) (*BookingOutcome, error) {
+	ctx = events.As(ctx, nil, events.SourceSync)
+	booking := event.Payload
+	if booking.UID == "" {
+		return nil, nil
+	}
+
+	find := func(uid string) (models.Activity, bool, error) {
+		if uid == "" {
+			return models.Activity{}, false, nil
+		}
+		found, err := model.Query[models.Activity]().
+			WhereEq("workspace_id", connection.WorkspaceID).
+			WhereEq("source", BookingSource).
+			WhereEq("external_id", uid).
+			First(ctx)
+		if db.IsNotFound(err) {
+			return found, false, nil
+		}
+
+		return found, err == nil, err
+	}
+
+	existing, found, err := find(booking.UID)
+	if err != nil {
+		return nil, err
+	}
+	if !found && event.Trigger == "BOOKING_RESCHEDULED" {
+		if existing, found, err = find(booking.RescheduleUID); err != nil {
+			return nil, err
+		}
+	}
+
+	switch event.Trigger {
+	case "BOOKING_CANCELLED", "BOOKING_REJECTED":
+		if !found || existing.DeletedAt != nil {
+			return nil, nil
+		}
+		note := "Cancelled in Cal.com."
+		if booking.CancellationReason != "" {
+			note = "Cancelled in Cal.com: " + booking.CancellationReason
+		}
+		err := model.Update(ctx, &existing, db.Values{"body": optional(appendLine(existing.Body, note)), "deleted_at": date.Now(ctx)})
+		return &BookingOutcome{Activity: existing, Kind: "cancelled"}, err
+	case "BOOKING_NO_SHOW_UPDATED":
+		if !found {
+			return nil, nil
+		}
+		err := model.Update(ctx, &existing, db.Values{"body": optional(appendLine(existing.Body, "Marked as a no-show in Cal.com."))})
+		return nil, err
+	case "BOOKING_CREATED", "BOOKING_RESCHEDULED":
+	default:
+		return nil, nil
+	}
+
+	guest, ok := booking.Guest()
+	if !ok {
+		return nil, nil
+	}
+	contact, err := bookingContact(ctx, connection, guest)
+	if err != nil {
+		return nil, err
+	}
+	linked, err := linkContact(ctx, connection.WorkspaceID, contact)
+	if err != nil {
+		return nil, err
+	}
+
+	start, end := booking.StartTime.UTC(), booking.EndTime.UTC()
+	var completed *time.Time
+	if end.Before(date.Now(ctx)) {
+		completed = &end
+	}
+	var ends *time.Time
+	if end.After(start) {
+		ends = &end
+	}
+	subject := clipText(strings.TrimSpace(booking.Title), 256)
+	if subject == "" {
+		subject = "Booked meeting"
+	}
+	var lines []string
+	for _, line := range []string{booking.Description, booking.AdditionalNotes} {
+		if strings.TrimSpace(line) != "" {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	if place := cmpOr(booking.Metadata.VideoCallURL, booking.Location); place != "" {
+		lines = append(lines, "Where: "+place)
+	}
+	body := optional(clipText(strings.Join(lines, "\n\n"), 10000))
+
+	if found {
+		kind := "rescheduled"
+		if event.Trigger == "BOOKING_CREATED" {
+			kind = ""
+		}
+		err := model.Update(ctx, &existing, db.Values{
+			"subject": subject, "body": body, "due_at": start, "ends_at": ends, "completed_at": completed,
+			"external_id": booking.UID, "deleted_at": nil,
+		})
+		if kind == "" {
+			return nil, err
+		}
+		return &BookingOutcome{Activity: existing, Contact: contact, Kind: kind}, err
+	}
+
+	uid := booking.UID
+	source := BookingSource
+	activity := models.Activity{
+		WorkspaceID:    connection.WorkspaceID,
+		Kind:           models.ActivityMeeting,
+		Subject:        subject,
+		Body:           body,
+		DueAt:          &start,
+		EndsAt:         ends,
+		CompletedAt:    completed,
+		AssigneeID:     &connection.UserID,
+		CreatorID:      connection.UserID,
+		DealID:         linked.dealID,
+		OrganizationID: linked.organizationID,
+		ContactID:      linked.contactID,
+		PartnerID:      linked.partnerID,
+		Source:         &source,
+		ExternalID:     &uid,
+	}
+	if err := model.Create(ctx, &activity); err != nil {
+		return nil, err
+	}
+
+	return &BookingOutcome{Activity: activity, Contact: contact, Kind: "booked"}, nil
+}
+
+func bookingContact(ctx context.Context, connection models.BookingConnection, guest calcom.Person) (models.Contact, error) {
+	email := strings.ToLower(strings.TrimSpace(guest.Email))
+	found, err := contactsByEmail(ctx, connection.WorkspaceID, []string{email})
+	if err != nil {
+		return models.Contact{}, err
+	}
+	if len(found) > 0 {
+		return found[0], nil
+	}
+
+	first, last, _ := strings.Cut(strings.TrimSpace(guest.Name), " ")
+	if first == "" {
+		first, _, _ = strings.Cut(email, "@")
+	}
+	contact := models.Contact{
+		WorkspaceID: connection.WorkspaceID,
+		FirstName:   clipText(first, 128),
+		LastName:    optional(clipText(strings.TrimSpace(last), 128)),
+		Email:       &email,
+		OwnerID:     &connection.UserID,
+	}
+
+	return contact, model.Create(ctx, &contact)
+}
+
+func appendLine(text *string, line string) string {
+	if text == nil || strings.TrimSpace(*text) == "" {
+		return line
+	}
+
+	return *text + "\n\n" + line
+}
+
+func cmpOr(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+
+	return ""
 }

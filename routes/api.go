@@ -55,5 +55,33 @@ func API(route *routing.Router, cfg *config.Config) {
 			route.Get("/activities/{activity}", api.ShowActivity)
 			route.Post("/activities/{activity}/completion", api.CompleteActivity)
 			route.Delete("/activities/{activity}", api.DeleteActivity)
+			route.Patch("/activities/{activity}", api.UpdateActivity)
+			route.Delete("/products/{product}", api.DeleteProduct)
+			route.Get("/deals/{deal}/products", api.ListDealProducts)
+			route.Post("/deals/{deal}/products", api.CreateDealProduct)
+			route.Patch("/deals/{deal}/products/{line}", api.UpdateDealProduct)
+			route.Delete("/deals/{deal}/products/{line}", api.DeleteDealProduct)
+			route.Get("/quotes", api.ListQuotes)
+			route.Post("/deals/{deal}/quotes", api.CreateQuote)
+			route.Get("/quotes/{quote}", api.ShowQuote)
+			route.Patch("/quotes/{quote}", api.UpdateQuote)
+			route.Delete("/quotes/{quote}", api.DeleteQuote)
+			route.Post("/quotes/{quote}/lines", api.CreateQuoteLine)
+			route.Patch("/quotes/{quote}/lines/{line}", api.UpdateQuoteLine)
+			route.Delete("/quotes/{quote}/lines/{line}", api.DeleteQuoteLine)
+			route.Post("/quotes/{quote}/sending", api.SendQuote)
+			route.Post("/quotes/{quote}/revision", api.ReviseQuote)
+			route.Get("/commissions", api.ListCommissions)
+			route.Patch("/commissions/{commission}", api.UpdateCommission)
+			route.Get("/messages", api.ListMessages)
+			route.Get("/tags", api.ListTags)
+			for path, entity := range map[string]models.Entity{
+				"deals": models.EntityDeal, "organizations": models.EntityOrganization,
+				"contacts": models.EntityContact, "partners": models.EntityPartner,
+			} {
+				route.Post("/"+path+"/{record}/messages", api.SendMessage(entity))
+				route.Post("/"+path+"/{record}/restoration", api.Restore(entity))
+			}
+			route.Post("/activities/{record}/restoration", api.Restore(models.EntityActivity))
 		})
 }

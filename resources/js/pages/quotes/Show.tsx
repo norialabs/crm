@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Check, Copy, Copy as Duplicate, ExternalLink, Plus, Printer, Send, Trash2 } from 'lucide-react';
+import { Check, Copy, Copy as Duplicate, ExternalLink, FileDown, Plus, Printer, Send, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import {
     Badge,
@@ -65,6 +65,9 @@ export default function QuoteShow({ quote, reference, link, expired, products, c
                 }
                 actions={
                     <>
+                        <ButtonLink tone="ghost" icon={<FileDown />} href={`${base}/pdf`} download>
+                            PDF
+                        </ButtonLink>
                         <ButtonLink tone="ghost" icon={<Printer />} href={`${base}/print`}>
                             Print
                         </ButtonLink>

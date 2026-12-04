@@ -1,0 +1,12 @@
+{{template "mail.layout" . -}}
+
+{{define "preheader"}}Your account was deleted on {{.DeletedAt}}.{{end -}}
+
+{{define "content"}}
+{{template "title" "Your account is deleted"}}
+<p>Hi {{.Name}}, the Noria CRM account for {{.Email}} was deleted on {{.DeletedAt}}.</p>
+<p>Your name and address are gone from every workspace, the records you owned passed to an owner of each, and your sessions, passkeys and API tokens no longer work.</p>
+<p>If you did not do this, reply to this email straight away.</p>
+{{end -}}
+
+{{define "footer_note"}}Security email sent to {{.Email}}. It is the last one we send to this address.{{end -}}

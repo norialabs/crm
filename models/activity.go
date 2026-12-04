@@ -26,6 +26,8 @@ type Activity struct {
 	Subject          string       `json:"subject"`
 	Body             *string      `json:"body"`
 	DueAt            *time.Time   `json:"due_at"`
+	EndsAt           *time.Time   `json:"ends_at"`
+	InviteContact    bool         `json:"invite_contact" db:",default"`
 	CompletedAt      *time.Time   `json:"completed_at"`
 	AssigneeID       *uuid.UUID   `json:"assignee_id"`
 	CreatorID        uuid.UUID    `json:"creator_id"`

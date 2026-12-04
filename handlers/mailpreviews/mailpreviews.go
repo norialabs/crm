@@ -19,6 +19,9 @@ var previews = []string{
 	"sign-in-code",
 	"reset-password",
 	"password-changed",
+	"workspace-closing",
+	"notice",
+	"account-deleted",
 	"member-joined",
 	"deal-assigned",
 	"deal-won",
@@ -104,6 +107,24 @@ func preview(r *web.Request, name string) mail.Mailable {
 			Email:     "wanjiku@noria.co.ke",
 			ChangedAt: "2 Dec 2026, 16:20 UTC",
 			ResetURL:  urls.To(r, "/forgot-password"),
+		}
+	case "account-deleted":
+		return mails.AccountDeletedEmail{Name: "Wanjiku", Email: "wanjiku@noria.co.ke", DeletedAt: "3 Dec 2026, 16:20 UTC"}
+	case "notice":
+		return mails.NoticeEmail{
+			Name:      "Wanjiku",
+			Title:     "Baraka Otieno mentioned you",
+			Body:      "@wanjiku can you join the pricing call on Thursday?",
+			Workspace: "Acme",
+			URL:       urls.To(r, "/activities"),
+		}
+	case "workspace-closing":
+		return mails.WorkspaceClosingEmail{
+			Name:      "Wanjiku",
+			Requester: "Baraka Otieno",
+			Workspace: "Acme",
+			PurgeOn:   "2 Jan 2027",
+			URL:       urls.To(r, "/workspaces?all=1"),
 		}
 	case "member-joined":
 		return mails.MemberJoinedEmail{

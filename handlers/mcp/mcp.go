@@ -13,9 +13,11 @@ import (
 	"uuid"
 
 	"go.laravel.com/config"
+	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/ai"
 	"app/handlers/accounts"
 	"app/handlers/activities"
@@ -23,8 +25,13 @@ import (
 	"app/handlers/assistant"
 	"app/handlers/deals"
 	"app/handlers/lookups"
+	"app/handlers/messages"
+	"app/handlers/partners"
+	"app/handlers/products"
+	"app/handlers/quotes"
 	"app/handlers/records"
 	"app/models"
+	"app/money"
 	"app/tenancy"
 )
 
@@ -168,7 +175,7 @@ func choice(description string, values ...string) map[string]any {
 }
 
 var tools = []tool{
-	{Name: "search_crm", Title: "Search the CRM", Description: "Find deals, organizations, contacts, partners, products and activities by text.",
+	{Name: "search_crm", Title: "Search the CRM", Description: "Find deals, organizations, contacts, partners, products, notes and messages by words, and by meaning when the workspace is indexed.",
 		InputSchema: object([]string{"query"}, map[string]any{"query": text("Words to look for")})},
 	{Name: "list_deals", Title: "List deals", Description: "List deals with filters: status, owner, stage, close dates, minimum value, unhealthy only.",
 		InputSchema: object(nil, map[string]any{
@@ -210,6 +217,30 @@ var tools = []tool{
 		})},
 	{Name: "complete_task", Title: "Complete a task", writes: true, Description: "Mark a task done.",
 		InputSchema: object([]string{"task_id"}, map[string]any{"task_id": text("")})},
+	{Name: "update_task", Title: "Change a task", writes: true, Description: "Change a task's subject, notes or due time; only what you send changes.",
+		InputSchema: object([]string{"task_id"}, map[string]any{"task_id": text(""), "subject": text(""), "body": text(""), "due": text("Workspace local time, YYYY-MM-DDTHH:MM")})},
+	{Name: "add_deal_product", Title: "Add a product to a deal", writes: true, Description: "Add a catalogue product to a deal; the deal's value follows its products.",
+		InputSchema: object([]string{"deal_id", "product_id", "quantity"}, map[string]any{
+			"deal_id": text(""), "product_id": text("Product id from search_crm"), "quantity": map[string]any{"type": "integer", "minimum": 1},
+			"discount_percent": text("0 to 100"),
+		})},
+	{Name: "draft_quote", Title: "Draft a quote", writes: true, Description: "Draft a quote from a deal's products.",
+		InputSchema: object([]string{"deal_id"}, map[string]any{"deal_id": text("")})},
+	{Name: "send_quote", Title: "Send a quote", writes: true, Description: "Publish a quote's accept page, and email it when an address is given.",
+		InputSchema: object([]string{"quote_id"}, map[string]any{"quote_id": text(""), "email": text("Recipient address"), "message": text("A note above the quote")})},
+	{Name: "list_commissions", Title: "List commissions", Description: "Commission owed to partners, newest first.",
+		InputSchema: object(nil, map[string]any{"status": choice("", "accrued", "approved", "paid", "void"), "partner_id": text(""), "limit": map[string]any{"type": "integer", "maximum": 100}})},
+	{Name: "settle_commission", Title: "Approve or pay a commission", writes: true, Description: "Move a commission to approved or paid. Managers only.",
+		InputSchema: object([]string{"commission_id", "status"}, map[string]any{"commission_id": text(""), "status": choice("", "approved", "paid", "void"), "reference": text("Payment reference")})},
+	{Name: "send_message", Title: "Send a message", writes: true, Description: "Send an email, WhatsApp or SMS to a deal, organization, contact or partner.",
+		InputSchema: object([]string{"entity", "id", "channel", "body"}, map[string]any{
+			"entity": choice("", "deal", "organization", "contact", "partner"), "id": text("The record's id"),
+			"channel": choice("", "email", "whatsapp", "sms"), "subject": text("Email subject"), "body": text(""),
+		})},
+	{Name: "archive_product", Title: "Archive or restore a product", writes: true, Description: "Take a product out of the catalogue, or put it back. Deals that sold it keep it. Managers only.",
+		InputSchema: object([]string{"product_id", "archived"}, map[string]any{"product_id": text("Product id from search_crm"), "archived": map[string]any{"type": "boolean"}})},
+	{Name: "restore_record", Title: "Restore a deleted record", writes: true, Description: "Bring back a deleted deal, organization, contact, partner or task.",
+		InputSchema: object([]string{"entity", "id"}, map[string]any{"entity": choice("", "deal", "organization", "contact", "partner", "activity"), "id": text("")})},
 }
 
 func catalogue(ability models.TokenAbility) []tool {
@@ -404,9 +435,214 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		task, err := activities.Complete(ctx, tenant, input.TaskID)
 		return map[string]any{"id": task.ID, "subject": task.Subject, "completed": true}, err
+	case "update_task":
+		var input struct {
+			TaskID  uuid.UUID `json:"task_id"`
+			Subject *string   `json:"subject"`
+			Body    *string   `json:"body"`
+			Due     *string   `json:"due"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		task, err := activities.Find(ctx, tenant, input.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		form := activities.ActivityForm{
+			Kind: task.Kind, Subject: task.Subject, Body: task.Body, AssigneeID: task.AssigneeID, DealID: task.DealID,
+			OrganizationID: task.OrganizationID, ContactID: task.ContactID, PartnerID: task.PartnerID, Done: task.CompletedAt != nil,
+		}
+		if task.DueAt != nil {
+			due := activities.LocalAt(*task.DueAt, tenant.Timezone)
+			form.DueAt = &due
+		}
+		if input.Subject != nil {
+			form.Subject = *input.Subject
+		}
+		if input.Body != nil {
+			form.Body = input.Body
+		}
+		if input.Due != nil {
+			var due activities.LocalDateTime
+			if err := due.UnmarshalText([]byte(*input.Due)); err != nil {
+				return nil, errors.New("give the due time as YYYY-MM-DDTHH:MM")
+			}
+			form.DueAt = &due
+		}
+		if err := valid(ctx, &form); err != nil {
+			return nil, err
+		}
+		saved, err := activities.Edit(ctx, tenant, input.TaskID, form)
+		return map[string]any{"id": saved.ID, "subject": saved.Subject, "due_at": saved.DueAt}, err
+	case "add_deal_product":
+		var input struct {
+			DealID uuid.UUID `json:"deal_id"`
+			deals.Line
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		if err := valid(ctx, &input.Line); err != nil {
+			return nil, err
+		}
+		line, err := deals.AddLine(ctx, tenant, input.DealID, input.Line)
+		return map[string]any{"id": line.ID, "deal_id": input.DealID, "quantity": line.Quantity, "unit_price_minor": line.UnitPriceMinor}, err
+	case "draft_quote":
+		var input struct {
+			DealID uuid.UUID `json:"deal_id"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		quote, err := quotes.Draft(ctx, tenant, input.DealID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": quote.ID, "reference": quote.Reference(), "total_minor": quote.TotalMinor, "path": tenant.Path("/quotes/" + quote.ID.String())}, nil
+	case "send_quote":
+		var input struct {
+			QuoteID uuid.UUID `json:"quote_id"`
+			Email   *string   `json:"email"`
+			Message *string   `json:"message"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		sending := quotes.Sending{Email: input.Email, Message: input.Message}
+		if input.Email != nil {
+			lower := strings.ToLower(strings.TrimSpace(*input.Email))
+			sending.Email = &lower
+		}
+		if err := valid(ctx, &sending); err != nil {
+			return nil, err
+		}
+		quote, link, err := quotes.Publish(ctx, tenant, input.QuoteID)
+		if err != nil {
+			return nil, err
+		}
+		if sending.Email != nil {
+			sender, err := memberUser(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if err := quotes.Mail(ctx, tenant, quote, link, sender, *sending.Email, sending.Message); err != nil {
+				return nil, err
+			}
+		}
+		return map[string]any{"id": quote.ID, "reference": quote.Reference(), "link": link, "emailed": sending.Email != nil}, nil
+	case "list_commissions":
+		var input struct {
+			Status    *string    `json:"status"`
+			PartnerID *uuid.UUID `json:"partner_id"`
+			Limit     int        `json:"limit"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		return commissionList(ctx, tenant, input.Status, input.PartnerID, min(max(input.Limit, 1), 100))
+	case "settle_commission":
+		var input struct {
+			CommissionID uuid.UUID `json:"commission_id"`
+			partners.Transition
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		if err := valid(ctx, &input.Transition); err != nil {
+			return nil, err
+		}
+		commission, err := partners.Settle(ctx, tenant, input.CommissionID, input.Transition)
+		return map[string]any{"id": commission.ID, "status": commission.Status, "amount_minor": commission.AmountMinor, "currency": commission.Currency}, err
+	case "send_message":
+		var input struct {
+			Entity models.Entity `json:"entity"`
+			ID     uuid.UUID     `json:"id"`
+			messages.Outgoing
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		if !input.Entity.Linkable() {
+			return nil, errors.New("say which kind of record the id belongs to")
+		}
+		if err := valid(ctx, &input.Outgoing); err != nil {
+			return nil, err
+		}
+		message, err := messages.Send(ctx, tenant, input.Entity, input.ID, input.Outgoing)
+		return map[string]any{"id": message.ID, "channel": message.Channel, "status": message.Status}, err
+	case "archive_product":
+		var input struct {
+			ProductID uuid.UUID `json:"product_id"`
+			Archived  bool      `json:"archived"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		product, err := products.Archive(ctx, tenant, input.ProductID, input.Archived)
+		return map[string]any{"id": product.ID, "name": product.Name, "archived": input.Archived}, err
+	case "restore_record":
+		var input struct {
+			Entity models.Entity `json:"entity"`
+			ID     uuid.UUID     `json:"id"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		if !input.Entity.Linkable() && input.Entity != models.EntityActivity {
+			return nil, errors.New("only deals, organizations, contacts, partners and tasks can be restored here")
+		}
+		err := tenant.Scope(ctx, func(ctx context.Context) error {
+			return actions.Restore(ctx, tenant.WorkspaceID, input.Entity, input.ID, tenant.UserID, tenant.Role.CanManageWorkspace())
+		})
+		return map[string]any{"entity": input.Entity, "id": input.ID, "restored": err == nil}, err
 	}
 
 	return nil, errors.New("unknown tool")
+}
+
+func memberUser(ctx context.Context) (models.User, error) {
+	user := models.CurrentUser(ctx)
+	if user == nil {
+		return models.User{}, errors.New("this token has no person behind it")
+	}
+
+	return *user, nil
+}
+
+func commissionList(ctx context.Context, tenant tenancy.Tenant, status *string, partnerID *uuid.UUID, limit int) (any, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]map[string]any, error) {
+		rows, err := model.Query[models.Commission]().
+			With("partner", "deal").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			When(status != nil, func(q *model.Builder[models.Commission]) *model.Builder[models.Commission] {
+				return q.WhereEq("status", *status)
+			}).
+			When(partnerID != nil, func(q *model.Builder[models.Commission]) *model.Builder[models.Commission] {
+				return q.WhereEq("partner_id", *partnerID)
+			}).
+			OrderByDesc("created_at").
+			OrderByDesc("id").
+			Limit(limit).
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		list := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			entry := map[string]any{"id": row.ID, "status": row.Status, "amount": money.Display(row.AmountMinor, row.Currency)}
+			if row.Partner != nil {
+				entry["partner"] = row.Partner.Name
+			}
+			if row.Deal != nil {
+				entry["deal"] = row.Deal.Title
+			}
+			list = append(list, entry)
+		}
+
+		return list, nil
+	})
 }
 
 func createDeal(ctx context.Context, tenant tenancy.Tenant, decode func(any) error) (any, error) {

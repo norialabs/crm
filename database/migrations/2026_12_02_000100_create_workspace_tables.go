@@ -31,6 +31,7 @@ func createWorkspaceTables(ctx context.Context) error {
         ai_model varchar(64),
         message_retention_days integer,
         outreach_needs_consent boolean NOT NULL DEFAULT false,
+        deletion_requested_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT workspaces_tax_bps_range CHECK (tax_bps BETWEEN 0 AND 10000),
@@ -49,6 +50,7 @@ func createWorkspaceTables(ctx context.Context) error {
         two_factor_confirmed_at timestamptz,
         two_factor_last_step bigint,
         current_workspace_id uuid REFERENCES workspaces (id) ON DELETE SET NULL,
+        retired_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL
     )`,

@@ -2,7 +2,15 @@ import { Head, router, useForm } from '@inertiajs/react';
 import { Check, KeyRound, Link2, Mail, Trash2, Unlink } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ProviderMark, type SignInProvider } from '@/components/auth';
-import { MailboxesPanel, PasskeysPanel, type Security, SessionsPanel, TwoFactorPanel } from '@/components/security';
+import {
+    BookingPanel,
+    type BookingConnection,
+    MailboxesPanel,
+    PasskeysPanel,
+    type Security,
+    SessionsPanel,
+    TwoFactorPanel,
+} from '@/components/security';
 import type { MailboxConnection } from '@/types';
 import {
     Badge,
@@ -15,6 +23,9 @@ import {
     PageHeader,
     Panel,
     PasswordInput,
+    Table,
+    Td,
+    Th,
 } from '@/components/ui';
 import { useTenant } from '@/layouts';
 
@@ -34,6 +45,8 @@ interface Props {
     security: Security;
     mailboxes: MailboxConnection[];
     mailbox_providers: Record<string, boolean>;
+    notifications: NotificationPreference[];
+    booking: BookingConnection | null;
 }
 
 export default function Account({
@@ -45,6 +58,8 @@ export default function Account({
     security,
     mailboxes,
     mailbox_providers,
+    notifications,
+    booking,
 }: Props) {
     const tenant = useTenant();
     const profile = useForm({ name: account.name });
@@ -144,11 +159,119 @@ export default function Account({
 
                 <PasswordPanel hasPassword={has_password} path={path} />
                 <MailboxesPanel mailboxes={mailboxes} providers={mailbox_providers} path={path} />
+                <BookingPanel booking={booking} />
                 <TwoFactorPanel security={security} path={path} />
                 <PasskeysPanel security={security} path={path} />
                 <SessionsPanel security={security} path={path} />
+                <NotificationsPanel preferences={notifications} />
+                <DeleteAccount path={path} />
             </div>
         </>
+    );
+}
+
+interface NotificationPreference {
+    kind: string;
+    label: string;
+    offers_in_app: boolean;
+    offers_email: boolean;
+    in_app: boolean;
+    email: boolean;
+}
+
+function NotificationsPanel({ preferences }: { preferences: NotificationPreference[] }) {
+    const save = (
+        preference: NotificationPreference,
+        change: Partial<Pick<NotificationPreference, 'in_app' | 'email'>>,
+    ) =>
+        router.put(
+            '/notification-preferences',
+            { kind: preference.kind, in_app: preference.in_app, email: preference.email, ...change },
+            { preserveScroll: true },
+        );
+
+    return (
+        <Panel title="Notifications" note="For this workspace" flush>
+            <Table>
+                <thead>
+                    <tr>
+                        <Th>When</Th>
+                        <Th align="right">In the app</Th>
+                        <Th align="right">Email</Th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {preferences.map((preference) => (
+                        <tr key={preference.kind}>
+                            <Td>{preference.label}</Td>
+                            <Td align="right">
+                                {preference.offers_in_app && (
+                                    <input
+                                        type="checkbox"
+                                        aria-label={`${preference.label} in the app`}
+                                        checked={preference.in_app}
+                                        onChange={(event) => save(preference, { in_app: event.target.checked })}
+                                    />
+                                )}
+                            </Td>
+                            <Td align="right">
+                                {preference.offers_email && (
+                                    <input
+                                        type="checkbox"
+                                        aria-label={`${preference.label} by email`}
+                                        checked={preference.email}
+                                        onChange={(event) => save(preference, { email: event.target.checked })}
+                                    />
+                                )}
+                            </Td>
+                        </tr>
+                    ))}
+                </tbody>
+            </Table>
+        </Panel>
+    );
+}
+
+function DeleteAccount({ path }: { path: string }) {
+    const form = useForm({ confirm: '' });
+
+    return (
+        <Panel
+            title="Delete account"
+            note="Your name and email leave every workspace; records you own pass to an owner"
+        >
+            <form
+                className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-start"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    form.delete(path);
+                }}
+            >
+                <Field
+                    label="Type DELETE to confirm"
+                    error={form.errors.confirm}
+                    hint="If you are the only owner of a workspace, hand it over or delete it first."
+                >
+                    <Input
+                        placeholder="DELETE"
+                        autoComplete="off"
+                        value={form.data.confirm}
+                        onChange={(event) => form.setData('confirm', event.target.value)}
+                    />
+                </Field>
+                <FieldAction>
+                    <Button
+                        type="submit"
+                        tone="danger"
+                        icon={<Trash2 />}
+                        loading={form.processing}
+                        disabled={form.data.confirm.trim() !== 'DELETE'}
+                    >
+                        Delete
+                    </Button>
+                </FieldAction>
+            </form>
+        </Panel>
     );
 }
 
@@ -189,7 +312,7 @@ function PasswordPanel({ hasPassword, path }: { hasPassword: boolean; path: stri
     return (
         <Panel
             title="Password"
-            note="Optional. You can always sign in with an email code."
+            note="Optional, and always followed by a second step"
             actions={
                 hasPassword ? (
                     <ConfirmButton icon={<Trash2 />} onConfirm={remove}>

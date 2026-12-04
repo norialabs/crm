@@ -21,6 +21,7 @@ import (
 	"app/ai"
 	engine "app/automations"
 	"app/events"
+	"app/handlers/deals"
 	"app/handlers/forecast"
 	"app/handlers/lookups"
 	"app/handlers/records"
@@ -46,6 +47,28 @@ func Summarize(r *web.Request) *web.Response {
 	}
 
 	inertia.Flash(r, "toast", "Summary written.")
+
+	return web.Back()
+}
+
+func AssessHealth(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	id, err := lookups.RouteID(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if _, err := deals.Find(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+
+	if _, err := ai.AssessDeal(r, tenant, id, &tenant.UserID); err != nil {
+		return web.Fail(explain(err))
+	}
+
+	inertia.Flash(r, "toast", "Deal assessed.")
 
 	return web.Back()
 }
@@ -317,7 +340,7 @@ type empty struct{}
 
 func Tools(tenant tenancy.Tenant) []ai.Tool {
 	return []ai.Tool{
-		ai.NewTool("search_crm", "Find deals, organizations, contacts, partners, products and activities by text.",
+		ai.NewTool("search_crm", "Find deals, organizations, contacts, partners, products, notes and messages by words, and by meaning when the workspace is indexed.",
 			func(ctx context.Context, input searchInput) (any, error) {
 				return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]records.Hit, error) {
 					return records.Find(ctx, tenant, input.Query, 15)

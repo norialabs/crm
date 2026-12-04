@@ -772,12 +772,23 @@ func StoreLine(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	discountBps, unitPrice, err := pricing(form, tenant)
-	if err != nil {
+	if _, err := AddLine(r, tenant, id, form); err != nil {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	inertia.Flash(r, "toast", "Line added.")
+
+	return web.Back()
+}
+
+func AddLine(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Line) (models.DealProduct, error) {
+	discountBps, unitPrice, err := pricing(form, tenant)
+	if err != nil {
+		return models.DealProduct{}, err
+	}
+
+	var line models.DealProduct
+	err = tenant.Scope(ctx, func(ctx context.Context) error {
 		deal, err := find(ctx, tenant, id)
 		if err != nil {
 			return err
@@ -788,7 +799,7 @@ func StoreLine(r *web.Request) *web.Response {
 			return err
 		}
 
-		line := models.DealProduct{
+		line = models.DealProduct{
 			WorkspaceID:    tenant.WorkspaceID,
 			DealID:         deal.ID,
 			ProductID:      product.ID,
@@ -805,13 +816,8 @@ func StoreLine(r *web.Request) *web.Response {
 
 		return err
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
 
-	inertia.Flash(r, "toast", "Line added.")
-
-	return web.Back()
+	return line, err
 }
 
 func UpdateLine(r *web.Request) *web.Response {
@@ -830,18 +836,29 @@ func UpdateLine(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	discountBps, unitPrice, err := pricing(form, tenant)
-	if err != nil {
+	if _, err := EditLine(r, tenant, dealID, lineID, form); err != nil {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	inertia.Flash(r, "toast", "Line saved.")
+
+	return web.Back()
+}
+
+func EditLine(ctx context.Context, tenant tenancy.Tenant, dealID, lineID uuid.UUID, form Line) (models.DealProduct, error) {
+	discountBps, unitPrice, err := pricing(form, tenant)
+	if err != nil {
+		return models.DealProduct{}, err
+	}
+
+	var line models.DealProduct
+	err = tenant.Scope(ctx, func(ctx context.Context) error {
 		deal, err := find(ctx, tenant, dealID)
 		if err != nil {
 			return err
 		}
 
-		line, err := findLine(ctx, tenant, dealID, lineID)
+		line, err = findLine(ctx, tenant, dealID, lineID)
 		if err != nil {
 			return err
 		}
@@ -865,13 +882,8 @@ func UpdateLine(r *web.Request) *web.Response {
 
 		return err
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
 
-	inertia.Flash(r, "toast", "Line saved.")
-
-	return web.Back()
+	return line, err
 }
 
 func DestroyLine(r *web.Request) *web.Response {
@@ -885,7 +897,17 @@ func DestroyLine(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	if err := RemoveLine(r, tenant, dealID, lineID); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Line removed.")
+
+	return web.Back()
+}
+
+func RemoveLine(ctx context.Context, tenant tenancy.Tenant, dealID, lineID uuid.UUID) error {
+	return tenant.Scope(ctx, func(ctx context.Context) error {
 		deal, err := find(ctx, tenant, dealID)
 		if err != nil {
 			return err
@@ -904,13 +926,22 @@ func DestroyLine(r *web.Request) *web.Response {
 
 		return err
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
+}
 
-	inertia.Flash(r, "toast", "Line removed.")
+func Lines(ctx context.Context, tenant tenancy.Tenant, dealID uuid.UUID) ([]models.DealProduct, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]models.DealProduct, error) {
+		if _, err := find(ctx, tenant, dealID); err != nil {
+			return nil, err
+		}
 
-	return web.Back()
+		return model.Query[models.DealProduct]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("deal_id", dealID).
+			WhereNull("deleted_at").
+			OrderBy("created_at").
+			OrderBy("id").
+			Get(ctx)
+	})
 }
 
 func listing(tenant tenancy.Tenant, filters DealFilters) *model.Builder[models.Deal] {

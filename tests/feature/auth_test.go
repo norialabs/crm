@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,7 @@ import (
 	"app/actions"
 	"app/database/factories"
 	"app/factors"
+	"app/mails"
 	"app/models"
 	"app/tests"
 )
@@ -702,7 +704,12 @@ func TestNewRecoveryCodesReplaceTheOldOnes(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	owner, old := enableTwoFactor(t, client, owner, workspace)
 
-	client.NewBrowser().ActingAs(&owner).From("/account").Post("/account/recovery-codes", nil).AssertRedirectBack()
+	client.NewBrowser().ActingAs(&owner).From("/account").Post("/account/recovery-codes", nil).AssertInvalid("code")
+	client.NewBrowser().ActingAs(&owner).From("/account").Post("/account/recovery-codes", url.Values{"code": {"000000"}}).AssertInvalid("code")
+	client.Travel(31 * time.Second)
+	current, _ := factors.Code(owner.TwoFactorSecret.Value, factors.Step(client.Now()))
+	client.NewBrowser().ActingAs(&owner).From("/account").Post("/account/recovery-codes", url.Values{"code": {current}}).
+		AssertRedirectBack().AssertValid()
 
 	fresh := findUser(t, client, owner).TwoFactorRecoveryCodes.Value
 	if len(fresh) != 10 || slices.Contains(fresh, old[0]) {
@@ -795,4 +802,42 @@ func TestAPasswordWithAnAuthenticatorAppNeedsTheAppNotAnEmail(t *testing.T) {
 	if sent := len(signInCodes(emails)); sent != 0 {
 		t.Errorf("a person with an authenticator app was emailed %d codes", sent)
 	}
+}
+
+func TestDeletingYourAccountRemovesYouFromEveryWorkspace(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	seller := tests.MemberOf(t, client, workspace, models.RoleMember)
+	theirs := tests.Deal(t, client, workspace, seller, "Payroll", 1_000, nil)
+	client.ActingAs(&owner).From("/account").DeleteJSON("/account", map[string]string{"confirm": "DELETE"}).
+		AssertInvalidMessage("confirm", "You are the only owner of Acme. Hand it to someone or delete it first.")
+
+	device, _ := signInWithPassword(t, client, emails, seller, "password")
+	passkey := models.Passkey{UserID: seller.ID, Name: "Phone", CredentialID: "credential", PublicKey: "key", Algorithm: -7}
+	if err := model.Create(client.Context(), &passkey); err != nil {
+		t.Fatal(err)
+	}
+	device.From("/account").DeleteJSON("/account", map[string]string{"confirm": "delete"}).AssertInvalid("confirm")
+	device.WithoutRedirects().From("/account").DeleteJSON("/account", map[string]string{"confirm": "DELETE"}).AssertRedirect("/login")
+	device.Get("/workspaces").AssertRedirect("/login")
+	emails.AssertQueued(func(m mails.AccountDeletedEmail, email mail.QueuedEmail) bool { return email.HasTo(seller.Email) })
+
+	retired := findUser(t, client, seller)
+	if retired.RetiredAt == nil || retired.Name != "Deleted user" || strings.Contains(retired.Email, seller.Email) || retired.Password != nil {
+		t.Fatalf("the retired account still holds %q <%s>", retired.Name, retired.Email)
+	}
+	client.AssertDatabaseCount("passkeys", 0)
+	handed := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+		return model.Find[models.Deal](ctx, theirs.ID)
+	})
+	if handed.OwnerID != owner.ID {
+		t.Errorf("their deal belongs to %s, want the owner", handed.OwnerID)
+	}
+	client.ActingAs(&owner).Get("/settings").AssertInertiaMatches(func(props *webtest.JSON) { props.Count("members", 1) })
+
+	client.NewBrowser().Post("/login", url.Values{"email": {seller.Email}, "password": {"password"}}).AssertGuest()
+	code := sendCode(t, client, emails, seller.Email)
+	client.NewBrowser().From("/login/code").Post("/login/code/verify", url.Values{"email": {seller.Email}, "code": {code}}).
+		AssertRedirectContains("/register").AssertGuest()
 }

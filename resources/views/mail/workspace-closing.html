@@ -1,0 +1,13 @@
+{{template "mail.layout" . -}}
+
+{{define "preheader"}}{{.Workspace}} will be deleted on {{.PurgeOn}} unless an owner keeps it.{{end -}}
+
+{{define "content"}}
+{{template "title" (print .Workspace " will be deleted")}}
+<p>Hi {{.Name}}, {{.Requester}} asked to delete {{.Workspace}}. Nobody can open it now, and on {{.PurgeOn}} everything in it is deleted for good: deals, contacts, messages, files and history.</p>
+{{template "facts" (list (list "Workspace" .Workspace) (list "Asked by" .Requester) (list "Deleted on" .PurgeOn))}}
+<p>Any owner can keep it until then from the workspace list.</p>
+{{template "button" (dict "Label" "Keep the workspace" "URL" .URL)}}
+{{end -}}
+
+{{define "footer_note"}}Sent to every owner of {{.Workspace}}.{{end -}}

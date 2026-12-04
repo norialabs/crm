@@ -68,6 +68,40 @@ func (m PasswordChangedEmail) Build() mail.Message {
 	return message("Your Noria CRM password was "+m.Change, "mail.password-changed", m)
 }
 
+type AccountDeletedEmail struct {
+	Name      string
+	Email     string
+	DeletedAt string
+}
+
+func (m AccountDeletedEmail) Build() mail.Message {
+	return message("Your Noria CRM account is deleted", "mail.account-deleted", m)
+}
+
+type NoticeEmail struct {
+	Name      string
+	Title     string
+	Body      string
+	Workspace string
+	URL       string
+}
+
+func (m NoticeEmail) Build() mail.Message {
+	return message(m.Title, "mail.notice", m)
+}
+
+type WorkspaceClosingEmail struct {
+	Name      string
+	Requester string
+	Workspace string
+	PurgeOn   string
+	URL       string
+}
+
+func (m WorkspaceClosingEmail) Build() mail.Message {
+	return message(m.Workspace+" will be deleted on "+m.PurgeOn, "mail.workspace-closing", m)
+}
+
 type MemberJoinedEmail struct {
 	Name        string
 	Member      string
@@ -177,12 +211,16 @@ type QuoteEmail struct {
 	URL       string
 	ReplyName string
 	ReplyTo   string
+	PDF       []byte
 }
 
 func (m QuoteEmail) Build() mail.Message {
 	built := message(m.Reference+" from "+m.Workspace+": "+m.Title, "mail.quote", m)
 	if m.ReplyTo != "" {
 		built.ReplyTo = []mail.Address{{Name: m.ReplyName, Email: m.ReplyTo}}
+	}
+	if len(m.PDF) > 0 {
+		built.Attachments = []mail.Attachment{mail.AttachData(m.PDF, m.Reference+".pdf")}
 	}
 
 	return built

@@ -2,6 +2,7 @@ package workspaces
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -107,6 +108,7 @@ type workspaceChoice struct {
 	Name     string      `json:"name"`
 	Currency string      `json:"currency"`
 	Role     models.Role `json:"role"`
+	PurgeOn  *time.Time  `json:"purge_on"`
 }
 
 type member struct {
@@ -142,9 +144,16 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	open := memberships[:0:0]
+	for _, membership := range memberships {
+		if !membership.Workspace.Closing() {
+			open = append(open, membership)
+		}
+	}
+
 	if !query.All {
-		for _, membership := range memberships {
-			if len(memberships) == 1 || (chosen != nil && *chosen == membership.WorkspaceID) {
+		for _, membership := range open {
+			if len(open) == 1 || (chosen != nil && *chosen == membership.WorkspaceID) {
 				if err := tenancy.SwitchTo(r, user.ID, membership.WorkspaceID); err != nil {
 					return web.Fail(err)
 				}
@@ -155,12 +164,16 @@ func Index(r *web.Request) *web.Response {
 
 	workspaces := make([]workspaceChoice, 0, len(memberships))
 	for _, membership := range memberships {
+		if membership.Workspace.Closing() && membership.Role != models.RoleOwner {
+			continue
+		}
 		workspaces = append(workspaces, workspaceChoice{
 			ID:       membership.WorkspaceID,
 			Slug:     membership.Workspace.Slug,
 			Name:     membership.Workspace.Name,
 			Currency: membership.Workspace.Currency,
 			Role:     membership.Role,
+			PurgeOn:  actions.PurgeOn(*membership.Workspace),
 		})
 	}
 
@@ -749,4 +762,111 @@ func anyOwnerExcept(ctx context.Context, tenant tenancy.Tenant, userID uuid.UUID
 	}
 
 	return owner, err
+}
+
+type Deletion struct {
+	Confirm string `json:"confirm"`
+}
+
+func (f *Deletion) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Confirm, rule.Required, rule.Max(128)).Label("workspace name"))
+}
+
+func Destroy(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if tenant.Role != models.RoleOwner {
+		return web.Abort(http.StatusForbidden)
+	}
+
+	form, err := r.Validate[Deletion]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if strings.TrimSpace(form.Confirm) != tenant.Name {
+		return web.Fail(lookups.Invalid("confirm", "Type the workspace name exactly as it appears."))
+	}
+
+	if err := actions.ScheduleWorkspaceDeletion(r, tenant.WorkspaceID); err != nil {
+		return web.Fail(err)
+	}
+
+	workspace, err := model.Find[models.Workspace](r, tenant.WorkspaceID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	notifications.Settle(r, notifications.WorkspaceClosing(r, workspace, *models.CurrentUser(r), *actions.PurgeOn(workspace)))
+
+	inertia.Flash(r, "toast", tenant.Name+" will be deleted in "+fmt.Sprint(actions.WorkspaceGraceDays)+" days. Any owner can keep it until then.")
+
+	return web.Redirect("/workspaces?all=1")
+}
+
+func Keep(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+	workspaceID, err := pathID(r, "workspace")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	owner, err := tenancy.RunValue(r, workspaceID, func(ctx context.Context) (bool, error) {
+		return model.Query[models.Membership]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("user_id", user.ID).
+			WhereEq("role", models.RoleOwner).
+			Scope(models.LiveMemberships).
+			Exists(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !owner {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	if err := actions.KeepWorkspace(r, workspaceID); err != nil {
+		return web.Fail(err)
+	}
+	if err := tenancy.SwitchTo(r, user.ID, workspaceID); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "The workspace stays. Nothing was deleted.")
+
+	return web.Redirect("/")
+}
+
+func HandOver(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if tenant.Role != models.RoleOwner {
+		return web.Abort(http.StatusForbidden)
+	}
+
+	memberID, err := pathID(r, "member")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	successor, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Membership, error) {
+		return findMember(ctx, tenant, memberID)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	if successor.UserID == tenant.UserID {
+		return web.Fail(lookups.Invalid("member", "Pick someone else to hand the workspace to."))
+	}
+
+	if err := actions.HandOver(r, tenant.WorkspaceID, tenant.UserID, successor); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Ownership handed over. You are an admin now.")
+
+	return web.Back()
 }

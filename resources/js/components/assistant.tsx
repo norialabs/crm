@@ -1,11 +1,18 @@
 import { Link, router, usePage } from '@inertiajs/react';
-import { FileText, ListPlus, Send, Sparkles, Wand2 } from 'lucide-react';
+import { Activity, FileText, ListPlus, Send, Sparkles, Wand2 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Dialog, Field, Panel, Textarea, cx } from '@/components/ui';
 import { ago } from '@/lib/format';
 import { RequestError, postJSON } from '@/lib/http';
 import { useShared, useTenant } from '@/layouts';
 import type { AISuggestion, Channel, Entity, Insight } from '@/types';
+
+interface HealthContent {
+    score: number;
+    verdict: string;
+    reasons: string[];
+    advice: string;
+}
 
 interface SummaryContent {
     summary: string;
@@ -45,14 +52,26 @@ export function HealthBadge({ score, reasons }: { score?: number | null; reasons
     );
 }
 
-export function AssistantPanel({ entity, id, summary }: { entity: Entity; id: string; summary: Insight | null }) {
+export function AssistantPanel({
+    entity,
+    id,
+    summary,
+    health,
+}: {
+    entity: Entity;
+    id: string;
+    summary: Insight | null;
+    health?: Insight | null;
+}) {
     const tenant = useTenant();
     const { errors, flash } = {
         errors: useShared().errors,
         flash: usePage().flash as Record<string, unknown> | undefined,
     };
     const [busy, setBusy] = useState(false);
+    const [assessing, setAssessing] = useState(false);
     const [notes, setNotes] = useState(false);
+    const assessment = health ? (JSON.parse(health.content) as HealthContent) : null;
     const [created, setCreated] = useState<string[]>([]);
     const content = summary ? (JSON.parse(summary.content) as SummaryContent) : null;
     const followUps = flash?.ai_notes as
@@ -84,6 +103,27 @@ export function AssistantPanel({ entity, id, summary }: { entity: Entity; id: st
             }
             actions={
                 <>
+                    {entity === 'deal' && (
+                        <Button
+                            size="sm"
+                            tone="ghost"
+                            icon={<Activity />}
+                            loading={assessing}
+                            onClick={() =>
+                                router.post(
+                                    `/deals/${id}/ai/health`,
+                                    {},
+                                    {
+                                        preserveScroll: true,
+                                        onStart: () => setAssessing(true),
+                                        onFinish: () => setAssessing(false),
+                                    },
+                                )
+                            }
+                        >
+                            Assess
+                        </Button>
+                    )}
                     <Button size="sm" tone="ghost" icon={<FileText />} onClick={() => setNotes(true)}>
                         Notes
                     </Button>
@@ -94,6 +134,28 @@ export function AssistantPanel({ entity, id, summary }: { entity: Entity; id: st
             }
         >
             {errors.ai && <p className="mb-2 text-xs text-destructive">{errors.ai}</p>}
+            {assessment && (
+                <div className="mb-3 space-y-2 border-b pb-3 text-sm">
+                    <div className="flex items-center gap-2">
+                        <HealthBadge score={assessment.score} reasons={assessment.verdict} />
+                        <span className="text-xs text-muted-foreground">AI assessment</span>
+                    </div>
+                    <p>{assessment.verdict}</p>
+                    {assessment.reasons.length > 0 && (
+                        <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+                            {assessment.reasons.map((reason) => (
+                                <li key={reason}>{reason}</li>
+                            ))}
+                        </ul>
+                    )}
+                    {assessment.advice && (
+                        <p>
+                            <span className="eyebrow">This week</span> {assessment.advice}
+                        </p>
+                    )}
+                    <p className="figure text-[11px] text-muted-foreground">Assessed {ago(health!.created_at)}</p>
+                </div>
+            )}
             {!content && !errors.ai && (
                 <p className="text-sm text-muted-foreground">
                     Get a summary of where this stands, the risks, and the next best steps.

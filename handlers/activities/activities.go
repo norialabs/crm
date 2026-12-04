@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -18,6 +19,7 @@ import (
 
 	"app/handlers/lookups"
 	"app/models"
+	"app/notifications"
 	"app/tenancy"
 	"app/transfer"
 )
@@ -64,6 +66,20 @@ var localLayouts = []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-
 
 var ignoredOffset = regexp.MustCompile(`(?:[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)?(?:\[[^\]]*\])?$`)
 
+func LocalAt(instant time.Time, timezone string) LocalDateTime {
+	location, err := time.LoadLocation(timezone)
+	if err != nil {
+		location = time.UTC
+	}
+	local := instant.In(location)
+
+	return LocalDateTime{wall: time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), local.Minute(), local.Second(), 0, time.UTC)}
+}
+
+func (t LocalDateTime) MarshalText() ([]byte, error) {
+	return []byte(t.wall.Format("2006-01-02T15:04:05")), nil
+}
+
 func (t *LocalDateTime) UnmarshalText(text []byte) error {
 	value := string(text)
 	if len(value) > 10 && (value[10] == ' ' || value[10] == 't') {
@@ -88,6 +104,8 @@ type ActivityForm struct {
 	Subject        string              `json:"subject"`
 	Body           *string             `json:"body"`
 	DueAt          *LocalDateTime      `json:"due_at"`
+	EndsAt         *LocalDateTime      `json:"ends_at"`
+	InviteContact  bool                `json:"invite_contact"`
 	AssigneeID     *uuid.UUID          `json:"assignee_id"`
 	DealID         *uuid.UUID          `json:"deal_id"`
 	OrganizationID *uuid.UUID          `json:"organization_id"`
@@ -244,6 +262,10 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 	if err != nil {
 		return models.Activity{}, err
 	}
+	endsAt, err := endsAtOf(form, tenant, dueAt)
+	if err != nil {
+		return models.Activity{}, err
+	}
 
 	isTask := form.Kind == models.ActivityTask || dueAt != nil
 
@@ -262,6 +284,15 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 			now := date.Now(ctx)
 			completedAt = &now
 		}
+		if form.Kind == models.ActivityMeeting && dueAt != nil && completedAt == nil {
+			finish := *dueAt
+			if endsAt != nil {
+				finish = *endsAt
+			}
+			if finish.Before(date.Now(ctx)) {
+				completedAt = &finish
+			}
+		}
 
 		activity := models.Activity{
 			WorkspaceID:    tenant.WorkspaceID,
@@ -269,6 +300,8 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 			Subject:        form.Subject,
 			Body:           form.Body,
 			DueAt:          dueAt,
+			EndsAt:         endsAt,
+			InviteContact:  form.InviteContact && form.Kind == models.ActivityMeeting,
 			CompletedAt:    completedAt,
 			AssigneeID:     assigneeID,
 			CreatorID:      tenant.UserID,
@@ -281,8 +314,11 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 			source := "capture"
 			activity.Source, activity.ExternalID = &source, form.captureID
 		}
+		if err := model.Create(ctx, &activity); err != nil {
+			return activity, err
+		}
 
-		return activity, model.Create(ctx, &activity)
+		return activity, announceMentions(ctx, tenant, activity, nil)
 	})
 }
 
@@ -316,6 +352,10 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 	if err != nil {
 		return models.Activity{}, err
 	}
+	endsAt, err := endsAtOf(form, tenant, dueAt)
+	if err != nil {
+		return models.Activity{}, err
+	}
 
 	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Activity, error) {
 		if err := ensureLinks(ctx, tenant, form); err != nil {
@@ -326,19 +366,114 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 		if err != nil {
 			return activity, err
 		}
+		before := activity.Body
 
-		return activity, model.Update(ctx, &activity, db.Values{
+		err = model.Update(ctx, &activity, db.Values{
 			"kind":            form.Kind,
 			"subject":         form.Subject,
 			"body":            form.Body,
 			"due_at":          dueAt,
+			"ends_at":         endsAt,
+			"invite_contact":  form.InviteContact && form.Kind == models.ActivityMeeting,
 			"assignee_id":     form.AssigneeID,
 			"deal_id":         form.DealID,
 			"organization_id": form.OrganizationID,
 			"contact_id":      form.ContactID,
 			"partner_id":      form.PartnerID,
 		})
+		if err != nil {
+			return activity, err
+		}
+
+		return activity, announceMentions(ctx, tenant, activity, before)
 	})
+}
+
+var mentionToken = regexp.MustCompile(`@([\p{L}\p{N}][\p{L}\p{N}._-]*)`)
+
+func mentionedIn(text *string, members []models.Membership, author uuid.UUID) []uuid.UUID {
+	if text == nil {
+		return nil
+	}
+
+	handles := map[string][]uuid.UUID{}
+	for _, member := range members {
+		if member.User == nil || member.UserID == author {
+			continue
+		}
+		names := handleParts(member.User.Name)
+		local, _, _ := strings.Cut(strings.ToLower(member.User.Email), "@")
+		for _, handle := range []string{strings.Join(names, "."), strings.Join(names, ""), local, first(names)} {
+			if handle != "" && !slices.Contains(handles[handle], member.UserID) {
+				handles[handle] = append(handles[handle], member.UserID)
+			}
+		}
+	}
+
+	var found []uuid.UUID
+	for _, match := range mentionToken.FindAllStringSubmatch(*text, -1) {
+		people := handles[strings.TrimRight(strings.ToLower(match[1]), ".-_")]
+		if len(people) == 1 && !slices.Contains(found, people[0]) {
+			found = append(found, people[0])
+		}
+	}
+
+	return found
+}
+
+var outsideHandle = regexp.MustCompile(`[^\p{L}\p{N}._-]`)
+
+func handleParts(name string) []string {
+	var parts []string
+	for _, part := range strings.Fields(strings.ToLower(name)) {
+		if cleaned := outsideHandle.ReplaceAllString(part, ""); cleaned != "" {
+			parts = append(parts, cleaned)
+		}
+	}
+
+	return parts
+}
+
+func first(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+
+	return names[0]
+}
+
+func announceMentions(ctx context.Context, tenant tenancy.Tenant, activity models.Activity, before *string) error {
+	if activity.Body == nil || !strings.Contains(*activity.Body, "@") {
+		return nil
+	}
+
+	members, err := model.Query[models.Membership]().
+		With("user").
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		Scope(models.LiveMemberships).
+		Get(ctx)
+	if err != nil {
+		return err
+	}
+
+	already := mentionedIn(before, members, tenant.UserID)
+	var fresh []uuid.UUID
+	for _, id := range mentionedIn(activity.Body, members, tenant.UserID) {
+		if !slices.Contains(already, id) {
+			fresh = append(fresh, id)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+
+	author := models.CurrentUser(ctx)
+	if author == nil {
+		return nil
+	}
+	notifications.Settle(ctx, notifications.Mentioned(ctx, tenant.WorkspaceID, activity, *author, fresh))
+
+	return nil
 }
 
 func Destroy(r *web.Request) *web.Response {
@@ -485,6 +620,27 @@ func ensureLinks(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) 
 	}
 
 	return nil
+}
+
+func endsAtOf(form ActivityForm, tenant tenancy.Tenant, dueAt *time.Time) (*time.Time, error) {
+	if form.EndsAt == nil || form.Kind != models.ActivityMeeting {
+		return nil, nil
+	}
+	if dueAt == nil {
+		return nil, lookups.Invalid("due_at", "Give the meeting a start time.")
+	}
+
+	zone, err := time.LoadLocation(tenant.Timezone)
+	if err != nil {
+		return nil, err
+	}
+	wall := form.EndsAt.wall
+	endsAt := inZone(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), zone)
+	if !endsAt.After(*dueAt) {
+		return nil, lookups.Invalid("ends_at", "End the meeting after it starts.")
+	}
+
+	return &endsAt, nil
 }
 
 func dueAtOf(form ActivityForm, tenant tenancy.Tenant) (*time.Time, error) {

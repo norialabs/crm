@@ -2,13 +2,45 @@ import { ArrowRight } from 'lucide-react';
 import { Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { TaskRow } from '@/components/activity';
+import { HealthBadge } from '@/components/assistant';
 import { MonthBars, type MonthPoint, StageBars, type StagePoint } from '@/components/charts';
-import { Avatar, Empty, PageHeader, Panel, Readout, ReadoutGrid, Select } from '@/components/ui';
-import { count, daysSince, date, money, plural } from '@/lib/format';
+import { Avatar, Badge, Empty, PageHeader, Panel, Readout, ReadoutGrid, Select } from '@/components/ui';
+import { ago, count, daysSince, date, money, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import type { Activity, Deal } from '@/types';
 
 interface Props {
+    forecast: {
+        label: string;
+        quota_minor: number;
+        won_minor: number;
+        commit_minor: number;
+        best_case_minor: number;
+        pipeline_minor: number;
+    };
+    at_risk: Array<{
+        id: string;
+        title: string;
+        organization: string | null;
+        owner: string;
+        value_minor: number;
+        health_score: number;
+        reasons: string | null;
+    }>;
+    inbox: {
+        awaiting: number;
+        buying: number;
+        oldest: Array<{
+            message_id: string;
+            contact_id: string;
+            contact: string;
+            channel: string;
+            preview: string | null;
+            intent: string | null;
+            sent_at: string;
+            deal_id: string | null;
+        }>;
+    };
     pipeline: { open_deals: number; open_value_minor: number; weighted_value_minor: number };
     this_month: { won_deals: number; won_value_minor: number; lost_deals: number };
     this_quarter: { won_deals: number; won_value_minor: number; lost_deals: number };
@@ -81,6 +113,107 @@ export default function Dashboard(props: Props) {
                         tone={props.commission_owed > 0 ? 'warning' : undefined}
                     />
                 </ReadoutGrid>
+
+                <ForecastPanel forecast={props.forecast} currency={currency} />
+
+                <div className="grid gap-4 xl:grid-cols-2">
+                    <Panel
+                        title="Deals at risk"
+                        note="Lowest health scores among open deals"
+                        actions={
+                            <Link
+                                className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
+                                href={'/forecast'}
+                            >
+                                Forecast
+                                <ArrowRight />
+                            </Link>
+                        }
+                        flush
+                    >
+                        {props.at_risk.length === 0 ? (
+                            <Empty title="Nothing at risk">Every scored open deal is above 60.</Empty>
+                        ) : (
+                            <ul>
+                                {props.at_risk.map((deal) => (
+                                    <li
+                                        key={deal.id}
+                                        className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
+                                    >
+                                        <HealthBadge score={deal.health_score} reasons={deal.reasons} />
+                                        <div className="min-w-0 flex-1">
+                                            <Link
+                                                href={`/deals/${deal.id}`}
+                                                className="block truncate text-sm hover:text-primary"
+                                            >
+                                                {deal.title}
+                                            </Link>
+                                            <span className="block truncate text-xs text-muted-foreground">
+                                                {deal.reasons ?? deal.organization ?? deal.owner}
+                                            </span>
+                                        </div>
+                                        <div className="text-right">
+                                            <span className="figure block text-xs">
+                                                {money(deal.value_minor, currency, { compact: true })}
+                                            </span>
+                                            <span className="text-[11px] text-muted-foreground">{deal.owner}</span>
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </Panel>
+                    <Panel
+                        title="Awaiting a reply"
+                        note={`${count(props.inbox.awaiting)} in the last 30 days, ${count(props.inbox.buying)} buying`}
+                        actions={
+                            <Link
+                                className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
+                                href={'/inbox?direction=inbound'}
+                            >
+                                Inbox
+                                <ArrowRight />
+                            </Link>
+                        }
+                        flush
+                    >
+                        {props.inbox.oldest.length === 0 ? (
+                            <Empty title="Nobody is waiting">Every contact's latest message has an answer.</Empty>
+                        ) : (
+                            <ul>
+                                {props.inbox.oldest.map((waiting) => (
+                                    <li
+                                        key={waiting.message_id}
+                                        className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
+                                    >
+                                        <Avatar name={waiting.contact} size="sm" />
+                                        <div className="min-w-0 flex-1">
+                                            <Link
+                                                href={
+                                                    waiting.deal_id
+                                                        ? `/deals/${waiting.deal_id}`
+                                                        : `/contacts/${waiting.contact_id}`
+                                                }
+                                                className="block truncate text-sm hover:text-primary"
+                                            >
+                                                {waiting.contact}
+                                            </Link>
+                                            <span className="block truncate text-xs text-muted-foreground">
+                                                {waiting.preview ?? waiting.channel}
+                                            </span>
+                                        </div>
+                                        <div className="flex shrink-0 items-center gap-2">
+                                            {waiting.intent === 'buying' && <Badge tone="success">buying</Badge>}
+                                            <span className="figure text-[11px] text-muted-foreground">
+                                                {ago(waiting.sent_at)}
+                                            </span>
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </Panel>
+                </div>
 
                 <div className="grid gap-4 xl:grid-cols-2">
                     <Panel title="Won, last six months">
@@ -188,6 +321,71 @@ export default function Dashboard(props: Props) {
                 </Panel>
             </div>
         </>
+    );
+}
+
+function ForecastPanel({ forecast, currency }: { forecast: Props['forecast']; currency: string }) {
+    const committed = forecast.won_minor + forecast.commit_minor;
+    const bestCase = committed + forecast.best_case_minor;
+    const scale = Math.max(forecast.quota_minor, bestCase, 1);
+    const width = (minor: number) => `${Math.min(100, (minor / scale) * 100)}%`;
+    const attained = forecast.quota_minor > 0 ? Math.round((forecast.won_minor / forecast.quota_minor) * 100) : null;
+
+    return (
+        <Panel
+            title={`Forecast, ${forecast.label}`}
+            note={forecast.quota_minor > 0 ? 'Against the team quota' : 'No quota set for this month'}
+            actions={
+                <Link
+                    className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
+                    href={'/forecast'}
+                >
+                    Details
+                    <ArrowRight />
+                </Link>
+            }
+        >
+            <div className="space-y-3">
+                <ReadoutGrid columns={5}>
+                    <Readout label="Quota" value={money(forecast.quota_minor, currency, { compact: true })} />
+                    <Readout
+                        label="Won"
+                        value={money(forecast.won_minor, currency, { compact: true })}
+                        detail={attained === null ? 'No quota' : `${attained}% of quota`}
+                        tone={attained !== null && attained >= 100 ? 'success' : undefined}
+                    />
+                    <Readout
+                        label="Commit"
+                        value={money(forecast.commit_minor, currency, { compact: true })}
+                        detail="Open, committed"
+                    />
+                    <Readout
+                        label="Best case"
+                        value={money(forecast.best_case_minor, currency, { compact: true })}
+                        detail="Open, likely but not committed"
+                    />
+                    <Readout
+                        label="Pipeline"
+                        value={money(forecast.pipeline_minor, currency, { compact: true })}
+                        detail="Open, the rest"
+                    />
+                </ReadoutGrid>
+                <div className="relative h-2.5 overflow-hidden rounded-sm bg-secondary" aria-hidden>
+                    <span className="absolute inset-y-0 left-0 bg-primary/25" style={{ width: width(bestCase) }} />
+                    <span className="absolute inset-y-0 left-0 bg-primary/55" style={{ width: width(committed) }} />
+                    <span
+                        className="absolute inset-y-0 left-0 bg-success"
+                        style={{ width: width(forecast.won_minor) }}
+                    />
+                    {forecast.quota_minor > 0 && (
+                        <span
+                            className="absolute inset-y-0 w-px bg-foreground"
+                            style={{ left: width(forecast.quota_minor) }}
+                        />
+                    )}
+                </div>
+            </div>
+        </Panel>
     );
 }
 

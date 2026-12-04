@@ -3,12 +3,16 @@ package ai
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"uuid"
@@ -487,7 +491,7 @@ func Summarize(ctx context.Context, tenant tenancy.Tenant, entity models.Entity,
 
 	encoded, _ := json.Marshal(summary)
 	err = tenancy.Run(ctx, tenant.WorkspaceID, func(ctx context.Context) error {
-		return saveInsight(ctx, tenant, entity, id, "summary", string(encoded), answeredBy)
+		return saveInsight(ctx, tenant, entity, id, "summary", string(encoded), answeredBy, &tenant.UserID)
 	})
 
 	return summary, err
@@ -640,7 +644,7 @@ func TriageMessage(ctx context.Context, workspaceID uuid.UUID, message models.Me
 	})
 }
 
-func saveInsight(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, kind, content, answeredBy string) error {
+func saveInsight(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, kind, content, answeredBy string, requester *uuid.UUID) error {
 	if _, err := db.Exec(ctx, "DELETE FROM ai_insights WHERE workspace_id = ? AND kind = ? AND "+entity.Column()+" = ?", tenant.WorkspaceID, kind, id); err != nil {
 		return err
 	}
@@ -649,7 +653,7 @@ func saveInsight(ctx context.Context, tenant tenancy.Tenant, entity models.Entit
 	insight := models.Insight{
 		WorkspaceID: tenant.WorkspaceID, DealID: link.DealID, OrganizationID: link.OrganizationID,
 		ContactID: link.ContactID, PartnerID: link.PartnerID, Kind: kind, Content: content,
-		Model: answeredBy, RequesterID: &tenant.UserID,
+		Model: answeredBy, RequesterID: requester,
 	}
 
 	return model.Create(ctx, &insight)
@@ -911,7 +915,7 @@ func runTool(ctx context.Context, tools map[string]Tool, requested toolCall) str
 func ScoreDeals(ctx context.Context) error {
 	ctx = tenancy.Without(ctx)
 
-	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces ORDER BY id")
+	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL ORDER BY id")
 	if err != nil {
 		return err
 	}
@@ -930,6 +934,88 @@ func ScoreDeals(ctx context.Context) error {
 			return nil
 		})
 		if err != nil {
+			return err
+		}
+		if Ready(ctx, workspaceID) == nil {
+			if err := AssessChangedDeals(ctx, workspaceID); err != nil {
+				slog.WarnContext(ctx, "the nightly deal assessment stopped early", "workspace", workspaceID, "error", err)
+			}
+		}
+	}
+
+	return nil
+}
+
+const nightlyAssessments = 100
+
+type Assessment struct {
+	Score   int      `json:"score" jsonschema:"description=How likely this deal is to close as planned\\, 0 to 100"`
+	Verdict string   `json:"verdict" jsonschema:"description=One sentence on the state of the deal"`
+	Reasons []string `json:"reasons" jsonschema:"description=The evidence behind the score\\, at most four\\, each one sentence"`
+	Advice  string   `json:"advice" jsonschema:"description=The single most useful thing the owner can do this week"`
+}
+
+func AssessDeal(ctx context.Context, tenant tenancy.Tenant, dealID uuid.UUID, requester *uuid.UUID) (Assessment, error) {
+	rules, err := ScoreDeal(ctx, tenant.WorkspaceID, dealID)
+	if err != nil {
+		return Assessment{}, err
+	}
+	briefing, err := Brief(ctx, tenant, models.EntityDeal, dealID)
+	if err != nil {
+		return Assessment{}, err
+	}
+
+	signals := "none"
+	if len(rules.Reasons) > 0 {
+		signals = strings.Join(rules.Reasons, "; ")
+	}
+	assessment, answeredBy, err := structured[Assessment](ctx, Call{
+		WorkspaceID: tenant.WorkspaceID,
+		UserID:      requester,
+		Feature:     "health",
+		System: "Judge how healthy this deal is from its record. Weigh momentum, engagement from the buyer, open commitments, " +
+			"the close date and anything said in messages. Be specific and only use what the record shows.",
+		Prompt: fmt.Sprintf("Today is %s.\n\nThe rule-based score is %d. Its warning signs: %s.\n\n%s", today(ctx, tenant), rules.Score, signals, briefing),
+	})
+	if err != nil {
+		return assessment, err
+	}
+	assessment.Score = min(max(assessment.Score, 0), 100)
+	if len(assessment.Reasons) > 4 {
+		assessment.Reasons = assessment.Reasons[:4]
+	}
+
+	encoded, _ := json.Marshal(assessment)
+	err = tenancy.Run(ctx, tenant.WorkspaceID, func(ctx context.Context) error {
+		return saveInsight(ctx, tenant, models.EntityDeal, dealID, "health", string(encoded), answeredBy, requester)
+	})
+
+	return assessment, err
+}
+
+func AssessChangedDeals(ctx context.Context, workspaceID uuid.UUID) error {
+	ctx = tenancy.Without(ctx)
+	due, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) ([]uuid.UUID, error) {
+		return db.Select[uuid.UUID](ctx, `SELECT d.id FROM deals d
+            LEFT JOIN ai_insights i ON i.workspace_id = d.workspace_id AND i.deal_id = d.id AND i.kind = 'health'
+            WHERE d.workspace_id = ? AND d.status = 'open' AND d.deleted_at IS NULL
+              AND (i.id IS NULL
+                OR d.updated_at > i.created_at
+                OR EXISTS (SELECT 1 FROM activities a WHERE a.workspace_id = d.workspace_id AND a.deal_id = d.id AND a.updated_at > i.created_at)
+                OR EXISTS (SELECT 1 FROM messages m WHERE m.workspace_id = d.workspace_id AND m.deal_id = d.id AND m.created_at > i.created_at))
+            ORDER BY i.created_at NULLS FIRST, d.id
+            LIMIT ?`, workspaceID, nightlyAssessments)
+	})
+	if err != nil {
+		return err
+	}
+
+	tenant := tenancy.Tenant{WorkspaceID: workspaceID}
+	if workspace, err := model.Find[models.Workspace](ctx, workspaceID); err == nil {
+		tenant.Name, tenant.Currency, tenant.Timezone = workspace.Name, workspace.Currency, workspace.Timezone
+	}
+	for _, id := range due {
+		if _, err := AssessDeal(ctx, tenant, id, nil); err != nil {
 			return err
 		}
 	}
@@ -1088,4 +1174,225 @@ func QueueTriage(ctx context.Context, e events.Happened) error {
 	_, err := queue.Dispatch(ctx, TriageJob{WorkspaceID: e.WorkspaceID, MessageID: e.RecordID})
 
 	return err
+}
+
+const (
+	EmbeddingModel      = "google/gemini-embedding-2"
+	embeddingBatch      = 64
+	embeddingsPerRun    = 256
+	embeddingInputLimit = 8000
+)
+
+type embeddingAnswer struct {
+	Model string `json:"model"`
+	Data  []struct {
+		Index     int       `json:"index"`
+		Embedding []float32 `json:"embedding"`
+	} `json:"data"`
+	Usage struct {
+		PromptTokens int `json:"prompt_tokens"`
+	} `json:"usage"`
+}
+
+func Embed(ctx context.Context, workspaceID uuid.UUID, userID *uuid.UUID, inputs []string) ([][]float32, error) {
+	if _, err := ready(ctx, workspaceID); err != nil {
+		return nil, err
+	}
+
+	response, err := httpclient.TotalTimeout(time.Minute).
+		Token(services.From(ctx).AI.APIKey).
+		Header("X-Title", "Noria CRM").
+		AcceptJSON().
+		JSON(map[string]any{"model": EmbeddingModel, "input": inputs, "provider": map[string]any{"data_collection": "deny"}}).
+		Post(ctx, endpoint(ctx, "/embeddings"))
+	if err != nil {
+		return nil, fmt.Errorf("embed text: %w", err)
+	}
+	if !response.Successful() {
+		failure, _ := response.JSON[apiFailure]()
+		return nil, &APIError{Status: response.Status, Message: cmp.Or(failure.Error.Message, http.StatusText(response.Status))}
+	}
+	answer, err := response.JSON[embeddingAnswer]()
+	if err != nil {
+		return nil, fmt.Errorf("read the embeddings: %w", err)
+	}
+	if len(answer.Data) != len(inputs) {
+		return nil, fmt.Errorf("asked for %d embeddings, got %d", len(inputs), len(answer.Data))
+	}
+
+	var usage completion
+	usage.Model = cmp.Or(answer.Model, EmbeddingModel)
+	usage.Usage.PromptTokens = answer.Usage.PromptTokens
+	record(ctx, Call{WorkspaceID: workspaceID, UserID: userID, Feature: "embeddings"}, usage)
+
+	vectors := make([][]float32, len(inputs))
+	for _, item := range answer.Data {
+		if item.Index < 0 || item.Index >= len(vectors) {
+			return nil, fmt.Errorf("an embedding came back for input %d of %d", item.Index, len(inputs))
+		}
+		vectors[item.Index] = item.Embedding
+	}
+
+	return vectors, nil
+}
+
+func EmbedQuery(ctx context.Context, workspaceID uuid.UUID, userID *uuid.UUID, text string) ([]float32, error) {
+	digest := sha256.Sum256([]byte(text))
+	key := "embedding:" + EmbeddingModel + ":" + hex.EncodeToString(digest[:])
+	if cached, found, err := cache.Get[[]float32](ctx, key); err == nil && found {
+		return cached, nil
+	}
+
+	vectors, err := Embed(ctx, workspaceID, userID, []string{text})
+	if err != nil {
+		return nil, err
+	}
+	_ = cache.Put(ctx, key, vectors[0], 24*time.Hour)
+
+	return vectors[0], nil
+}
+
+func VectorLiteral(vector []float32) string {
+	var out strings.Builder
+	out.WriteByte('[')
+	for index, value := range vector {
+		if index > 0 {
+			out.WriteByte(',')
+		}
+		out.WriteString(strconv.FormatFloat(float64(value), 'g', -1, 32))
+	}
+	out.WriteByte(']')
+
+	return out.String()
+}
+
+var embeddingSources = []struct {
+	entity models.Entity
+	query  string
+}{
+	{models.EntityOrganization, `SELECT r.id, concat_ws(E'\n', r.name, r.website, r.city, r.notes) AS text FROM organizations r`},
+	{models.EntityContact, `SELECT r.id, concat_ws(E'\n', r.first_name || coalesce(' ' || r.last_name, ''), r.job_title, o.name, r.notes) AS text
+        FROM contacts r LEFT JOIN organizations o ON o.workspace_id = r.workspace_id AND o.id = r.organization_id`},
+	{models.EntityDeal, `SELECT r.id, concat_ws(E'\n', r.title, o.name, r.description) AS text
+        FROM deals r LEFT JOIN organizations o ON o.workspace_id = r.workspace_id AND o.id = r.organization_id`},
+	{models.EntityPartner, `SELECT r.id, concat_ws(E'\n', r.name, r.website, r.city, r.notes) AS text FROM partners r`},
+	{models.EntityActivity, `SELECT r.id, concat_ws(E'\n', r.subject, r.body) AS text FROM activities r`},
+	{models.EntityMessage, `SELECT r.id, concat_ws(E'\n', r.subject, coalesce(r.body_text, r.snippet)) AS text FROM messages r`},
+}
+
+type embeddingSource struct {
+	ID   uuid.UUID `json:"id"`
+	Text string    `json:"text"`
+}
+
+func EmbedChanged(ctx context.Context) error {
+	ctx = tenancy.Without(ctx)
+	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL AND ai_enabled ORDER BY id")
+	if err != nil || !Configured(ctx) {
+		return err
+	}
+
+	for _, workspaceID := range workspaces {
+		if err := embedWorkspace(ctx, workspaceID); err != nil {
+			slog.WarnContext(ctx, "embedding stopped early", "workspace", workspaceID, "error", err)
+		}
+	}
+
+	return nil
+}
+
+func embedWorkspace(ctx context.Context, workspaceID uuid.UUID) error {
+	left := embeddingsPerRun
+	for _, source := range embeddingSources {
+		if left <= 0 {
+			return nil
+		}
+		due, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) ([]embeddingSource, error) {
+			return db.Select[embeddingSource](ctx, source.query+`
+                LEFT JOIN embeddings e ON e.workspace_id = r.workspace_id AND e.entity = ? AND e.record_id = r.id
+                WHERE r.workspace_id = ? AND r.deleted_at IS NULL AND (e.id IS NULL OR e.updated_at < r.updated_at OR e.model <> ?)
+                ORDER BY r.updated_at, r.id LIMIT ?`, source.entity, workspaceID, EmbeddingModel, left)
+		})
+		if err != nil {
+			return err
+		}
+		left -= len(due)
+
+		for start := 0; start < len(due); start += embeddingBatch {
+			batch := due[start:min(start+embeddingBatch, len(due))]
+			if err := embedBatch(ctx, workspaceID, source.entity, batch); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func embedBatch(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, batch []embeddingSource) error {
+	type stored struct {
+		RecordID    uuid.UUID `json:"record_id"`
+		ContentHash string    `json:"content_hash"`
+	}
+	ids := make([]uuid.UUID, 0, len(batch))
+	for _, row := range batch {
+		ids = append(ids, row.ID)
+	}
+	known, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) ([]stored, error) {
+		return db.Select[stored](ctx, `SELECT record_id, content_hash FROM embeddings
+            WHERE workspace_id = ? AND entity = ? AND record_id = ANY(?) AND model = ?`, workspaceID, entity, ids, EmbeddingModel)
+	})
+	if err != nil {
+		return err
+	}
+	hashes := map[uuid.UUID]string{}
+	for _, row := range known {
+		hashes[row.RecordID] = row.ContentHash
+	}
+
+	var changed []embeddingSource
+	var inputs, digests []string
+	var unchanged []uuid.UUID
+	for _, row := range batch {
+		text := clip(strings.TrimSpace(row.Text), embeddingInputLimit)
+		digest := sha256.Sum256([]byte(text))
+		hash := hex.EncodeToString(digest[:])
+		if hashes[row.ID] == hash {
+			unchanged = append(unchanged, row.ID)
+			continue
+		}
+		if text == "" {
+			continue
+		}
+		changed, inputs, digests = append(changed, row), append(inputs, text), append(digests, hash)
+	}
+
+	var vectors [][]float32
+	if len(inputs) > 0 {
+		if vectors, err = Embed(ctx, workspaceID, nil, inputs); err != nil {
+			return err
+		}
+	}
+
+	return tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
+		now := date.Now(ctx)
+		if len(unchanged) > 0 {
+			if _, err := db.Exec(ctx, "UPDATE embeddings SET updated_at = ? WHERE workspace_id = ? AND entity = ? AND record_id = ANY(?)",
+				now, workspaceID, entity, unchanged); err != nil {
+				return err
+			}
+		}
+		for index, row := range changed {
+			_, err := db.Exec(ctx, `INSERT INTO embeddings (id, workspace_id, entity, record_id, model, content_hash, embedding, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?::halfvec, ?, ?)
+                ON CONFLICT (workspace_id, entity, record_id) DO UPDATE
+                SET model = excluded.model, content_hash = excluded.content_hash, embedding = excluded.embedding, updated_at = excluded.updated_at`,
+				uuid.NewV7(), workspaceID, entity, row.ID, EmbeddingModel, digests[index], VectorLiteral(vectors[index]), now, now)
+			if err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
 }

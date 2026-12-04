@@ -43,6 +43,7 @@ export interface SharedProps {
     tenant: Tenant | null;
     currencies: Record<string, Currency>;
     seats: Seat[];
+    unread?: number;
     errors: Record<string, string>;
     [key: string]: unknown;
 }
@@ -184,6 +185,8 @@ export interface Activity {
     subject: string;
     body: string | null;
     due_at: Instant | null;
+    ends_at?: Instant | null;
+    invite_contact?: boolean;
     completed_at: Instant | null;
     assignee_id: Uuid | null;
     creator_id: Uuid;
@@ -354,6 +357,7 @@ export interface Extras {
     history: RecordEvent[];
     messages: Message[];
     summary: Insight | null;
+    health: Insight | null;
 }
 
 export interface Insight {
@@ -382,6 +386,8 @@ export interface SearchHit {
     title: string;
     subtitle: string | null;
     url: string;
+    score: number;
+    match: 'words' | 'meaning';
 }
 
 export type QuoteStatus = 'draft' | 'sent' | 'accepted' | 'declined';
@@ -452,7 +458,7 @@ export interface Message {
 
 export interface MailboxConnection {
     id: Uuid;
-    provider: 'google' | 'microsoft';
+    provider: 'google';
     email: string;
     status: 'active' | 'error';
     last_error: string | null;

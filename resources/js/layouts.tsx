@@ -1,6 +1,7 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import {
     BadgePercent,
+    Bell,
     Building2,
     CalendarClock,
     ChevronsUpDown,
@@ -34,6 +35,7 @@ const navigation = [
     { label: 'Deals', path: '/deals', icon: KanbanSquare },
     { label: 'Forecast', path: '/forecast', icon: Target },
     { label: 'Inbox', path: '/inbox', icon: Inbox },
+    { label: 'Notifications', path: '/notifications', icon: Bell },
     { label: 'Tasks', path: '/activities', icon: ListChecks },
     { label: 'Organizations', path: '/organizations', icon: Building2 },
     { label: 'Contacts', path: '/contacts', icon: Users },
@@ -57,7 +59,7 @@ export function useTenant() {
 }
 
 export function AppLayout({ children }: { children: ReactNode }) {
-    const { tenant, seats, auth } = useShared();
+    const { tenant, seats, auth, unread } = useShared();
     const { url } = usePage();
     const [drawer, setDrawer] = useState(false);
 
@@ -98,6 +100,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
                     >
                         <Icon className="size-4" strokeWidth={1.75} />
                         {label}
+                        {path === '/notifications' && (unread ?? 0) > 0 && (
+                            <span className="figure ml-auto rounded-sm bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground">
+                                {unread}
+                            </span>
+                        )}
                     </Link>
                 ))}
             </nav>

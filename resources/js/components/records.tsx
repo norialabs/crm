@@ -103,7 +103,7 @@ export function RecordPanels({
 }) {
     return (
         <>
-            <AssistantPanel entity={entity} id={id} summary={extras.summary} />
+            <AssistantPanel entity={entity} id={id} summary={extras.summary} health={extras.health} />
             <MessagesPanel entity={entity} id={id} messages={extras.messages} />
             <DetailsPanel entity={entity} id={id} fields={extras.fields} />
             <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />
@@ -997,6 +997,7 @@ const hitLabels: Record<string, string> = {
     partner: 'Partner',
     product: 'Product',
     activity: 'Activity',
+    message: 'Message',
 };
 
 export function CommandPalette() {
@@ -1081,6 +1082,9 @@ export function CommandPalette() {
                     )}
                     {hits.map((hit, index) => (
                         <li key={`${hit.entity}-${hit.id}`}>
+                            {hit.match === 'meaning' && hits[index - 1]?.match !== 'meaning' && (
+                                <p className="eyebrow border-t px-4 pt-2.5 pb-1">By meaning</p>
+                            )}
                             <Link
                                 href={hit.url}
                                 onMouseEnter={() => setCursor(index)}
@@ -1097,8 +1101,13 @@ export function CommandPalette() {
                                         </span>
                                     )}
                                 </span>
-                                <span className="shrink-0 text-[11px] text-muted-foreground">
+                                <span className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
                                     {hitLabels[hit.entity]}
+                                    {hit.match === 'meaning' && (
+                                        <span className="figure w-14 text-right" title="How close in meaning">
+                                            {Math.round(Math.max(0, Math.min(1, hit.score)) * 100)}% close
+                                        </span>
+                                    )}
                                 </span>
                             </Link>
                         </li>

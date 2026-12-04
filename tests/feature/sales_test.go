@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	"app/mails"
 	"app/models"
+	"app/pdf"
 	"app/tests"
 )
 
@@ -177,4 +179,101 @@ func TestTheForecastCountsWinsCategoriesAndQuotas(t *testing.T) {
 			return false
 		})
 	})
+}
+
+func assertWellFormedPDF(t *testing.T, body string) {
+	t.Helper()
+
+	if !strings.HasPrefix(body, "%PDF-1.4") || !strings.HasSuffix(body, "%%EOF\n") {
+		t.Fatalf("not a PDF: %.40q", body)
+	}
+	at := strings.LastIndex(body, "startxref\n")
+	var xref int
+	if _, err := fmt.Sscanf(body[at+len("startxref\n"):], "%d", &xref); err != nil || !strings.HasPrefix(body[xref:], "xref\n") {
+		t.Fatalf("startxref does not point at the cross-reference table")
+	}
+	lines := strings.Split(body[xref:], "\n")
+	var count int
+	fmt.Sscanf(lines[1], "0 %d", &count)
+	for number := 1; number < count; number++ {
+		var offset int
+		fmt.Sscanf(lines[2+number], "%d", &offset)
+		if want := fmt.Sprintf("%d 0 obj", number); !strings.HasPrefix(body[offset:], want) {
+			t.Fatalf("object %d is not at offset %d", number, offset)
+		}
+	}
+	for _, part := range []string{"/Subtype /Type0", "/Encoding /Identity-H", "/FontFile2", "/ToUnicode"} {
+		if !strings.Contains(body, part) {
+			t.Errorf("the PDF does not embed its fonts: no %s", part)
+		}
+	}
+}
+
+func TestAQuoteDownloadsAsAPDFAndTravelsWithItsEmail(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"APP_URL": "https://crm.example.com"}))
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	organization := tests.Organization(t, client, workspace, "Café Kilimo")
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 0, nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+		return deal, model.Update(ctx, &deal, db.Values{"organization_id": organization.ID})
+	})
+	quote := draftQuote(t, client, owner, workspace, deal)
+	editor := "/quotes/" + quote.ID.String()
+	client.ActingAs(&owner).From(editor).Put(editor, url.Values{
+		"title": {"Payroll for Café Kilimo, Пейролл «Привет»"}, "valid_until": {"2027-01-31"}, "tax_percent": {"16"}, "terms": {"Paid within 30 days (net). 中文 falls back."},
+	}).AssertRedirectBack()
+	client.ActingAs(&owner).From(editor).Post(editor+"/lines", url.Values{
+		"name": {"Setup – onsite"}, "description": {"Two days of configuration and training"}, "quantity": {"2"}, "unit_price": {"25000"},
+	}).AssertRedirectBack()
+
+	download := client.ActingAs(&owner).Get(editor + "/pdf").AssertOK().AssertDownload("Q-0001.pdf")
+	assertWellFormedPDF(t, download.Body)
+	text := pdf.Text([]byte(download.Body))
+	for _, want := range []string{"Quote Q-0001", "Ksh 58,000", "Setup – onsite", "Café Kilimo", "Пейролл «Привет»", "Paid within 30 days (net).", "Tax 16%"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the PDF is missing %q in:\n%s", want, text)
+		}
+	}
+	if !strings.Contains(text, "?? falls back") {
+		t.Errorf("text outside the fonts should print as question marks:\n%s", text)
+	}
+	client.ActingAs(&owner).Get(editor + "/print").AssertOK()
+
+	client.ActingAs(&owner).From(editor).Post(editor+"/sending", url.Values{"email": {"buyer@client.co.ke"}}).AssertRedirectBack()
+	var link string
+	emails.AssertQueued(func(m mails.QuoteEmail, email mail.QueuedEmail) bool {
+		link = m.URL
+		return strings.HasPrefix(string(m.PDF), "%PDF-1.4") && strings.Contains(pdf.Text(m.PDF), "Accept or decline online")
+	})
+	path := strings.TrimPrefix(link, "https://crm.example.com")
+	public := client.NewBrowser().Get(path + "/pdf").AssertOK().AssertDownload("Q-0001.pdf")
+	assertWellFormedPDF(t, public.Body)
+	client.NewBrowser().Get("/q/not-a-token/pdf").AssertNotFound()
+
+	_, other := tests.OwnerWithWorkspace(t, client, "Globex")
+	stranger := tests.MemberOf(t, client, other, models.RoleOwner)
+	client.ActingAs(&stranger).Get(editor + "/pdf").AssertNotFound()
+}
+
+func TestALongQuoteRunsOntoMorePages(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	deal := tests.Deal(t, client, workspace, owner, "Fleet", 0, nil)
+	quote := draftQuote(t, client, owner, workspace, deal)
+	editor := "/quotes/" + quote.ID.String()
+	for index := range 60 {
+		client.ActingAs(&owner).From(editor).Post(editor+"/lines", url.Values{
+			"name": {fmt.Sprintf("Vehicle tracker %d", index+1)}, "quantity": {"1"}, "unit_price": {"1000"},
+		}).AssertRedirectBack()
+	}
+
+	body := client.ActingAs(&owner).Get(editor + "/pdf").AssertOK().Body
+	assertWellFormedPDF(t, body)
+	if !strings.Contains(body, "/Count 2") && !strings.Contains(body, "/Count 3") {
+		t.Errorf("60 lines should take more than one page")
+	}
+	if text := pdf.Text([]byte(body)); !strings.Contains(text, "Vehicle tracker 60") || !strings.Contains(text, "Ksh 60,000") {
+		t.Error("the last line or the total is missing")
+	}
 }

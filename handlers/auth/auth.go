@@ -30,6 +30,7 @@ import (
 
 	"app/actions"
 	"app/factors"
+	"app/handlers/messages"
 	"app/mailboxes"
 	"app/models"
 	"app/money"
@@ -649,6 +650,16 @@ func ShowAccount(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	preferences, err := notifications.PreferencesOf(r, tenant.WorkspaceID, user.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	booking, err := messages.Booking(r, tenant)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	connections, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.MailboxConnection, error) {
 		return model.Query[models.MailboxConnection]().
 			WhereEq("workspace_id", tenant.WorkspaceID).
@@ -664,15 +675,16 @@ func ShowAccount(r *web.Request) *web.Response {
 	return inertia.Render("account/Show", inertia.Props{
 		"mailboxes": connections,
 		"mailbox_providers": map[string]bool{
-			mailboxes.Google:    mailboxes.Configured(r, mailboxes.Google),
-			mailboxes.Microsoft: mailboxes.Configured(r, mailboxes.Microsoft),
+			mailboxes.Google: mailboxes.Configured(r, mailboxes.Google),
 		},
-		"account":      map[string]string{"name": user.Name, "email": user.Email},
-		"has_password": user.Password != nil,
-		"identities":   identities,
-		"providers":    signInProviders(r),
-		"path":         tenant.Path("/account"),
-		"security":     security,
+		"account":       map[string]string{"name": user.Name, "email": user.Email},
+		"has_password":  user.Password != nil,
+		"identities":    identities,
+		"providers":     signInProviders(r),
+		"path":          tenant.Path("/account"),
+		"security":      security,
+		"notifications": preferences,
+		"booking":       booking,
 	})
 }
 
@@ -840,8 +852,6 @@ func oauthClient(configured config.Social, provider social.Provider) *config.OAu
 		return configured.Google
 	case social.GitHub:
 		return configured.GitHub
-	case social.Microsoft:
-		return configured.Microsoft
 	}
 
 	return nil
@@ -1345,12 +1355,20 @@ func DestroyTwoFactor(r *web.Request) *web.Response {
 }
 
 func StoreRecoveryCodes(r *web.Request) *web.Response {
+	form, err := r.Validate[FactorCode]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	user, err := freshUser(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	if !user.HasTwoFactor() {
 		return web.Back()
+	}
+	if _, ok := factors.Verify(user.TwoFactorSecret.Value, form.Code, date.Now(r), nil); !ok {
+		return web.Invalid("code", "Enter a current code from your authenticator app to make new recovery codes.")
 	}
 
 	codes := factors.RecoveryCodes()
@@ -1513,4 +1531,47 @@ func DestroyOtherSessions(r *web.Request) *web.Response {
 	inertia.Flash(r, "toast", "Every other device is signed out.")
 
 	return web.Back()
+}
+
+type AccountDeletion struct {
+	Confirm string `json:"confirm"`
+}
+
+func (f *AccountDeletion) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Confirm, rule.Required, rule.Max(16)))
+}
+
+func DestroyAccount(r *web.Request) *web.Response {
+	form, err := r.Validate[AccountDeletion]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if strings.TrimSpace(form.Confirm) != "DELETE" {
+		return web.Invalid("confirm", "Type DELETE to confirm.")
+	}
+
+	user, err := freshUser(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	sole, err := actions.SoleOwnerOf(r, user.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if len(sole) > 0 {
+		return web.Invalid("confirm", "You are the only owner of "+strings.Join(sole, ", ")+". Hand it to someone or delete it first.")
+	}
+
+	if err := actions.RetireUser(r, *user); err != nil {
+		return web.Fail(err)
+	}
+	notifications.Settle(r, notifications.AccountDeleted(r, *user))
+	if err := auth.Logout(r); err != nil {
+		return web.Fail(err)
+	}
+	inertia.ClearHistory(r)
+	inertia.Flash(r, "status", "Your account is deleted. Your name and email are gone from every workspace.")
+
+	return web.RedirectRoute("login")
 }

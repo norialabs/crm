@@ -91,6 +91,7 @@ export function ButtonLink({
     iconAfter,
     children,
     className,
+    download,
 }: {
     href: string;
     tone?: Tone;
@@ -99,9 +100,22 @@ export function ButtonLink({
     iconAfter?: ReactNode;
     children: ReactNode;
     className?: string;
+    download?: boolean;
 }) {
+    const classes = cx(buttonBase, buttonSize(size), tones[tone], className);
+
+    if (download) {
+        return (
+            <a href={href} download className={classes}>
+                {icon}
+                {children}
+                {iconAfter}
+            </a>
+        );
+    }
+
     return (
-        <Link href={href} className={cx(buttonBase, buttonSize(size), tones[tone], className)}>
+        <Link href={href} className={classes}>
             {icon}
             {children}
             {iconAfter}

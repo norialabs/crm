@@ -1,0 +1,12 @@
+{{template "mail.layout" . -}}
+
+{{define "preheader"}}{{.Body}}{{end -}}
+
+{{define "content"}}
+{{template "title" .Title}}
+<p>Hi {{.Name}},</p>
+{{if .Body}}<p>{{.Body}}</p>{{end}}
+{{template "button" (dict "Label" "Open in Noria CRM" "URL" .URL)}}
+{{end -}}
+
+{{define "footer_note"}}From {{.Workspace}}. Choose which of these you get under Your account, Notifications.{{end -}}

@@ -3,18 +3,22 @@ package messages
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 	"uuid"
 
 	"go.laravel.com/config"
+	"go.laravel.com/crypt"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -26,11 +30,13 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/calcom"
 	"app/handlers/lookups"
 	"app/jobs"
 	"app/mailboxes"
 	"app/mails"
 	"app/models"
+	"app/notifications"
 	"app/reach"
 	"app/tenancy"
 )
@@ -386,7 +392,7 @@ func Connect(r *web.Request) *web.Response {
 	}
 
 	provider := r.PathValue("provider")
-	if provider != mailboxes.Google && provider != mailboxes.Microsoft {
+	if provider != mailboxes.Google {
 		return web.Abort(http.StatusNotFound)
 	}
 
@@ -613,7 +619,7 @@ func ReachHook(r *web.Request) *web.Response {
 	}
 
 	workspace, err := model.Find[models.Workspace](r, workspaceID)
-	if err != nil || workspace.ReachSigningSecret == nil {
+	if err != nil || workspace.ReachSigningSecret == nil || workspace.Closing() {
 		return web.Abort(http.StatusNotFound)
 	}
 
@@ -713,4 +719,267 @@ func valueOr(text *string) string {
 	}
 
 	return *text
+}
+
+type BookingSetup struct {
+	APIKey  string  `json:"api_key"`
+	BaseURL *string `json:"base_url"`
+}
+
+func (f *BookingSetup) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.APIKey, rule.Required, rule.Max(256)).Label("API key"),
+		rule.Field(&f.BaseURL, rule.Max(256)).Label("address"),
+	)
+}
+
+func ownBooking(ctx context.Context, tenant tenancy.Tenant) (models.BookingConnection, error) {
+	return model.Query[models.BookingConnection]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("user_id", tenant.UserID).
+		WhereEq("provider", actions.BookingSource).
+		Scope(models.LiveBookingConnections).
+		First(ctx)
+}
+
+func Booking(ctx context.Context, tenant tenancy.Tenant) (*models.BookingConnection, error) {
+	connection, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.BookingConnection, error) {
+		return ownBooking(ctx, tenant)
+	})
+	if db.IsNotFound(err) {
+		return nil, nil
+	}
+
+	return &connection, err
+}
+
+func ConnectBooking(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[BookingSetup]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	base := calcom.CloudURL
+	if form.BaseURL != nil && strings.TrimSpace(*form.BaseURL) != "" {
+		base = strings.TrimRight(strings.TrimSpace(*form.BaseURL), "/")
+		parsed, err := url.Parse(base)
+		production := config.From(r).App.Env == config.Production
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && (production || parsed.Scheme != "http")) {
+			return web.Fail(lookups.Invalid("base_url", "Enter the https address of your Cal.com API, such as https://api.cal.com."))
+		}
+	}
+	key := strings.TrimSpace(form.APIKey)
+
+	profile, err := calcom.Me(r, base, key)
+	if errors.Is(err, calcom.ErrRefused) {
+		return web.Fail(lookups.Invalid("api_key", "Cal.com did not accept this API key."))
+	}
+	if err != nil {
+		return web.Fail(lookups.Invalid("api_key", "Cal.com could not be reached: "+err.Error()))
+	}
+
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return web.Fail(err)
+	}
+	connection := models.BookingConnection{
+		WorkspaceID:   tenant.WorkspaceID,
+		UserID:        tenant.UserID,
+		Provider:      actions.BookingSource,
+		BaseURL:       base,
+		APIKey:        crypt.NewEncrypted(key),
+		Username:      optionalText(profile.Username),
+		WebhookSecret: crypt.NewEncrypted(hex.EncodeToString(secret)),
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		if existing, err := ownBooking(ctx, tenant); err == nil {
+			disconnectBooking(ctx, existing)
+		} else if !db.IsNotFound(err) {
+			return err
+		}
+
+		return model.Create(ctx, &connection)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	subscriber := config.From(r).App.URL + "/hooks/calcom/" + tenant.WorkspaceID.String() + "/" + connection.ID.String()
+	webhookID, hookErr := calcom.CreateWebhook(r, base, key, subscriber, connection.WebhookSecret.Value)
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		if hookErr != nil {
+			message := clipString("Bookings will not arrive: Cal.com refused the webhook address. "+hookErr.Error(), 1024)
+			return model.Update(ctx, &connection, db.Values{"status": "error", "last_error": message})
+		}
+
+		return model.Update(ctx, &connection, db.Values{"webhook_id": webhookID, "status": "active", "last_error": nil})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if hookErr != nil {
+		inertia.Flash(r, "toast", "Cal.com connected as "+profile.Username+", but bookings can't reach this server yet.")
+	} else {
+		inertia.Flash(r, "toast", "Cal.com connected as "+profile.Username+". New bookings will land on your contacts.")
+	}
+
+	return web.Back()
+}
+
+func DisconnectBooking(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		connection, err := ownBooking(ctx, tenant)
+		if err != nil {
+			return err
+		}
+		disconnectBooking(ctx, connection)
+
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Cal.com disconnected. Meetings already booked stay on their records.")
+
+	return web.Back()
+}
+
+func disconnectBooking(ctx context.Context, connection models.BookingConnection) {
+	if connection.WebhookID != nil {
+		if err := calcom.DeleteWebhook(ctx, connection.BaseURL, connection.APIKey.Value, *connection.WebhookID); err != nil {
+			slog.WarnContext(ctx, "the Cal.com webhook could not be removed", "error", err)
+		}
+	}
+	_ = model.Update(ctx, &connection, db.Values{"deleted_at": date.Now(ctx), "api_key": crypt.NewEncrypted(""), "webhook_id": nil})
+}
+
+type bookingLink struct {
+	Title   string `json:"title"`
+	Minutes int    `json:"minutes"`
+	URL     string `json:"url"`
+}
+
+func BookingLinks(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	connection, err := Booking(r, tenant)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if connection == nil || connection.Username == nil {
+		return web.JSON(map[string]any{"connected": false, "links": []bookingLink{}})
+	}
+
+	types, err := calcom.EventTypes(r, connection.BaseURL, connection.APIKey.Value, *connection.Username)
+	if err != nil {
+		return web.JSON(map[string]any{"connected": true, "links": []bookingLink{}, "error": err.Error()})
+	}
+	links := make([]bookingLink, 0, len(types))
+	for _, kind := range types {
+		if kind.Hidden || kind.BookingURL == "" {
+			continue
+		}
+		links = append(links, bookingLink{Title: kind.Title, Minutes: kind.LengthInMinutes, URL: kind.BookingURL})
+	}
+
+	return web.JSON(map[string]any{"connected": true, "links": links})
+}
+
+func CalcomHook(r *web.Request) *web.Response {
+	workspaceID, err := uuid.Parse(r.PathValue("workspace"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+	connectionID, err := uuid.Parse(r.PathValue("connection"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+	workspace, err := model.Find[models.Workspace](r, workspaceID)
+	if err != nil || workspace.Closing() {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	connection, err := tenancy.RunValue(r, workspaceID, func(ctx context.Context) (models.BookingConnection, error) {
+		return model.Query[models.BookingConnection]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("id", connectionID).
+			Scope(models.LiveBookingConnections).
+			First(ctx)
+	})
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return web.Abort(http.StatusBadRequest)
+	}
+	if !calcom.ValidSignature(connection.WebhookSecret.Value, r.Header.Get("X-Cal-Signature-256"), body) {
+		return web.Abort(http.StatusUnauthorized)
+	}
+
+	var event calcom.Event
+	if err := json.Unmarshal(body, &event); err != nil {
+		return web.Abort(http.StatusBadRequest)
+	}
+
+	outcome, err := tenancy.RunValue(r, workspaceID, func(ctx context.Context) (*actions.BookingOutcome, error) {
+		outcome, err := actions.RecordBooking(ctx, connection, event)
+		if err != nil {
+			return nil, err
+		}
+		return outcome, model.Update(ctx, &connection, db.Values{"last_booking_at": date.Now(ctx), "status": "active", "last_error": nil})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	if outcome != nil {
+		guest := ""
+		if person, ok := event.Payload.Guest(); ok {
+			guest = cmpOr(person.Name, person.Email)
+		}
+		notifications.Settle(r, notifications.Booking(r, workspaceID, connection.UserID, outcome.Activity, guest, outcome.Kind))
+	}
+
+	return web.JSON(map[string]bool{"received": true})
+}
+
+func optionalText(text string) *string {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+
+	return &text
+}
+
+func clipString(text string, limit int) string {
+	if runes := []rune(text); len(runes) > limit {
+		return string(runes[:limit])
+	}
+
+	return text
+}
+
+func cmpOr(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+
+	return ""
 }

@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-03, after restoring deleted records.
+Last updated 2026-12-03, after Cal.com and dropping Microsoft. Every code item is done; what remains needs real keys.
 
 ## Where things stand
 
@@ -13,15 +13,41 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
 - Deals, pipelines, organizations, contacts, partners and commission, products, tasks.
 - Record tools: custom fields, tags, saved views, bulk edit, search, files, audit history, duplicate
   merge.
+- Search by meaning: when AI is on, `search:embed` indexes organizations, contacts, deals, partners,
+  notes and messages every five minutes with `google/gemini-embedding-2` (pgvector `halfvec`). Search,
+  Ask and MCP return every word match first, unchanged, then up to 10 meaning matches. The vector half
+  is an exact search with no approximate index, so it never drops a match.
 - Access: teams and record visibility (enforced by Postgres RLS), Google sign-in, emailed-code
   sign-in, password sign-in with a mandatory second step, two-factor, passkeys, signed-in devices,
   API tokens with a REST API, webhooks.
-- Sales: quotes with a public accept page, forecast categories, quotas, forecast page.
-- Messages: Gmail and Outlook sync and sending, calendar meetings imported, two-way WhatsApp and SMS
-  through Reach, inbox.
+- Sales: quotes with a public accept page and a server-made PDF (downloaded from the quote and its
+  public page, and attached when a quote is emailed), forecast categories, quotas, forecast page. The
+  PDF comes from the dependency-free writer in `pdf/`, which embeds Noto Sans (SIL Open Font
+  License, `pdf/fonts/OFL.txt`) subset to the glyphs used, so Latin, Greek and Cyrillic text prints
+  and copies correctly. Scripts outside those, such as Chinese or Arabic, print as question marks.
+- Messages: Gmail sync and sending, two-way WhatsApp and SMS through Reach, inbox.
+- Cal.com: each person connects with an API key on Your account; the CRM registers a signed webhook
+  for them. Bookings, reschedules and cancellations become meetings on the right contact (created if
+  new, linked to their open deal), with a notification, and Booking link in the message composer
+  inserts their public event types' links. Cal.com writes to their calendar itself, so these
+  meetings are not pushed to Google again.
+- Calendars: meetings import from Google Calendar, and a meeting logged in the CRM is written to
+  the assignee's calendar, updated and deleted with it (`jobs.PushMeeting`). No invitation goes to
+  the contact. Mailboxes connected before calendar writes must be connected again.
+- Dashboard: pipeline, wins, win rate and commission readouts, the month's forecast against quota,
+  deals at risk by health score, contacts awaiting a reply with buying signals first, tasks, stale and
+  closing deals, partners.
 - Automations, sequences, stalled-deal and overdue alerts.
+- Notifications: in the app (with an unread count in the sidebar) and by email for deals handed over,
+  wins, stalled deals, overdue tasks, quote answers, commission to approve, new members and
+  @mentions in notes. Each person chooses per kind and channel under Your account. Read ones are
+  pruned after 90 days.
 - AI through OpenRouter: summaries, next steps, drafts, transcript to notes, Ask, enrichment, inbound
-  triage. Offered models live in `ai.Offered` in `ai/ai.go`, cheapest first.
+  triage, and a deal assessment (score, verdict, reasons, advice) beside the free rule-based health
+  score, on demand and nightly for deals that changed, at most 100 per workspace a night. Offered models live in `ai.Offered` in `ai/ai.go`, cheapest first.
+- REST API under `/api/v1`: deals and their products, organizations, contacts, partners, products,
+  activities, quotes and their lines (draft, send, revise), commissions, messages, tags and restore.
+  The MCP tools cover the same ground.
 - MCP server at `/mcp`, partner portal at `/p/{slug}`, privacy (consent, export, erasure, retention),
   offline quick capture.
 - The current workspace lives on `users.current_workspace_id`; URLs carry no workspace.
@@ -30,16 +56,18 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   restore records they deleted; managers restore anything. A team returns with its members, an
   automation with its switch, a sequence with the enrollments its deletion stopped. Merged, erased
   and undone-import records never come back.
+- Workspace and account lifecycle: members leave on their own, an owner hands the workspace over
+  and steps down in one step, an owner deletes a workspace (locked at once, purged after 30 days by
+  `workspaces:purge`, any owner can keep it until then), and a person deletes their own account
+  (anonymised and retired, refused while they are a workspace's only owner). Deleted records are
+  never purged on their own: they stay restorable until their workspace is deleted, and personal
+  data goes through erasure.
 - Every route in `routes/web.go` is called by a feature test, and every page renders in
   `TestEveryScreenRendersForAFreshWorkspace`.
 
 ## Next, in order
 
-### 1. Merge PR #3 into main
-
-Everything above is on `dev`. Review and merge `dev` into `main` (never push to `main` directly).
-
-### 2. Turn on the real integrations and try each one
+### 1. Turn on the real integrations and try each one
 
 Every integration has only run against fakes in tests. Set the keys in `.env`, then use each feature
 once in the browser and fix what breaks.
@@ -49,8 +77,8 @@ once in the browser and fix what breaks.
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: the Google button appears on the sign-in page. Sign in
   with Google, then connect Gmail from Your account and run a sync. Meetings with known contacts
   should land on their timelines.
-- `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT`: only if Outlook mailboxes
-  are wanted.
+- Cal.com: connect with a real API key on a server whose `APP_URL` is public https (Cal.com refuses
+  localhost webhooks), book a slot as a guest, and check the meeting lands on the contact.
 - Reach: send a real WhatsApp or SMS from a contact, and point a Reach webhook at the address shown
   in Settings to receive replies.
 - Passkeys: add one from Your account with a real device in Chrome, sign out, and sign in with it.
@@ -61,81 +89,22 @@ Done when each feature works once against the real service.
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
 
-### 3. Workspace and account lifecycle
+## Sign-in
 
-- A member leaves a workspace on their own; their deals go to an owner.
-- An owner hands ownership to another member and steps down in one step.
-- An owner deletes a workspace: a grace period, then a purge of every row it holds.
-- Decide here whether deleted records are purged after a retention period. Paid commissions and the
-  append-only audit trail reference them, so a purge must say what it keeps.
-- A person deletes their own account, refused while they are the last owner of a workspace.
+Google first, an emailed one-time code second, and a password last. A password never
+signs in alone: it is followed by the authenticator app, a passkey, or an emailed code.
 
-### 4. Two-way calendar sync
+## Microsoft
 
-Meetings come in from Google and Microsoft calendars (`mailboxes.Events`), but a meeting logged in
-the CRM does not create a calendar event. Add event creation and updates through the Google Calendar
-API and Microsoft Graph for activities of kind `meeting`, using the connected mailbox's token
-(`jobs/mailboxes.go`). Store the provider's event id in `activities.external_id` so the next import
-does not duplicate it.
-
-### 5. Complete the REST API
-
-`/api/v1` covers deals, organizations, contacts, partners, products and activities. Add quotes and
-their lines, commissions, a deal's products, tags and custom field values, messages, deleting a
-product, editing an activity and restoring a deleted record, so an integration can act on every
-event a webhook announces.
-The MCP tools follow the same list.
-
-### 6. In-app notifications
-
-Alerts reach people only by email and Telegram. Add a notifications table and an unread list in
-the app for assignments, stalled deals, overdue tasks, quote answers and mentions, with each
-person choosing per event which channels they get.
-
-### 7. Microsoft sign-in
-
-Sign-in offers Google only (`signInProviderList` in `handlers/auth`). The framework's social driver
-supports Microsoft, and `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` are already read for
-Outlook mailboxes. Offer Microsoft beside Google, with the same verified-email linking and tests.
-
-### 8. AI-written deal health
-
-`ai.ScoreDeal` is a free, instant rule-based score. Add an AI assessment on top through OpenRouter,
-run on demand and on the nightly `deals:health` pass when AI is on, with its reasons stored beside
-the rule-based ones and its cost recorded in `ai_usage`.
-
-### 9. Generated quote PDFs
-
-Today the quote's print page is printed to PDF from the browser. Generate the PDF on the server, so
-a sent quote carries it as an attachment and the public page offers a download.
-
-### 10. Semantic search
-
-Search is trigram matching, and Ask answers questions through tool use. Add embeddings for records,
-notes and messages so search and Ask find by meaning, not only by spelling.
-
-### 11. Show the new data on the dashboard
-
-`resources/js/pages/Dashboard.tsx` predates forecast, deal health, the inbox and AI. Add, from data
-that already exists: the month's forecast against quota, the deals at risk with their reasons
-(`deals.health_score`, `health_reasons`), and unanswered and buying inbound messages
-(`messages.ai_intent`). Keep it an instrument panel.
-
-## Paused until a client asks
-
-Only single sign-on is paused. Sign-in is Google first, an emailed one-time code second, and a
-password last. A password never signs in alone: it is followed by the authenticator app, a passkey,
-or an emailed code.
-
-- **Single sign-on (OIDC) and SCIM provisioning.** Built and tested, then removed because nobody
-  needs them yet. Restore from commit `67fb673`: `sso/`, `handlers/scim/`, the SSO parts of
-  `handlers/auth` and `handlers/access`, the `sso_connections` table, and their tests.
-- **SAML.** Needs a vetted XML-signature library. Decide on the dependency first.
+Microsoft sign-in and Outlook mailboxes were built, then removed until a client uses Microsoft 365.
+Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, the Graph code in
+`mailboxes/`, the `MICROSOFT_*` settings in `services/`, the Outlook mark and button, and their tests.
 
 ## Outside this repo
 
-- The schema checker fix is on branch `fix/composite-key-shapes` in `~/code/claude-standards`
-  (version 1.2.2). Push it, merge it, then update the installed `schema` plugin, which is still 1.1.0.
+- The schema checker fix (version 1.2.2) waits as https://github.com/thekiharani/claude-standards/pull/2.
+  Its `main` is protected, so it needs approving or merging by hand. Then update the installed
+  `schema` plugin, which is still 1.1.0.
 
 ## Working locally
 
