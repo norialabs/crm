@@ -1,6 +1,7 @@
 package models
 
 import (
+	"path"
 	"strings"
 	"time"
 	"uuid"
@@ -34,6 +35,8 @@ type Workspace struct {
 	AIBudgetCurrency     string                   `json:"ai_budget_currency" db:"ai_budget_currency,default"`
 	IdealCustomer        *string                  `json:"ideal_customer"`
 	QuoteApprovalBps     *int32                   `json:"quote_approval_bps"`
+	BrandColor           *string                  `json:"brand_color"`
+	LogoPath             *string                  `json:"-"`
 	MessageRetentionDays *int32                   `json:"message_retention_days"`
 	OutreachNeedsConsent bool                     `json:"outreach_needs_consent" db:",default"`
 	PartnersEnabled      bool                     `json:"partners_enabled" db:"partners_enabled,default"`
@@ -332,4 +335,20 @@ type Invitation struct {
 
 func PendingInvitations(q *model.Builder[Invitation]) *model.Builder[Invitation] {
 	return q.WhereNull("deleted_at").WhereNull("accepted_at").WhereFuture("expires_at")
+}
+
+type Brand struct {
+	Name  string  `json:"name"`
+	Color *string `json:"color"`
+	Logo  *string `json:"logo"`
+}
+
+func (w Workspace) Brand() Brand {
+	brand := Brand{Name: w.Name, Color: w.BrandColor}
+	if w.LogoPath != nil {
+		logo := "/logos/" + w.ID.String() + "?v=" + strings.TrimSuffix(path.Base(*w.LogoPath), path.Ext(*w.LogoPath))
+		brand.Logo = &logo
+	}
+
+	return brand
 }

@@ -448,6 +448,18 @@ func demoAutomations(ctx context.Context, workspaceID uuid.UUID, owner models.Us
 		return err
 	}
 
+	intro := "Tell us what your office needs, from printers and laptops to a full branch fit-out, and the right person on our team will get back to you."
+	thanks := "We have your message and will be in touch within one working day."
+	consent := "Send me occasional offers and new stock by email."
+	contactForm := models.Form{WorkspaceID: workspaceID, Name: "Website contact", Token: "a1b2c3d4e5f6a7b8c9d0e1f2", Title: "Let's equip your office",
+		Intro: &intro, Thanks: &thanks, ConsentText: &consent, OwnerID: &owner.ID}
+	if err := model.Create(ctx, &contactForm); err != nil {
+		return err
+	}
+	if _, err := db.Exec(ctx, "UPDATE workspaces SET brand_color = '#c2410c' WHERE id = ?", workspaceID); err != nil {
+		return err
+	}
+
 	subject := "Your quote from {{workspace}}"
 	templates := []models.MessageTemplate{
 		{Name: "Quote follow-up", Channel: models.ChannelEmail, Subject: &subject,

@@ -200,14 +200,15 @@ func Destroy(r *web.Request) *web.Response {
 }
 
 type PublicForm struct {
-	Title       string  `json:"title"`
-	Intro       *string `json:"intro"`
-	AskPhone    bool    `json:"ask_phone"`
-	AskCompany  bool    `json:"ask_company"`
-	AskMessage  bool    `json:"ask_message"`
-	ConsentText *string `json:"consent_text"`
-	Workspace   string  `json:"workspace"`
-	Token       string  `json:"token"`
+	Title       string       `json:"title"`
+	Intro       *string      `json:"intro"`
+	AskPhone    bool         `json:"ask_phone"`
+	AskCompany  bool         `json:"ask_company"`
+	AskMessage  bool         `json:"ask_message"`
+	ConsentText *string      `json:"consent_text"`
+	Workspace   string       `json:"workspace"`
+	Token       string       `json:"token"`
+	Brand       models.Brand `json:"brand"`
 }
 
 func Show(r *web.Request) *web.Response {
@@ -218,7 +219,7 @@ func Show(r *web.Request) *web.Response {
 
 	return inertia.Render("forms/Public", inertia.Props{
 		"form": PublicForm{Title: form.Title, Intro: form.Intro, AskPhone: form.AskPhone, AskCompany: form.AskCompany, AskMessage: form.AskMessage,
-			ConsentText: form.ConsentText, Workspace: workspace.Name, Token: form.Token},
+			ConsentText: form.ConsentText, Workspace: workspace.Name, Token: form.Token, Brand: workspace.Brand()},
 		"embedded": r.URL.Query().Get("embed") == "1",
 	})
 }

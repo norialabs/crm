@@ -1,8 +1,12 @@
 package feature_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/png"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -154,4 +158,47 @@ func TestRoundRobinFormsTakeTurnsAndTheAssistantJudgesTheFit(t *testing.T) {
 	if len(fits) != 3 {
 		t.Errorf("each lead gets its fit on the timeline: %d", len(fits))
 	}
+}
+
+func TestAWorkspaceBrandsItsPublicForms(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	settings := tests.Path(workspace, "/settings/forms")
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/forms"), map[string]any{
+		"name": "Site", "title": "Talk to us", "assignment": "fixed", "owner_id": owner.ID, "active": true,
+	}).AssertRedirect(settings)
+	form := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Form, error) {
+		return model.Query[models.Form]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+
+	client.NewBrowser().Get("/f/" + form.Token).AssertInertia("forms/Public").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("form.brand.name", "Acme").Equals("form.brand.color", nil).Equals("form.brand.logo", nil)
+	})
+
+	var logo bytes.Buffer
+	if err := png.Encode(&logo, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	client.ActingAs(&member).From("/settings").Upload("/settings/brand", url.Values{"brand_color": {"#C2410C"}}, webtest.File{Field: "logo", Name: "logo.png", Content: logo.Bytes()}).
+		AssertForbidden()
+	client.ActingAs(&owner).From("/settings").Upload("/settings/brand", url.Values{"brand_color": {"orange"}}, webtest.File{Field: "logo", Name: "logo.png", Content: logo.Bytes()}).
+		AssertInvalid("brand_color")
+	client.ActingAs(&owner).From("/settings").Upload("/settings/brand", url.Values{"brand_color": {"#C2410C"}}, webtest.File{Field: "logo", Name: "logo.svg", Content: []byte("<svg/>")}).
+		AssertInvalid("logo")
+	client.ActingAs(&owner).From("/settings").Upload("/settings/brand", url.Values{"brand_color": {"#C2410C"}}, webtest.File{Field: "logo", Name: "logo.png", Content: logo.Bytes()}).
+		AssertRedirect("/settings")
+
+	branded := client.NewBrowser().Get("/f/"+form.Token).AssertProp("form.brand.color", "#c2410c")
+	logoURL := branded.Prop[string]("form.brand.logo")
+	if !strings.HasPrefix(logoURL, "/logos/"+workspace.ID.String()+"?v=") {
+		t.Fatalf("logo = %q", logoURL)
+	}
+	client.NewBrowser().Get(logoURL).AssertOK()
+
+	client.ActingAs(&owner).From("/settings").Post("/settings/brand", url.Values{"brand_color": {""}, "remove_logo": {"1"}}).AssertRedirect("/settings")
+	client.NewBrowser().Get(logoURL).AssertNotFound()
+	client.NewBrowser().Get("/f/" + form.Token).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("form.brand.color", nil).Equals("form.brand.logo", nil)
+	})
 }

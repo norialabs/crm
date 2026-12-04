@@ -84,6 +84,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	route.Get("/t/{workspace}/{token}/open.gif", messages.TrackOpen)
 	route.Get("/t/{workspace}/{token}/{signature}/{link}", messages.TrackClick)
+	route.Get("/logos/{workspace}", workspaces.Logo)
 	route.Get("/f/{token}", forms.Show)
 	route.Post("/f/{token}", forms.Submit).Without(middleware.ValidateCSRFToken{})
 	route.Get("/q/{token}", quotes.ShowPublic)
@@ -232,6 +233,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Get("/settings", workspaces.ShowSettings)
 	route.Put("/settings", workspaces.UpdateSettings)
 	route.Put("/exchange-rates", workspaces.UpdateRate)
+	route.Post("/settings/brand", workspaces.UpdateBrand)
 	route.Delete("/exchange-rates/{currency}", workspaces.DestroyRate)
 	route.Put("/features", workspaces.UpdateFeatures)
 	route.Post("/telegram-test", workspaces.StoreTelegramTest)

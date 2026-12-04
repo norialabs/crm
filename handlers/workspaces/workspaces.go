@@ -16,6 +16,7 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
+	"go.laravel.com/storage"
 	"go.laravel.com/urls"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
@@ -378,6 +379,7 @@ func ShowSettings(r *web.Request) *web.Response {
 			"whatsapp_ready":   notifications.WhatsAppReady(r),
 		},
 		"workspace":   workspace,
+		"brand":       workspace.Brand(),
 		"members":     members,
 		"invitations": invitations,
 	})
@@ -1125,4 +1127,75 @@ func DestroyRate(r *web.Request) *web.Response {
 	}
 
 	return web.Back()
+}
+
+type BrandForm struct {
+	Color      *string     `json:"brand_color"`
+	Logo       *web.Upload `json:"logo"`
+	RemoveLogo bool        `json:"remove_logo"`
+}
+
+func (f *BrandForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Color, rule.Regex(`\A#[0-9a-fA-F]{6}\z`)).Label("Brand color"),
+		rule.Field(&f.Logo, rule.Extensions("png", "jpg", "jpeg", "webp"), rule.Max(1024)).Label("Logo"),
+	)
+}
+
+func UpdateBrand(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[BrandForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		change := db.Values{"brand_color": nil}
+		if form.Color != nil {
+			change["brand_color"] = strings.ToLower(*form.Color)
+		}
+		disk := storage.From(ctx)
+		if (form.Logo != nil || form.RemoveLogo) && workspace.LogoPath != nil {
+			_ = disk.Delete(ctx, *workspace.LogoPath)
+			change["logo_path"] = nil
+		}
+		if form.Logo != nil {
+			stored, err := form.Logo.Store(ctx, disk, "brand/"+tenant.WorkspaceID.String())
+			if err != nil {
+				return err
+			}
+			change["logo_path"] = stored
+		}
+		return model.Update(ctx, &workspace, change)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Brand saved. Your forms, quotes and portal use it now.")
+
+	return web.Back()
+}
+
+func Logo(r *web.Request) *web.Response {
+	id, err := uuid.Parse(r.PathValue("workspace"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+	workspace, err := model.Find[models.Workspace](tenancy.Without(r), id)
+	if err != nil || workspace.LogoPath == nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	return web.DiskFile(storage.From(r), *workspace.LogoPath).WithHeader("Cache-Control", "public, max-age=31536000, immutable")
 }

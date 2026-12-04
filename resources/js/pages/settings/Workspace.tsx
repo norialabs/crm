@@ -1,5 +1,6 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { Check, Copy, Crown, LogOut, Mail, Phone, Plus, Send, Trash2, UserMinus, X } from 'lucide-react';
+import { Check, Copy, Crown, LogOut, Mail, Phone, Plus, Send, Trash2, Upload, UserMinus, X } from 'lucide-react';
+import { WorkspaceMark, brandStyle, type WorkspaceBrand } from '@/components/brand';
 import { useState } from 'react';
 import {
     ActionsTd,
@@ -50,6 +51,7 @@ interface Rate {
 }
 
 interface Props {
+    brand: WorkspaceBrand;
     rates: Rate[];
     currencies: string[];
     workspace: Workspace;
@@ -112,6 +114,7 @@ function perMillion(price: number) {
 }
 
 export default function WorkspaceSettings({
+    brand,
     rates,
     currencies,
     workspace,
@@ -280,6 +283,7 @@ export default function WorkspaceSettings({
 
                 <Features partners={tenant.partners} canManage={canManage} />
                 <TextAlerts workspace={workspace} whatsappReady={messaging.whatsapp_ready} canManage={canManage} />
+                {canManage && <BrandPanel brand={brand} />}
                 {canManage && <QuoteDefaults workspace={workspace} />}
                 {canManage && <ExchangeRates workspace={workspace} rates={rates} currencies={currencies} />}
                 {canManage && <Messaging messaging={messaging} />}
@@ -663,6 +667,119 @@ function DeleteWorkspace({ name }: { name: string }) {
                     </Button>
                 </FieldAction>
             </form>
+        </Panel>
+    );
+}
+
+function BrandPanel({ brand }: { brand: WorkspaceBrand }) {
+    const [color, setColor] = useState(brand.color ?? '#1d4ed8');
+    const [custom, setCustom] = useState(brand.color !== null);
+    const [logo, setLogo] = useState<File | null>(null);
+    const [preview, setPreview] = useState<string | null>(brand.logo);
+    const [errors, setErrors] = useState<Record<string, string>>({});
+    const [busy, setBusy] = useState(false);
+    const shown: WorkspaceBrand = { name: brand.name, color: custom ? color : null, logo: preview };
+    const save = (data: Record<string, string | boolean | File>) =>
+        router.post('/settings/brand', data, {
+            forceFormData: true,
+            preserveScroll: true,
+            onStart: () => setBusy(true),
+            onFinish: () => setBusy(false),
+            onError: setErrors,
+            onSuccess: () => {
+                setErrors({});
+                setLogo(null);
+            },
+        });
+
+    return (
+        <Panel title="Brand" note="Your web forms, quotes and partner portal wear it">
+            <div className="grid gap-5 sm:grid-cols-[1fr_16rem]">
+                <form
+                    className="space-y-4"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        save({ brand_color: custom ? color : '', ...(logo ? { logo } : {}) });
+                    }}
+                >
+                    <Field
+                        label="Logo"
+                        error={errors.logo}
+                        hint="PNG, JPG or WebP up to 1 MB. A wide logo on a clear background works best."
+                    >
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-sm hover:bg-accent">
+                                <Upload className="size-3.5" /> {preview ? 'Replace' : 'Upload'}
+                                <input
+                                    type="file"
+                                    accept=".png,.jpg,.jpeg,.webp"
+                                    className="sr-only"
+                                    onChange={(event) => {
+                                        const file = event.target.files?.[0] ?? null;
+                                        setLogo(file);
+                                        if (file) setPreview(URL.createObjectURL(file));
+                                    }}
+                                />
+                            </span>
+                            {brand.logo && !logo && (
+                                <Button
+                                    size="sm"
+                                    tone="ghost"
+                                    icon={<Trash2 />}
+                                    onClick={() => save({ brand_color: brand.color ?? '', remove_logo: true })}
+                                >
+                                    Remove
+                                </Button>
+                            )}
+                        </div>
+                    </Field>
+                    <Field label="Brand color" error={errors.brand_color}>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <input
+                                type="color"
+                                aria-label="Pick a brand color"
+                                value={/^#[0-9a-f]{6}$/i.test(color) ? color : '#1d4ed8'}
+                                onChange={(event) => {
+                                    setColor(event.target.value);
+                                    setCustom(true);
+                                }}
+                                className="h-9 w-12 cursor-pointer rounded-md border bg-card p-1"
+                            />
+                            <div className="w-28">
+                                <Input
+                                    dense
+                                    className="figure"
+                                    placeholder="#1d4ed8"
+                                    value={custom ? color : ''}
+                                    onChange={(event) => {
+                                        setColor(event.target.value);
+                                        setCustom(event.target.value !== '');
+                                    }}
+                                />
+                            </div>
+                            {custom && (
+                                <Button size="sm" tone="ghost" onClick={() => setCustom(false)}>
+                                    Use Noria blue
+                                </Button>
+                            )}
+                        </div>
+                    </Field>
+                    <Button type="submit" tone="primary" icon={<Check />} loading={busy}>
+                        Save
+                    </Button>
+                </form>
+                <div style={brandStyle(shown)} className="relative overflow-hidden rounded-xl border bg-background p-4">
+                    <div className="absolute -top-16 -left-16 size-48 rounded-full bg-[color-mix(in_oklab,var(--brand)_22%,transparent)] blur-2xl" />
+                    <div className="relative space-y-3">
+                        <WorkspaceMark brand={shown} className="h-9 min-w-9" />
+                        <p className="font-display text-base leading-tight font-semibold">Let's talk</p>
+                        <div className="h-7 rounded-md border bg-card" />
+                        <div className="flex h-8 items-center justify-center rounded-md bg-[var(--brand)] text-xs font-semibold text-[var(--brand-ink)]">
+                            Send message
+                        </div>
+                    </div>
+                </div>
+            </div>
         </Panel>
     );
 }
