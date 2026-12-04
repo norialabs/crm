@@ -4,7 +4,22 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-04, after the table and row-menu overhaul (PR #14, open). What remains needs real keys, plus the UI items below.
+Last updated 2026-12-04, after widening the AI model families and setting the AI-native roadmap
+(items 2 to 15). Item 1 needs real keys; everything from 2 on can be built now.
+
+## Direction: AI-native
+
+The CRM should do the data entry, the remembering and the first draft, and leave people to decide.
+Every item below is built that way:
+
+- AI acts through the same typed tools as the REST API and MCP, inside `tenancy.Run`, so it can
+  never do more than the person it acts for.
+- Each workspace picks how far AI goes per kind of action: suggest, ask (a card the person
+  confirms), or do it and say so. Anything that leaves the building (a message, a quote) is never
+  sent without a confirm unless a workspace has turned that on explicitly.
+- Every AI write lands in the audit history with the model that made it, and can be undone.
+- Spend stays visible and capped: `ai_usage` per workspace, a monthly ceiling in Settings, and
+  the cheapest offered model unless a workspace picks another.
 
 ## Where things stand
 
@@ -103,7 +118,94 @@ SMS, the Telegram ops chat and OpenRouter keys set. `reach:send --user <email> -
 
 Done when each feature works once against the real service.
 
-### 2. Finish the UI overhaul
+### 2. An assistant that acts, not only answers
+
+Ask reads through six tools and changes nothing. Give it write tools with confirm cards: create
+and update deals, contacts, organizations and tasks, move a stage, log a call or note, enroll in a
+sequence, draft a message or quote for the person to send. A command bar (Cmd-K) takes the same
+requests anywhere: "move Acme to negotiation and remind me Friday". The MCP server gains the same
+write tools. This is the foundation for everything below.
+
+### 3. Capture without typing
+
+Every synced email, WhatsApp, SMS, meeting and call note is read once and turned into proposed
+changes: new contacts and organizations from signatures, a deal when someone asks for a price,
+tasks from promises ("I'll send it Thursday"), next step and expected close updated, and fields
+filled. They queue on the record and in a Suggestions list to accept, edit or dismiss, or apply on
+their own where the workspace allows. Voice notes from the phone (quick capture) and uploaded call
+recordings are transcribed and go through the same path.
+
+### 4. Reports you ask for, and a report builder
+
+A report is a typed spec (object, filters, group by, measure, period, chart), never raw SQL, run
+inside the workspace scope. People build one by hand or by asking ("win rate by owner this
+quarter"), save it, and pin it to dashboards of their own. Ask answers with the same charts.
+
+### 5. Daily brief and meeting prep
+
+Each morning, per person, ranked: who to call, what is overdue, deals slipping, replies waiting,
+with one-tap drafts. Thirty minutes before a meeting, a brief on the people, the deal and the last
+conversation. In the app, by email, and on Telegram or WhatsApp where the person turned it on.
+
+### 6. Lead capture and routing
+
+Web forms (hosted page and embed snippet) that create or match contacts, with consent. Assignment
+rules: round-robin, by team, by field. AI qualifies each new lead against the workspace's own
+description of a good customer, writes why, and routes it.
+
+### 7. Lead and contact scoring
+
+A rule-based fit and engagement score for contacts and organizations, free like deal health, plus
+an AI score with reasons on demand and nightly for changed records. Lists sort and filter by it.
+
+### 8. Templates and email tracking
+
+Message templates and snippets per channel with merge fields, shared or personal, and AI that
+fills the gaps per recipient. Opens and link clicks on email sent from the CRM, shown on the
+timeline and fed to scores, health and the brief.
+
+### 9. A WhatsApp and SMS agent
+
+An optional first-response agent on inbound WhatsApp and SMS: answers from the workspace's
+knowledge (item 10), qualifies, books a meeting through Cal.com, and hands over to a person with a
+summary. Business hours, a handover keyword, and a full transcript on the contact.
+
+### 10. Workspace knowledge
+
+Upload product sheets, price lists and FAQs, or point at web pages. They are chunked and embedded
+beside records, and drafts, Ask and the agent answer from them with the source named.
+
+### 11. Agentic sequences
+
+A sequence step can be "AI writes this from the brief", personalized per contact from their history.
+A reply is classified (interested, not now, wrong person, unsubscribe) and the enrollment pauses,
+ends or branches on it.
+
+### 12. Broadcasts
+
+Send one message to a list (saved view or tag) by email, WhatsApp template or SMS, honoring consent
+and quiet hours, with delivery, reply and unsubscribe counts.
+
+### 13. Sales depth
+
+- Multi-currency: exchange rates per workspace, so pipeline, forecast and reports total in the
+  workspace currency.
+- Quote approvals above a discount set per workspace, and a typed-name signature on the accept page.
+- Win and loss: a reason picked on close, an AI review of the deal's history, and a report of why
+  deals are won and lost.
+- AI forecast: a predicted close probability per deal from its history, beside the rep's category.
+
+### 14. Data hygiene agent
+
+Nightly: duplicate suggestions, missing fields filled from enrichment, bounced addresses and dead
+numbers flagged, records nobody has touched in a long time listed for review.
+
+### 15. Support cases (optional feature)
+
+Off unless a workspace turns it on, like partners: inbound messages become cases with status,
+owner and an SLA, AI drafts the reply and suggests the answer from workspace knowledge.
+
+### 16. Finish the UI overhaul
 
 - Phone and tablet layouts: check every list, record page and the board at narrow widths.
 - Dashboard polish.

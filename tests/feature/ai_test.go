@@ -36,7 +36,7 @@ var routerModels = []map[string]any{
 	{"id": cheapest, "name": "DeepSeek: DeepSeek V4.1 Flash 1017", "pricing": map[string]string{"prompt": "0.00000002", "completion": "0.0000002"}},
 	{"id": "anthropic/claude-sonnet-5.5", "name": "Anthropic: Claude Sonnet 5.5", "pricing": map[string]string{"prompt": "0.000002", "completion": "0.00001"}},
 	{"id": "anthropic/claude-haiku-5.5", "name": "Anthropic: Claude Haiku 5.5", "pricing": map[string]string{"prompt": "0.0000001", "completion": "0.0000005"}},
-	{"id": "deepseek/deepseek-v4-flash", "name": "DeepSeek: DeepSeek V4 Flash 0423", "pricing": map[string]string{"prompt": "0.00000001", "completion": "0.0000001"}},
+	{"id": "deepseek/deepseek-v3.2", "name": "DeepSeek: DeepSeek V3.2", "pricing": map[string]string{"prompt": "0.00000001", "completion": "0.0000001"}},
 	{"id": "openai/gpt-5-nano", "name": "OpenAI: GPT-5 Nano", "pricing": map[string]string{"prompt": "0.000000005", "completion": "0.00000004"}},
 }
 
