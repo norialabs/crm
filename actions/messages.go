@@ -440,9 +440,9 @@ func RecordBooking(ctx context.Context, connection models.BookingConnection, eve
 		if !found || existing.DeletedAt != nil {
 			return nil, nil
 		}
-		note := "Cancelled in Cal.com."
+		note := "Canceled in Cal.com."
 		if booking.CancellationReason != "" {
-			note = "Cancelled in Cal.com: " + booking.CancellationReason
+			note = "Canceled in Cal.com: " + booking.CancellationReason
 		}
 		err := model.Update(ctx, &existing, db.Values{"body": optional(appendLine(existing.Body, note)), "deleted_at": date.Now(ctx)})
 		return &BookingOutcome{Activity: existing, Kind: "cancelled"}, err

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"strings"
 	"uuid"
 
 	"go.laravel.com/date"
@@ -43,16 +42,34 @@ const (
 const typeMismatch = "The :attribute field is invalid."
 
 type DealFilters struct {
-	View     *DealView          `json:"view"`
-	Pipeline *uuid.UUID         `json:"pipeline"`
-	Owner    *uuid.UUID         `json:"owner"`
-	Partner  *uuid.UUID         `json:"partner"`
-	Status   *models.DealStatus `json:"status"`
-	Q        *string            `json:"q"`
-	Tag      *uuid.UUID         `json:"tag"`
-	Field    *uuid.UUID         `json:"field"`
-	Value    *string            `json:"value"`
-	Page     int                `json:"page"`
+	View          *DealView          `json:"view"`
+	Pipeline      *uuid.UUID         `json:"pipeline"`
+	Owner         *uuid.UUID         `json:"owner"`
+	Partner       *uuid.UUID         `json:"partner"`
+	Status        *models.DealStatus `json:"status"`
+	Q             *string            `json:"q"`
+	Tag           *uuid.UUID         `json:"tag"`
+	Field         *uuid.UUID         `json:"field"`
+	Value         *string            `json:"value"`
+	Page          int                `json:"page"`
+	lookups.Table `json:",inline"`
+}
+
+var dealSorting = lookups.Sorting{
+	Table: "deals",
+	Columns: map[string]string{
+		"title":        "lower(deals.title)",
+		"organization": "(SELECT lower(o.name) FROM organizations o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.organization_id)",
+		"stage":        "(SELECT s.position FROM pipeline_stages s WHERE s.workspace_id = deals.workspace_id AND s.id = deals.pipeline_stage_id)",
+		"status":       "deals.status",
+		"owner":        "(SELECT lower(u.name) FROM users u WHERE u.id = deals.owner_id)",
+		"close":        "deals.expected_close_on",
+		"value":        "deals.value_minor",
+		"updated":      "deals.updated_at",
+		"created":      "deals.created_at",
+	},
+	Fallback: "updated",
+	Desc:     true,
 }
 
 func (f *DealFilters) Rules() validation.Rules {
@@ -253,9 +270,10 @@ func Index(r *web.Request) *web.Response {
 			When(filters.Pipeline != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 				return q.WhereEq("pipeline_id", *filters.Pipeline)
 			}).
-			OrderByDesc("updated_at").
-			OrderByDesc("id").
-			Paginate(ctx, r.Page(50))
+			Scope(func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+				return lookups.Sorted(q, filters.Table, dealSorting)
+			}).
+			Paginate(ctx, r.Page(filters.Size()))
 		if err != nil {
 			return nil, err
 		}
@@ -962,13 +980,16 @@ func listing(tenant tenancy.Tenant, filters DealFilters) *model.Builder[models.D
 			return q.WhereEq("partner_id", *filters.Partner)
 		}).
 		When(filters.Q != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
-			return q.WhereLike("title", containing(*filters.Q), false)
+			return lookups.MatchingEveryWord[models.Deal](*filters.Q,
+				"deals.title",
+				"(SELECT o.name FROM organizations o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.organization_id)",
+				"(SELECT c.first_name || ' ' || coalesce(c.last_name, '') FROM contacts c WHERE c.workspace_id = deals.workspace_id AND c.id = deals.contact_id)")(q)
 		}).
 		Scope(records.Narrowed[models.Deal](models.EntityDeal, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value))
 }
 
 func (f DealFilters) query() url.Values {
-	values := url.Values{}
+	values := f.Table.Append(url.Values{})
 	if f.View != nil {
 		values.Set("view", string(*f.View))
 	}
@@ -996,20 +1017,6 @@ func (f DealFilters) query() url.Values {
 	}
 
 	return values
-}
-
-func containing(text string) string {
-	var pattern strings.Builder
-	pattern.WriteByte('%')
-	for _, character := range text {
-		if character == '\\' || character == '%' || character == '_' {
-			pattern.WriteByte('\\')
-		}
-		pattern.WriteRune(character)
-	}
-	pattern.WriteByte('%')
-
-	return pattern.String()
 }
 
 func chosenPipeline(requested *uuid.UUID, pipelines []lookups.PipelineChoice) *uuid.UUID {
@@ -1119,7 +1126,7 @@ func findProduct(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (mode
 		WhereEq("id", id).
 		First(ctx)
 	if db.IsNotFound(err) {
-		return product, lookups.Invalid("product_id", "Pick a product from the catalogue.")
+		return product, lookups.Invalid("product_id", "Pick a product from the catalog.")
 	}
 
 	return product, err

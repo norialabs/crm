@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"uuid"
 
@@ -67,6 +69,39 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func Containing(text string) string {
 	return "%" + likeEscaper.Replace(text) + "%"
+}
+
+func SearchWords(text string) []string {
+	words := strings.Fields(text)
+	if len(words) > 8 {
+		words = words[:8]
+	}
+	patterns := make([]string, 0, len(words))
+	for _, word := range words {
+		patterns = append(patterns, Containing(word))
+	}
+
+	return patterns
+}
+
+func MatchingEveryWord[T any](text string, columns ...string) func(*model.Builder[T]) *model.Builder[T] {
+	return func(q *model.Builder[T]) *model.Builder[T] {
+		for _, pattern := range SearchWords(text) {
+			q = q.WhereGroup(func(q *model.Builder[T]) *model.Builder[T] {
+				for index, column := range columns {
+					if index == 0 {
+						q = q.WhereRaw(column+" ILIKE ?", pattern)
+					} else {
+						q = q.OrWhereRaw(column+" ILIKE ?", pattern)
+					}
+				}
+
+				return q
+			})
+		}
+
+		return q
+	}
 }
 
 // rule.Regex reads the submitted text before a transform tag applies, so a transformed field matches with this instead...
@@ -311,4 +346,60 @@ func EnsurePartner(ctx context.Context, tenant tenancy.Tenant, id *uuid.UUID) er
 func Deleted(r *web.Request, entity models.Entity, id uuid.UUID, toast string) {
 	inertia.Flash(r, "toast", toast)
 	inertia.Flash(r, "undo", "/records/"+string(entity)+"/"+id.String()+"/restoration")
+}
+
+var PageSizes = []int{10, 25, 50, 100}
+
+const DefaultPageSize = 25
+
+type Table struct {
+	Sort    *string `json:"sort"`
+	Dir     *string `json:"dir"`
+	PerPage *int    `json:"per_page"`
+}
+
+func (t Table) Size() int {
+	if t.PerPage != nil && slices.Contains(PageSizes, *t.PerPage) {
+		return *t.PerPage
+	}
+
+	return DefaultPageSize
+}
+
+func (t Table) Append(values url.Values) url.Values {
+	if t.Sort != nil {
+		values.Set("sort", *t.Sort)
+	}
+	if t.Dir != nil {
+		values.Set("dir", *t.Dir)
+	}
+	if t.PerPage != nil {
+		values.Set("per_page", strconv.Itoa(t.Size()))
+	}
+
+	return values
+}
+
+type Sorting struct {
+	Table    string
+	Columns  map[string]string
+	Fallback string
+	Desc     bool
+}
+
+func Sorted[T any](q *model.Builder[T], table Table, sorting Sorting) *model.Builder[T] {
+	key, desc := sorting.Fallback, sorting.Desc
+	if table.Sort != nil {
+		if _, ok := sorting.Columns[*table.Sort]; ok {
+			key, desc = *table.Sort, table.Dir != nil && *table.Dir == "desc"
+		}
+	}
+	direction := "ASC"
+	if desc {
+		direction = "DESC"
+	}
+
+	return q.Reorder().
+		OrderByRaw(sorting.Columns[key] + " " + direction + " NULLS LAST").
+		OrderByRaw(sorting.Table + ".id " + direction)
 }

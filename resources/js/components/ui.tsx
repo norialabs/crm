@@ -1,5 +1,19 @@
-import { Link } from '@inertiajs/react';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, Ellipsis, LoaderCircle, Search, X } from 'lucide-react';
+import { Link, router, usePage } from '@inertiajs/react';
+import {
+    ArrowDown,
+    ArrowUp,
+    ArrowUpDown,
+    Check,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    ChevronsLeft,
+    ChevronsRight,
+    Ellipsis,
+    LoaderCircle,
+    Search,
+    X,
+} from 'lucide-react';
 import {
     type ButtonHTMLAttributes,
     type ComponentType,
@@ -606,26 +620,235 @@ export function Dialog({
     );
 }
 
-export function Pagination<T>({ page }: { page: Paginated<T> }) {
-    if (page.last_page <= 1) return null;
+type QueryValue = string | number | boolean | null | undefined;
+
+export function useListQuery() {
+    const { url } = usePage();
+    const [path = '', search = ''] = url.split('?');
+    const params = new URLSearchParams(search);
+
+    const visit = (changes: Record<string, QueryValue>, options: { replace?: boolean } = {}) => {
+        const next = new URLSearchParams(params);
+        for (const [key, value] of Object.entries(changes)) {
+            if (value === null || value === undefined || value === '' || value === false) next.delete(key);
+            else next.set(key, String(value));
+        }
+        if (!('page' in changes)) next.delete('page');
+        const query = next.toString();
+        router.get(
+            query ? `${path}?${query}` : path,
+            {},
+            { preserveState: true, preserveScroll: true, replace: options.replace },
+        );
+    };
+
+    return { params, visit };
+}
+
+export function SortTh({
+    column,
+    children,
+    align = 'left',
+    first = 'asc',
+}: {
+    column: string;
+    children: ReactNode;
+    align?: 'left' | 'right';
+    first?: 'asc' | 'desc';
+}) {
+    const { params, visit } = useListQuery();
+    const active = params.get('sort') === column;
+    const dir = active ? (params.get('dir') === 'desc' ? 'desc' : 'asc') : null;
+    const Icon = dir === 'asc' ? ArrowUp : dir === 'desc' ? ArrowDown : ArrowUpDown;
+    const next = dir === null ? first : dir === first ? (first === 'asc' ? 'desc' : 'asc') : null;
 
     return (
-        <nav className="flex items-center justify-between border-t px-4 py-2 text-xs text-muted-foreground">
-            <span className="figure">
-                {page.from}-{page.to} of {page.total}
-            </span>
-            <div className="flex gap-1.5">
-                {page.prev_page_url && (
-                    <ButtonLink size="sm" href={page.prev_page_url} icon={<ArrowLeft />}>
-                        Previous
-                    </ButtonLink>
+        <th
+            aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}
+            className={cx('h-9 border-b px-4 whitespace-nowrap', align === 'right' ? 'text-right' : 'text-left')}
+        >
+            <button
+                type="button"
+                onClick={() => visit({ sort: next ? column : null, dir: next })}
+                className={cx(
+                    'group inline-flex items-center gap-1 text-[11px] font-medium tracking-wide uppercase transition-colors',
+                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                    align === 'right' && 'flex-row-reverse',
                 )}
-                {page.next_page_url && (
-                    <ButtonLink size="sm" href={page.next_page_url} iconAfter={<ArrowRight />}>
-                        Next
-                    </ButtonLink>
-                )}
+            >
+                {children}
+                <Icon className={cx('size-3', !active && 'opacity-0 group-hover:opacity-60')} />
+            </button>
+        </th>
+    );
+}
+
+export function SearchInput({ placeholder, className = 'w-64' }: { placeholder: string; className?: string }) {
+    const { params, visit } = useListQuery();
+    const current = params.get('q') ?? '';
+    const [value, setValue] = useState(current);
+    const [seen, setSeen] = useState(current);
+    const sent = useRef(current);
+    const input = useRef<HTMLInputElement>(null);
+
+    if (seen !== current) {
+        setSeen(current);
+        if (current !== sent.current) setValue(current);
+        sent.current = current;
+    }
+
+    useEffect(() => {
+        if (value.trim() === current) return;
+        const timer = setTimeout(() => {
+            sent.current = value.trim();
+            visit({ q: value.trim() || null }, { replace: true });
+        }, 300);
+        return () => clearTimeout(timer);
+    });
+
+    useEffect(() => {
+        const focus = (event: KeyboardEvent) => {
+            const target = event.target as HTMLElement;
+            if (event.key !== '/' || target.closest('input, textarea, select, [contenteditable="true"]')) return;
+            event.preventDefault();
+            input.current?.focus();
+        };
+        window.addEventListener('keydown', focus);
+        return () => window.removeEventListener('keydown', focus);
+    }, []);
+
+    return (
+        <div className={cx('relative', className)}>
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+                ref={input}
+                type="search"
+                className="pr-14 pl-9 [&::-webkit-search-cancel-button]:hidden"
+                placeholder={placeholder}
+                value={value}
+                onChange={(event) => setValue(event.target.value)}
+                onKeyDown={(event) => {
+                    if (event.key === 'Escape' && value) {
+                        event.preventDefault();
+                        setValue('');
+                    }
+                }}
+            />
+            {value ? (
+                <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                        setValue('');
+                        input.current?.focus();
+                    }}
+                    className="absolute top-1/2 right-2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                    <X className="size-3.5" />
+                </button>
+            ) : (
+                <kbd className="pointer-events-none absolute top-1/2 right-2.5 hidden -translate-y-1/2 rounded border px-1.5 font-mono text-[10px] text-muted-foreground sm:block">
+                    /
+                </kbd>
+            )}
+        </div>
+    );
+}
+
+export function ClearFilters({ keys }: { keys: string[] }) {
+    const { params, visit } = useListQuery();
+    const active = keys.filter((key) => key !== 'value' && params.get(key));
+    if (active.length === 0) return null;
+
+    return (
+        <Button
+            tone="ghost"
+            icon={<X />}
+            onClick={() => visit(Object.fromEntries(keys.map((key) => [key, null])), { replace: true })}
+        >
+            Clear {active.length > 1 ? `${active.length} filters` : 'filter'}
+        </Button>
+    );
+}
+
+export const pageSizes = [10, 25, 50, 100];
+
+export function Pagination<T>({ page }: { page: Paginated<T> }) {
+    const { params, visit } = useListQuery();
+    if (page.total === 0) return null;
+
+    const size = Number(params.get('per_page')) || 25;
+    const current = page.current_page;
+    const last = page.last_page;
+    const go = (number: number) => visit({ page: number > 1 ? number : null });
+    const numbers = Array.from(new Set([1, current - 1, current, current + 1, last]))
+        .filter((number) => number >= 1 && number <= last)
+        .sort((a, b) => a - b);
+    const step = (label: string, Icon: typeof ChevronLeft, target: number, disabled: boolean) => (
+        <button
+            type="button"
+            aria-label={label}
+            title={label}
+            disabled={disabled}
+            onClick={() => go(target)}
+            className="inline-flex size-8 items-center justify-center rounded-md border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+        >
+            <Icon className="size-4" />
+        </button>
+    );
+
+    return (
+        <nav className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-2.5 text-xs text-muted-foreground">
+            <div className="flex items-center gap-3">
+                <span className="figure">
+                    {page.from}-{page.to} of {page.total}
+                </span>
+                <label className="flex items-center gap-1.5">
+                    Rows
+                    <select
+                        aria-label="Rows per page"
+                        value={size}
+                        onChange={(event) =>
+                            visit({ per_page: Number(event.target.value) === 25 ? null : event.target.value })
+                        }
+                        className="figure h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground focus:border-ring focus:outline-none"
+                    >
+                        {pageSizes.map((option) => (
+                            <option key={option} value={option}>
+                                {option}
+                            </option>
+                        ))}
+                    </select>
+                </label>
             </div>
+            {last > 1 && (
+                <div className="flex items-center gap-1">
+                    {step('First page', ChevronsLeft, 1, current === 1)}
+                    {step('Previous page', ChevronLeft, current - 1, current === 1)}
+                    {numbers.map((number, index) => (
+                        <span key={number} className="flex items-center gap-1">
+                            {index > 0 && number - (numbers[index - 1] ?? number) > 1 && (
+                                <span className="px-1">...</span>
+                            )}
+                            <button
+                                type="button"
+                                aria-current={number === current ? 'page' : undefined}
+                                onClick={() => go(number)}
+                                className={cx(
+                                    'figure inline-flex h-8 min-w-8 items-center justify-center rounded-md border px-2 transition-colors',
+                                    number === current
+                                        ? 'border-primary bg-primary text-primary-foreground'
+                                        : 'bg-card text-foreground hover:bg-accent',
+                                )}
+                            >
+                                {number}
+                            </button>
+                        </span>
+                    ))}
+                    {step('Next page', ChevronRight, current + 1, current === last)}
+                    {step('Last page', ChevronsRight, last, current === last)}
+                </div>
+            )}
         </nav>
     );
 }
@@ -660,10 +883,16 @@ export function Segmented<T extends string>({
     );
 }
 
-export function Table({ children, nowrap }: { children: ReactNode; nowrap?: boolean }) {
+export function Table({ children, nowrap, scroll }: { children: ReactNode; nowrap?: boolean; scroll?: boolean }) {
     return (
-        <div className="overflow-x-auto">
-            <table className={cx('w-full text-sm', nowrap && '[&_td]:whitespace-nowrap [&_th]:whitespace-nowrap')}>
+        <div className={cx('overflow-x-auto', scroll && 'max-h-[calc(100dvh-15rem)] overflow-y-auto')}>
+            <table
+                className={cx(
+                    'w-full text-sm',
+                    nowrap && '[&_td]:whitespace-nowrap [&_th]:whitespace-nowrap',
+                    scroll && '[&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-20 [&_thead_th]:bg-card',
+                )}
+            >
                 {children}
             </table>
         </div>

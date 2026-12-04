@@ -187,7 +187,7 @@ func TestMCPToolsQuoteSettleMessageAndRestore(t *testing.T) {
 	if archived := tool("archive_product", map[string]any{"product_id": product.ID.String(), "archived": true}); archived["archived"] != true {
 		t.Errorf("archive_product = %v", archived)
 	}
-	client.ActingAs(&owner).Get("/products").AssertInertiaMatches(func(props *webtest.JSON) { props.Count("products", 0) })
+	client.ActingAs(&owner).Get("/products").AssertInertiaMatches(func(props *webtest.JSON) { props.Count("products.data", 0) })
 
 	client.ActingAs(&owner).Delete("/contacts/" + contact.ID.String()).AssertRedirect("/contacts")
 	tool("restore_record", map[string]any{"entity": "contact", "id": contact.ID.String()})

@@ -164,9 +164,9 @@ func workspaceRoutes(route *routing.Router) {
 		route.Get("/partners/{partner}", partners.Show)
 		route.Put("/partners/{partner}", partners.Update)
 		route.Delete("/partners/{partner}", partners.Destroy)
-		route.Post("/partners/{partner}/products", partners.StoreAuthorisation)
-		route.Put("/partners/{partner}/products/{authorisation}", partners.UpdateAuthorisation)
-		route.Delete("/partners/{partner}/products/{authorisation}", partners.DestroyAuthorisation)
+		route.Post("/partners/{partner}/products", partners.StoreAuthorization)
+		route.Put("/partners/{partner}/products/{authorization}", partners.UpdateAuthorization)
+		route.Delete("/partners/{partner}/products/{authorization}", partners.DestroyAuthorization)
 
 		route.Get("/commissions", partners.IndexCommissions)
 		route.Get("/commissions/export", partners.ExportCommissions)

@@ -352,7 +352,7 @@ func ShowSettings(r *web.Request) *web.Response {
 			"configured": ai.Configured(r),
 			"enabled":    workspace.AIEnabled,
 			"model":      workspace.AIModel,
-			"models":     ai.Catalogue(r),
+			"models":     ai.Catalog(r),
 			"usage":      usage,
 		},
 		"messaging": map[string]any{

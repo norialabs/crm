@@ -517,7 +517,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                 <Empty title="No products on this deal">
                     {lookups.products.length > 0
                         ? 'Add the products being sold and the deal value adds itself up.'
-                        : 'Add products to the catalogue to itemise deals.'}
+                        : 'Add products to the catalog to itemize deals.'}
                 </Empty>
             ) : (
                 <Table>

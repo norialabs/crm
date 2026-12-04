@@ -385,7 +385,7 @@ export function BookingPanel({ booking }: { booking: BookingConnection | null })
                     }}
                 >
                     <p className="text-sm text-muted-foreground">
-                        Paste an API key from Cal.com, Settings, Security. New, moved and cancelled bookings then appear
+                        Paste an API key from Cal.com, Settings, Security. New, moved and canceled bookings then appear
                         as meetings on the right contact, and your booking links can go into messages.
                     </p>
                     <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-start">

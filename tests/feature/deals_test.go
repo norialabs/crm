@@ -188,14 +188,14 @@ func TestWinningAPartnerDealAccruesCommissionAtThePartnerRates(t *testing.T) {
 
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.PartnerProduct, error) {
 		rate := int32(2_000)
-		authorised := models.PartnerProduct{
+		authorized := models.PartnerProduct{
 			WorkspaceID:   workspace.ID,
 			PartnerID:     reseller.ID,
 			ProductID:     tracking.ID,
 			CommissionBps: &rate,
 		}
 
-		return authorised, model.Create(ctx, &authorised)
+		return authorized, model.Create(ctx, &authorized)
 	})
 
 	client.ActingAs(&owner).

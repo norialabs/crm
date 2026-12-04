@@ -347,7 +347,7 @@ func TestExcelAndJSONFilesImportLikeCSV(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	review := upload(t, client, owner, workspace, "products", "catalogue.xlsx", workbook)
+	review := upload(t, client, owner, workspace, "products", "catalog.xlsx", workbook)
 	client.ActingAs(&owner).Get(review).
 		AssertInertia("imports/Review").
 		AssertProp("rows.0.2", "120000").

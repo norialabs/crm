@@ -310,7 +310,7 @@ function TagForm({ tag, colors, onDone }: { tag: Tag | null; colors: string[]; o
                     onChange={(event) => setName(event.target.value)}
                 />
             </Field>
-            <Field label="Colour">
+            <Field label="Color">
                 <div className="flex flex-wrap gap-2">
                     {colors.map((option) => (
                         <button

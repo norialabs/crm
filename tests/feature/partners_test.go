@@ -67,12 +67,12 @@ func TestThePartnerPageShowsWhatTheyBroughtIn(t *testing.T) {
 		Get(tests.Path(workspace, "/partners")).
 		AssertInertia("partners/Index").
 		AssertInertiaMatches(func(props *webtest.JSON) {
-			props.Count("partners", 1).
-				Equals("partners.0.figures.open_value_minor", 40_000)
+			props.Count("partners.data", 1).
+				Equals("partners.data.0.figures.open_value_minor", 40_000)
 		})
 }
 
-func TestAProductIsAuthorisedOncePerPartner(t *testing.T) {
+func TestAProductIsAuthorizedOncePerPartner(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
@@ -90,18 +90,18 @@ func TestAProductIsAuthorisedOncePerPartner(t *testing.T) {
 		Post(path, url.Values{"product_id": {item.ID.String()}}).
 		AssertInvalid("product_id")
 
-	authorised := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.PartnerProduct, error) {
+	authorized := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.PartnerProduct, error) {
 		return model.Query[models.PartnerProduct]().Get(ctx)
 	})
-	if len(authorised) != 1 {
-		t.Fatalf("authorised %d products, want 1", len(authorised))
+	if len(authorized) != 1 {
+		t.Fatalf("authorized %d products, want 1", len(authorized))
 	}
-	if authorised[0].CommissionBps == nil || *authorised[0].CommissionBps != 2_000 {
-		t.Errorf("commission_bps = %v, want 2000", authorised[0].CommissionBps)
+	if authorized[0].CommissionBps == nil || *authorized[0].CommissionBps != 2_000 {
+		t.Errorf("commission_bps = %v, want 2000", authorized[0].CommissionBps)
 	}
 }
 
-func TestARemovedProductIsKeptAndCanBeAuthorisedAgain(t *testing.T) {
+func TestARemovedProductIsKeptAndCanBeAuthorizedAgain(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
@@ -127,7 +127,7 @@ func TestARemovedProductIsKeptAndCanBeAuthorisedAgain(t *testing.T) {
 		Get(page).
 		AssertInertia("partners/Show").
 		AssertInertiaMatches(func(props *webtest.JSON) {
-			props.Count("authorised", 0)
+			props.Count("authorized", 0)
 		})
 
 	client.ActingAs(&owner).
@@ -135,20 +135,20 @@ func TestARemovedProductIsKeptAndCanBeAuthorisedAgain(t *testing.T) {
 		Post(path, url.Values{"product_id": {item.ID.String()}}).
 		AssertRedirectBackWithoutErrors()
 
-	authorised := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.PartnerProduct, error) {
+	authorized := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.PartnerProduct, error) {
 		return model.Query[models.PartnerProduct]().OrderBy("id").Get(ctx)
 	})
-	if len(authorised) != 2 {
-		t.Fatalf("found %d authorisations, want 2", len(authorised))
+	if len(authorized) != 2 {
+		t.Fatalf("found %d authorizations, want 2", len(authorized))
 	}
-	if authorised[0].DeletedAt == nil {
-		t.Error("the removed authorisation lost its deleted_at")
+	if authorized[0].DeletedAt == nil {
+		t.Error("the removed authorization lost its deleted_at")
 	}
-	if authorised[1].DeletedAt != nil {
-		t.Errorf("deleted_at = %v, want nil", authorised[1].DeletedAt)
+	if authorized[1].DeletedAt != nil {
+		t.Errorf("deleted_at = %v, want nil", authorized[1].DeletedAt)
 	}
-	if authorised[1].CommissionBps != nil {
-		t.Errorf("commission_bps = %v, want nil", *authorised[1].CommissionBps)
+	if authorized[1].CommissionBps != nil {
+		t.Errorf("commission_bps = %v, want nil", *authorized[1].CommissionBps)
 	}
 }
 

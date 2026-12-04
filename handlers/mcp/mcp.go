@@ -128,7 +128,7 @@ func dispatch(ctx context.Context, tenant tenancy.Tenant, token models.APIToken,
 	case "ping":
 		reply.Result = map[string]any{}
 	case "tools/list":
-		reply.Result = map[string]any{"tools": catalogue(tenant, token.Ability)}
+		reply.Result = map[string]any{"tools": catalog(tenant, token.Ability)}
 	case "tools/call":
 		var params struct {
 			Name      string          `json:"name"`
@@ -220,7 +220,7 @@ var tools = []tool{
 		InputSchema: object([]string{"task_id"}, map[string]any{"task_id": text("")})},
 	{Name: "update_task", Title: "Change a task", writes: true, Description: "Change a task's subject, notes or due time; only what you send changes.",
 		InputSchema: object([]string{"task_id"}, map[string]any{"task_id": text(""), "subject": text(""), "body": text(""), "due": text("Workspace local time, YYYY-MM-DDTHH:MM")})},
-	{Name: "add_deal_product", Title: "Add a product to a deal", writes: true, Description: "Add a catalogue product to a deal; the deal's value follows its products.",
+	{Name: "add_deal_product", Title: "Add a product to a deal", writes: true, Description: "Add a catalog product to a deal; the deal's value follows its products.",
 		InputSchema: object([]string{"deal_id", "product_id", "quantity"}, map[string]any{
 			"deal_id": text(""), "product_id": text("Product id from search_crm"), "quantity": map[string]any{"type": "integer", "minimum": 1},
 			"discount_percent": text("0 to 100"),
@@ -238,13 +238,13 @@ var tools = []tool{
 			"entity": choice("", "deal", "organization", "contact", "partner"), "id": text("The record's id"),
 			"channel": choice("", "email", "whatsapp", "sms"), "subject": text("Email subject"), "body": text(""),
 		})},
-	{Name: "archive_product", Title: "Archive or restore a product", writes: true, Description: "Take a product out of the catalogue, or put it back. Deals that sold it keep it. Managers only.",
+	{Name: "archive_product", Title: "Archive or restore a product", writes: true, Description: "Take a product out of the catalog, or put it back. Deals that sold it keep it. Managers only.",
 		InputSchema: object([]string{"product_id", "archived"}, map[string]any{"product_id": text("Product id from search_crm"), "archived": map[string]any{"type": "boolean"}})},
 	{Name: "restore_record", Title: "Restore a deleted record", writes: true, Description: "Bring back a deleted deal, organization, contact, partner or task.",
 		InputSchema: object([]string{"entity", "id"}, map[string]any{"entity": choice("", "deal", "organization", "contact", "partner", "activity"), "id": text("")})},
 }
 
-func catalogue(tenant tenancy.Tenant, ability models.TokenAbility) []tool {
+func catalog(tenant tenancy.Tenant, ability models.TokenAbility) []tool {
 	listed := make([]tool, 0, len(tools))
 	for _, entry := range tools {
 		if entry.writes && ability != models.AbilityWrite || entry.partners && !tenant.Partners {

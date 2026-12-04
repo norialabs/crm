@@ -742,7 +742,7 @@ const verbs: Record<string, string> = {
     line_added: 'added a product',
     line_changed: 'changed a product line',
     line_removed: 'removed a product',
-    product_added: 'authorised a product',
+    product_added: 'authorized a product',
     product_changed: 'changed a product rate',
     product_removed: 'removed a product',
     stage_added: 'added a stage',

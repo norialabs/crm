@@ -86,13 +86,13 @@ func (m Model) blended() float64 {
 	return (3*m.InputPrice + m.OutputPrice) / 4
 }
 
-const catalogueKey = "ai:openrouter-catalogue"
+const catalogKey = "ai:openrouter-catalog"
 
-func Catalogue(ctx context.Context) []Model {
+func Catalog(ctx context.Context) []Model {
 	if !Configured(ctx) {
 		return unpriced()
 	}
-	if cached, found, err := cache.Get[[]Model](ctx, catalogueKey); err == nil && found {
+	if cached, found, err := cache.Get[[]Model](ctx, catalogKey); err == nil && found {
 		return cached
 	}
 
@@ -101,26 +101,26 @@ func Catalogue(ctx context.Context) []Model {
 		return unpriced()
 	}
 
-	catalogue := make([]Model, 0, len(Offered))
+	catalog := make([]Model, 0, len(Offered))
 	for _, id := range Offered {
 		if listed, ok := priced[id]; ok && listed.Priced {
-			catalogue = append(catalogue, listed)
+			catalog = append(catalog, listed)
 		}
 	}
-	slices.SortStableFunc(catalogue, func(a, b Model) int { return cmp.Compare(a.blended(), b.blended()) })
-	_ = cache.Put(ctx, catalogueKey, catalogue, 6*time.Hour)
+	slices.SortStableFunc(catalog, func(a, b Model) int { return cmp.Compare(a.blended(), b.blended()) })
+	_ = cache.Put(ctx, catalogKey, catalog, 6*time.Hour)
 
-	return catalogue
+	return catalog
 }
 
 func unpriced() []Model {
-	catalogue := make([]Model, 0, len(Offered))
+	catalog := make([]Model, 0, len(Offered))
 	for _, id := range Offered {
 		provider, _, _ := strings.Cut(id, "/")
-		catalogue = append(catalogue, Model{ID: id, Name: displayName(id), Provider: provider})
+		catalog = append(catalog, Model{ID: id, Name: displayName(id), Provider: provider})
 	}
 
-	return catalogue
+	return catalog
 }
 
 func displayName(id string) string {
@@ -193,21 +193,21 @@ func Offers(id string) bool {
 }
 
 func routing(ctx context.Context, workspace models.Workspace) []string {
-	catalogue := Catalogue(ctx)
-	if len(catalogue) == 0 {
+	catalog := Catalog(ctx)
+	if len(catalog) == 0 {
 		return []string{Offered[0]}
 	}
 
-	chosen := catalogue[0]
+	chosen := catalog[0]
 	if workspace.AIModel != nil {
-		if index := slices.IndexFunc(catalogue, func(m Model) bool { return m.ID == *workspace.AIModel }); index >= 0 {
-			chosen = catalogue[index]
+		if index := slices.IndexFunc(catalog, func(m Model) bool { return m.ID == *workspace.AIModel }); index >= 0 {
+			chosen = catalog[index]
 		}
 	}
 
 	route := []string{chosen.ID}
 	used := []string{chosen.Provider}
-	for _, candidate := range catalogue {
+	for _, candidate := range catalog {
 		if len(route) == 3 {
 			break
 		}

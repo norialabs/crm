@@ -1,6 +1,6 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Copy, ExternalLink, Mail, Pencil, Phone, Plus, Search, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Copy, ExternalLink, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
+import { useState } from 'react';
 import { ContactForm } from '@/components/forms';
 import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
@@ -9,19 +9,22 @@ import {
     ActionsTh,
     Button,
     ButtonLink,
+    ClearFilters,
     Combobox,
     Dialog,
     Empty,
-    Input,
     PageHeader,
     Pagination,
     RowActions,
+    SearchInput,
+    SortTh,
     Table,
     Td,
     Th,
+    useListQuery,
 } from '@/components/ui';
 import { useOpenOnNew, useTenant } from '@/layouts';
-import { fullName } from '@/lib/format';
+import { date, fullName } from '@/lib/format';
 import type { Contact, ListExtras, Lookups, Paginated } from '@/types';
 
 interface Props {
@@ -37,19 +40,8 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
     const [creating, setCreating] = useState(false);
     const [editing, setEditing] = useState<Contact | null>(null);
     useOpenOnNew(() => setCreating(true));
-    const [q, setQ] = useState(filters.q ?? '');
-
-    const navigate = (changes: Partial<Props['filters']>) => {
-        const next = { ...filters, ...changes };
-        const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get('/contacts', query, { preserveState: true, replace: true });
-    };
-
-    useEffect(() => {
-        if (q === (filters.q ?? '')) return;
-        const timer = setTimeout(() => navigate({ q: q || null }), 300);
-        return () => clearTimeout(timer);
-    });
+    const { visit } = useListQuery();
+    const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
 
     return (
         <>
@@ -71,15 +63,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                 }
             >
                 <div className="flex flex-wrap gap-2">
-                    <div className="relative w-64">
-                        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            className="pl-9"
-                            placeholder="Name, email or phone"
-                            value={q}
-                            onChange={(event) => setQ(event.target.value)}
-                        />
-                    </div>
+                    <SearchInput placeholder="Search contacts" />
                     <div className="w-52">
                         <Combobox
                             choices={lookups.members}
@@ -89,6 +73,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                         />
                     </div>
                     <ListTools entity="contact" extras={extras} filters={filters} onChange={navigate} />
+                    <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value']} />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">
@@ -104,7 +89,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                             The people you talk to, and the organizations they work at.
                         </Empty>
                     ) : (
-                        <Table>
+                        <Table scroll>
                             <thead>
                                 <tr>
                                     <Th>
@@ -114,11 +99,14 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                             onChange={selection.toggleAll}
                                         />
                                     </Th>
-                                    <Th>Name</Th>
-                                    <Th>Works at</Th>
-                                    <Th>Email</Th>
-                                    <Th>Phone</Th>
-                                    <Th>Owner</Th>
+                                    <SortTh column="name">Name</SortTh>
+                                    <SortTh column="organization">Works at</SortTh>
+                                    <SortTh column="email">Email</SortTh>
+                                    <SortTh column="phone">Phone</SortTh>
+                                    <SortTh column="owner">Owner</SortTh>
+                                    <SortTh column="created" align="right" first="desc">
+                                        Added
+                                    </SortTh>
                                     <ActionsTh />
                                 </tr>
                             </thead>
@@ -154,6 +142,12 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                         <Td className="figure text-xs">{contact.email ?? '-'}</Td>
                                         <Td className="figure text-xs">{contact.phone ?? '-'}</Td>
                                         <Td>{contact.owner?.name ?? '-'}</Td>
+                                        <Td
+                                            align="right"
+                                            className="figure text-xs whitespace-nowrap text-muted-foreground"
+                                        >
+                                            {date(contact.created_at, tenant.timezone)}
+                                        </Td>
                                         <ActionsTd>
                                             <RowActions
                                                 label={`Actions for ${fullName(contact)}`}

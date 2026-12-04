@@ -1253,7 +1253,7 @@ func Booking(ctx context.Context, workspaceID uuid.UUID, userID uuid.UUID, activ
 	title := map[string]string{
 		"booked":      cmp.Or(guest, "Someone") + " booked " + activity.Subject,
 		"rescheduled": cmp.Or(guest, "Someone") + " moved " + activity.Subject,
-		"cancelled":   activity.Subject + " was cancelled",
+		"cancelled":   activity.Subject + " was canceled",
 	}[change]
 
 	return notify(ctx, workspace, user, KindBooking, Notice{Title: title, Body: when, Path: aboutPath(activity)}, nil)

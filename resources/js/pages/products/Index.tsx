@@ -1,6 +1,6 @@
 import { Head, router } from '@inertiajs/react';
-import { Archive, ArchiveRestore, Pencil, Plus, Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Archive, ArchiveRestore, Pencil, Plus } from 'lucide-react';
+import { useState } from 'react';
 import { ProductForm, billingPeriods } from '@/components/forms';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
@@ -9,20 +9,22 @@ import {
     Button,
     Dialog,
     Empty,
-    Input,
     PageHeader,
+    Pagination,
     RowActions,
+    SearchInput,
     Segmented,
+    SortTh,
     Table,
     Td,
-    Th,
+    useListQuery,
 } from '@/components/ui';
 import { money } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import type { Product } from '@/types';
+import type { Paginated, Product } from '@/types';
 
 interface Props {
-    products: Product[];
+    products: Paginated<Product>;
     filters: { q: string; archived: boolean };
 }
 
@@ -30,25 +32,14 @@ export default function ProductsIndex({ products, filters }: Props) {
     const tenant = useTenant();
     const canManage = tenant.role !== 'member';
     const [editing, setEditing] = useState<Product | 'new' | null>(null);
-    const [q, setQ] = useState(filters.q);
-
-    const navigate = (changes: Partial<Props['filters']>) => {
-        const next = { ...filters, ...changes };
-        const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get('/products', query, { preserveState: true, replace: true });
-    };
-
-    useEffect(() => {
-        if (q === filters.q) return;
-        const timer = setTimeout(() => navigate({ q }), 300);
-        return () => clearTimeout(timer);
-    });
+    const { visit } = useListQuery();
+    const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
 
     return (
         <>
             <Head title="Products" />
             <PageHeader
-                eyebrow="Catalogue"
+                eyebrow="Catalog"
                 title="Products"
                 actions={
                     <>
@@ -71,37 +62,31 @@ export default function ProductsIndex({ products, filters }: Props) {
                             { value: 'archived', label: 'Archived' },
                         ]}
                     />
-                    <div className="relative w-64">
-                        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            className="pl-9"
-                            placeholder="Name or code"
-                            value={q}
-                            onChange={(event) => setQ(event.target.value)}
-                        />
-                    </div>
+                    <SearchInput placeholder="Search products" />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">
                 <div className="rounded-lg border bg-card">
-                    {products.length === 0 ? (
+                    {products.data.length === 0 ? (
                         <Empty title={filters.archived ? 'Nothing archived' : 'No products yet'}>
                             What you sell, with list prices. Deals add them as line items
-                            {tenant.partners && ', and partners are authorised to resell them'}.
+                            {tenant.partners && ', and partners are authorized to resell them'}.
                         </Empty>
                     ) : (
-                        <Table>
+                        <Table scroll>
                             <thead>
                                 <tr>
-                                    <Th>Product</Th>
-                                    <Th>Code</Th>
-                                    <Th>Billed</Th>
-                                    <Th align="right">List price</Th>
+                                    <SortTh column="name">Product</SortTh>
+                                    <SortTh column="code">Code</SortTh>
+                                    <SortTh column="billed">Billed</SortTh>
+                                    <SortTh column="price" align="right" first="desc">
+                                        List price
+                                    </SortTh>
                                     {canManage && <ActionsTh />}
                                 </tr>
                             </thead>
                             <tbody>
-                                {products.map((product) => (
+                                {products.data.map((product) => (
                                     <tr key={product.id} className="hover:bg-accent/60">
                                         <Td>
                                             <span className="font-medium">{product.name}</span>
@@ -162,6 +147,7 @@ export default function ProductsIndex({ products, filters }: Props) {
                             </tbody>
                         </Table>
                     )}
+                    <Pagination page={products} />
                 </div>
             </div>
             <Dialog

@@ -1,6 +1,6 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Copy, ExternalLink, Globe, Mail, Pencil, Phone, Plus, Search, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Copy, ExternalLink, Globe, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
+import { useState } from 'react';
 import { OrganizationForm } from '@/components/forms';
 import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
@@ -9,16 +9,19 @@ import {
     ActionsTh,
     Button,
     ButtonLink,
+    ClearFilters,
     Combobox,
     Dialog,
     Empty,
-    Input,
     PageHeader,
     Pagination,
     RowActions,
+    SearchInput,
+    SortTh,
     Table,
     Td,
     Th,
+    useListQuery,
 } from '@/components/ui';
 import { ago } from '@/lib/format';
 import type { Choice, ListExtras, Organization, Paginated } from '@/types';
@@ -36,19 +39,8 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
     const [creating, setCreating] = useState(false);
     const [editing, setEditing] = useState<Organization | null>(null);
     useOpenOnNew(() => setCreating(true));
-    const [q, setQ] = useState(filters.q ?? '');
-
-    const navigate = (changes: Partial<Props['filters']>) => {
-        const next = { ...filters, ...changes };
-        const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get('/organizations', query, { preserveState: true, replace: true });
-    };
-
-    useEffect(() => {
-        if (q === (filters.q ?? '')) return;
-        const timer = setTimeout(() => navigate({ q: q || null }), 300);
-        return () => clearTimeout(timer);
-    });
+    const { visit } = useListQuery();
+    const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
 
     return (
         <>
@@ -70,15 +62,7 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                 }
             >
                 <div className="flex flex-wrap gap-2">
-                    <div className="relative w-64">
-                        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            className="pl-9"
-                            placeholder="Name, city or email"
-                            value={q}
-                            onChange={(event) => setQ(event.target.value)}
-                        />
-                    </div>
+                    <SearchInput placeholder="Search organizations" />
                     <div className="w-52">
                         <Combobox
                             choices={members}
@@ -88,6 +72,7 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                         />
                     </div>
                     <ListTools entity="organization" extras={extras} filters={filters} onChange={navigate} />
+                    <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value']} />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">
@@ -103,7 +88,7 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                             The companies you sell to. Add one, then hang its people and deals off it.
                         </Empty>
                     ) : (
-                        <Table>
+                        <Table scroll>
                             <thead>
                                 <tr>
                                     <Th>
@@ -113,11 +98,13 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                             onChange={selection.toggleAll}
                                         />
                                     </Th>
-                                    <Th>Name</Th>
-                                    <Th>Location</Th>
-                                    <Th>Contact</Th>
-                                    <Th>Owner</Th>
-                                    <Th align="right">Updated</Th>
+                                    <SortTh column="name">Name</SortTh>
+                                    <SortTh column="city">Location</SortTh>
+                                    <SortTh column="contact">Contact</SortTh>
+                                    <SortTh column="owner">Owner</SortTh>
+                                    <SortTh column="updated" align="right" first="desc">
+                                        Updated
+                                    </SortTh>
                                     <ActionsTh />
                                 </tr>
                             </thead>

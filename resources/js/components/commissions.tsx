@@ -1,11 +1,52 @@
 import { Ban, Banknote, Check, ExternalLink } from 'lucide-react';
 import { Link, router } from '@inertiajs/react';
-import { ActionsTd, ActionsTh, Badge, Empty, Panel, RowActions, Table, Td, Th } from '@/components/ui';
+import type { ReactNode } from 'react';
+import {
+    ActionsTd,
+    ActionsTh,
+    Badge,
+    Empty,
+    Pagination,
+    Panel,
+    RowActions,
+    SortTh,
+    Table,
+    Td,
+    Th,
+} from '@/components/ui';
 import { date, money, percent } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import type { Commission } from '@/types';
+import type { Commission, Paginated } from '@/types';
 
-export function CommissionLedger({ commissions, showPartner }: { commissions: Commission[]; showPartner?: boolean }) {
+function LedgerTh({
+    sortable,
+    column,
+    align,
+    children,
+}: {
+    sortable: boolean;
+    column: string;
+    align?: 'right';
+    children: ReactNode;
+}) {
+    return sortable ? (
+        <SortTh column={column} align={align} first={align === 'right' ? 'desc' : 'asc'}>
+            {children}
+        </SortTh>
+    ) : (
+        <Th align={align}>{children}</Th>
+    );
+}
+
+export function CommissionLedger({
+    commissions,
+    page,
+    showPartner,
+}: {
+    commissions: Commission[];
+    page?: Paginated<Commission>;
+    showPartner?: boolean;
+}) {
     const tenant = useTenant();
     const canManage = tenant.role !== 'member';
 
@@ -19,14 +60,26 @@ export function CommissionLedger({ commissions, showPartner }: { commissions: Co
                     Commission accrues automatically when one of their deals is won.
                 </Empty>
             ) : (
-                <Table>
+                <Table scroll={!!page}>
                     <thead>
                         <tr>
-                            <Th>Deal</Th>
-                            {showPartner && <Th>Partner</Th>}
-                            <Th>Status</Th>
-                            <Th align="right">Rate</Th>
-                            <Th align="right">Amount</Th>
+                            <LedgerTh sortable={!!page} column="deal">
+                                Deal
+                            </LedgerTh>
+                            {showPartner && (
+                                <LedgerTh sortable={!!page} column="partner">
+                                    Partner
+                                </LedgerTh>
+                            )}
+                            <LedgerTh sortable={!!page} column="status">
+                                Status
+                            </LedgerTh>
+                            <LedgerTh sortable={!!page} column="rate" align="right">
+                                Rate
+                            </LedgerTh>
+                            <LedgerTh sortable={!!page} column="amount" align="right">
+                                Amount
+                            </LedgerTh>
                             <ActionsTh />
                         </tr>
                     </thead>
@@ -126,6 +179,7 @@ export function CommissionLedger({ commissions, showPartner }: { commissions: Co
                     </tbody>
                 </Table>
             )}
+            {page && <Pagination page={page} />}
         </Panel>
     );
 }

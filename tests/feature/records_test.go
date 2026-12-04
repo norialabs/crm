@@ -751,3 +751,35 @@ func TestSearchFindsByMeaningAfterTheWordMatches(t *testing.T) {
 		t.Errorf("only the edited deal should be embedded again, calls = %v", calls[before:])
 	}
 }
+
+func TestEverySortableColumnSortsBothWays(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	tests.EnablePartners(t, client, workspace)
+	partner := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
+	tests.Deal(t, client, workspace, owner, "Branch laptops", 50_000, &partner.ID)
+	tests.Deal(t, client, workspace, owner, "Printers", 20_000, nil)
+	tests.Organization(t, client, workspace, "Kilimo Traders")
+	tests.Contact(t, client, workspace, "Grace", nil)
+	tests.Product(t, client, workspace, "LAP-B", 95_000)
+
+	lists := map[string][]string{
+		"/deals?view=list": {"title", "organization", "stage", "status", "owner", "close", "value", "updated", "created"},
+		"/organizations":   {"name", "city", "contact", "owner", "updated", "created"},
+		"/contacts":        {"name", "organization", "email", "phone", "owner", "updated", "created"},
+		"/partners":        {"name", "status", "rate", "manager", "open", "won", "owed", "joined", "created"},
+		"/products":        {"name", "code", "billed", "price", "created"},
+		"/commissions":     {"deal", "partner", "status", "rate", "amount", "created"},
+	}
+	for list, columns := range lists {
+		joiner := "?"
+		if strings.Contains(list, "?") {
+			joiner = "&"
+		}
+		for _, column := range columns {
+			for _, dir := range []string{"asc", "desc"} {
+				client.ActingAs(&owner).Get(tests.Path(workspace, list+joiner+"sort="+column+"&dir="+dir+"&per_page=10")).AssertOK()
+			}
+		}
+	}
+}

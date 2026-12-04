@@ -30,7 +30,7 @@ import { useTenant } from '@/layouts';
 import { RecordPage } from '@/components/records';
 import type { Extras, Activity, Commission, Contact, Deal, Lookups, Partner, PartnerFigures, Product } from '@/types';
 
-interface Authorisation {
+interface Authorization {
     id: string;
     product_id: string;
     commission_bps: number | null;
@@ -41,7 +41,7 @@ interface Props {
     extras: Extras;
     partner: Partner;
     figures: PartnerFigures;
-    authorised: Authorisation[];
+    authorized: Authorization[];
     deals: Deal[];
     commissions: Commission[];
     contacts: Contact[];
@@ -151,7 +151,7 @@ export default function PartnerShow(props: Props) {
                             users={props.portal_users}
                             registrations={props.registrations}
                         />
-                        <Authorised partner={partner} authorised={props.authorised} lookups={lookups} />
+                        <Authorized partner={partner} authorized={props.authorized} lookups={lookups} />
                         <Panel
                             title="People"
                             flush
@@ -213,7 +213,7 @@ export default function PartnerShow(props: Props) {
                                 label="Commission paid"
                                 value={money(figures.paid_commission_minor, tenant.currency)}
                             />
-                            <Readout label="Products" value={props.authorised.length} detail="Authorised to resell" />
+                            <Readout label="Products" value={props.authorized.length} detail="Authorized to resell" />
                         </ReadoutGrid>
                         <Panel title="Deals they brought in" flush>
                             {deals.length === 0 ? (
@@ -292,27 +292,27 @@ export default function PartnerShow(props: Props) {
     );
 }
 
-function Authorised({
+function Authorized({
     partner,
-    authorised,
+    authorized,
     lookups,
 }: {
     partner: Partner;
-    authorised: Authorisation[];
+    authorized: Authorization[];
     lookups: Lookups;
 }) {
     const form = useForm({ product_id: '', commission_percent: '' });
     const available = lookups.products.filter(
-        (product) => !authorised.some((entry) => entry.product_id === product.id),
+        (product) => !authorized.some((entry) => entry.product_id === product.id),
     );
 
     return (
         <Panel title="Products they resell" flush>
-            {authorised.length === 0 ? (
-                <Empty title="None yet">Authorise the products this partner may sell.</Empty>
+            {authorized.length === 0 ? (
+                <Empty title="None yet">Authorize the products this partner may sell.</Empty>
             ) : (
                 <ul>
-                    {authorised.map((entry) => (
+                    {authorized.map((entry) => (
                         <li
                             key={entry.id}
                             className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"

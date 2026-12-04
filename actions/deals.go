@@ -206,10 +206,10 @@ func commissionAmount(ctx context.Context, deal models.Deal, partner models.Part
 	total := new(big.Int)
 	for _, line := range lines {
 		rate := partner.CommissionBps
-		for _, authorised := range overrides {
-			if authorised.ProductID == line.ProductID {
-				if authorised.CommissionBps != nil {
-					rate = *authorised.CommissionBps
+		for _, authorized := range overrides {
+			if authorized.ProductID == line.ProductID {
+				if authorized.CommissionBps != nil {
+					rate = *authorized.CommissionBps
 				}
 				break
 			}

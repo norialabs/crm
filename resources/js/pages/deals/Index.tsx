@@ -6,7 +6,6 @@ import {
     Pencil,
     Plus,
     RotateCcw,
-    Search,
     ThumbsDown,
     Trash2,
     Trophy,
@@ -23,6 +22,7 @@ import {
     Avatar,
     Badge,
     Button,
+    ClearFilters,
     Combobox,
     Dialog,
     Empty,
@@ -31,13 +31,16 @@ import {
     PageHeader,
     Pagination,
     RowActions,
+    SearchInput,
     Segmented,
     Select,
+    SortTh,
     StatusBadge,
     Table,
     Td,
     Th,
     cx,
+    useListQuery,
     type MaybeAction,
 } from '@/components/ui';
 import { count, date, dateTime, daysSince, money } from '@/lib/format';
@@ -71,19 +74,8 @@ interface Props {
 export default function DealsIndex(props: Props) {
     const tenant = useTenant();
     const [creating, setCreating] = useState<string | null>(null);
-    const [q, setQ] = useState(props.filters.q ?? '');
-
-    const navigate = (changes: Partial<Filters>) => {
-        const next = { ...props.filters, view: props.view, pipeline: props.pipeline_id, ...changes };
-        const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== null && value !== ''));
-        router.get('/deals', query, { preserveState: true, preserveScroll: true, replace: true });
-    };
-
-    useEffect(() => {
-        if (q === (props.filters.q ?? '')) return;
-        const timer = setTimeout(() => navigate({ q: q || null }), 300);
-        return () => clearTimeout(timer);
-    });
+    const { visit } = useListQuery();
+    const navigate = (changes: Partial<Filters>) => visit(changes, { replace: true });
 
     const pipeline = props.lookups.pipelines.find((entry) => entry.id === props.pipeline_id);
     const firstStage = pipeline?.stages[0]?.id;
@@ -164,16 +156,9 @@ export default function DealsIndex(props: Props) {
                             />
                         </div>
                     )}
-                    <div className="relative w-56">
-                        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            className="pl-9"
-                            placeholder="Search deals"
-                            value={q}
-                            onChange={(event) => setQ(event.target.value)}
-                        />
-                    </div>
+                    <SearchInput placeholder="Search deals" />
                     <ListTools entity="deal" extras={props.extras} filters={props.filters} onChange={navigate} />
+                    <ClearFilters keys={['q', 'status', 'owner', 'partner', 'tag', 'field', 'value']} />
                 </div>
             </PageHeader>
 
@@ -525,6 +510,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
             <div className="p-4 sm:p-6">
                 <div className="rounded-lg border bg-card">
                     <Empty title="No deals match">Try another filter, or add a deal.</Empty>
+                    <Pagination page={page} />
                 </div>
             </div>
         );
@@ -533,18 +519,20 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
     return (
         <div className="p-4 sm:p-6">
             <div className="rounded-lg border bg-card">
-                <Table>
+                <Table scroll>
                     <thead>
                         <tr>
                             <Th>
                                 <SelectBox label="Select all" checked={selection.all} onChange={selection.toggleAll} />
                             </Th>
-                            <Th>Deal</Th>
-                            <Th>Stage</Th>
-                            <Th>Status</Th>
-                            <Th>Owner</Th>
-                            <Th>Expected close</Th>
-                            <Th align="right">Value</Th>
+                            <SortTh column="title">Deal</SortTh>
+                            <SortTh column="stage">Stage</SortTh>
+                            <SortTh column="status">Status</SortTh>
+                            <SortTh column="owner">Owner</SortTh>
+                            <SortTh column="close">Expected close</SortTh>
+                            <SortTh column="value" align="right" first="desc">
+                                Value
+                            </SortTh>
                             <ActionsTh />
                         </tr>
                     </thead>
