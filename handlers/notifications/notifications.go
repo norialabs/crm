@@ -159,6 +159,7 @@ type PreferenceChange struct {
 	Email    bool        `json:"email"`
 	SMS      bool        `json:"sms"`
 	WhatsApp bool        `json:"whatsapp"`
+	Telegram bool        `json:"telegram"`
 }
 
 func (f *PreferenceChange) Rules() validation.Rules {
@@ -181,7 +182,7 @@ func UpdatePreference(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	choice := alerts.Choice{InApp: form.InApp, Email: form.Email, SMS: form.SMS, WhatsApp: form.WhatsApp}
+	choice := alerts.Choice{InApp: form.InApp, Email: form.Email, SMS: form.SMS, WhatsApp: form.WhatsApp, Telegram: form.Telegram}
 	if err := alerts.SavePreference(r, tenant.WorkspaceID, tenant.UserID, form.Kind, choice); err != nil {
 		return web.Fail(err)
 	}

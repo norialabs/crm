@@ -1,6 +1,6 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import { Camera, Check, KeyRound, Link2, Mail, Trash2, Unlink } from 'lucide-react';
-import { type ReactNode, useRef } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { ProviderMark, type SignInProvider } from '@/components/auth';
 import {
     BookingPanel,
@@ -11,6 +11,7 @@ import {
     SessionsPanel,
     TwoFactorPanel,
 } from '@/components/security';
+import { RequestError, postJSON } from '@/lib/http';
 import type { MailboxConnection } from '@/types';
 import {
     Avatar,
@@ -50,6 +51,12 @@ interface Props {
     notifications: NotificationPreference[];
     text_channels: TextChannels;
     booking: BookingConnection | null;
+    assistant: {
+        telegram_linked: boolean;
+        whatsapp_linked: boolean;
+        telegram_available: boolean;
+        whatsapp_available: boolean;
+    };
 }
 
 export default function Account({
@@ -64,6 +71,7 @@ export default function Account({
     notifications,
     text_channels,
     booking,
+    assistant,
 }: Props) {
     const tenant = useTenant();
     const profile = useForm({ name: account.name, phone: account.phone ?? '' });
@@ -187,6 +195,7 @@ export default function Account({
                 <PasswordPanel hasPassword={has_password} path={path} />
                 <MailboxesPanel mailboxes={mailboxes} providers={mailbox_providers} path={path} />
                 <BookingPanel booking={booking} />
+                <AssistantChats assistant={assistant} />
                 <TwoFactorPanel security={security} path={path} />
                 <PasskeysPanel security={security} path={path} />
                 <SessionsPanel security={security} path={path} />
@@ -207,11 +216,13 @@ interface NotificationPreference {
     email: boolean;
     sms: boolean;
     whatsapp: boolean;
+    telegram: boolean;
 }
 
 interface TextChannels {
     sms: boolean;
     whatsapp: boolean;
+    telegram: boolean;
 }
 
 function NotificationsPanel({
@@ -223,7 +234,7 @@ function NotificationsPanel({
 }) {
     const save = (
         preference: NotificationPreference,
-        change: Partial<Pick<NotificationPreference, 'in_app' | 'email' | 'sms' | 'whatsapp'>>,
+        change: Partial<Pick<NotificationPreference, 'in_app' | 'email' | 'sms' | 'whatsapp' | 'telegram'>>,
     ) =>
         router.put(
             '/notification-preferences',
@@ -233,6 +244,7 @@ function NotificationsPanel({
                 email: preference.email,
                 sms: preference.sms,
                 whatsapp: preference.whatsapp,
+                telegram: preference.telegram,
                 ...change,
             },
             { preserveScroll: true },
@@ -240,6 +252,7 @@ function NotificationsPanel({
     const texts = [
         { key: 'sms', label: 'SMS', on: channels.sms },
         { key: 'whatsapp', label: 'WhatsApp', on: channels.whatsapp },
+        { key: 'telegram', label: 'Telegram', on: channels.telegram },
     ] as const;
 
     return (
@@ -495,5 +508,89 @@ function PhotoField({ path }: { path: string }) {
                 {upload.errors.photo && <p className="text-xs text-destructive">{upload.errors.photo}</p>}
             </div>
         </div>
+    );
+}
+
+function AssistantChats({ assistant }: { assistant: Props['assistant'] }) {
+    const [link, setLink] = useState<{ channel: string; code: string; url: string; number?: string } | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    if (!assistant.telegram_available && !assistant.whatsapp_available) return null;
+
+    const start = async (channel: 'telegram' | 'whatsapp') => {
+        setError(null);
+        try {
+            const made = await postJSON<{ code: string; url: string; number?: string }>('/account/assistant-links', {
+                channel,
+            });
+            setLink({ channel, ...made });
+            window.open(made.url, '_blank', 'noopener');
+        } catch (failure) {
+            setError(failure instanceof RequestError ? failure.message : 'The link could not be made.');
+        }
+    };
+    const rows = [
+        {
+            channel: 'whatsapp' as const,
+            label: 'WhatsApp',
+            available: assistant.whatsapp_available,
+            linked: assistant.whatsapp_linked,
+        },
+        {
+            channel: 'telegram' as const,
+            label: 'Telegram',
+            available: assistant.telegram_available,
+            linked: assistant.telegram_linked,
+        },
+    ].filter((row) => row.available);
+
+    return (
+        <Panel title="Talk to the assistant" note="From your phone, in your current workspace">
+            <div className="space-y-3 text-sm">
+                <p className="text-muted-foreground">
+                    Send a text or a question and it answers as in Ask: look things up, or tell it what changed and
+                    confirm with YES. Turn on morning briefs and alerts for these apps under Notifications below.
+                </p>
+                <ul className="divide-y rounded-md border">
+                    {rows.map((row) => (
+                        <li key={row.channel} className="flex items-center gap-2 px-3 py-2">
+                            <span className="flex-1">{row.label}</span>
+                            {row.linked ? (
+                                <>
+                                    <Badge tone="success">Linked</Badge>
+                                    <Button
+                                        size="sm"
+                                        tone="ghost"
+                                        icon={<Unlink />}
+                                        onClick={() =>
+                                            router.delete(`/account/assistant-links/${row.channel}`, {
+                                                preserveScroll: true,
+                                            })
+                                        }
+                                    >
+                                        Unlink
+                                    </Button>
+                                </>
+                            ) : (
+                                <Button size="sm" icon={<Link2 />} onClick={() => void start(row.channel)}>
+                                    Link
+                                </Button>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+                {link && (
+                    <p className="text-xs text-muted-foreground">
+                        {link.channel === 'whatsapp'
+                            ? `Send "LINK ${link.code}" to ${link.number} from your phone. `
+                            : `Press Start in the Telegram chat that opened, or send "/start LINK-${link.code}". `}
+                        The code works for 30 minutes.{' '}
+                        <a href={link.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                            Open again
+                        </a>
+                    </p>
+                )}
+                {error && <p className="text-xs text-destructive">{error}</p>}
+            </div>
+        </Panel>
     );
 }

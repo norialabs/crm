@@ -71,6 +71,8 @@ func createWorkspaceTables(ctx context.Context) error {
         two_factor_confirmed_at timestamptz,
         two_factor_last_step bigint,
         current_workspace_id uuid REFERENCES workspaces (id) ON DELETE SET NULL,
+        telegram_chat varchar(32),
+        whatsapp_phone varchar(16),
         platform_role varchar(16),
         retired_at timestamptz,
         created_at timestamptz NOT NULL,
@@ -78,6 +80,8 @@ func createWorkspaceTables(ctx context.Context) error {
     )`,
 		`CREATE UNIQUE INDEX users_email_unique ON users (email)`,
 		`CREATE INDEX users_current_workspace_id_index ON users (current_workspace_id)`,
+		`CREATE UNIQUE INDEX users_telegram_chat_unique ON users (telegram_chat) WHERE telegram_chat IS NOT NULL`,
+		`CREATE UNIQUE INDEX users_whatsapp_phone_unique ON users (whatsapp_phone) WHERE whatsapp_phone IS NOT NULL`,
 		`CREATE TABLE user_identities (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,

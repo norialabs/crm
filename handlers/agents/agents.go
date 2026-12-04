@@ -1,11 +1,19 @@
 package agents
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"math"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
 	"uuid"
 
+	"go.laravel.com/cache"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -20,8 +28,10 @@ import (
 	"app/ai"
 	"app/handlers/assistant"
 	"app/handlers/lookups"
+	"app/handlers/messages"
 	"app/models"
 	"app/money"
+	"app/services"
 	"app/tenancy"
 )
 
@@ -403,4 +413,141 @@ func agentValues(ctx context.Context, tenant tenancy.Tenant, form AgentForm) (db
 	}
 
 	return values, nil
+}
+
+type assistantEvent struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	Data struct {
+		ID         string `json:"id"`
+		Channel    string `json:"channel"`
+		From       string `json:"from"`
+		Text       string `json:"text"`
+		ChatID     string `json:"chat_id"`
+		StartParam string `json:"start_param"`
+	} `json:"data"`
+}
+
+func AssistantHook(r *web.Request) *web.Response {
+	secret := services.From(r).Reach.HookSecret
+	if secret == "" {
+		return web.Abort(http.StatusNotFound)
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return web.Abort(http.StatusBadRequest)
+	}
+	if !messages.ValidSignature(secret, r.Header.Get("Reach-Signature"), body, date.Now(r)) {
+		return web.Abort(http.StatusUnauthorized)
+	}
+	var event assistantEvent
+	if err := json.Unmarshal(body, &event); err != nil {
+		return web.Abort(http.StatusBadRequest)
+	}
+	if fresh, err := cache.Add(r, "assistant:event:"+event.ID, true, 24*time.Hour); err != nil || !fresh {
+		return web.NoContent()
+	}
+
+	ctx := tenancy.Without(r)
+	data := event.Data
+	switch {
+	case event.Type == "telegram.chat_linked":
+		return linked(ctx, models.Channel("telegram"), cmp.Or(data.ChatID, data.From), strings.TrimPrefix(data.StartParam, "LINK-"))
+	case event.Type != "message.received":
+		return web.NoContent()
+	case data.Channel == "telegram" && strings.HasPrefix(data.Text, "/start LINK-"):
+		return linked(ctx, models.Channel("telegram"), cmp.Or(data.ChatID, data.From), strings.TrimPrefix(data.Text, "/start LINK-"))
+	case data.Channel == string(models.ChannelWhatsApp) && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(data.Text)), "LINK "):
+		return linked(ctx, models.ChannelWhatsApp, data.From, strings.TrimSpace(strings.TrimSpace(data.Text)[5:]))
+	}
+
+	column := "whatsapp_phone"
+	if data.Channel == "telegram" {
+		column = "telegram_chat"
+	} else if data.Channel != string(models.ChannelWhatsApp) {
+		return web.NoContent()
+	}
+	sender := cmp.Or(data.ChatID, data.From)
+	user, err := model.Query[models.User]().WhereEq(column, sender).WhereNull("retired_at").First(ctx)
+	if db.IsNotFound(err) || strings.TrimSpace(data.Text) == "" {
+		return web.NoContent()
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+	if _, err := queue.Dispatch(ctx, agent.ChatJob{UserID: user.ID, Channel: data.Channel, To: sender, Text: data.Text}); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+func linked(ctx context.Context, channel models.Channel, address, code string) *web.Response {
+	userID, ok := agent.RedeemLinkCode(ctx, code, string(channel))
+	if !ok || address == "" {
+		_ = agent.Respond(ctx, string(channel), address, "That link code has expired. Make a new one under Your account in the CRM.")
+		return web.NoContent()
+	}
+
+	column := "whatsapp_phone"
+	if channel == "telegram" {
+		column = "telegram_chat"
+	}
+	if _, err := db.Exec(ctx, "UPDATE users SET "+column+" = NULL, updated_at = ? WHERE "+column+" = ?", date.Now(ctx), address); err != nil {
+		return web.Fail(err)
+	}
+	if _, err := db.Exec(ctx, "UPDATE users SET "+column+" = ?, updated_at = ? WHERE id = ?", address, date.Now(ctx), userID); err != nil {
+		return web.Fail(err)
+	}
+	if err := agent.Respond(ctx, string(channel), address, "Linked. Ask me about your pipeline, or tell me what to change, such as: met Wanjiku at Acme, they want 40 units, call back Friday."); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.NoContent()
+}
+
+type LinkRequest struct {
+	Channel string `json:"channel"`
+}
+
+func (f *LinkRequest) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Channel, rule.Required, rule.In("telegram", "whatsapp")))
+}
+
+func StoreLink(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+	form, err := r.Validate[LinkRequest]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	settings := services.From(r).Reach
+	if form.Channel == "telegram" && settings.TelegramBot == "" || form.Channel == "whatsapp" && settings.WhatsAppNumber == "" {
+		return web.Fail(lookups.Invalid("channel", "This server has no assistant number for that app yet."))
+	}
+
+	code, err := agent.NewLinkCode(r, user.ID, form.Channel)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if form.Channel == "telegram" {
+		return web.JSON(map[string]string{"code": code, "url": "https://t.me/" + strings.TrimPrefix(settings.TelegramBot, "@") + "?start=LINK-" + code})
+	}
+	number := strings.TrimPrefix(settings.WhatsAppNumber, "+")
+
+	return web.JSON(map[string]string{"code": code, "url": "https://wa.me/" + number + "?text=" + url.QueryEscape("LINK "+code), "number": settings.WhatsAppNumber})
+}
+
+func DestroyLink(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+	column := map[string]string{"telegram": "telegram_chat", "whatsapp": "whatsapp_phone"}[r.PathValue("channel")]
+	if column == "" {
+		return web.Abort(http.StatusNotFound)
+	}
+	if _, err := db.Exec(r, "UPDATE users SET "+column+" = NULL, updated_at = ? WHERE id = ?", date.Now(r), user.ID); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Unlinked.")
+
+	return web.Back()
 }

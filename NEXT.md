@@ -170,13 +170,18 @@ seen in Chrome yet: both appear only with a real OpenRouter key.
 
 ### 5. The CRM on WhatsApp and Telegram
 
-People talk to the CRM from their phone through Noria's own WhatsApp number and Telegram bot: a
-voice note or text ("met Wanjiku at Acme, they want 40 units, call back Friday") becomes proposed
-changes they confirm in the chat, and questions are answered by Ask. The daily brief and alerts
-arrive there for those who turn it on. A person links their number or Telegram account from Your
-account. This is Noria messaging its own users, so it works with the single Reach account.
-Replies within 24 hours of the person's last WhatsApp message are free text; anything Noria starts
-(the brief, alerts) needs an approved WhatsApp template, so the brief opens with one.
+Done in code: Your account, Talk to the assistant links WhatsApp (send "LINK <code>" from the phone
+to Noria's number) and Telegram (the bot's start link). Messages from a linked number or chat go to
+the assistant as that person in their current workspace, with the last few turns remembered for a
+day; proposals come back as a numbered list confirmed with YES or dropped with NO. Telegram joins
+SMS and WhatsApp as a notification channel, so the morning brief and alerts can go there.
+
+To turn on in production: set `REACH_ASSISTANT_SECRET`, `REACH_WHATSAPP_NUMBER` (shown to people)
+and `REACH_TELEGRAM_BOT` (the bot's @username); in Reach, turn on `receive_updates` for the CRM's
+Telegram sender and add a webhook to `https://crm.noria.co.ke/hooks/assistant` for
+`message.received` and `telegram.chat_linked`, with its secret as `REACH_ASSISTANT_SECRET`. The
+field names read from Reach's Telegram events (`chat_id`, `start_param`) are assumed from its README;
+check them against a real event. Voice notes sent on WhatsApp are not transcribed yet.
 
 ### 6. Custom objects
 

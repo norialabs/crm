@@ -38,6 +38,7 @@ import (
 	"app/models"
 	"app/money"
 	"app/notifications"
+	"app/services"
 	"app/tenancy"
 )
 
@@ -700,6 +701,12 @@ func ShowAccount(r *web.Request) *web.Response {
 		"notifications": preferences,
 		"text_channels": notifications.TextChannelsFor(r, workspace, *current),
 		"booking":       booking,
+		"assistant": map[string]bool{
+			"telegram_linked":    current.TelegramChat != nil,
+			"whatsapp_linked":    current.WhatsAppPhone != nil,
+			"telegram_available": services.From(r).Reach.TelegramBot != "",
+			"whatsapp_available": services.From(r).Reach.WhatsAppNumber != "",
+		},
 	})
 }
 

@@ -200,6 +200,8 @@ func workspaceRoutes(route *routing.Router) {
 	route.Delete("/account/avatar", authhandlers.DestroyAvatar)
 	route.Get("/avatars/{user}", authhandlers.ShowAvatar)
 	route.Delete("/account", authhandlers.DestroyAccount)
+	route.Post("/account/assistant-links", agents.StoreLink)
+	route.Delete("/account/assistant-links/{channel}", agents.DestroyLink)
 	route.Put("/account/password", authhandlers.SetPassword)
 	route.Delete("/account/password", authhandlers.RemovePassword)
 	route.Delete("/account/identities/{identity}", authhandlers.UnlinkIdentity)
@@ -326,6 +328,7 @@ func workspaceRoutes(route *routing.Router) {
 
 func Bare(route *routing.Router, cfg *config.Config) {
 	route.Post("/hooks/reach/{workspace}", messages.ReachHook)
+	route.Post("/hooks/assistant", agents.AssistantHook)
 	route.Post("/hooks/calcom/{workspace}/{connection}", messages.CalcomHook)
 	route.Get("/mcp", mcp.Refuse)
 	route.Middleware(api.Authenticate(events.SourceMCP, models.AbilityRead, models.AbilityWrite)).Post("/mcp", mcp.Handle)

@@ -1400,3 +1400,116 @@ func TestTheAssistantMatchesImportColumnsTheNamesMissed(t *testing.T) {
 		t.Errorf("the assistant sees only the unmatched fields, with the headers and sample values: %s", prompt)
 	}
 }
+
+func assistantHook(t *testing.T, client *laraveltest.Client, event map[string]any) *webtest.Response {
+	t.Helper()
+	payload, _ := json.Marshal(event)
+	timestamp := fmt.Sprint(client.Now().Unix())
+
+	return client.WithHeader("Reach-Signature", "t="+timestamp+",v1="+jobs.Sign("whsec_assistant", timestamp, string(payload))).
+		PostBody("/hooks/assistant", "application/json", payload)
+}
+
+func TestPeopleTalkToTheAssistantFromWhatsAppAndTelegram(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"OPENROUTER_API_KEY": "test-key", "OPENROUTER_BASE_URL": "https://openrouter.test/api/v1",
+		"REACH_ASSISTANT_SECRET": "whsec_assistant", "REACH_WHATSAPP_NUMBER": "+254700000100", "REACH_TELEGRAM_BOT": "@noria_crm_bot",
+	}))
+	fake := &fakeRouter{}
+	fake.http = httpclienttest.New(client).
+		Respond("openrouter.test/api/v1/models", httpclienttest.JSON(map[string]any{"data": routerModels})).
+		Respond("openrouter.test/api/v1/chat/completions", httpclienttest.AnswerFunc(func(req *httpclienttest.Request) httpclienttest.Answer {
+			var request map[string]any
+			_ = json.Unmarshal(req.Body, &request)
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			fake.requests = append(fake.requests, request)
+			var reply any = fake.reply("{}")
+			if len(fake.replies) > 0 {
+				reply, fake.replies = fake.replies[0], fake.replies[1:]
+			}
+			return httpclienttest.JSON(reply)
+		}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
+
+	link := client.ActingAs(&owner).PostJSON("/account/assistant-links", map[string]any{"channel": "whatsapp"}).AssertOK().
+		JSON[struct {
+		Code string `json:"code"`
+		URL  string `json:"url"`
+	}]()
+	if !strings.HasPrefix(link.URL, "https://wa.me/254700000100?text=LINK") || len(link.Code) != 6 {
+		t.Fatalf("link = %+v", link)
+	}
+
+	assistantHook(t, client, map[string]any{"id": "evt_bad", "type": "message.received"}).AssertNoContent()
+	client.WithHeader("Reach-Signature", "t=1,v1=nope").PostBody("/hooks/assistant", "application/json", []byte(`{}`)).AssertUnauthorized()
+	assistantHook(t, client, map[string]any{"id": "evt_l1", "type": "message.received",
+		"data": map[string]any{"id": "m1", "channel": "whatsapp", "from": "+254711000700", "text": "LINK " + link.Code}}).AssertNoContent()
+	linkedUser, _ := model.Find[models.User](client.Context(), owner.ID)
+	if linkedUser.WhatsAppPhone == nil || *linkedUser.WhatsAppPhone != "+254711000700" {
+		t.Fatalf("whatsapp = %v, want the number that sent the code", linkedUser.WhatsAppPhone)
+	}
+	assistantHook(t, client, map[string]any{"id": "evt_l2", "type": "message.received",
+		"data": map[string]any{"id": "m2", "channel": "whatsapp", "from": "+254711000799", "text": "LINK " + link.Code}}).AssertNoContent()
+	if again, _ := model.Find[models.User](client.Context(), owner.ID); *again.WhatsAppPhone != "+254711000700" {
+		t.Error("a code links one number, once")
+	}
+
+	fake.replies = []any{
+		fake.reply("", fake.call("call_1", "move_deal", map[string]any{"deal_id": deal.ID.String(), "stage": "Negotiation"})),
+		fake.reply("I proposed moving [Fleet tracking](/deals/" + deal.ID.String() + ") to Negotiation."),
+	}
+	assistantHook(t, client, map[string]any{"id": "evt_c1", "type": "message.received",
+		"data": map[string]any{"id": "m3", "channel": "whatsapp", "from": "+254711000700", "text": "Fleet tracking is in negotiation now"}}).AssertNoContent()
+	assistantHook(t, client, map[string]any{"id": "evt_c1", "type": "message.received",
+		"data": map[string]any{"id": "m3", "channel": "whatsapp", "from": "+254711000700", "text": "Fleet tracking is in negotiation now"}}).AssertNoContent()
+	if len(fake.requests) != 2 {
+		t.Fatalf("made %d requests, want one conversation for one delivered message", len(fake.requests))
+	}
+	waiting := func() []models.AgentAction {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AgentAction, error) {
+			return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).Get(ctx)
+		})
+	}
+	if actions := waiting(); len(actions) != 1 || actions[0].Status != models.ActionProposed || actions[0].RequesterID != owner.ID {
+		t.Fatalf("actions = %+v", actions)
+	}
+
+	assistantHook(t, client, map[string]any{"id": "evt_c2", "type": "message.received",
+		"data": map[string]any{"id": "m4", "channel": "whatsapp", "from": "+254711000700", "text": "Yes"}}).AssertNoContent()
+	if actions := waiting(); actions[0].Status != models.ActionApplied {
+		t.Errorf("YES confirms what waits: %s", actions[0].Status)
+	}
+	if len(fake.requests) != 2 {
+		t.Error("a YES needs no AI")
+	}
+
+	assistantHook(t, client, map[string]any{"id": "evt_s1", "type": "message.received",
+		"data": map[string]any{"id": "m5", "channel": "whatsapp", "from": "+254799999999", "text": "Who is this?"}}).AssertNoContent()
+	if len(fake.requests) != 2 {
+		t.Error("a stranger never reaches the assistant")
+	}
+
+	telegramLink := client.ActingAs(&owner).PostJSON("/account/assistant-links", map[string]any{"channel": "telegram"}).AssertOK().
+		JSON[struct {
+		Code string `json:"code"`
+		URL  string `json:"url"`
+	}]()
+	if telegramLink.URL != "https://t.me/noria_crm_bot?start=LINK-"+telegramLink.Code {
+		t.Errorf("telegram link = %s", telegramLink.URL)
+	}
+	assistantHook(t, client, map[string]any{"id": "evt_t1", "type": "telegram.chat_linked",
+		"data": map[string]any{"chat_id": "731000222", "start_param": "LINK-" + telegramLink.Code}}).AssertNoContent()
+	if user, _ := model.Find[models.User](client.Context(), owner.ID); user.TelegramChat == nil || *user.TelegramChat != "731000222" {
+		t.Fatalf("telegram = %v", user.TelegramChat)
+	}
+	client.ActingAs(&owner).Get("/account").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("assistant.telegram_linked", true).Equals("assistant.whatsapp_linked", true).Equals("text_channels.telegram", true)
+	})
+	client.ActingAs(&owner).From("/account").Delete("/account/assistant-links/telegram").AssertRedirect("/account")
+	if user, _ := model.Find[models.User](client.Context(), owner.ID); user.TelegramChat != nil {
+		t.Error("unlinking forgets the chat")
+	}
+}

@@ -861,15 +861,17 @@ type Preference struct {
 	Email    bool `json:"email"`
 	SMS      bool `json:"sms"`
 	WhatsApp bool `json:"whatsapp"`
+	Telegram bool `json:"telegram"`
 }
 
 type Choice struct {
-	InApp, Email, SMS, WhatsApp bool
+	InApp, Email, SMS, WhatsApp, Telegram bool
 }
 
 type TextChannels struct {
 	SMS      bool `json:"sms"`
 	WhatsApp bool `json:"whatsapp"`
+	Telegram bool `json:"telegram"`
 }
 
 func TextChannelsFor(ctx context.Context, workspace models.Workspace, user models.User) TextChannels {
@@ -878,6 +880,7 @@ func TextChannelsFor(ctx context.Context, workspace models.Workspace, user model
 	return TextChannels{
 		SMS:      workspace.SMSAlerts && hasPhone,
 		WhatsApp: workspace.WhatsAppAlerts && hasPhone && WhatsAppReady(ctx),
+		Telegram: user.TelegramChat != nil,
 	}
 }
 
@@ -920,6 +923,7 @@ func PreferencesOf(ctx context.Context, workspaceID, userID uuid.UUID) ([]Prefer
 				preference.Email = saved.Email && info.OffersEmail
 				preference.SMS = saved.SMS && info.OffersText
 				preference.WhatsApp = saved.WhatsApp && info.OffersText
+				preference.Telegram = saved.Telegram && info.OffersText
 			}
 		}
 		preferences = append(preferences, preference)
@@ -952,6 +956,7 @@ func SavePreference(ctx context.Context, workspaceID, userID uuid.UUID, kind Kin
 		"email":    choice.Email && info.OffersEmail,
 		"sms":      choice.SMS && info.OffersText,
 		"whatsapp": choice.WhatsApp && info.OffersText,
+		"telegram": choice.Telegram && info.OffersText,
 	}
 
 	return tenancy.Run(tenancy.Without(ctx), workspaceID, func(ctx context.Context) error {
@@ -967,6 +972,7 @@ func SavePreference(ctx context.Context, workspaceID, userID uuid.UUID, kind Kin
 		saved = models.NotificationPreference{
 			WorkspaceID: workspaceID, UserID: userID, Kind: string(kind),
 			InApp: values["in_app"].(bool), Email: values["email"].(bool), SMS: values["sms"].(bool), WhatsApp: values["whatsapp"].(bool),
+			Telegram: values["telegram"].(bool),
 		}
 
 		return model.Create(ctx, &saved)
@@ -1018,6 +1024,17 @@ func text(ctx context.Context, workspace models.Workspace, user models.User, pre
 			message += " - " + clip(notice.Body, 200)
 		}
 		if err := reach.Queue(ctx, reach.SMS(ctx, *user.Phone, message+"\n"+url, "notify:"+uuid.NewV7().String())); err != nil {
+			return err
+		}
+	}
+
+	if preference.Telegram && channels.Telegram {
+		html := "<b>" + telegram.Escape(workspace.Name+": "+notice.Title) + "</b>"
+		if notice.Body != "" {
+			html += "\n" + telegram.Escape(clip(notice.Body, 3000))
+		}
+		html += "\n" + telegram.Escape(url)
+		if err := reach.Queue(ctx, reach.Telegram(ctx, *user.TelegramChat, "notify:"+uuid.NewV7().String(), html, nil, 0)); err != nil {
 			return err
 		}
 	}

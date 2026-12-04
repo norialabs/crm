@@ -3,10 +3,12 @@ package agents
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -28,6 +30,8 @@ import (
 	"app/handlers/records"
 	"app/models"
 	"app/notifications"
+	"app/reach"
+	"app/telegram"
 	"app/tenancy"
 	"app/tools"
 )
@@ -515,7 +519,7 @@ func clip(text string, limit int) string {
 	return string(runes[:limit-3]) + "..."
 }
 
-var Jobs = []any{RunJob{}, PrepJob{}, ReplyJob{}, CaptureJob{}}
+var Jobs = []any{RunJob{}, PrepJob{}, ReplyJob{}, CaptureJob{}, ChatJob{}}
 
 type RunJob struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
@@ -1666,4 +1670,161 @@ func captureItem(ctx context.Context, workspaceID uuid.UUID, entity models.Entit
 	}
 
 	return found, nil
+}
+
+type Link struct {
+	UserID  uuid.UUID `json:"user_id"`
+	Channel string    `json:"channel"`
+}
+
+const linkLifetime = 30 * time.Minute
+
+func NewLinkCode(ctx context.Context, userID uuid.UUID, channel string) (string, error) {
+	const letters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	code := make([]byte, 6)
+	if _, err := rand.Read(code); err != nil {
+		return "", err
+	}
+	for index, value := range code {
+		code[index] = letters[int(value)%len(letters)]
+	}
+	if err := cache.Put(ctx, "assistant:link:"+string(code), Link{UserID: userID, Channel: channel}, linkLifetime); err != nil {
+		return "", err
+	}
+
+	return string(code), nil
+}
+
+func RedeemLinkCode(ctx context.Context, code, channel string) (uuid.UUID, bool) {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	link, found, err := cache.Get[Link](ctx, "assistant:link:"+code)
+	if err != nil || !found || link.Channel != channel {
+		return uuid.UUID{}, false
+	}
+	_ = cache.Forget(ctx, "assistant:link:"+code)
+
+	return link.UserID, true
+}
+
+type ChatJob struct {
+	UserID  uuid.UUID `json:"user_id"`
+	Channel string    `json:"channel"`
+	To      string    `json:"to"`
+	Text    string    `json:"text"`
+}
+
+func (ChatJob) JobName() string { return "agents.chat" }
+
+func (j ChatJob) Handle(ctx context.Context) error {
+	ctx = tenancy.Without(ctx)
+	answer, err := Chat(ctx, j.UserID, j.Text)
+	if err != nil {
+		answer = "Something went wrong on my side: " + err.Error()
+	}
+
+	return Respond(ctx, j.Channel, j.To, answer)
+}
+
+func Respond(ctx context.Context, channel, to, text string) error {
+	key := "assistant:" + uuid.NewV7().String()
+	if channel == string(models.ChannelWhatsApp) {
+		return reach.Queue(ctx, reach.WhatsAppText(ctx, to, clip(text, 4000), key))
+	}
+
+	return reach.Queue(ctx, reach.Telegram(ctx, to, key, telegram.Escape(clip(text, 4000)), nil, 0))
+}
+
+var (
+	yesWords = []string{"yes", "y", "ndio", "ndiyo", "confirm", "ok", "okay", "sawa", "go ahead"}
+	noWords  = []string{"no", "n", "hapana", "cancel", "drop", "stop"}
+	linkText = regexp.MustCompile(`\[([^\]]+)\]\((/[^)\s]*)\)`)
+)
+
+func Chat(ctx context.Context, userID uuid.UUID, text string) (string, error) {
+	chosen, err := tenancy.Chosen(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if chosen == nil {
+		return "Open the CRM once and pick a workspace, then message me again.", nil
+	}
+	tenant, user, err := tenancy.Member(ctx, *chosen, userID)
+	if err != nil {
+		return "You are no longer a member of the workspace you last used. Open the CRM to pick another.", nil
+	}
+	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
+	pendingKey := "assistant:pending:" + userID.String()
+	historyKey := "assistant:history:" + userID.String()
+
+	word := strings.ToLower(strings.Trim(strings.TrimSpace(text), ".!"))
+	if pending, found, _ := cache.Get[[]uuid.UUID](ctx, pendingKey); found && len(pending) > 0 && (slices.Contains(yesWords, word) || slices.Contains(noWords, word)) {
+		_ = cache.Forget(ctx, pendingKey)
+		return decideAll(acting, tenant, pending, slices.Contains(yesWords, word))
+	}
+
+	history, _, _ := cache.Get[[]ai.Turn](ctx, historyKey)
+	reply, err := Converse(acting, tenant, user, text, history)
+	if err != nil {
+		return "", err
+	}
+
+	answer := linkText.ReplaceAllString(reply.Answer, "$1")
+	var waiting []uuid.UUID
+	var lines []string
+	for _, action := range reply.Actions {
+		switch action.Status {
+		case models.ActionProposed:
+			waiting = append(waiting, action.ID)
+			lines = append(lines, fmt.Sprintf("%d. %s", len(waiting), action.Summary))
+		case models.ActionApplied:
+			lines = append(lines, "Done: "+action.Summary)
+		}
+	}
+	if len(waiting) > 0 {
+		_ = cache.Put(ctx, pendingKey, waiting, time.Hour)
+		answer += "\n\nWaiting for you:\n" + strings.Join(lines, "\n") + "\n\nReply YES to make these changes, or NO to drop them."
+	} else if len(lines) > 0 {
+		answer += "\n\n" + strings.Join(lines, "\n")
+	}
+
+	history = append(history, ai.Turn{Role: "user", Content: text}, ai.Turn{Role: "assistant", Content: answer})
+	if len(history) > 12 {
+		history = history[len(history)-12:]
+	}
+	_ = cache.Put(ctx, historyKey, history, 24*time.Hour)
+
+	return answer, nil
+}
+
+func decideAll(ctx context.Context, tenant tenancy.Tenant, ids []uuid.UUID, confirm bool) (string, error) {
+	var lines []string
+	for _, id := range ids {
+		action, err := Find(ctx, tenant, id)
+		if err != nil || action.Status != models.ActionProposed {
+			continue
+		}
+		if !confirm {
+			if _, err := Dismiss(ctx, tenant, action); err != nil {
+				return "", err
+			}
+			continue
+		}
+		decided, err := Apply(ctx, tenant, action)
+		if err != nil {
+			return "", err
+		}
+		if decided.Status == models.ActionApplied {
+			lines = append(lines, "Done: "+decided.Summary)
+		} else {
+			lines = append(lines, "Could not: "+decided.Summary+" ("+valueOf(decided.Error)+")")
+		}
+	}
+	if !confirm {
+		return "Dropped. Nothing was changed.", nil
+	}
+	if len(lines) == 0 {
+		return "Those were already dealt with.", nil
+	}
+
+	return strings.Join(lines, "\n"), nil
 }

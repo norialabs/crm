@@ -39,6 +39,9 @@ type Reach struct {
 	AlertTemplate  string
 	AlertLanguage  string
 	SigninFallback string
+	HookSecret     string
+	TelegramBot    string
+	WhatsAppNumber string
 }
 
 type Telegram struct {
@@ -64,6 +67,9 @@ func New(env *config.Env, app *laravel.App) Services {
 			AlertTemplate:  env.String("REACH_WHATSAPP_ALERT_TEMPLATE", ""),
 			AlertLanguage:  env.String("REACH_WHATSAPP_ALERT_LANGUAGE", "en"),
 			SigninFallback: env.String("MAIL_SIGNIN_FALLBACK", ""),
+			HookSecret:     env.String("REACH_ASSISTANT_SECRET", ""),
+			TelegramBot:    env.String("REACH_TELEGRAM_BOT", ""),
+			WhatsAppNumber: env.String("REACH_WHATSAPP_NUMBER", ""),
 		},
 		Mailboxes: Mailboxes{
 			GoogleClientID:     env.String("GOOGLE_CLIENT_ID", ""),

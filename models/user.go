@@ -18,6 +18,8 @@ type User struct {
 	Email           string     `json:"email"`
 	EmailVerifiedAt *time.Time `json:"email_verified_at"`
 	Phone           *string    `json:"phone"`
+	TelegramChat    *string    `json:"-" db:"telegram_chat"`
+	WhatsAppPhone   *string    `json:"-" db:"whatsapp_phone"`
 	AvatarPath      *string    `json:"avatar"`
 	Password        *string    `json:"-"`
 	RememberToken   *string    `json:"-"`
@@ -117,6 +119,7 @@ type NotificationPreference struct {
 	Email       bool      `json:"email"`
 	SMS         bool      `json:"sms" db:"sms,default"`
 	WhatsApp    bool      `json:"whatsapp" db:"whatsapp,default"`
+	Telegram    bool      `json:"telegram" db:"telegram,default"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
