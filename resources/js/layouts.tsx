@@ -26,29 +26,141 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { BrandMark, Logo } from '@/components/brand';
+import { ScheduleNext } from '@/components/activity';
 import { AskButton, AskDrawer } from '@/components/assistant';
 import { CommandPalette, SearchButton } from '@/components/records';
 import { Avatar, Readout, ReadoutGrid, cx } from '@/components/ui';
 import type { SharedProps } from '@/types';
 
 const navigation = [
-    { label: 'Dashboard', path: '', icon: LayoutDashboard },
-    { label: 'Deals', path: '/deals', icon: KanbanSquare },
-    { label: 'Forecast', path: '/forecast', icon: Target },
-    { label: 'Inbox', path: '/inbox', icon: Inbox },
-    { label: 'Notifications', path: '/notifications', icon: Bell },
-    { label: 'Tasks', path: '/activities', icon: ListChecks },
-    { label: 'Organizations', path: '/organizations', icon: Building2 },
-    { label: 'Contacts', path: '/contacts', icon: Users },
-    { label: 'Partners', path: '/partners', icon: Handshake, partners: true },
-    { label: 'Commissions', path: '/commissions', icon: BadgePercent, partners: true },
-    { label: 'Products', path: '/products', icon: Package },
-    { label: 'Automations', path: '/automations', icon: Zap },
-    { label: 'Settings', path: '/settings', icon: Settings },
+    {
+        group: null,
+        items: [
+            { label: 'Dashboard', path: '', icon: LayoutDashboard },
+            { label: 'Inbox', path: '/inbox', icon: Inbox },
+            { label: 'Notifications', path: '/notifications', icon: Bell },
+            { label: 'Tasks', path: '/activities', icon: ListChecks },
+        ],
+    },
+    {
+        group: 'Sales',
+        items: [
+            { label: 'Deals', path: '/deals', icon: KanbanSquare },
+            { label: 'Forecast', path: '/forecast', icon: Target },
+            { label: 'Products', path: '/products', icon: Package },
+        ],
+    },
+    {
+        group: 'Customers',
+        items: [
+            { label: 'Organizations', path: '/organizations', icon: Building2 },
+            { label: 'Contacts', path: '/contacts', icon: Users },
+        ],
+    },
+    {
+        group: 'Partners',
+        partners: true,
+        items: [
+            { label: 'Partners', path: '/partners', icon: Handshake },
+            { label: 'Commissions', path: '/commissions', icon: BadgePercent },
+        ],
+    },
+    {
+        group: 'Admin',
+        items: [
+            { label: 'Automations', path: '/automations', icon: Zap },
+            { label: 'Settings', path: '/settings', icon: Settings },
+        ],
+    },
 ];
 
 export function useShared(): SharedProps {
     return usePage().props as unknown as SharedProps;
+}
+
+export function useOpenOnNew(open: () => void) {
+    useEffect(() => {
+        const url = new URL(window.location.href);
+        if (!url.searchParams.has('new')) return;
+        url.searchParams.delete('new');
+        window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+        open();
+    }, []);
+}
+
+const quickAdds = [
+    { key: 'd', label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
+    { key: 'p', label: 'Person', href: '/contacts?new=1', icon: Users },
+    { key: 'o', label: 'Organization', href: '/organizations?new=1', icon: Building2 },
+    { key: 't', label: 'Task', href: '/activities', icon: ListChecks },
+];
+
+function typing(target: EventTarget | null): boolean {
+    const element = target as HTMLElement | null;
+    return !!element && (element.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName));
+}
+
+function QuickAdd() {
+    const [open, setOpen] = useState(false);
+    const root = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        const onKey = (event: globalThis.KeyboardEvent) => {
+            if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return;
+            if (event.key === 'Escape') setOpen(false);
+            if (event.key === 'n') {
+                event.preventDefault();
+                setOpen((current) => !current);
+                return;
+            }
+            if (!open) return;
+            const choice = quickAdds.find((entry) => entry.key === event.key);
+            if (choice) {
+                event.preventDefault();
+                setOpen(false);
+                router.visit(choice.href);
+            }
+        };
+        const onClick = (event: MouseEvent) => !root.current?.contains(event.target as Node) && setOpen(false);
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('mousedown', onClick);
+        return () => {
+            document.removeEventListener('keydown', onKey);
+            document.removeEventListener('mousedown', onClick);
+        };
+    }, [open]);
+
+    return (
+        <div ref={root} className="relative">
+            <button
+                type="button"
+                onClick={() => setOpen(!open)}
+                className="flex h-9 w-full items-center gap-2 rounded-md bg-primary px-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+                <Plus className="size-4" />
+                <span className="flex-1 text-left">New</span>
+                <kbd className="figure rounded-sm bg-white/15 px-1.5 text-[10px] leading-4">N</kbd>
+            </button>
+            {open && (
+                <div className="absolute inset-x-0 top-full z-40 mt-1 animate-settle rounded-md border bg-card py-1 shadow-lg shadow-black/5">
+                    {quickAdds.map(({ key, label, href, icon: Icon }) => (
+                        <Link
+                            key={key}
+                            href={href}
+                            onClick={() => setOpen(false)}
+                            className="flex items-center gap-2.5 px-3 py-2 text-sm hover:bg-accent"
+                        >
+                            <Icon className="size-4 text-muted-foreground" strokeWidth={1.75} />
+                            <span className="flex-1">{label}</span>
+                            <kbd className="figure rounded-sm border px-1.5 text-[10px] leading-4 text-muted-foreground uppercase">
+                                {key}
+                            </kbd>
+                        </Link>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
 }
 
 export function useTenant() {
@@ -83,32 +195,38 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </div>
             <WorkspaceSwitcher current={tenant.name} slug={tenant.slug} seats={seats} />
             <div className="space-y-1.5 px-2 pt-3">
+                <QuickAdd />
                 <SearchButton />
                 <AskButton />
             </div>
-            <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
+            <nav className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
                 {navigation
-                    .filter((item) => !('partners' in item) || tenant.partners)
-                    .map(({ label, path, icon: Icon }) => (
-                        <Link
-                            key={label}
-                            href={path || '/'}
-                            prefetch
-                            className={cx(
-                                'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors',
-                                isActive(path)
-                                    ? 'bg-secondary font-medium text-foreground'
-                                    : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                            )}
-                        >
-                            <Icon className="size-4" strokeWidth={1.75} />
-                            {label}
-                            {path === '/notifications' && (unread ?? 0) > 0 && (
-                                <span className="figure ml-auto rounded-sm bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground">
-                                    {unread}
-                                </span>
-                            )}
-                        </Link>
+                    .filter((section) => !section.partners || tenant.partners)
+                    .map((section) => (
+                        <div key={section.group ?? 'main'} className="space-y-0.5">
+                            {section.group && <p className="eyebrow px-2.5 pb-1">{section.group}</p>}
+                            {section.items.map(({ label, path, icon: Icon }) => (
+                                <Link
+                                    key={label}
+                                    href={path || '/'}
+                                    prefetch
+                                    className={cx(
+                                        'flex h-8 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors',
+                                        isActive(path)
+                                            ? 'bg-secondary font-medium text-foreground'
+                                            : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                                    )}
+                                >
+                                    <Icon className="size-4" strokeWidth={1.75} />
+                                    {label}
+                                    {path === '/notifications' && (unread ?? 0) > 0 && (
+                                        <span className="figure ml-auto rounded-sm bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground">
+                                            {unread}
+                                        </span>
+                                    )}
+                                </Link>
+                            ))}
+                        </div>
                     ))}
             </nav>
             <div className="flex items-center gap-2 border-t px-3 py-3">
@@ -175,6 +293,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <Toasts />
             <CommandPalette />
             <AskDrawer />
+            <ScheduleNext />
         </div>
     );
 }

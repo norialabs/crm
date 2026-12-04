@@ -1,9 +1,9 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Check, Pencil, Plus, RotateCcw, Trash2, Trophy, X } from 'lucide-react';
+import { ArrowRightLeft, Building2, Check, Mail, Pencil, Phone, Plus, RotateCcw, Trophy, X } from 'lucide-react';
 import { useState } from 'react';
-import { Composer, Timeline } from '@/components/activity';
 import { DealForm } from '@/components/forms';
 import {
+    Avatar,
     Badge,
     Button,
     ConfirmButton,
@@ -24,7 +24,7 @@ import {
 import { ago, date, dateTime, fullName, lineTotal, money, percent, toMajor } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import { HealthBadge } from '@/components/assistant';
-import { RecordPanels } from '@/components/records';
+import { RecordPage } from '@/components/records';
 import type { Extras, Activity, Commission, Deal, DealLine, Lookups, Quote, StageChange } from '@/types';
 import { quoteTone } from '@/pages/quotes/Show';
 
@@ -153,141 +153,35 @@ export default function DealShow({
                 )}
             </PageHeader>
 
-            <div className="grid gap-4 p-4 sm:p-6 xl:grid-cols-[1fr_22rem]">
-                <div className="min-w-0 space-y-4">
-                    <Panel title="Log activity">
-                        <Composer
-                            links={{
-                                deal_id: deal.id,
-                                organization_id: deal.organization_id,
-                                contact_id: deal.contact_id,
-                            }}
-                            members={lookups.members}
-                        />
-                    </Panel>
-                    <Lines deal={deal} lines={lines} lookups={lookups} />
-                    <Panel title="Timeline" note={`${activities.length} entries`}>
-                        <Timeline activities={activities} />
-                    </Panel>
-                </div>
-
-                <aside className="space-y-4">
-                    <QuotesPanel deal={deal} quotes={quotes} />
-                    <RecordPanels entity="deal" id={deal.id} extras={extras} lookups={lookups} />
-                    <Panel title="Details" flush>
-                        <dl className="divide-y divide-rule text-sm">
-                            <Detail label="Organization">
-                                {deal.organization ? (
-                                    <Link
-                                        href={`/organizations/${deal.organization.id}`}
-                                        className="hover:text-primary"
-                                    >
-                                        {deal.organization.name}
-                                    </Link>
-                                ) : (
-                                    '-'
-                                )}
-                            </Detail>
-                            <Detail label="Contact">
-                                {deal.contact ? (
-                                    <Link href={`/contacts/${deal.contact.id}`} className="hover:text-primary">
-                                        {fullName(deal.contact)}
-                                    </Link>
-                                ) : (
-                                    '-'
-                                )}
-                            </Detail>
-                            {tenant.partners && (
-                                <Detail label="Source">
-                                    {deal.partner ? (
-                                        <Link href={`/partners/${deal.partner.id}`} className="hover:text-primary">
-                                            {deal.partner.name}
-                                        </Link>
-                                    ) : (
-                                        'Direct'
-                                    )}
-                                </Detail>
-                            )}
-                            <Detail label="Owner">{deal.owner?.name}</Detail>
-                            <Detail label="Expected close">
-                                <span className="figure">{date(deal.expected_close_on)}</span>
-                            </Detail>
-                            <Detail label="In stage since">
-                                <span className="figure">{dateTime(deal.stage_entered_at, tenant.timezone)}</span>
-                            </Detail>
-                            <Detail label="Created">
-                                <span className="figure">{date(deal.created_at, tenant.timezone)}</span>
-                            </Detail>
-                        </dl>
-                        {deal.description && (
-                            <p className="border-t px-4 py-3 text-sm whitespace-pre-line text-muted-foreground">
-                                {deal.description}
-                            </p>
+            <RecordPage
+                entity="deal"
+                id={deal.id}
+                extras={extras}
+                lookups={lookups}
+                activities={activities}
+                links={{ deal_id: deal.id, organization_id: deal.organization_id, contact_id: deal.contact_id }}
+                onDelete={() => router.delete(`/deals/${deal.id}`)}
+                history={history.map((change) => ({
+                    id: change.id,
+                    at: change.changed_at,
+                    node: <StageChangeItem change={change} names={stage_names} />,
+                }))}
+                side={
+                    <>
+                        <SummaryPanel deal={deal} stage={stages[currentIndex]} />
+                        <PeoplePanel deal={deal} />
+                        {tenant.partners && (deal.partner || commissions.length > 0) && (
+                            <CommissionPanel commissions={commissions} />
                         )}
-                    </Panel>
-
-                    {tenant.partners && (deal.partner || commissions.length > 0) && (
-                        <Panel title="Partner commission" flush>
-                            {commissions.length === 0 ? (
-                                <p className="px-4 py-3 text-sm text-muted-foreground">
-                                    Accrues when the deal is won, at the partner's rates.
-                                </p>
-                            ) : (
-                                <ul>
-                                    {commissions.map((commission) => (
-                                        <li
-                                            key={commission.id}
-                                            className="flex items-center justify-between border-b border-rule px-4 py-2.5 last:border-0"
-                                        >
-                                            <div>
-                                                <span className="figure text-sm">
-                                                    {money(commission.amount_minor, commission.currency)}
-                                                </span>
-                                                <span className="ml-2 text-xs text-muted-foreground">
-                                                    {percent(commission.rate_bps)} of{' '}
-                                                    {money(commission.base_minor, commission.currency, {
-                                                        compact: true,
-                                                    })}
-                                                </span>
-                                            </div>
-                                            <Badge
-                                                tone={
-                                                    commission.status === 'paid'
-                                                        ? 'success'
-                                                        : commission.status === 'void'
-                                                          ? 'neutral'
-                                                          : 'warning'
-                                                }
-                                            >
-                                                {commission.status}
-                                            </Badge>
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
-                        </Panel>
-                    )}
-
-                    <Panel title="Stage history" flush>
-                        <ol className="text-sm">
-                            {history.map((change) => (
-                                <li key={change.id} className="border-b border-rule px-4 py-2.5 last:border-0">
-                                    <p>{describeChange(change, stage_names)}</p>
-                                    <p className="figure text-[11px] text-muted-foreground">
-                                        {change.changer.name} - {dateTime(change.changed_at, tenant.timezone)}
-                                    </p>
-                                </li>
-                            ))}
-                        </ol>
-                    </Panel>
-
-                    <div className="flex justify-end">
-                        <ConfirmButton icon={<Trash2 />} onConfirm={() => router.delete(`/deals/${deal.id}`)}>
-                            Delete
-                        </ConfirmButton>
-                    </div>
-                </aside>
-            </div>
+                    </>
+                }
+                main={
+                    <>
+                        <Lines deal={deal} lines={lines} lookups={lookups} />
+                        <QuotesPanel deal={deal} quotes={quotes} />
+                    </>
+                }
+            />
 
             <Dialog open={editing} onClose={() => setEditing(false)} title="Edit deal" side>
                 <DealForm lookups={lookups} deal={deal} onDone={() => setEditing(false)} />
@@ -306,12 +200,206 @@ function describeChange(change: StageChange, names: Record<string, string>): str
     if (change.to_status === 'open' && change.from_status !== 'open') return `Reopened in ${to}`;
 
     const from = change.from_stage_id ? (names[change.from_stage_id] ?? 'a stage') : 'nowhere';
-    return `${from} to ${to}`;
+    return `Moved from ${from} to ${to}`;
+}
+
+function StageChangeItem({ change, names }: { change: StageChange; names: Record<string, string> }) {
+    const tenant = useTenant();
+
+    return (
+        <li className="flex gap-3 border-b border-rule px-4 py-2.5 last:border-0">
+            <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <ArrowRightLeft className="size-3.5" />
+            </span>
+            <div className="min-w-0 flex-1">
+                <p className="text-sm">{describeChange(change, names)}</p>
+                <p className="figure text-[11px] text-muted-foreground">
+                    {change.changer.name} - {dateTime(change.changed_at, tenant.timezone)}
+                </p>
+            </div>
+        </li>
+    );
+}
+
+function daysSince(instant: string): number {
+    return Math.max(0, Math.floor((Date.now() - new Date(instant).getTime()) / 86_400_000));
+}
+
+function SummaryPanel({ deal, stage }: { deal: Deal; stage?: { name: string; probability: number } }) {
+    const tenant = useTenant();
+    const inStage = daysSince(deal.stage_entered_at);
+
+    return (
+        <Panel title="Summary" flush>
+            {deal.status === 'open' && stage && (
+                <div className="border-b border-rule px-4 py-3">
+                    <p className="eyebrow">Weighted at {stage.probability}%</p>
+                    <p className="figure mt-1 text-2xl font-medium">
+                        {money(Math.round((deal.value_minor * stage.probability) / 100), deal.currency)}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                        {stage.name},{' '}
+                        {inStage === 0 ? 'since today' : `${inStage} ${inStage === 1 ? 'day' : 'days'} in stage`}
+                    </p>
+                </div>
+            )}
+            <dl className="divide-y divide-rule text-sm">
+                <Detail label="Expected close">
+                    <span className="figure">{date(deal.expected_close_on)}</span>
+                </Detail>
+                <Detail label="Owner">
+                    {deal.owner ? (
+                        <span className="flex items-center gap-2">
+                            <Avatar name={deal.owner.name} size="sm" />
+                            <span className="truncate">{deal.owner.name}</span>
+                        </span>
+                    ) : (
+                        '-'
+                    )}
+                </Detail>
+                {tenant.partners && (
+                    <Detail label="Source">
+                        {deal.partner ? (
+                            <Link href={`/partners/${deal.partner.id}`} className="hover:text-primary">
+                                {deal.partner.name}
+                            </Link>
+                        ) : (
+                            'Direct'
+                        )}
+                    </Detail>
+                )}
+                <Detail label="Created">
+                    <span className="figure">{date(deal.created_at, tenant.timezone)}</span>
+                </Detail>
+            </dl>
+            {deal.description && (
+                <p className="border-t px-4 py-3 text-sm whitespace-pre-line text-muted-foreground">
+                    {deal.description}
+                </p>
+            )}
+        </Panel>
+    );
+}
+
+function PeoplePanel({ deal }: { deal: Deal }) {
+    const contact = deal.contact;
+    const organization = deal.organization;
+
+    return (
+        <Panel title="People" flush>
+            {!contact && !organization ? (
+                <p className="px-4 py-3 text-sm text-muted-foreground">
+                    No person or organization yet. Edit the deal to add them.
+                </p>
+            ) : (
+                <ul>
+                    {contact && (
+                        <li className="space-y-1.5 border-b border-rule px-4 py-3 last:border-0">
+                            <Link
+                                href={`/contacts/${contact.id}`}
+                                className="flex items-center gap-2.5 hover:text-primary"
+                            >
+                                <Avatar name={fullName(contact)} />
+                                <span className="min-w-0">
+                                    <span className="block truncate text-sm font-medium">{fullName(contact)}</span>
+                                    {contact.job_title && (
+                                        <span className="block truncate text-xs text-muted-foreground">
+                                            {contact.job_title}
+                                        </span>
+                                    )}
+                                </span>
+                            </Link>
+                            {contact.email && (
+                                <a
+                                    href={`mailto:${contact.email}`}
+                                    className="flex items-center gap-2 text-xs text-muted-foreground hover:text-primary"
+                                >
+                                    <Mail className="size-3.5 shrink-0" />
+                                    <span className="truncate">{contact.email}</span>
+                                </a>
+                            )}
+                            {contact.phone && (
+                                <a
+                                    href={`tel:${contact.phone}`}
+                                    className="figure flex items-center gap-2 text-xs text-muted-foreground hover:text-primary"
+                                >
+                                    <Phone className="size-3.5 shrink-0" />
+                                    {contact.phone}
+                                </a>
+                            )}
+                        </li>
+                    )}
+                    {organization && (
+                        <li className="px-4 py-3">
+                            <Link
+                                href={`/organizations/${organization.id}`}
+                                className="flex items-center gap-2.5 hover:text-primary"
+                            >
+                                <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
+                                    <Building2 className="size-4" />
+                                </span>
+                                <span className="min-w-0">
+                                    <span className="block truncate text-sm font-medium">{organization.name}</span>
+                                    {organization.city && (
+                                        <span className="block truncate text-xs text-muted-foreground">
+                                            {organization.city}
+                                        </span>
+                                    )}
+                                </span>
+                            </Link>
+                        </li>
+                    )}
+                </ul>
+            )}
+        </Panel>
+    );
+}
+
+function CommissionPanel({ commissions }: { commissions: Commission[] }) {
+    return (
+        <Panel title="Partner commission" flush>
+            {commissions.length === 0 ? (
+                <p className="px-4 py-3 text-sm text-muted-foreground">
+                    Accrues when the deal is won, at the partner's rates.
+                </p>
+            ) : (
+                <ul>
+                    {commissions.map((commission) => (
+                        <li
+                            key={commission.id}
+                            className="flex items-center justify-between border-b border-rule px-4 py-2.5 last:border-0"
+                        >
+                            <div>
+                                <span className="figure text-sm">
+                                    {money(commission.amount_minor, commission.currency)}
+                                </span>
+                                <span className="ml-2 text-xs text-muted-foreground">
+                                    {percent(commission.rate_bps)} of{' '}
+                                    {money(commission.base_minor, commission.currency, { compact: true })}
+                                </span>
+                            </div>
+                            <Badge
+                                tone={
+                                    commission.status === 'paid'
+                                        ? 'success'
+                                        : commission.status === 'void'
+                                          ? 'neutral'
+                                          : 'warning'
+                                }
+                            >
+                                {commission.status}
+                            </Badge>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </Panel>
+    );
 }
 
 function Detail({ label, children }: { label: string; children: React.ReactNode }) {
     return (
-        <div className="grid grid-cols-[8rem_1fr] gap-2 px-4 py-2.5">
+        <div className="grid grid-cols-[7.5rem_1fr] items-center gap-2 px-4 py-2.5">
             <dt className="text-muted-foreground">{label}</dt>
             <dd className="min-w-0 truncate">{children}</dd>
         </div>

@@ -1,7 +1,6 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import { Globe, Mail, Pencil, Phone, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import { Composer, Timeline } from '@/components/activity';
 import { CommissionLedger } from '@/components/commissions';
 import { ContactForm, DealForm, PartnerForm, partnerTone } from '@/components/forms';
 import {
@@ -25,7 +24,7 @@ import {
 } from '@/components/ui';
 import { date, fullName, money, percent, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import { RecordPanels } from '@/components/records';
+import { RecordPage } from '@/components/records';
 import type { Extras, Activity, Commission, Contact, Deal, Lookups, Partner, PartnerFigures, Product } from '@/types';
 
 interface Authorisation {
@@ -121,30 +120,85 @@ export default function PartnerShow(props: Props) {
                 </div>
             </PageHeader>
 
-            <div className="space-y-4 p-4 sm:p-6">
-                <ReadoutGrid columns={5}>
-                    <Readout
-                        label="Open pipeline"
-                        value={money(figures.open_value_minor, tenant.currency, { compact: true })}
-                        detail={plural(figures.open_deals, 'deal')}
-                    />
-                    <Readout
-                        label="Won"
-                        value={money(figures.won_value_minor, tenant.currency, { compact: true })}
-                        detail={plural(figures.won_deals, 'deal')}
-                        tone="success"
-                    />
-                    <Readout
-                        label="Commission owed"
-                        value={money(figures.unpaid_commission_minor, tenant.currency)}
-                        tone={figures.unpaid_commission_minor > 0 ? 'warning' : undefined}
-                    />
-                    <Readout label="Commission paid" value={money(figures.paid_commission_minor, tenant.currency)} />
-                    <Readout label="Products" value={props.authorised.length} detail="Authorised to resell" />
-                </ReadoutGrid>
-
-                <div className="grid gap-4 xl:grid-cols-[1fr_24rem]">
-                    <div className="min-w-0 space-y-4">
+            <RecordPage
+                entity="partner"
+                id={partner.id}
+                extras={extras}
+                lookups={lookups}
+                activities={activities}
+                links={{ partner_id: partner.id }}
+                onDelete={() => router.delete(`/partners/${partner.id}`)}
+                side={
+                    <>
+                        <PortalPanel
+                            partnerId={partner.id}
+                            users={props.portal_users}
+                            registrations={props.registrations}
+                        />
+                        <Authorised partner={partner} authorised={props.authorised} lookups={lookups} />
+                        <Panel
+                            title="People"
+                            flush
+                            actions={
+                                <Button size="sm" icon={<Plus />} onClick={() => setSheet('contact')}>
+                                    Add
+                                </Button>
+                            }
+                        >
+                            {contacts.length === 0 ? (
+                                <Empty title="No contacts yet" />
+                            ) : (
+                                <ul>
+                                    {contacts.map((contact) => (
+                                        <li key={contact.id} className="border-b border-rule px-4 py-2.5 last:border-0">
+                                            <Link
+                                                href={`/contacts/${contact.id}`}
+                                                className="text-sm hover:text-primary"
+                                            >
+                                                {fullName(contact)}
+                                            </Link>
+                                            <p className="text-xs text-muted-foreground">
+                                                {[contact.job_title, contact.email ?? contact.phone]
+                                                    .filter(Boolean)
+                                                    .join(' - ') || '-'}
+                                            </p>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </Panel>
+                        {partner.notes && (
+                            <Panel title="Notes">
+                                <p className="text-sm whitespace-pre-line text-muted-foreground">{partner.notes}</p>
+                            </Panel>
+                        )}
+                    </>
+                }
+                main={
+                    <>
+                        <ReadoutGrid columns={5}>
+                            <Readout
+                                label="Open pipeline"
+                                value={money(figures.open_value_minor, tenant.currency, { compact: true })}
+                                detail={plural(figures.open_deals, 'deal')}
+                            />
+                            <Readout
+                                label="Won"
+                                value={money(figures.won_value_minor, tenant.currency, { compact: true })}
+                                detail={plural(figures.won_deals, 'deal')}
+                                tone="success"
+                            />
+                            <Readout
+                                label="Commission owed"
+                                value={money(figures.unpaid_commission_minor, tenant.currency)}
+                                tone={figures.unpaid_commission_minor > 0 ? 'warning' : undefined}
+                            />
+                            <Readout
+                                label="Commission paid"
+                                value={money(figures.paid_commission_minor, tenant.currency)}
+                            />
+                            <Readout label="Products" value={props.authorised.length} detail="Authorised to resell" />
+                        </ReadoutGrid>
                         <Panel title="Deals they brought in" flush>
                             {deals.length === 0 ? (
                                 <Empty title="No deals yet">Register the deals this partner brings to you.</Empty>
@@ -186,65 +240,9 @@ export default function PartnerShow(props: Props) {
                             )}
                         </Panel>
                         <CommissionLedger commissions={props.commissions} />
-                        <Panel title="Log activity">
-                            <Composer links={{ partner_id: partner.id }} members={lookups.members} />
-                        </Panel>
-                        <Panel title="Timeline">
-                            <Timeline activities={activities} />
-                        </Panel>
-                    </div>
-                    <aside className="space-y-4">
-                        <PortalPanel
-                            partnerId={partner.id}
-                            users={props.portal_users}
-                            registrations={props.registrations}
-                        />
-                        <RecordPanels entity="partner" id={partner.id} extras={extras} lookups={lookups} />
-                        <Authorised partner={partner} authorised={props.authorised} lookups={lookups} />
-                        <Panel
-                            title="People"
-                            flush
-                            actions={
-                                <Button size="sm" icon={<Plus />} onClick={() => setSheet('contact')}>
-                                    Add
-                                </Button>
-                            }
-                        >
-                            {contacts.length === 0 ? (
-                                <Empty title="No contacts yet" />
-                            ) : (
-                                <ul>
-                                    {contacts.map((contact) => (
-                                        <li key={contact.id} className="border-b border-rule px-4 py-2.5 last:border-0">
-                                            <Link
-                                                href={`/contacts/${contact.id}`}
-                                                className="text-sm hover:text-primary"
-                                            >
-                                                {fullName(contact)}
-                                            </Link>
-                                            <p className="text-xs text-muted-foreground">
-                                                {[contact.job_title, contact.email ?? contact.phone]
-                                                    .filter(Boolean)
-                                                    .join(' - ') || '-'}
-                                            </p>
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
-                        </Panel>
-                        {partner.notes && (
-                            <Panel title="Notes">
-                                <p className="text-sm whitespace-pre-line text-muted-foreground">{partner.notes}</p>
-                            </Panel>
-                        )}
-                        <div className="flex justify-end">
-                            <ConfirmButton icon={<Trash2 />} onConfirm={() => router.delete(`/partners/${partner.id}`)}>
-                                Delete
-                            </ConfirmButton>
-                        </div>
-                    </aside>
-                </div>
-            </div>
+                    </>
+                }
+            />
 
             <Dialog open={sheet === 'edit'} onClose={() => setSheet(null)} title="Edit partner" side>
                 {sheet === 'edit' && (

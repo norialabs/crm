@@ -19,6 +19,7 @@ import {
 } from '@/components/ui';
 import { ago } from '@/lib/format';
 import type { Choice, ListExtras, Organization, Paginated } from '@/types';
+import { useOpenOnNew } from '@/layouts';
 
 interface Props {
     organizations: Paginated<Organization>;
@@ -30,6 +31,7 @@ interface Props {
 export default function OrganizationsIndex({ organizations, members, filters, extras }: Props) {
     const selection = useSelection(organizations.data.map((organization) => organization.id));
     const [creating, setCreating] = useState(false);
+    useOpenOnNew(() => setCreating(true));
     const [q, setQ] = useState(filters.q ?? '');
 
     const navigate = (changes: Partial<Props['filters']>) => {

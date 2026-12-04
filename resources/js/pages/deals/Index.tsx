@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { AlertTriangle, CalendarClock, Plus, Search } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Plus, Search, ThumbsDown, Trophy, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { DealForm } from '@/components/forms';
 import { HealthBadge } from '@/components/assistant';
@@ -12,6 +12,7 @@ import {
     Combobox,
     Dialog,
     Empty,
+    Field,
     Input,
     PageHeader,
     Pagination,
@@ -24,7 +25,7 @@ import {
     cx,
 } from '@/components/ui';
 import { count, date, dateTime, daysSince, money } from '@/lib/format';
-import { useTenant } from '@/layouts';
+import { useOpenOnNew, useTenant } from '@/layouts';
 import type { Activity, Deal, DealStatus, ListExtras, Lookups, Paginated } from '@/types';
 
 type View = 'board' | 'list';
@@ -70,6 +71,7 @@ export default function DealsIndex(props: Props) {
 
     const pipeline = props.lookups.pipelines.find((entry) => entry.id === props.pipeline_id);
     const firstStage = pipeline?.stages[0]?.id;
+    useOpenOnNew(() => setCreating(firstStage ?? ''));
 
     return (
         <>
@@ -201,6 +203,8 @@ function Board({
     const [placement, setPlacement] = useState<Record<string, string>>({});
     const [dragging, setDragging] = useState<string | null>(null);
     const [over, setOver] = useState<string | null>(null);
+    const [losing, setLosing] = useState<Deal | null>(null);
+    const [reason, setReason] = useState('');
 
     useEffect(() => setPlacement({}), [deals]);
 
@@ -237,131 +241,255 @@ function Board({
         );
     };
 
-    return (
-        <div className="flex min-h-[calc(100dvh-12rem)] gap-3 overflow-x-auto p-4 sm:px-6">
-            {columns.map(({ stage, deals: stageDeals, total }) => (
-                <section
-                    key={stage.id}
-                    onDragOver={(event) => {
-                        event.preventDefault();
-                        setOver(stage.id);
-                    }}
-                    onDragLeave={() => setOver((current) => (current === stage.id ? null : current))}
-                    onDrop={(event) => {
-                        event.preventDefault();
-                        const dealId = event.dataTransfer.getData('text/plain');
-                        setOver(null);
-                        if (dealId) move(dealId, stage.id);
-                    }}
-                    className={cx(
-                        'flex w-72 shrink-0 flex-col rounded-lg border bg-secondary/40 transition-colors',
-                        over === stage.id && dragging && 'border-primary/50 bg-primary/5',
-                    )}
-                >
-                    <header className="flex items-start justify-between gap-2 border-b px-3 py-2.5">
-                        <div className="min-w-0">
-                            <h2 className="truncate text-sm font-semibold">{stage.name}</h2>
-                            <p className="figure text-[11px] text-muted-foreground">
-                                {money(total, tenant.currency, { compact: true })} - {count(stageDeals.length)} -{' '}
-                                {stage.probability}%
-                            </p>
-                        </div>
-                        <Button
-                            size="sm"
-                            tone="ghost"
-                            aria-label={`Add deal to ${stage.name}`}
-                            icon={<Plus />}
-                            onClick={() => onAdd(stage.id)}
-                        />
-                    </header>
-                    <ol className="flex flex-1 flex-col gap-2 p-2">
-                        {stageDeals.map((deal) => {
-                            const days = daysSince(deal.stage_entered_at);
-                            const stale = stage.rot_days !== null && days > stage.rot_days;
-                            const task = nextTasks[deal.id];
-                            const taskOverdue = task?.due_at ? new Date(task.due_at) < new Date() : false;
+    const close = (dealId: string, outcome: 'won' | 'lost', lostReason?: string) => {
+        setPlacement((current) => ({ ...current, [dealId]: 'closed' }));
+        router.post(
+            `/deals/${dealId}/outcome`,
+            { outcome, lost_reason: lostReason || null },
+            {
+                preserveScroll: true,
+                onError: () =>
+                    setPlacement((current) => {
+                        const { [dealId]: _, ...rest } = current;
+                        return rest;
+                    }),
+            },
+        );
+    };
 
-                            return (
-                                <li
-                                    key={deal.id}
-                                    draggable
-                                    onDragStart={(event) => {
-                                        event.dataTransfer.setData('text/plain', deal.id);
-                                        event.dataTransfer.effectAllowed = 'move';
-                                        setDragging(deal.id);
-                                    }}
-                                    onDragEnd={() => setDragging(null)}
-                                    className={cx(
-                                        'cursor-grab rounded-md border bg-card p-3 shadow-xs transition-[opacity,box-shadow] hover:shadow-sm active:cursor-grabbing',
-                                        dragging === deal.id && 'opacity-40',
-                                        stale && 'border-l-2 border-l-warning',
-                                    )}
-                                >
-                                    <Link
-                                        href={`/deals/${deal.id}`}
-                                        className="line-clamp-2 text-sm font-medium hover:text-primary"
-                                    >
-                                        {deal.title}
-                                    </Link>
-                                    <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                                        {deal.organization?.name ?? deal.contact?.first_name ?? 'No organization'}
-                                    </p>
-                                    <TagChips tags={tags[deal.id]} />
-                                    {deal.health_score !== null &&
-                                        deal.health_score !== undefined &&
-                                        deal.health_score < 60 && (
-                                            <span className="mt-1 block">
-                                                <HealthBadge score={deal.health_score} reasons={deal.health_reasons} />
-                                            </span>
+    const dropOutcome = (outcome: 'won' | 'lost') => (event: React.DragEvent) => {
+        event.preventDefault();
+        const dealId = event.dataTransfer.getData('text/plain');
+        setOver(null);
+        setDragging(null);
+        const deal = deals.find((entry) => entry.id === dealId);
+        if (!deal) return;
+        if (outcome === 'won') close(deal.id, 'won');
+        else {
+            setReason('');
+            setLosing(deal);
+        }
+    };
+
+    return (
+        <>
+            <div className="flex min-h-[calc(100dvh-12rem)] gap-3 overflow-x-auto p-4 sm:px-6">
+                {columns.map(({ stage, deals: stageDeals, total }) => (
+                    <section
+                        key={stage.id}
+                        onDragOver={(event) => {
+                            event.preventDefault();
+                            setOver(stage.id);
+                        }}
+                        onDragLeave={() => setOver((current) => (current === stage.id ? null : current))}
+                        onDrop={(event) => {
+                            event.preventDefault();
+                            const dealId = event.dataTransfer.getData('text/plain');
+                            setOver(null);
+                            if (dealId) move(dealId, stage.id);
+                        }}
+                        className={cx(
+                            'flex min-w-56 flex-1 basis-0 flex-col rounded-lg border bg-secondary/40 transition-colors 2xl:max-w-80',
+                            over === stage.id && dragging && 'border-primary/50 bg-primary/5',
+                        )}
+                    >
+                        <header className="flex items-start justify-between gap-2 border-b px-3 py-2.5">
+                            <div className="min-w-0">
+                                <h2 className="truncate text-sm font-semibold">{stage.name}</h2>
+                                <p className="figure text-[11px] text-muted-foreground">
+                                    {money(total, tenant.currency, { compact: true })} - {count(stageDeals.length)} -{' '}
+                                    {stage.probability}%
+                                </p>
+                            </div>
+                            <Button
+                                size="sm"
+                                tone="ghost"
+                                aria-label={`Add deal to ${stage.name}`}
+                                icon={<Plus />}
+                                onClick={() => onAdd(stage.id)}
+                            />
+                        </header>
+                        <ol className="flex flex-1 flex-col gap-2 p-2">
+                            {stageDeals.map((deal) => {
+                                const days = daysSince(deal.stage_entered_at);
+                                const stale = stage.rot_days !== null && days > stage.rot_days;
+                                const task = nextTasks[deal.id];
+
+                                return (
+                                    <li
+                                        key={deal.id}
+                                        draggable
+                                        onDragStart={(event) => {
+                                            event.dataTransfer.setData('text/plain', deal.id);
+                                            event.dataTransfer.effectAllowed = 'move';
+                                            setDragging(deal.id);
+                                        }}
+                                        onDragEnd={() => setDragging(null)}
+                                        className={cx(
+                                            'cursor-grab rounded-md border bg-card p-3 shadow-xs transition-[opacity,box-shadow] hover:shadow-sm active:cursor-grabbing',
+                                            dragging === deal.id && 'opacity-40',
+                                            stale && 'border-l-2 border-l-warning',
                                         )}
-                                    <div className="mt-2.5 flex items-center justify-between gap-2">
-                                        <span className="figure shrink-0 text-sm whitespace-nowrap">
-                                            {money(deal.value_minor, deal.currency)}
-                                        </span>
-                                        <div className="flex min-w-0 items-center justify-end gap-1.5">
-                                            {tenant.partners && deal.partner && (
-                                                <Badge tone="primary">{deal.partner.name}</Badge>
+                                    >
+                                        <Link
+                                            href={`/deals/${deal.id}`}
+                                            className="line-clamp-2 text-sm font-medium hover:text-primary"
+                                        >
+                                            {deal.title}
+                                        </Link>
+                                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                                            {deal.organization?.name ?? deal.contact?.first_name ?? 'No organization'}
+                                        </p>
+                                        <TagChips tags={tags[deal.id]} />
+                                        {deal.health_score !== null &&
+                                            deal.health_score !== undefined &&
+                                            deal.health_score < 60 && (
+                                                <span className="mt-1 block">
+                                                    <HealthBadge
+                                                        score={deal.health_score}
+                                                        reasons={deal.health_reasons}
+                                                    />
+                                                </span>
                                             )}
-                                            {deal.owner && <Avatar name={deal.owner.name} size="sm" />}
+                                        <div className="mt-2.5 flex items-center justify-between gap-2">
+                                            <span className="figure shrink-0 text-sm whitespace-nowrap">
+                                                {money(deal.value_minor, deal.currency)}
+                                            </span>
+                                            <div className="flex min-w-0 items-center justify-end gap-1.5">
+                                                {tenant.partners && deal.partner && (
+                                                    <Badge tone="primary">{deal.partner.name}</Badge>
+                                                )}
+                                                {deal.owner && <Avatar name={deal.owner.name} size="sm" />}
+                                            </div>
                                         </div>
-                                    </div>
-                                    <div className="mt-2 flex items-center justify-between gap-2 border-t border-rule pt-2 text-[11px]">
-                                        {task ? (
+                                        <div className="mt-2 flex items-center justify-between gap-2 border-t border-rule pt-2 text-[11px]">
+                                            <NextStep task={task} timezone={tenant.timezone} />
                                             <span
                                                 className={cx(
-                                                    'flex min-w-0 items-center gap-1 truncate',
-                                                    taskOverdue ? 'text-destructive' : 'text-muted-foreground',
+                                                    'figure',
+                                                    stale ? 'text-warning' : 'text-muted-foreground',
                                                 )}
-                                                title={task.subject}
+                                                title={`${days} days in this stage`}
                                             >
-                                                <CalendarClock className="size-3 shrink-0" />
-                                                <span className="truncate">
-                                                    {dateTime(task.due_at, tenant.timezone)}
-                                                </span>
+                                                {days}d
                                             </span>
-                                        ) : (
-                                            <span className="flex items-center gap-1 text-warning">
-                                                <AlertTriangle className="size-3" /> No next step
-                                            </span>
-                                        )}
-                                        <span
-                                            className={cx('figure', stale ? 'text-warning' : 'text-muted-foreground')}
-                                        >
-                                            {days}d
-                                        </span>
-                                    </div>
+                                        </div>
+                                    </li>
+                                );
+                            })}
+                            {stageDeals.length === 0 && (
+                                <li className="flex flex-1 items-center justify-center rounded-md border border-dashed px-3 py-8 text-center text-xs text-muted-foreground">
+                                    Drop a deal here
                                 </li>
-                            );
-                        })}
-                        {stageDeals.length === 0 && (
-                            <li className="flex flex-1 items-center justify-center rounded-md border border-dashed px-3 py-8 text-center text-xs text-muted-foreground">
-                                Drop a deal here
-                            </li>
-                        )}
-                    </ol>
-                </section>
-            ))}
-        </div>
+                            )}
+                        </ol>
+                    </section>
+                ))}
+            </div>
+            {dragging && (
+                <div className="fixed inset-x-0 bottom-0 z-40 flex animate-settle justify-center gap-3 p-4 lg:left-60">
+                    {(
+                        [
+                            ['won', 'Won', Trophy, 'border-success/40 bg-success/10 text-success'],
+                            ['lost', 'Lost', ThumbsDown, 'border-destructive/40 bg-destructive/10 text-destructive'],
+                        ] as const
+                    ).map(([outcome, label, Icon, tone]) => (
+                        <div
+                            key={outcome}
+                            onDragOver={(event) => {
+                                event.preventDefault();
+                                setOver(outcome);
+                            }}
+                            onDragLeave={() => setOver((current) => (current === outcome ? null : current))}
+                            onDrop={dropOutcome(outcome)}
+                            className={cx(
+                                'flex h-16 w-60 items-center justify-center gap-2 rounded-lg border-2 border-dashed bg-card text-sm font-semibold shadow-lg transition-transform',
+                                tone,
+                                over === outcome && 'scale-105 border-solid',
+                            )}
+                        >
+                            <Icon className="size-4" /> {label}
+                        </div>
+                    ))}
+                </div>
+            )}
+            <Dialog
+                open={losing !== null}
+                onClose={() => setLosing(null)}
+                title={`Mark ${losing?.title ?? 'deal'} lost`}
+            >
+                <form
+                    className="space-y-4"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        if (losing) close(losing.id, 'lost', reason);
+                        setLosing(null);
+                    }}
+                >
+                    <Field label="Why was it lost?" hint="Optional, but it makes the win rate report useful.">
+                        <Input
+                            placeholder="Went with a competitor, no budget, timing"
+                            value={reason}
+                            onChange={(event) => setReason(event.target.value)}
+                        />
+                    </Field>
+                    <div className="flex justify-end gap-2">
+                        <Button tone="ghost" icon={<X />} onClick={() => setLosing(null)}>
+                            Cancel
+                        </Button>
+                        <Button type="submit" tone="danger" icon={<ThumbsDown />}>
+                            Mark lost
+                        </Button>
+                    </div>
+                </form>
+            </Dialog>
+        </>
+    );
+}
+
+function dayKey(instant: Date, timezone: string): number {
+    return Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(instant));
+}
+
+function NextStep({ task, timezone }: { task?: Activity; timezone: string }) {
+    if (!task?.due_at) {
+        return (
+            <span className="flex items-center gap-1 text-warning">
+                <AlertTriangle className="size-3" /> No next step
+            </span>
+        );
+    }
+
+    const due = new Date(task.due_at);
+    const now = new Date();
+    const days = Math.round((dayKey(due, timezone) - dayKey(now, timezone)) / 86_400_000);
+    const overdue = due < now;
+    const time = new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit' }).format(
+        due,
+    );
+    const when = overdue
+        ? days === 0
+            ? 'Overdue today'
+            : `${-days}d overdue`
+        : days === 0
+          ? `Today ${time}`
+          : days === 1
+            ? `Tomorrow ${time}`
+            : date(task.due_at, timezone);
+
+    return (
+        <span
+            className={cx(
+                'flex min-w-0 items-center gap-1',
+                overdue ? 'text-destructive' : days === 0 ? 'text-success' : 'text-muted-foreground',
+            )}
+            title={`${task.subject}, ${dateTime(task.due_at, timezone)}`}
+        >
+            <CalendarClock className="size-3 shrink-0" />
+            <span className="truncate">
+                {when} - {task.subject}
+            </span>
+        </span>
     );
 }
 

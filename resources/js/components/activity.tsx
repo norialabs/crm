@@ -1,5 +1,5 @@
-import { Link, router, useForm } from '@inertiajs/react';
-import { type KeyboardEvent, useRef, useState } from 'react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import {
     CalendarClock,
     CalendarPlus,
@@ -11,7 +11,7 @@ import {
     Trash2,
     Users,
 } from 'lucide-react';
-import { Avatar, Button, Combobox, ConfirmButton, Empty, Input, Textarea, cx } from '@/components/ui';
+import { Avatar, Button, Combobox, ConfirmButton, Dialog, Input, Panel, Textarea, cx } from '@/components/ui';
 import { ago, dateTime, fullName } from '@/lib/format';
 import { useShared, useTenant } from '@/layouts';
 import type { Activity, ActivityKind, Choice } from '@/types';
@@ -144,7 +144,7 @@ function MentionTextarea({
     );
 }
 
-interface Links {
+export interface Links {
     deal_id?: string | null;
     organization_id?: string | null;
     contact_id?: string | null;
@@ -155,10 +155,12 @@ export function Composer({
     links,
     members,
     defaultKind = 'note',
+    onDone,
 }: {
     links: Links;
     members: Choice[];
     defaultKind?: ActivityKind;
+    onDone?: () => void;
 }) {
     const tenant = useTenant();
     const form = useForm({
@@ -191,7 +193,10 @@ export function Composer({
                 }));
                 form.post('/activities', {
                     preserveScroll: true,
-                    onSuccess: () => form.reset('subject', 'body', 'due_at', 'ends_at', 'invite_contact'),
+                    onSuccess: () => {
+                        form.reset('subject', 'body', 'due_at', 'ends_at', 'invite_contact');
+                        onDone?.();
+                    },
                 });
             }}
         >
@@ -298,80 +303,109 @@ export function Composer({
     );
 }
 
-export function Timeline({ activities }: { activities: Activity[] }) {
+export function ActivityItem({ activity }: { activity: Activity }) {
     const tenant = useTenant();
-
-    if (activities.length === 0) {
-        return <Empty title="Nothing logged yet">Calls, notes, meetings and tasks show up here.</Empty>;
-    }
+    const Icon = kindIcon(activity.kind);
+    const open = activity.due_at !== null && activity.completed_at === null;
 
     return (
-        <ol className="space-y-0">
-            {activities.map((activity) => {
-                const Icon = kindIcon(activity.kind);
-                const open = activity.due_at !== null && activity.completed_at === null;
+        <li className="group relative flex gap-3 border-b border-rule px-4 py-3 last:border-0">
+            <span
+                className={cx(
+                    'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full',
+                    open ? 'bg-warning/14 text-warning' : 'bg-secondary text-muted-foreground',
+                )}
+            >
+                <Icon className="size-3.5" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                    <span className="text-sm font-medium">{activity.subject}</span>
+                    {activity.deal && (
+                        <Link href={`/deals/${activity.deal.id}`} className="text-xs text-primary hover:underline">
+                            {activity.deal.title}
+                        </Link>
+                    )}
+                </div>
+                {activity.body && <p className="text-sm whitespace-pre-line text-muted-foreground">{activity.body}</p>}
+                <p className="figure text-[11px] text-muted-foreground">
+                    {activity.creator?.name} - {ago(activity.created_at)}
+                    {activity.due_at &&
+                        activity.kind === 'meeting' &&
+                        ` - ${dateTime(activity.due_at, tenant.timezone)}${
+                            activity.ends_at ? ` to ${dateTime(activity.ends_at, tenant.timezone)}` : ''
+                        }${activity.invite_contact ? ', contact invited' : ''}`}
+                    {activity.due_at &&
+                        activity.kind !== 'meeting' &&
+                        ` - due ${dateTime(activity.due_at, tenant.timezone)}${
+                            activity.assignee ? ` for ${activity.assignee.name}` : ''
+                        }`}
+                    {activity.completed_at && activity.due_at && ' - done'}
+                </p>
+            </div>
+            <div className="flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                {activity.due_at && <CompleteToggle activity={activity} />}
+                <ConfirmButton
+                    icon={<Trash2 />}
+                    onConfirm={() => router.delete(`/activities/${activity.id}`, { preserveScroll: true })}
+                >
+                    Delete
+                </ConfirmButton>
+            </div>
+        </li>
+    );
+}
 
-                return (
-                    <li
-                        key={activity.id}
-                        className="group relative flex gap-3 border-b border-rule py-3 first:pt-0 last:border-0 last:pb-0"
-                    >
-                        <span
-                            className={cx(
-                                'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full',
-                                open ? 'bg-warning/14 text-warning' : 'bg-secondary text-muted-foreground',
-                            )}
-                        >
-                            <Icon className="size-3.5" />
-                        </span>
-                        <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex flex-wrap items-baseline gap-x-2">
-                                <span className="text-sm font-medium">{activity.subject}</span>
-                                {activity.deal && (
-                                    <Link
-                                        href={`/deals/${activity.deal.id}`}
-                                        className="text-xs text-primary hover:underline"
-                                    >
-                                        {activity.deal.title}
-                                    </Link>
-                                )}
-                            </div>
-                            {activity.body && (
-                                <p className="text-sm whitespace-pre-line text-muted-foreground">{activity.body}</p>
-                            )}
-                            <p className="figure text-[11px] text-muted-foreground">
-                                {activity.creator?.name} - {ago(activity.created_at)}
-                                {activity.due_at &&
-                                    activity.kind === 'meeting' &&
-                                    ` - ${dateTime(activity.due_at, tenant.timezone)}${
-                                        activity.ends_at ? ` to ${dateTime(activity.ends_at, tenant.timezone)}` : ''
-                                    }${activity.invite_contact ? ', contact invited' : ''}`}
-                                {activity.due_at &&
-                                    activity.kind !== 'meeting' &&
-                                    ` - due ${dateTime(activity.due_at, tenant.timezone)}${
-                                        activity.assignee ? ` for ${activity.assignee.name}` : ''
-                                    }`}
-                                {activity.completed_at && activity.due_at && ' - done'}
-                            </p>
-                        </div>
-                        <div className="flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                            {activity.due_at && <CompleteToggle activity={activity} />}
-                            <ConfirmButton
-                                icon={<Trash2 />}
-                                onConfirm={() => router.delete(`/activities/${activity.id}`, { preserveScroll: true })}
-                            >
-                                Delete
-                            </ConfirmButton>
-                        </div>
-                    </li>
-                );
-            })}
-        </ol>
+export function NextUp({ activities }: { activities: Activity[] }) {
+    const planned = activities
+        .filter((activity) => activity.due_at !== null && activity.completed_at === null)
+        .sort((a, b) => (a.due_at ?? '').localeCompare(b.due_at ?? ''));
+    const now = new Date().toISOString();
+
+    return (
+        <Panel title="Next up" note={planned.length === 0 ? 'Nothing planned' : `${planned.length} planned`} flush>
+            {planned.length === 0 ? (
+                <p className="flex items-center gap-2 px-4 py-3 text-sm text-warning">
+                    <CalendarClock className="size-4" /> No next step yet. Schedule a task or meeting above.
+                </p>
+            ) : (
+                <ul>
+                    {planned.map((activity) => (
+                        <TaskRow key={activity.id} task={activity} overdue={(activity.due_at ?? '') < now} />
+                    ))}
+                </ul>
+            )}
+        </Panel>
+    );
+}
+
+const scheduleNextEvent = 'noria:schedule-next';
+
+export function ScheduleNext() {
+    const page = usePage();
+    const tenant = useShared().tenant;
+    const [links, setLinks] = useState<Links | null>(null);
+
+    useEffect(() => {
+        const open = (event: Event) => setLinks((event as CustomEvent<Links>).detail);
+        window.addEventListener(scheduleNextEvent, open);
+        return () => window.removeEventListener(scheduleNextEvent, open);
+    }, []);
+
+    if (!tenant) return null;
+    const lookups = page.props.lookups as { members?: Choice[] } | undefined;
+    const members: Choice[] = lookups?.members ?? [{ id: tenant.user_id, label: 'You', hint: null, parent_id: null }];
+
+    return (
+        <Dialog open={links !== null} onClose={() => setLinks(null)} title="Done. What's the next step?">
+            {links && <Composer links={links} members={members} defaultKind="task" onDone={() => setLinks(null)} />}
+        </Dialog>
     );
 }
 
 export function CompleteToggle({ activity }: { activity: Activity }) {
     const done = activity.completed_at !== null;
+    const linked = activity.deal_id || activity.contact_id || activity.organization_id || activity.partner_id;
 
     return (
         <button
@@ -379,8 +413,30 @@ export function CompleteToggle({ activity }: { activity: Activity }) {
             title={done ? 'Mark as not done' : 'Mark as done'}
             onClick={() => {
                 const url = `/activities/${activity.id}/completion`;
-                if (done) router.delete(url, { preserveScroll: true });
-                else router.post(url, {}, { preserveScroll: true });
+                if (done) {
+                    router.delete(url, { preserveScroll: true });
+                    return;
+                }
+                router.post(
+                    url,
+                    {},
+                    {
+                        preserveScroll: true,
+                        onSuccess: () => {
+                            if (!linked) return;
+                            window.dispatchEvent(
+                                new CustomEvent<Links>(scheduleNextEvent, {
+                                    detail: {
+                                        deal_id: activity.deal_id,
+                                        contact_id: activity.contact_id,
+                                        organization_id: activity.organization_id,
+                                        partner_id: activity.partner_id,
+                                    },
+                                }),
+                            );
+                        },
+                    },
+                );
             }}
             className={cx(
                 'flex size-7 items-center justify-center rounded-md transition-colors',

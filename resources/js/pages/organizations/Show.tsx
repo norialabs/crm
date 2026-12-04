@@ -1,22 +1,11 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Globe, Mail, MapPin, Pencil, Phone, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Globe, Mail, MapPin, Pencil, Phone, Plus, Sparkles } from 'lucide-react';
 import { useState } from 'react';
-import { Composer, Timeline } from '@/components/activity';
 import { ContactForm, DealForm, OrganizationForm } from '@/components/forms';
-import {
-    Button,
-    ConfirmButton,
-    Dialog,
-    Empty,
-    PageHeader,
-    Panel,
-    Readout,
-    ReadoutGrid,
-    StatusBadge,
-} from '@/components/ui';
+import { Button, Dialog, Empty, PageHeader, Panel, Readout, ReadoutGrid, StatusBadge } from '@/components/ui';
 import { fullName, money } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import { RecordPanels } from '@/components/records';
+import { RecordPage } from '@/components/records';
 import type { Extras, Activity, Contact, Deal, Lookups, Organization } from '@/types';
 
 interface Props {
@@ -102,101 +91,102 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                 </div>
             </PageHeader>
 
-            <div className="grid gap-4 p-4 sm:p-6 xl:grid-cols-[1fr_24rem]">
-                <div className="min-w-0 space-y-4">
-                    <ReadoutGrid columns={3}>
-                        <Readout label="Open" value={money(sum('open'), tenant.currency, { compact: true })} />
-                        <Readout
-                            label="Won"
-                            value={money(sum('won'), tenant.currency, { compact: true })}
-                            tone="success"
-                        />
-                        <Readout label="Lost" value={money(sum('lost'), tenant.currency, { compact: true })} />
-                    </ReadoutGrid>
-                    <Panel title="Log activity">
-                        <Composer links={{ organization_id: organization.id }} members={lookups.members} />
-                    </Panel>
-                    <Panel title="Timeline" note="Including activity on its deals">
-                        <Timeline activities={activities} />
-                    </Panel>
-                </div>
-                <aside className="space-y-4">
-                    <RecordPanels entity="organization" id={organization.id} extras={extras} lookups={lookups} />
-                    <Panel title="Deals" flush>
-                        {deals.length === 0 ? (
-                            <Empty title="No deals yet" />
-                        ) : (
-                            <ul>
-                                {deals.map((deal) => (
-                                    <li
-                                        key={deal.id}
-                                        className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
-                                    >
-                                        <div className="min-w-0 flex-1">
-                                            <Link
-                                                href={`/deals/${deal.id}`}
-                                                className="block truncate text-sm hover:text-primary"
-                                            >
-                                                {deal.title}
-                                            </Link>
-                                            <span className="text-xs text-muted-foreground">
-                                                {deal.pipeline_stage?.name}
-                                            </span>
-                                        </div>
-                                        <div className="text-right">
-                                            <span className="figure block text-xs">
-                                                {money(deal.value_minor, deal.currency, { compact: true })}
-                                            </span>
-                                            <StatusBadge status={deal.status} />
-                                        </div>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                    </Panel>
-                    <Panel
-                        title="People"
-                        flush
-                        actions={
-                            <Button size="sm" icon={<Plus />} onClick={() => setSheet('contact')}>
-                                Add
-                            </Button>
-                        }
-                    >
-                        {contacts.length === 0 ? (
-                            <Empty title="No contacts yet" />
-                        ) : (
-                            <ul>
-                                {contacts.map((contact) => (
-                                    <li key={contact.id} className="border-b border-rule px-4 py-2.5 last:border-0">
-                                        <Link href={`/contacts/${contact.id}`} className="text-sm hover:text-primary">
-                                            {fullName(contact)}
-                                        </Link>
-                                        <p className="text-xs text-muted-foreground">
-                                            {[contact.job_title, contact.email ?? contact.phone]
-                                                .filter(Boolean)
-                                                .join(' - ') || '-'}
-                                        </p>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                    </Panel>
-                    {organization.notes && (
-                        <Panel title="Notes">
-                            <p className="text-sm whitespace-pre-line text-muted-foreground">{organization.notes}</p>
-                        </Panel>
-                    )}
-                    <div className="flex justify-end">
-                        <ConfirmButton
-                            icon={<Trash2 />}
-                            onConfirm={() => router.delete(`/organizations/${organization.id}`)}
+            <RecordPage
+                entity="organization"
+                id={organization.id}
+                extras={extras}
+                lookups={lookups}
+                activities={activities}
+                links={{ organization_id: organization.id }}
+                onDelete={() => router.delete(`/organizations/${organization.id}`)}
+                side={
+                    <>
+                        <Panel
+                            title="People"
+                            flush
+                            actions={
+                                <Button size="sm" icon={<Plus />} onClick={() => setSheet('contact')}>
+                                    Add
+                                </Button>
+                            }
                         >
-                            Delete
-                        </ConfirmButton>
-                    </div>
-                </aside>
-            </div>
+                            {contacts.length === 0 ? (
+                                <Empty title="No contacts yet" />
+                            ) : (
+                                <ul>
+                                    {contacts.map((contact) => (
+                                        <li key={contact.id} className="border-b border-rule px-4 py-2.5 last:border-0">
+                                            <Link
+                                                href={`/contacts/${contact.id}`}
+                                                className="text-sm hover:text-primary"
+                                            >
+                                                {fullName(contact)}
+                                            </Link>
+                                            <p className="text-xs text-muted-foreground">
+                                                {[contact.job_title, contact.email ?? contact.phone]
+                                                    .filter(Boolean)
+                                                    .join(' - ') || '-'}
+                                            </p>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </Panel>
+                        {organization.notes && (
+                            <Panel title="Notes">
+                                <p className="text-sm whitespace-pre-line text-muted-foreground">
+                                    {organization.notes}
+                                </p>
+                            </Panel>
+                        )}
+                    </>
+                }
+                main={
+                    <>
+                        <ReadoutGrid columns={3}>
+                            <Readout label="Open" value={money(sum('open'), tenant.currency, { compact: true })} />
+                            <Readout
+                                label="Won"
+                                value={money(sum('won'), tenant.currency, { compact: true })}
+                                tone="success"
+                            />
+                            <Readout label="Lost" value={money(sum('lost'), tenant.currency, { compact: true })} />
+                        </ReadoutGrid>
+                        <Panel title="Deals" flush>
+                            {deals.length === 0 ? (
+                                <Empty title="No deals yet" />
+                            ) : (
+                                <ul>
+                                    {deals.map((deal) => (
+                                        <li
+                                            key={deal.id}
+                                            className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
+                                        >
+                                            <div className="min-w-0 flex-1">
+                                                <Link
+                                                    href={`/deals/${deal.id}`}
+                                                    className="block truncate text-sm hover:text-primary"
+                                                >
+                                                    {deal.title}
+                                                </Link>
+                                                <span className="text-xs text-muted-foreground">
+                                                    {deal.pipeline_stage?.name}
+                                                </span>
+                                            </div>
+                                            <div className="text-right">
+                                                <span className="figure block text-xs">
+                                                    {money(deal.value_minor, deal.currency, { compact: true })}
+                                                </span>
+                                                <StatusBadge status={deal.status} />
+                                            </div>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </Panel>
+                    </>
+                }
+            />
 
             <Dialog open={sheet === 'edit'} onClose={() => setSheet(null)} title="Edit organization" side>
                 <OrganizationForm members={lookups.members} organization={organization} onDone={() => setSheet(null)} />

@@ -17,7 +17,7 @@ import {
     Td,
     Th,
 } from '@/components/ui';
-import { useTenant } from '@/layouts';
+import { useOpenOnNew, useTenant } from '@/layouts';
 import { fullName } from '@/lib/format';
 import type { Contact, ListExtras, Lookups, Paginated } from '@/types';
 
@@ -32,6 +32,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
     const tenant = useTenant();
     const selection = useSelection(contacts.data.map((contact) => contact.id));
     const [creating, setCreating] = useState(false);
+    useOpenOnNew(() => setCreating(true));
     const [q, setQ] = useState(filters.q ?? '');
 
     const navigate = (changes: Partial<Props['filters']>) => {
