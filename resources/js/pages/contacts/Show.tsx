@@ -1,24 +1,11 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import { Building2, Download, Handshake, Mail, Pencil, Phone, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { Composer, Timeline } from '@/components/activity';
 import { ContactForm, DealForm } from '@/components/forms';
-import {
-    Badge,
-    Button,
-    ConfirmButton,
-    Dialog,
-    Empty,
-    Field,
-    Input,
-    PageHeader,
-    Panel,
-    Select,
-    StatusBadge,
-} from '@/components/ui';
+import { Badge, Button, Dialog, Empty, Field, Input, PageHeader, Panel, Select, StatusBadge } from '@/components/ui';
 import { date, dateTime, fullName, money } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import { RecordPanels } from '@/components/records';
+import { RecordPage } from '@/components/records';
 import type { Extras, Activity, Contact, Deal, Lookups } from '@/types';
 
 interface Props {
@@ -124,70 +111,66 @@ export default function ContactShow({
                 </div>
             </PageHeader>
 
-            <div className="grid gap-4 p-4 sm:p-6 xl:grid-cols-[1fr_24rem]">
-                <div className="min-w-0 space-y-4">
-                    <Panel title="Log activity">
-                        <Composer
-                            links={{
-                                contact_id: contact.id,
-                                organization_id: contact.organization_id,
-                                partner_id: contact.partner_id,
-                            }}
-                            members={lookups.members}
-                        />
-                    </Panel>
-                    <Panel title="Timeline">
-                        <Timeline activities={activities} />
-                    </Panel>
-                </div>
-                <aside className="space-y-4">
-                    <SequencesPanel contactId={contact.id} sequences={sequences} enrollments={enrollments} />
-                    <ConsentPanel contactId={contact.id} consents={consents} history={consent_history} />
-                    <RecordPanels entity="contact" id={contact.id} extras={extras} lookups={lookups} />
-                    <Panel title="Deals" flush>
-                        {deals.length === 0 ? (
-                            <Empty title="Not on any deal" />
-                        ) : (
-                            <ul>
-                                {deals.map((deal) => (
-                                    <li
-                                        key={deal.id}
-                                        className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
-                                    >
-                                        <div className="min-w-0 flex-1">
-                                            <Link
-                                                href={`/deals/${deal.id}`}
-                                                className="block truncate text-sm hover:text-primary"
-                                            >
-                                                {deal.title}
-                                            </Link>
-                                            <span className="text-xs text-muted-foreground">
-                                                {deal.pipeline_stage?.name}
-                                            </span>
-                                        </div>
-                                        <div className="text-right">
-                                            <span className="figure block text-xs">
-                                                {money(deal.value_minor, deal.currency, { compact: true })}
-                                            </span>
-                                            <StatusBadge status={deal.status} />
-                                        </div>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                    </Panel>
-                    {contact.notes && (
-                        <Panel title="Notes">
-                            <p className="text-sm whitespace-pre-line text-muted-foreground">{contact.notes}</p>
+            <RecordPage
+                entity="contact"
+                id={contact.id}
+                extras={extras}
+                lookups={lookups}
+                activities={activities}
+                links={{
+                    contact_id: contact.id,
+                    organization_id: contact.organization_id,
+                    partner_id: contact.partner_id,
+                }}
+                onDelete={() => router.delete(`/contacts/${contact.id}`)}
+                side={
+                    <>
+                        <Panel title="Deals" flush>
+                            {deals.length === 0 ? (
+                                <Empty title="Not on any deal" />
+                            ) : (
+                                <ul>
+                                    {deals.map((deal) => (
+                                        <li
+                                            key={deal.id}
+                                            className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
+                                        >
+                                            <div className="min-w-0 flex-1">
+                                                <Link
+                                                    href={`/deals/${deal.id}`}
+                                                    className="block truncate text-sm hover:text-primary"
+                                                >
+                                                    {deal.title}
+                                                </Link>
+                                                <span className="text-xs text-muted-foreground">
+                                                    {deal.pipeline_stage?.name}
+                                                </span>
+                                            </div>
+                                            <div className="text-right">
+                                                <span className="figure block text-xs">
+                                                    {money(deal.value_minor, deal.currency, { compact: true })}
+                                                </span>
+                                                <StatusBadge status={deal.status} />
+                                            </div>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
                         </Panel>
-                    )}
-                    <div className="flex justify-end">
-                        <ConfirmButton icon={<Trash2 />} onConfirm={() => router.delete(`/contacts/${contact.id}`)}>
-                            Delete
-                        </ConfirmButton>
-                    </div>
-                </aside>
-            </div>
+                        {contact.notes && (
+                            <Panel title="Notes">
+                                <p className="text-sm whitespace-pre-line text-muted-foreground">{contact.notes}</p>
+                            </Panel>
+                        )}
+                        <ConsentPanel contactId={contact.id} consents={consents} history={consent_history} />
+                    </>
+                }
+                main={
+                    <>
+                        <SequencesPanel contactId={contact.id} sequences={sequences} enrollments={enrollments} />
+                    </>
+                }
+            />
 
             <Dialog open={sheet === 'edit'} onClose={() => setSheet(null)} title="Edit contact" side>
                 {sheet === 'edit' && <ContactForm lookups={lookups} contact={contact} onDone={() => setSheet(null)} />}

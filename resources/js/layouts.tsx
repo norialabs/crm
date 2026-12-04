@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { BrandMark, Logo } from '@/components/brand';
+import { ScheduleNext } from '@/components/activity';
 import { AskButton, AskDrawer } from '@/components/assistant';
 import { CommandPalette, SearchButton } from '@/components/records';
 import { Avatar, Readout, ReadoutGrid, cx } from '@/components/ui';
@@ -49,6 +50,91 @@ const navigation = [
 
 export function useShared(): SharedProps {
     return usePage().props as unknown as SharedProps;
+}
+
+export function useOpenOnNew(open: () => void) {
+    useEffect(() => {
+        const url = new URL(window.location.href);
+        if (!url.searchParams.has('new')) return;
+        url.searchParams.delete('new');
+        window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+        open();
+    }, []);
+}
+
+const quickAdds = [
+    { key: 'd', label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
+    { key: 'p', label: 'Person', href: '/contacts?new=1', icon: Users },
+    { key: 'o', label: 'Organization', href: '/organizations?new=1', icon: Building2 },
+    { key: 't', label: 'Task', href: '/activities', icon: ListChecks },
+];
+
+function typing(target: EventTarget | null): boolean {
+    const element = target as HTMLElement | null;
+    return !!element && (element.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName));
+}
+
+function QuickAdd() {
+    const [open, setOpen] = useState(false);
+    const root = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        const onKey = (event: globalThis.KeyboardEvent) => {
+            if (event.metaKey || event.ctrlKey || event.altKey || typing(event.target)) return;
+            if (event.key === 'Escape') setOpen(false);
+            if (event.key === 'n') {
+                event.preventDefault();
+                setOpen((current) => !current);
+                return;
+            }
+            if (!open) return;
+            const choice = quickAdds.find((entry) => entry.key === event.key);
+            if (choice) {
+                event.preventDefault();
+                setOpen(false);
+                router.visit(choice.href);
+            }
+        };
+        const onClick = (event: MouseEvent) => !root.current?.contains(event.target as Node) && setOpen(false);
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('mousedown', onClick);
+        return () => {
+            document.removeEventListener('keydown', onKey);
+            document.removeEventListener('mousedown', onClick);
+        };
+    }, [open]);
+
+    return (
+        <div ref={root} className="relative">
+            <button
+                type="button"
+                onClick={() => setOpen(!open)}
+                className="flex h-9 w-full items-center gap-2 rounded-md bg-primary px-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+                <Plus className="size-4" />
+                <span className="flex-1 text-left">New</span>
+                <kbd className="figure rounded-sm bg-white/15 px-1.5 text-[10px] leading-4">N</kbd>
+            </button>
+            {open && (
+                <div className="absolute inset-x-0 top-full z-40 mt-1 animate-settle rounded-md border bg-card py-1 shadow-lg shadow-black/5">
+                    {quickAdds.map(({ key, label, href, icon: Icon }) => (
+                        <Link
+                            key={key}
+                            href={href}
+                            onClick={() => setOpen(false)}
+                            className="flex items-center gap-2.5 px-3 py-2 text-sm hover:bg-accent"
+                        >
+                            <Icon className="size-4 text-muted-foreground" strokeWidth={1.75} />
+                            <span className="flex-1">{label}</span>
+                            <kbd className="figure rounded-sm border px-1.5 text-[10px] leading-4 text-muted-foreground uppercase">
+                                {key}
+                            </kbd>
+                        </Link>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
 }
 
 export function useTenant() {
@@ -83,6 +169,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </div>
             <WorkspaceSwitcher current={tenant.name} slug={tenant.slug} seats={seats} />
             <div className="space-y-1.5 px-2 pt-3">
+                <QuickAdd />
                 <SearchButton />
                 <AskButton />
             </div>
@@ -175,6 +262,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <Toasts />
             <CommandPalette />
             <AskDrawer />
+            <ScheduleNext />
         </div>
     );
 }

@@ -12,7 +12,7 @@ import {
     Trash2,
     X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Badge,
     Button,
@@ -27,11 +27,13 @@ import {
     Textarea,
     cx,
 } from '@/components/ui';
+import { ActivityItem, Composer, NextUp, type Links } from '@/components/activity';
 import { AssistantPanel } from '@/components/assistant';
-import { MessagesPanel } from '@/components/messages';
+import { MessageComposer, MessageItem } from '@/components/messages';
 import { ago, currencySymbol, dateTime, money } from '@/lib/format';
 import { useShared, useTenant } from '@/layouts';
 import type {
+    Activity,
     Choice,
     CustomField,
     Entity,
@@ -39,6 +41,7 @@ import type {
     FieldEntry,
     ListExtras,
     Lookups,
+    Message,
     RecordEvent,
     SavedView,
     SearchHit,
@@ -90,26 +93,214 @@ function recordPath(entity: Entity, id: string, rest: string) {
     return `/records/${entity}/${id}${rest}`;
 }
 
-export function RecordPanels({
+export interface HistoryExtra {
+    id: string;
+    at: string;
+    node: ReactNode;
+}
+
+export function RecordPage({
     entity,
     id,
     extras,
     lookups,
+    activities,
+    links,
+    side,
+    main,
+    history,
+    onDelete,
 }: {
     entity: Entity;
     id: string;
     extras: Extras;
-    lookups?: Lookups;
+    lookups: Lookups;
+    activities: Activity[];
+    links: Links;
+    side?: ReactNode;
+    main?: ReactNode;
+    history?: HistoryExtra[];
+    onDelete?: () => void;
 }) {
     return (
-        <>
-            <AssistantPanel entity={entity} id={id} summary={extras.summary} health={extras.health} />
-            <MessagesPanel entity={entity} id={id} messages={extras.messages} />
-            <DetailsPanel entity={entity} id={id} fields={extras.fields} />
-            <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />
-            <FilesPanel entity={entity} id={id} attachments={extras.attachments} />
-            <HistoryPanel history={extras.history} fields={extras.fields} lookups={lookups} />
-        </>
+        <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] 2xl:grid-cols-[23rem_minmax(0,1fr)]">
+            <aside className="min-w-0 space-y-4">
+                {side}
+                <DetailsPanel entity={entity} id={id} fields={extras.fields} />
+                <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />
+                <FilesPanel entity={entity} id={id} attachments={extras.attachments} />
+                {onDelete && (
+                    <div className="flex justify-end">
+                        <ConfirmButton icon={<Trash2 />} onConfirm={onDelete}>
+                            Delete
+                        </ConfirmButton>
+                    </div>
+                )}
+            </aside>
+            <div className="min-w-0 space-y-4">
+                <RecordComposer entity={entity} id={id} links={links} members={lookups.members} />
+                <NextUp activities={activities} />
+                {main}
+                <AssistantPanel entity={entity} id={id} summary={extras.summary} health={extras.health} />
+                <RecordHistory
+                    activities={activities}
+                    messages={extras.messages}
+                    events={extras.history}
+                    extra={history}
+                    fields={extras.fields}
+                    lookups={lookups}
+                />
+            </div>
+        </div>
+    );
+}
+
+export function RecordComposer({
+    entity,
+    id,
+    links,
+    members,
+}: {
+    entity: Entity;
+    id: string;
+    links: Links;
+    members: Choice[];
+}) {
+    const [mode, setMode] = useState<'activity' | 'message'>('activity');
+
+    return (
+        <Panel
+            title={
+                <span className="flex gap-1">
+                    {(
+                        [
+                            ['activity', 'Log or schedule'],
+                            ['message', 'Send a message'],
+                        ] as const
+                    ).map(([value, label]) => (
+                        <button
+                            key={value}
+                            type="button"
+                            onClick={() => setMode(value)}
+                            className={cx(
+                                'rounded-md px-2.5 py-1 text-sm transition-colors',
+                                mode === value
+                                    ? 'bg-secondary font-semibold text-foreground'
+                                    : 'font-normal text-muted-foreground hover:text-foreground',
+                            )}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </span>
+            }
+        >
+            {mode === 'activity' ? (
+                <Composer links={links} members={members} />
+            ) : (
+                <MessageComposer entity={entity} id={id} />
+            )}
+        </Panel>
+    );
+}
+
+type HistoryFilter = 'all' | 'activity' | 'message' | 'change';
+
+const historyFilters: Array<{ value: HistoryFilter; label: string }> = [
+    { value: 'all', label: 'All' },
+    { value: 'activity', label: 'Activities' },
+    { value: 'message', label: 'Messages' },
+    { value: 'change', label: 'Changes' },
+];
+
+export function RecordHistory({
+    activities,
+    messages,
+    events,
+    extra = [],
+    fields,
+    lookups,
+}: {
+    activities: Activity[];
+    messages: Message[];
+    events: RecordEvent[];
+    extra?: HistoryExtra[];
+    fields?: FieldEntry[];
+    lookups?: Lookups;
+}) {
+    const [filter, setFilter] = useState<HistoryFilter>('all');
+    const [expanded, setExpanded] = useState(false);
+    const describe = useChangeText(fields, lookups);
+
+    const entries: Array<{ id: string; at: string; kind: HistoryFilter; node: ReactNode }> = [
+        ...activities
+            .filter((activity) => activity.due_at === null || activity.completed_at !== null)
+            .map((activity) => ({
+                id: `activity-${activity.id}`,
+                at: activity.completed_at ?? activity.created_at,
+                kind: 'activity' as const,
+                node: <ActivityItem activity={activity} />,
+            })),
+        ...messages.map((message) => ({
+            id: `message-${message.id}`,
+            at: message.sent_at ?? '',
+            kind: 'message' as const,
+            node: <MessageItem message={message} />,
+        })),
+        ...events.map((event) => ({
+            id: `event-${event.id}`,
+            at: event.occurred_at,
+            kind: 'change' as const,
+            node: <HistoryItem event={event} describe={describe} />,
+        })),
+        ...extra.map((entry) => ({ ...entry, id: `extra-${entry.id}`, kind: 'change' as const })),
+    ].sort((a, b) => b.at.localeCompare(a.at));
+
+    const shown = entries.filter((entry) => filter === 'all' || entry.kind === filter);
+    const visible = expanded ? shown : shown.slice(0, 15);
+
+    return (
+        <Panel
+            title="History"
+            note={`${shown.length} ${shown.length === 1 ? 'entry' : 'entries'}`}
+            actions={
+                <span className="flex gap-0.5">
+                    {historyFilters.map((option) => (
+                        <button
+                            key={option.value}
+                            type="button"
+                            onClick={() => setFilter(option.value)}
+                            className={cx(
+                                'rounded-md px-2 py-1 text-xs transition-colors',
+                                filter === option.value
+                                    ? 'bg-secondary font-medium text-foreground'
+                                    : 'text-muted-foreground hover:text-foreground',
+                            )}
+                        >
+                            {option.label}
+                        </button>
+                    ))}
+                </span>
+            }
+            flush
+        >
+            {visible.length === 0 ? (
+                <Empty title="Nothing here yet">Notes, calls, messages and changes show up here as they happen.</Empty>
+            ) : (
+                <ol>
+                    {visible.map((entry) => (
+                        <Fragment key={entry.id}>{entry.node}</Fragment>
+                    ))}
+                </ol>
+            )}
+            {shown.length > 15 && (
+                <div className="border-t px-4 py-2">
+                    <Button size="sm" tone="ghost" onClick={() => setExpanded(!expanded)}>
+                        {expanded ? 'Show less' : `Show all ${shown.length}`}
+                    </Button>
+                </div>
+            )}
+        </Panel>
     );
 }
 
@@ -616,88 +807,67 @@ function useResolver(lookups?: Lookups) {
     }, [lookups]);
 }
 
-export function HistoryPanel({
-    history,
-    fields,
-    lookups,
-}: {
-    history: RecordEvent[];
-    fields?: FieldEntry[];
-    lookups?: Lookups;
-}) {
+type ChangeText = { label: (field: string) => string; value: (field: string, raw: string | null) => ReactNode };
+
+function useChangeText(fields?: FieldEntry[], lookups?: Lookups): ChangeText {
     const tenant = useTenant();
     const names = useResolver(lookups);
-    const [expanded, setExpanded] = useState(false);
-    const shown = expanded ? history : history.slice(0, 8);
 
-    const label = (field: string) => {
-        if (field.startsWith('field:')) {
-            const key = field.slice(6);
-            return fields?.find((entry) => entry.field.key === key)?.field.label ?? key;
-        }
-        return humanize(field);
+    return {
+        label: (field) => {
+            if (field.startsWith('field:')) {
+                const key = field.slice(6);
+                return fields?.find((entry) => entry.field.key === key)?.field.label ?? key;
+            }
+            return humanize(field);
+        },
+        value: (field, raw) => {
+            if (raw === null || raw === '') return 'none';
+            if (names.has(raw)) return names.get(raw);
+            if (field.endsWith('_minor')) return money(Number(raw), tenant.currency);
+            if (field.endsWith('_bps')) return `${Number(raw) / 100}%`;
+            if (field.endsWith('_at')) return dateTime(raw, tenant.timezone);
+            if (raw.length > 80) return `${raw.slice(0, 80)}...`;
+            return raw;
+        },
     };
+}
 
-    const value = (field: string, raw: string | null) => {
-        if (raw === null || raw === '') return 'none';
-        if (names.has(raw)) return names.get(raw);
-        if (field.endsWith('_minor')) return money(Number(raw), tenant.currency);
-        if (field.endsWith('_bps')) return `${Number(raw) / 100}%`;
-        if (field.endsWith('_at')) return dateTime(raw, tenant.timezone);
-        if (raw.length > 80) return `${raw.slice(0, 80)}...`;
-        return raw;
-    };
+function HistoryItem({ event, describe }: { event: RecordEvent; describe: ChangeText }) {
+    const kind = event.type.slice(event.type.indexOf('.') + 1);
+    const snapshot = kind === 'line_added' || kind === 'product_added';
+    const changes = snapshot ? [] : (event.changes ?? []);
 
     return (
-        <Panel title="History" flush>
-            {history.length === 0 ? (
-                <Empty title="No changes recorded yet" />
-            ) : (
-                <ol>
-                    {shown.map((event) => {
-                        const kind = event.type.slice(event.type.indexOf('.') + 1);
-                        const snapshot = kind === 'line_added' || kind === 'product_added';
-                        const changes = snapshot ? [] : (event.changes ?? []);
-                        return (
-                            <li key={event.id} className="flex gap-3 border-b border-rule px-4 py-2.5 last:border-0">
-                                <History className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                                <div className="min-w-0 flex-1 space-y-0.5">
-                                    <p className="text-sm">
-                                        <span className="font-medium">{event.actor?.name ?? 'System'}</span>{' '}
-                                        {verbs[kind] ?? kind.replace(/_/g, ' ')}
-                                        {event.source !== 'web' && (event.actor || event.source !== 'system') && (
-                                            <span className="ml-1.5 align-middle">
-                                                <Badge>{event.source}</Badge>
-                                            </span>
-                                        )}
-                                    </p>
-                                    {changes.length > 0 && kind !== 'merged' && kind !== 'merged_into' && (
-                                        <ul className="space-y-0.5 text-xs text-muted-foreground">
-                                            {changes.map((change) => (
-                                                <li key={change.id} className="break-words">
-                                                    {label(change.field)}: {value(change.field, change.before_value)} to{' '}
-                                                    <span className="text-foreground">
-                                                        {value(change.field, change.after_value)}
-                                                    </span>
-                                                </li>
-                                            ))}
-                                        </ul>
-                                    )}
-                                    <p className="figure text-[11px] text-muted-foreground">{ago(event.occurred_at)}</p>
-                                </div>
+        <li className="flex gap-3 border-b border-rule px-4 py-2.5 last:border-0">
+            <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground">
+                <History className="size-3.5" />
+            </span>
+            <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-sm">
+                    <span className="font-medium">{event.actor?.name ?? 'System'}</span>{' '}
+                    {verbs[kind] ?? kind.replace(/_/g, ' ')}
+                    {event.source !== 'web' && (event.actor || event.source !== 'system') && (
+                        <span className="ml-1.5 align-middle">
+                            <Badge>{event.source}</Badge>
+                        </span>
+                    )}
+                </p>
+                {changes.length > 0 && kind !== 'merged' && kind !== 'merged_into' && (
+                    <ul className="space-y-0.5 text-xs text-muted-foreground">
+                        {changes.map((change) => (
+                            <li key={change.id} className="break-words">
+                                {describe.label(change.field)}: {describe.value(change.field, change.before_value)} to{' '}
+                                <span className="text-foreground">
+                                    {describe.value(change.field, change.after_value)}
+                                </span>
                             </li>
-                        );
-                    })}
-                </ol>
-            )}
-            {history.length > 8 && (
-                <div className="border-t px-4 py-2">
-                    <Button size="sm" tone="ghost" onClick={() => setExpanded(!expanded)}>
-                        {expanded ? 'Show less' : `Show all ${history.length}`}
-                    </Button>
-                </div>
-            )}
-        </Panel>
+                        ))}
+                    </ul>
+                )}
+                <p className="figure text-[11px] text-muted-foreground">{ago(event.occurred_at)}</p>
+            </div>
+        </li>
     );
 }
 
