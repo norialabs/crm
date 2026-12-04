@@ -25,6 +25,11 @@ func createWorkspaceTables(ctx context.Context) error {
         currency varchar(3) NOT NULL,
         timezone varchar(64) NOT NULL DEFAULT 'Africa/Nairobi',
         telegram_chat varchar(64),
+        telegram_deals_topic integer,
+        telegram_partners_topic integer,
+        telegram_commissions_topic integer,
+        telegram_team_topic integer,
+        telegram_automations_topic integer,
         member_visibility varchar(16) NOT NULL DEFAULT 'everyone',
         tax_bps integer NOT NULL DEFAULT 0,
         quote_terms text,
@@ -33,12 +38,17 @@ func createWorkspaceTables(ctx context.Context) error {
         ai_model varchar(64),
         message_retention_days integer,
         outreach_needs_consent boolean NOT NULL DEFAULT false,
+        sms_alerts boolean NOT NULL DEFAULT false,
+        whatsapp_alerts boolean NOT NULL DEFAULT false,
         deletion_requested_at timestamptz,
         suspended_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT workspaces_tax_bps_range CHECK (tax_bps BETWEEN 0 AND 10000),
-        CONSTRAINT workspaces_message_retention_days_range CHECK (message_retention_days BETWEEN 30 AND 3650)
+        CONSTRAINT workspaces_message_retention_days_range CHECK (message_retention_days BETWEEN 30 AND 3650),
+        CONSTRAINT workspaces_telegram_topics_range CHECK (
+            telegram_deals_topic > 1 AND telegram_partners_topic > 1 AND telegram_commissions_topic > 1
+            AND telegram_team_topic > 1 AND telegram_automations_topic > 1)
     )`,
 		`CREATE UNIQUE INDEX workspaces_slug_unique ON workspaces (slug)`,
 		`CREATE TABLE users (

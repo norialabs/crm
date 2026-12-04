@@ -486,6 +486,8 @@ func createEngagementTables(ctx context.Context) error {
         kind varchar(32) NOT NULL,
         in_app boolean NOT NULL,
         email boolean NOT NULL,
+        sms boolean NOT NULL DEFAULT false,
+        whatsapp boolean NOT NULL DEFAULT false,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT notification_preferences_workspace_id_id_unique UNIQUE (workspace_id, id),
