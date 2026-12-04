@@ -13,10 +13,12 @@ import {
     Badge,
     Button,
     ClearFilters,
+    ColumnsMenu,
     Combobox,
     Dialog,
     Empty,
     Field,
+    InlineSelect,
     Input,
     PageHeader,
     Pagination,
@@ -30,9 +32,10 @@ import {
     Td,
     Th,
     cx,
+    useColumns,
     useListQuery,
 } from '@/components/ui';
-import { count, date, dateTime, daysSince, money } from '@/lib/format';
+import { ago, count, date, dateTime, daysSince, money } from '@/lib/format';
 import { useOpenOnNew, useTenant } from '@/layouts';
 import type { Activity, Deal, DealStatus, ListExtras, Lookups, Paginated } from '@/types';
 
@@ -508,6 +511,17 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
     const tenant = useTenant();
     const selection = useSelection(page.data.map((deal) => deal.id));
     const [editing, setEditing] = useState<Deal | null>(null);
+    const picker = useColumns('deals', [
+        { key: 'stage', label: 'Stage' },
+        { key: 'status', label: 'Status' },
+        { key: 'owner', label: 'Owner' },
+        { key: 'close', label: 'Expected close' },
+        { key: 'value', label: 'Value' },
+        { key: 'updated', label: 'Updated' },
+    ]);
+    const shows = picker.shows;
+    const bulk = (deal: Deal, change: Record<string, string>) =>
+        router.post('/bulk', { entity: 'deal', ids: [deal.id], ...change }, { preserveScroll: true });
     const stages = lookups.pipelines.flatMap((pipeline) =>
         pipeline.stages.map((stage) => ({
             id: stage.id,
@@ -529,6 +543,12 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
     return (
         <div className="p-4 sm:p-6">
             <div className="rounded-lg border bg-card">
+                <div className="flex items-center justify-between gap-2 border-b px-4 py-1.5">
+                    <span className="figure text-xs text-muted-foreground">
+                        {count(page.total)} {page.total === 1 ? 'deal' : 'deals'}
+                    </span>
+                    <ColumnsMenu picker={picker} />
+                </div>
                 <Table scroll>
                     <thead>
                         <tr>
@@ -536,13 +556,20 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                 <SelectBox label="Select all" checked={selection.all} onChange={selection.toggleAll} />
                             </Th>
                             <SortTh column="title">Deal</SortTh>
-                            <SortTh column="stage">Stage</SortTh>
-                            <SortTh column="status">Status</SortTh>
-                            <SortTh column="owner">Owner</SortTh>
-                            <SortTh column="close">Expected close</SortTh>
-                            <SortTh column="value" align="right" first="desc">
-                                Value
-                            </SortTh>
+                            {shows('stage') && <SortTh column="stage">Stage</SortTh>}
+                            {shows('status') && <SortTh column="status">Status</SortTh>}
+                            {shows('owner') && <SortTh column="owner">Owner</SortTh>}
+                            {shows('close') && <SortTh column="close">Expected close</SortTh>}
+                            {shows('updated') && (
+                                <SortTh column="updated" first="desc">
+                                    Updated
+                                </SortTh>
+                            )}
+                            {shows('value') && (
+                                <SortTh column="value" align="right" first="desc">
+                                    Value
+                                </SortTh>
+                            )}
                             <ActionsTh />
                         </tr>
                     </thead>
@@ -556,7 +583,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                         onChange={() => selection.toggle(deal.id)}
                                     />
                                 </Td>
-                                <Td>
+                                <Td className="min-w-60">
                                     <Link href={`/deals/${deal.id}`} className="font-medium hover:text-primary">
                                         {deal.title}
                                     </Link>
@@ -566,15 +593,55 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                     </span>
                                     <TagChips tags={extras.row_tags[deal.id]} />
                                 </Td>
-                                <Td className="text-muted-foreground">{deal.pipeline_stage?.name}</Td>
-                                <Td>
-                                    <StatusBadge status={deal.status} />
-                                </Td>
-                                <Td>{deal.owner?.name}</Td>
-                                <Td className="figure text-xs">{date(deal.expected_close_on)}</Td>
-                                <Td align="right" className="figure">
-                                    {money(deal.value_minor, deal.currency)}
-                                </Td>
+                                {shows('stage') && (
+                                    <Td className="text-muted-foreground">
+                                        {deal.status === 'open' ? (
+                                            <InlineSelect
+                                                label={`Stage of ${deal.title}`}
+                                                value={deal.pipeline_stage_id}
+                                                choices={(
+                                                    lookups.pipelines.find((entry) => entry.id === deal.pipeline_id)
+                                                        ?.stages ?? []
+                                                ).map((stage) => ({ id: stage.id, label: stage.name }))}
+                                                onChange={(stage_id) => bulk(deal, { action: 'stage', stage_id })}
+                                            >
+                                                {deal.pipeline_stage?.name}
+                                            </InlineSelect>
+                                        ) : (
+                                            deal.pipeline_stage?.name
+                                        )}
+                                    </Td>
+                                )}
+                                {shows('status') && (
+                                    <Td>
+                                        <StatusBadge status={deal.status} />
+                                    </Td>
+                                )}
+                                {shows('owner') && (
+                                    <Td>
+                                        <InlineSelect
+                                            label={`Owner of ${deal.title}`}
+                                            value={deal.owner_id}
+                                            choices={lookups.members}
+                                            onChange={(owner_id) => bulk(deal, { action: 'owner', owner_id })}
+                                        >
+                                            {deal.owner?.name ?? '-'}
+                                        </InlineSelect>
+                                    </Td>
+                                )}
+                                {shows('close') && (
+                                    <Td className="figure text-xs whitespace-nowrap">{date(deal.expected_close_on)}</Td>
+                                )}
+                                {shows('updated') && (
+                                    <Td className="figure text-xs whitespace-nowrap text-muted-foreground">
+                                        {ago(deal.updated_at)}
+                                    </Td>
+                                )}
+                                {shows('value') && (
+                                    <Td align="right" className="figure whitespace-nowrap">
+                                        {money(deal.value_minor, deal.currency)}
+                                    </Td>
+                                )}
                                 <ActionsTd>
                                     <RowActions
                                         label={`Actions for ${deal.title}`}

@@ -10,9 +10,11 @@ import {
     Button,
     ButtonLink,
     ClearFilters,
+    ColumnsMenu,
     Combobox,
     Dialog,
     Empty,
+    InlineSelect,
     PageHeader,
     Pagination,
     RowActions,
@@ -21,9 +23,10 @@ import {
     Table,
     Td,
     Th,
+    useColumns,
     useListQuery,
 } from '@/components/ui';
-import { ago } from '@/lib/format';
+import { ago, count } from '@/lib/format';
 import type { Choice, ListExtras, Organization, Paginated } from '@/types';
 import { useOpenOnNew } from '@/layouts';
 
@@ -40,6 +43,13 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
     const [editing, setEditing] = useState<Organization | null>(null);
     useOpenOnNew(() => setCreating(true));
     const { visit } = useListQuery();
+    const picker = useColumns('organizations', [
+        { key: 'city', label: 'Location' },
+        { key: 'contact', label: 'Contact' },
+        { key: 'owner', label: 'Owner' },
+        { key: 'updated', label: 'Updated' },
+    ]);
+    const shows = picker.shows;
     const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
 
     return (
@@ -77,6 +87,12 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
             </PageHeader>
             <div className="p-4 sm:p-6">
                 <div className="rounded-lg border bg-card">
+                    <div className="flex items-center justify-between gap-2 border-b px-4 py-1.5">
+                        <span className="figure text-xs text-muted-foreground">
+                            {count(organizations.total)} {organizations.total === 1 ? 'organization' : 'organizations'}
+                        </span>
+                        <ColumnsMenu picker={picker} />
+                    </div>
                     {organizations.data.length === 0 ? (
                         <Empty
                             title={
@@ -99,12 +115,14 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                         />
                                     </Th>
                                     <SortTh column="name">Name</SortTh>
-                                    <SortTh column="city">Location</SortTh>
-                                    <SortTh column="contact">Contact</SortTh>
-                                    <SortTh column="owner">Owner</SortTh>
-                                    <SortTh column="updated" align="right" first="desc">
-                                        Updated
-                                    </SortTh>
+                                    {shows('city') && <SortTh column="city">Location</SortTh>}
+                                    {shows('contact') && <SortTh column="contact">Contact</SortTh>}
+                                    {shows('owner') && <SortTh column="owner">Owner</SortTh>}
+                                    {shows('updated') && (
+                                        <SortTh column="updated" align="right" first="desc">
+                                            Updated
+                                        </SortTh>
+                                    )}
                                     <ActionsTh />
                                 </tr>
                             </thead>
@@ -118,7 +136,7 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                                 onChange={() => selection.toggle(organization.id)}
                                             />
                                         </Td>
-                                        <Td>
+                                        <Td className="min-w-56">
                                             <Link
                                                 href={`/organizations/${organization.id}`}
                                                 className="font-medium hover:text-primary"
@@ -127,17 +145,45 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                             </Link>
                                             <TagChips tags={extras.row_tags[organization.id]} />
                                         </Td>
-                                        <Td className="text-muted-foreground">
-                                            {[organization.city, organization.country].filter(Boolean).join(', ') ||
-                                                '-'}
-                                        </Td>
-                                        <Td className="figure text-xs text-muted-foreground">
-                                            {organization.email ?? organization.phone ?? '-'}
-                                        </Td>
-                                        <Td>{organization.owner?.name ?? '-'}</Td>
-                                        <Td align="right" className="figure text-xs text-muted-foreground">
-                                            {ago(organization.updated_at)}
-                                        </Td>
+                                        {shows('city') && (
+                                            <Td className="text-muted-foreground">
+                                                {[organization.city, organization.country].filter(Boolean).join(', ') ||
+                                                    '-'}
+                                            </Td>
+                                        )}
+                                        {shows('contact') && (
+                                            <Td className="figure text-xs text-muted-foreground">
+                                                {organization.email ?? organization.phone ?? '-'}
+                                            </Td>
+                                        )}
+                                        {shows('owner') && (
+                                            <Td>
+                                                <InlineSelect
+                                                    label={`Owner of ${organization.name}`}
+                                                    value={organization.owner_id}
+                                                    choices={members}
+                                                    onChange={(owner_id) =>
+                                                        router.post(
+                                                            '/bulk',
+                                                            {
+                                                                entity: 'organization',
+                                                                action: 'owner',
+                                                                ids: [organization.id],
+                                                                owner_id,
+                                                            },
+                                                            { preserveScroll: true },
+                                                        )
+                                                    }
+                                                >
+                                                    {organization.owner?.name ?? '-'}
+                                                </InlineSelect>
+                                            </Td>
+                                        )}
+                                        {shows('updated') && (
+                                            <Td align="right" className="figure text-xs text-muted-foreground">
+                                                {ago(organization.updated_at)}
+                                            </Td>
+                                        )}
                                         <ActionsTd>
                                             <RowActions
                                                 label={`Actions for ${organization.name}`}

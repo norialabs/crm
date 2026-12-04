@@ -5,6 +5,7 @@ import {
     ArrowUpDown,
     Check,
     ChevronDown,
+    Columns3,
     ChevronLeft,
     ChevronRight,
     ChevronsLeft,
@@ -768,6 +769,107 @@ export function ClearFilters({ keys }: { keys: string[] }) {
         >
             Clear {active.length > 1 ? `${active.length} filters` : 'filter'}
         </Button>
+    );
+}
+
+export interface ColumnChoice {
+    key: string;
+    label: string;
+}
+
+export function useColumns(list: string, columns: ColumnChoice[]) {
+    const storageKey = `noria:columns:${list}`;
+    const [hidden, setHidden] = useState<string[]>(() => {
+        try {
+            return JSON.parse(window.localStorage.getItem(storageKey) ?? '[]') as string[];
+        } catch {
+            return [];
+        }
+    });
+    const toggle = (key: string) => {
+        const next = hidden.includes(key) ? hidden.filter((entry) => entry !== key) : [...hidden, key];
+        setHidden(next);
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+    };
+
+    return { columns, shows: (key: string) => !hidden.includes(key), toggle };
+}
+
+export function ColumnsMenu({ picker }: { picker: ReturnType<typeof useColumns> }) {
+    const [open, setOpen] = useState(false);
+    const box = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!open) return;
+        const close = (event: MouseEvent | KeyboardEvent) => {
+            if (event instanceof KeyboardEvent ? event.key === 'Escape' : !box.current?.contains(event.target as Node))
+                setOpen(false);
+        };
+        window.addEventListener('mousedown', close);
+        window.addEventListener('keydown', close);
+        return () => {
+            window.removeEventListener('mousedown', close);
+            window.removeEventListener('keydown', close);
+        };
+    }, [open]);
+
+    return (
+        <div ref={box} className="relative">
+            <Button tone="ghost" icon={<Columns3 />} aria-expanded={open} onClick={() => setOpen(!open)}>
+                Columns
+            </Button>
+            {open && (
+                <div className="absolute top-full right-0 z-40 mt-1 w-52 animate-settle rounded-md border bg-card p-1 shadow-lg shadow-black/10">
+                    {picker.columns.map((column) => (
+                        <label
+                            key={column.key}
+                            className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-accent"
+                        >
+                            <input
+                                type="checkbox"
+                                checked={picker.shows(column.key)}
+                                onChange={() => picker.toggle(column.key)}
+                            />
+                            {column.label}
+                        </label>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
+export function InlineSelect({
+    label,
+    value,
+    choices,
+    onChange,
+    children,
+}: {
+    label: string;
+    value: string | null;
+    choices: Array<{ id: string; label: string }>;
+    onChange: (value: string) => void;
+    children: ReactNode;
+}) {
+    return (
+        <label className="group/inline relative -mx-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 whitespace-nowrap hover:bg-accent">
+            <span>{children}</span>
+            <ChevronDown className="size-3 shrink-0 text-muted-foreground opacity-0 group-hover/inline:opacity-100" />
+            <select
+                aria-label={label}
+                value={value ?? ''}
+                onChange={(event) => event.target.value && onChange(event.target.value)}
+                className="absolute inset-0 cursor-pointer opacity-0"
+            >
+                {value === null && <option value="">-</option>}
+                {choices.map((choice) => (
+                    <option key={choice.id} value={choice.id}>
+                        {choice.label}
+                    </option>
+                ))}
+            </select>
+        </label>
     );
 }
 

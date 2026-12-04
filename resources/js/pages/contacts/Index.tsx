@@ -10,9 +10,11 @@ import {
     Button,
     ButtonLink,
     ClearFilters,
+    ColumnsMenu,
     Combobox,
     Dialog,
     Empty,
+    InlineSelect,
     PageHeader,
     Pagination,
     RowActions,
@@ -21,10 +23,11 @@ import {
     Table,
     Td,
     Th,
+    useColumns,
     useListQuery,
 } from '@/components/ui';
 import { useOpenOnNew, useTenant } from '@/layouts';
-import { date, fullName } from '@/lib/format';
+import { count, date, fullName } from '@/lib/format';
 import type { Contact, ListExtras, Lookups, Paginated } from '@/types';
 
 interface Props {
@@ -41,6 +44,14 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
     const [editing, setEditing] = useState<Contact | null>(null);
     useOpenOnNew(() => setCreating(true));
     const { visit } = useListQuery();
+    const picker = useColumns('contacts', [
+        { key: 'organization', label: 'Works at' },
+        { key: 'email', label: 'Email' },
+        { key: 'phone', label: 'Phone' },
+        { key: 'owner', label: 'Owner' },
+        { key: 'created', label: 'Added' },
+    ]);
+    const shows = picker.shows;
     const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
 
     return (
@@ -78,6 +89,12 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
             </PageHeader>
             <div className="p-4 sm:p-6">
                 <div className="rounded-lg border bg-card">
+                    <div className="flex items-center justify-between gap-2 border-b px-4 py-1.5">
+                        <span className="figure text-xs text-muted-foreground">
+                            {count(contacts.total)} {contacts.total === 1 ? 'contact' : 'contacts'}
+                        </span>
+                        <ColumnsMenu picker={picker} />
+                    </div>
                     {contacts.data.length === 0 ? (
                         <Empty
                             title={
@@ -100,13 +117,15 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                         />
                                     </Th>
                                     <SortTh column="name">Name</SortTh>
-                                    <SortTh column="organization">Works at</SortTh>
-                                    <SortTh column="email">Email</SortTh>
-                                    <SortTh column="phone">Phone</SortTh>
-                                    <SortTh column="owner">Owner</SortTh>
-                                    <SortTh column="created" align="right" first="desc">
-                                        Added
-                                    </SortTh>
+                                    {shows('organization') && <SortTh column="organization">Works at</SortTh>}
+                                    {shows('email') && <SortTh column="email">Email</SortTh>}
+                                    {shows('phone') && <SortTh column="phone">Phone</SortTh>}
+                                    {shows('owner') && <SortTh column="owner">Owner</SortTh>}
+                                    {shows('created') && (
+                                        <SortTh column="created" align="right" first="desc">
+                                            Added
+                                        </SortTh>
+                                    )}
                                     <ActionsTh />
                                 </tr>
                             </thead>
@@ -120,7 +139,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                                 onChange={() => selection.toggle(contact.id)}
                                             />
                                         </Td>
-                                        <Td>
+                                        <Td className="min-w-56">
                                             <Link
                                                 href={`/contacts/${contact.id}`}
                                                 className="font-medium hover:text-primary"
@@ -134,20 +153,46 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                             )}
                                             <TagChips tags={extras.row_tags[contact.id]} />
                                         </Td>
-                                        <Td className="text-muted-foreground">
-                                            {contact.organization?.name ??
-                                                (tenant.partners ? contact.partner?.name : null) ??
-                                                '-'}
-                                        </Td>
-                                        <Td className="figure text-xs">{contact.email ?? '-'}</Td>
-                                        <Td className="figure text-xs">{contact.phone ?? '-'}</Td>
-                                        <Td>{contact.owner?.name ?? '-'}</Td>
-                                        <Td
-                                            align="right"
-                                            className="figure text-xs whitespace-nowrap text-muted-foreground"
-                                        >
-                                            {date(contact.created_at, tenant.timezone)}
-                                        </Td>
+                                        {shows('organization') && (
+                                            <Td className="text-muted-foreground">
+                                                {contact.organization?.name ??
+                                                    (tenant.partners ? contact.partner?.name : null) ??
+                                                    '-'}
+                                            </Td>
+                                        )}
+                                        {shows('email') && <Td className="figure text-xs">{contact.email ?? '-'}</Td>}
+                                        {shows('phone') && <Td className="figure text-xs">{contact.phone ?? '-'}</Td>}
+                                        {shows('owner') && (
+                                            <Td>
+                                                <InlineSelect
+                                                    label={`Owner of ${fullName(contact)}`}
+                                                    value={contact.owner_id}
+                                                    choices={lookups.members}
+                                                    onChange={(owner_id) =>
+                                                        router.post(
+                                                            '/bulk',
+                                                            {
+                                                                entity: 'contact',
+                                                                action: 'owner',
+                                                                ids: [contact.id],
+                                                                owner_id,
+                                                            },
+                                                            { preserveScroll: true },
+                                                        )
+                                                    }
+                                                >
+                                                    {contact.owner?.name ?? '-'}
+                                                </InlineSelect>
+                                            </Td>
+                                        )}
+                                        {shows('created') && (
+                                            <Td
+                                                align="right"
+                                                className="figure text-xs whitespace-nowrap text-muted-foreground"
+                                            >
+                                                {date(contact.created_at, tenant.timezone)}
+                                            </Td>
+                                        )}
                                         <ActionsTd>
                                             <RowActions
                                                 label={`Actions for ${fullName(contact)}`}
