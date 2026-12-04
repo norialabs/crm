@@ -423,5 +423,16 @@ func demoAutomations(ctx context.Context, workspaceID uuid.UUID, owner models.Us
 		}
 	}
 
+	agents := []models.Agent{
+		{Kind: models.AgentBrief, Name: "Morning brief", Cadence: models.CadenceWeekdays, RunHour: 7, Enabled: true},
+		{Kind: models.AgentHygiene, Name: "Data hygiene", Cadence: models.CadenceDaily, RunHour: 2, Enabled: true, OwnerID: &owner.ID},
+	}
+	for _, agent := range agents {
+		agent.WorkspaceID, agent.Currency = workspaceID, "USD"
+		if err := model.Create(ctx, &agent); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }

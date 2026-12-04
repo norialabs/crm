@@ -922,32 +922,30 @@ function Budget({ budget, disabled }: { budget: number | null; disabled: boolean
 
     return (
         <form
-            className="flex items-end gap-2"
+            className="space-y-1.5"
             onSubmit={(event) => {
                 event.preventDefault();
                 form.transform((data) => ({ budget: data.budget || null }));
                 form.put('/ai', { preserveScroll: true });
             }}
         >
-            <Field
-                label="Monthly AI budget in dollars"
-                error={form.errors.budget}
-                hint="Every AI feature stops for the month once spending reaches this. Leave empty for no cap."
-                className="flex-1"
-            >
-                <Input
-                    inputMode="decimal"
-                    disabled={disabled}
-                    value={form.data.budget}
-                    placeholder="25.00"
-                    onChange={(event) => form.setData('budget', event.target.value)}
-                />
-            </Field>
-            <FieldAction>
+            <div className="flex items-end gap-2">
+                <Field label="Monthly AI budget in dollars" error={form.errors.budget} className="w-48">
+                    <Input
+                        inputMode="decimal"
+                        disabled={disabled}
+                        value={form.data.budget}
+                        placeholder="No cap"
+                        onChange={(event) => form.setData('budget', event.target.value)}
+                    />
+                </Field>
                 <Button type="submit" disabled={disabled} loading={form.processing}>
                     Save
                 </Button>
-            </FieldAction>
+            </div>
+            <p className="text-xs text-muted-foreground">
+                Every AI feature stops for the month once spending reaches this. Leave empty for no cap.
+            </p>
         </form>
     );
 }

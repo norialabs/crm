@@ -292,7 +292,7 @@ function AgentRow({ agent, onEdit }: { agent: Agent; onEdit: () => void }) {
                 <div className="flex flex-wrap items-center gap-2">
                     <p className="text-sm font-medium">{agent.name}</p>
                     <Badge tone={agent.enabled ? 'success' : 'neutral'}>{agent.enabled ? 'On' : 'Off'}</Badge>
-                    {agent.kind !== 'custom' && <Badge tone="primary">Ready-made</Badge>}
+                    {agent.kind !== 'custom' && <Badge tone="primary">Standard</Badge>}
                 </div>
                 <p className="text-xs text-muted-foreground">
                     {agent.kind === 'custom' ? agent.instructions : agent.purpose}

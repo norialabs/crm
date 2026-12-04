@@ -467,13 +467,24 @@ func summarize(ctx context.Context, tenant tenancy.Tenant, entry tools.Tool, fie
 		if !ok || value == nil || fmt.Sprint(value) == "" {
 			continue
 		}
-		parts = append(parts, strings.ReplaceAll(key, "_", " ")+": "+clip(fmt.Sprint(value), 120))
+		parts = append(parts, strings.ReplaceAll(key, "_", " ")+": "+clip(readable(fmt.Sprint(value)), 120))
 	}
 	if len(parts) == 0 {
 		return entry.Title
 	}
 
 	return clip(entry.Title+" - "+strings.Join(parts, ", "), 512)
+}
+
+func readable(value string) string {
+	if moment, err := time.Parse("2006-01-02T15:04", value); err == nil {
+		return moment.Format("Mon 2 Jan, 15:04")
+	}
+	if day, err := time.Parse("2006-01-02", value); err == nil {
+		return day.Format("2 Jan 2006")
+	}
+
+	return value
 }
 
 func lookup(ctx context.Context, tenant tenancy.Tenant, table, label, raw string) string {

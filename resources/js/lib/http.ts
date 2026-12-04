@@ -81,6 +81,11 @@ export function runApproved(run: () => void) {
 }
 
 const unguarded = [
+    /^\/login(\/|$)/,
+    /^\/register$/,
+    /^\/forgot-password$/,
+    /^\/reset-password$/,
+    /^\/p\/[^/]+\/(login|login\/code|registrations)$/,
     /^\/logout$/,
     /^\/workspaces\/[^/]+\/switch$/,
     /^\/notifications\/[^/]+\/reading$/,
