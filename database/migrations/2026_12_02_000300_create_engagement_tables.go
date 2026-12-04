@@ -285,6 +285,7 @@ func createEngagementTables(ctx context.Context) error {
         channel varchar(16) NOT NULL,
         subject varchar(256),
         body text NOT NULL,
+        written_by_ai boolean NOT NULL DEFAULT false,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT sequence_steps_sequence_id_foreign FOREIGN KEY (workspace_id, sequence_id)

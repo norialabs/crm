@@ -14,12 +14,16 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/mail"
+	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
 	"app/agents"
 	"app/ai"
+	"app/automations"
 	"app/jobs"
+	"app/mails"
 	"app/models"
 	"app/tests"
 )
@@ -959,5 +963,166 @@ func TestTheAssistantChangesARecordAndCanPutItBack(t *testing.T) {
 	restored := findDeal()
 	if restored.ValueMinor != deal.ValueMinor || restored.ExpectedCloseOn != nil {
 		t.Errorf("undo must put the old value and close date back: %d %v", restored.ValueMinor, restored.ExpectedCloseOn)
+	}
+}
+
+func sequenceContact(t *testing.T, client *laraveltest.Client, workspace models.Workspace, name, phone string) models.Contact {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
+		email := strings.ToLower(name) + "@client.co.ke"
+		contact := models.Contact{WorkspaceID: workspace.ID, FirstName: name, Email: &email, Phone: &phone}
+		return contact, model.Create(ctx, &contact)
+	})
+}
+
+func enrollIn(t *testing.T, client *laraveltest.Client, owner models.User, workspace models.Workspace, sequence models.Sequence, contact models.Contact) models.SequenceEnrollment {
+	t.Helper()
+	page := tests.Path(workspace, "/contacts/"+contact.ID.String())
+	client.ActingAs(&owner).From(page).Post(tests.Path(workspace, "/sequences/"+sequence.ID.String()+"/enrollments"),
+		map[string][]string{"contact_id": {contact.ID.String()}}).AssertRedirectBack()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.SequenceEnrollment, error) {
+		return model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", workspace.ID).WhereEq("contact_id", contact.ID).First(ctx)
+	})
+}
+
+func enrollmentOf(t *testing.T, client *laraveltest.Client, workspace models.Workspace, contact models.Contact) models.SequenceEnrollment {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.SequenceEnrollment, error) {
+		return model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", workspace.ID).WhereEq("contact_id", contact.ID).First(ctx)
+	})
+}
+
+func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
+	client, fake := withRouter(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	page := tests.Path(workspace, "/settings/agents")
+	client.ActingAs(&owner).From(tests.Path(workspace, "/automations")).PostJSON(tests.Path(workspace, "/sequences"), map[string]any{
+		"name": "Demo follow-up", "active": true, "stop_on_reply": true,
+		"steps": []map[string]any{
+			{"wait_days": 0, "channel": "email", "body": "Thank them for the call and ask which date suits them for a demo", "written_by_ai": true},
+			{"wait_days": 2, "channel": "task", "subject": "Call them", "body": "See where they stand"},
+		},
+	}).AssertRedirectBack()
+	sequence := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Sequence, error) {
+		return model.Query[models.Sequence]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+
+	amani := sequenceContact(t, client, workspace, "Amani", "+254711000301")
+	enrollIn(t, client, owner, workspace, sequence, amani)
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if stopped := enrollmentOf(t, client, workspace, amani); stopped.Status != "stopped" || stopped.StoppedReason == nil || !strings.Contains(*stopped.StoppedReason, "follow-up writer is off") {
+		t.Fatalf("with the writer off the brief must never go out as the message: %s %v", stopped.Status, stopped.StoppedReason)
+	}
+
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/agents"), map[string]any{
+		"kind": "followup", "name": "Follow-up writer", "cadence": "daily", "enabled": true,
+	}).AssertRedirect(page)
+	baraka := sequenceContact(t, client, workspace, "Baraka", "+254711000302")
+	enrollIn(t, client, owner, workspace, sequence, baraka)
+	fake.replies = []any{fake.text(map[string]any{"subject": "Thanks for today, Baraka", "body": "Hi Baraka, thanks for the call. Would Tuesday or Thursday suit you for the demo?"})}
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	if prompt := fmt.Sprint(fake.requests[0]["messages"]); !strings.Contains(prompt, "which date suits them for a demo") || !strings.Contains(prompt, "Baraka") {
+		t.Errorf("the writer must follow the brief for this contact: %s", prompt)
+	}
+	if advanced := enrollmentOf(t, client, workspace, baraka); advanced.Status != "active" || advanced.StepPosition != 1 {
+		t.Errorf("enrollment = %s at %d, want active at the next step", advanced.Status, advanced.StepPosition)
+	}
+	emails.AssertQueuedTimes[mails.MessageEmail](0)
+	waiting := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AgentAction, error) {
+		return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).WhereEq("tool", "send_message").Get(ctx)
+	})
+	if len(waiting) != 1 || waiting[0].Status != models.ActionProposed || !strings.Contains(waiting[0].Summary, "Tuesday or Thursday") {
+		t.Fatalf("the written message waits for a confirm by default: %+v", waiting)
+	}
+
+	writer := agentNamed(t, client, workspace, models.AgentFollowUp)
+	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/agents/"+writer.ID.String()), map[string]any{
+		"kind": "followup", "name": "Follow-up writer", "cadence": "daily", "enabled": true, "applies_changes": true,
+	}).AssertRedirect(page)
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"sends_messages": true}).AssertRedirectBack()
+	chiku := sequenceContact(t, client, workspace, "Chiku", "+254711000303")
+	enrollIn(t, client, owner, workspace, sequence, chiku)
+	fake.replies = []any{fake.text(map[string]any{"subject": "Thanks, Chiku", "body": "Hi Chiku, which day suits you for the demo?"})}
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	emails.AssertQueued(func(m mails.MessageEmail, email mail.QueuedEmail) bool {
+		return m.Subject == "Thanks, Chiku" && email.HasTo("chiku@client.co.ke")
+	})
+}
+
+func TestTheFollowUpWriterReadsRepliesAndActsOnThem(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	secret := reachSecret(t, client, workspace)
+	page := tests.Path(workspace, "/settings/agents")
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/agents"), map[string]any{
+		"kind": "followup", "name": "Follow-up writer", "cadence": "daily", "enabled": true,
+	}).AssertRedirect(page)
+	client.ActingAs(&owner).From(tests.Path(workspace, "/automations")).PostJSON(tests.Path(workspace, "/sequences"), map[string]any{
+		"name": "Nurture", "active": true, "stop_on_reply": true,
+		"steps": []map[string]any{{"wait_days": 3, "channel": "task", "subject": "Call them", "body": "See where they stand"}},
+	}).AssertRedirectBack()
+	sequence := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Sequence, error) {
+		return model.Query[models.Sequence]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+
+	reply := func(id, from, text string, kind agents.ReplyKind) {
+		fake.replies = []any{
+			fake.text(map[string]any{"intent": "other", "sentiment": "neutral", "summary": text}),
+			fake.text(map[string]any{"kind": kind, "why": text}),
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"id": "evt_" + id, "type": "message.received", "created_at": client.Now(),
+			"data": map[string]any{"id": id, "channel": "whatsapp", "direction": "inbound", "from": from, "text": text},
+		})
+		timestamp := fmt.Sprint(client.Now().Unix())
+		client.WithHeader("Reach-Signature", "t="+timestamp+",v1="+jobs.Sign(secret, timestamp, string(payload))).
+			PostBody("/hooks/reach/"+workspace.ID.String(), "application/json", payload).AssertNoContent()
+	}
+
+	away := sequenceContact(t, client, workspace, "Dalia", "+254711000401")
+	enrollIn(t, client, owner, workspace, sequence, away)
+	reply("away-1", "+254711000401", "I am out of the office until next Monday.", agents.ReplyAway)
+	resumed := enrollmentOf(t, client, workspace, away)
+	if resumed.Status != "active" || resumed.NextRunAt == nil || resumed.NextRunAt.Before(client.Now().AddDate(0, 0, 6)) {
+		t.Errorf("an out-of-office reply resumes the sequence a week later: %s %v", resumed.Status, resumed.NextRunAt)
+	}
+
+	done := sequenceContact(t, client, workspace, "Ekon", "+254711000402")
+	enrollIn(t, client, owner, workspace, sequence, done)
+	reply("stop-1", "+254711000402", "Please do not message me again.", agents.ReplyStop)
+	if enrollmentOf(t, client, workspace, done).Status != "stopped" {
+		t.Error("asking to stop ends the sequence")
+	}
+	consents := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Consent, error) {
+		return model.Query[models.Consent]().WhereEq("workspace_id", workspace.ID).WhereEq("contact_id", done.ID).Get(ctx)
+	})
+	if len(consents) != 1 || consents[0].Status != "withdrawn" || consents[0].Channel != "whatsapp" {
+		t.Errorf("consents = %+v, want WhatsApp withdrawn", consents)
+	}
+
+	keen := sequenceContact(t, client, workspace, "Faraji", "+254711000403")
+	enrollIn(t, client, owner, workspace, sequence, keen)
+	reply("keen-1", "+254711000403", "Yes, send me the pricing.", agents.ReplyInterested)
+	suggested := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AgentAction, error) {
+		return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).WhereEq("tool", "create_task").Get(ctx)
+	})
+	if len(suggested) != 1 || !strings.Contains(suggested[0].Summary, "Reply to Faraji") || suggested[0].Status != models.ActionProposed {
+		t.Errorf("an interested reply suggests replying: %+v", suggested)
+	}
+	if review := fmt.Sprint(fake.requests[len(fake.requests)-1]["messages"]); !strings.Contains(review, "send me the pricing") {
+		t.Errorf("the review must read the reply: %s", review)
 	}
 }

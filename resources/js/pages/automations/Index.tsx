@@ -55,6 +55,7 @@ type Step = {
     channel: 'email' | 'whatsapp' | 'sms' | 'task';
     subject: string | null;
     body: string;
+    written_by_ai?: boolean;
 };
 
 interface Sequence {
@@ -922,7 +923,24 @@ function SequenceForm({ sequence, onDone }: { sequence: Sequence | null; onDone:
                             <X className="size-4" />
                         </Button>
                     </div>
-                    {(step.channel === 'email' || step.channel === 'task') && (
+                    {step.channel !== 'task' && (
+                        <label className="flex items-start gap-2 text-xs">
+                            <input
+                                type="checkbox"
+                                className="mt-0.5"
+                                checked={step.written_by_ai ?? false}
+                                onChange={(event) => setStep(index, { written_by_ai: event.target.checked })}
+                            />
+                            <span>
+                                The assistant writes this one for each contact
+                                <span className="block text-muted-foreground">
+                                    Describe what it should say; the follow-up writer agent turns it into a message from
+                                    the contact's history.
+                                </span>
+                            </span>
+                        </label>
+                    )}
+                    {(step.channel === 'task' || (step.channel === 'email' && !step.written_by_ai)) && (
                         <Input
                             placeholder={step.channel === 'task' ? 'Task' : 'Subject'}
                             value={step.subject ?? ''}
@@ -931,7 +949,11 @@ function SequenceForm({ sequence, onDone }: { sequence: Sequence | null; onDone:
                     )}
                     <Textarea
                         rows={3}
-                        placeholder="Message"
+                        placeholder={
+                            step.written_by_ai && step.channel !== 'task'
+                                ? 'What it should say, such as: thank them for the call and ask which date suits them for a demo'
+                                : 'Message'
+                        }
                         value={step.body}
                         onChange={(event) => setStep(index, { body: event.target.value })}
                     />

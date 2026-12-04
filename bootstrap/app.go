@@ -41,6 +41,7 @@ import (
 func Options() laravel.Options {
 	var proxies []string
 	automations.Assist = assistant.Assist
+	automations.WriteStep = agents.WriteStep
 	automations.Consented = outreachAllowed
 	tenancy.Unread = notifications.Unread
 

@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 
+	"app/agents"
 	"app/ai"
 	"app/automations"
 	"app/events"
@@ -27,6 +28,7 @@ var All = append(audits(),
 	laravel.Listen(DeliverWebhooks),
 	laravel.Listen(automations.Dispatch),
 	laravel.Listen(ai.QueueTriage),
+	laravel.Listen(agents.QueueReplyReview),
 	laravel.Listen(QueueCalendarPush),
 	laravel.Listen(NotifyPeople),
 )

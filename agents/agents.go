@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"go.laravel.com/queue"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/ai"
 	"app/events"
 	"app/handlers/accounts"
@@ -509,7 +511,7 @@ func clip(text string, limit int) string {
 	return string(runes[:limit-3]) + "..."
 }
 
-var Jobs = []any{RunJob{}, PrepJob{}}
+var Jobs = []any{RunJob{}, PrepJob{}, ReplyJob{}}
 
 type RunJob struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
@@ -1200,4 +1202,265 @@ func suggestCheckIns(ctx context.Context, tenant tenancy.Tenant, rules policy, t
 	}
 
 	return len(deals), nil
+}
+
+func followUpAgent(ctx context.Context, workspaceID uuid.UUID) (models.Agent, bool, error) {
+	if ai.Ready(ctx, workspaceID) != nil {
+		return models.Agent{}, false, nil
+	}
+	agent, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.Agent, error) {
+		return model.Query[models.Agent]().WhereEq("workspace_id", workspaceID).WhereEq("kind", models.AgentFollowUp).
+			WhereEq("enabled", true).Scope(models.LiveAgents).First(ctx)
+	})
+	if db.IsNotFound(err) {
+		return agent, false, nil
+	}
+
+	return agent, err == nil, err
+}
+
+type Written struct {
+	Subject string `json:"subject" jsonschema:"description=A short email subject\\, or empty for WhatsApp and SMS"`
+	Body    string `json:"body" jsonschema:"description=The message itself\\, plain text\\, ready to send"`
+}
+
+func WriteStep(ctx context.Context, enrollment models.SequenceEnrollment, sequence models.Sequence, step models.SequenceStep) (string, error) {
+	ctx = tenancy.Without(ctx)
+	agent, on, err := followUpAgent(ctx, enrollment.WorkspaceID)
+	if err != nil {
+		return "", err
+	}
+	if !on {
+		return "The follow-up writer is off, and this step is written by it.", nil
+	}
+	workspace, err := model.Find[models.Workspace](ctx, enrollment.WorkspaceID)
+	if err != nil {
+		return "", err
+	}
+	started := date.Now(ctx)
+	tenant, user, err := tenancy.Member(ctx, workspace.ID, enrollment.EnrollerID)
+	if err != nil {
+		return "The person who enrolled them left the workspace.", nil
+	}
+	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
+
+	about, err := ai.Brief(acting, tenant, models.EntityContact, enrollment.ContactID)
+	if err != nil {
+		return "The contact is gone.", nil
+	}
+	if enrollment.DealID != nil {
+		if deal, err := ai.Brief(acting, tenant, models.EntityDeal, *enrollment.DealID); err == nil {
+			about += "\n\n" + deal
+		}
+	}
+
+	written, err := ai.Structured[Written](acting, ai.Call{
+		WorkspaceID: workspace.ID,
+		UserID:      &user.ID,
+		Feature:     "follow_up",
+		System: fmt.Sprintf(`Write step %d of the sequence %q, from %s to this contact, by %s. Follow the step's brief exactly.
+Write as %s would: short, warm and specific to this contact's history, with no placeholders and no sign-off beyond their first name.
+%s`, step.Position+1, sequence.Name, user.Name, step.Channel, firstName(user.Name), agent.Instructions),
+		Prompt:              "Brief for this step: " + step.Body + "\n\n" + about,
+		AgentID:             &agent.ID,
+		AgentBudgetMinor:    agent.BudgetMinor,
+		AgentBudgetCurrency: agent.Currency,
+	})
+	if errors.Is(err, ai.ErrOverBudget) {
+		return "The follow-up writer's budget is spent for the month.", finish(ctx, workspace, agent, &user.ID, models.RunSkipped, "", err, 0, 0, started)
+	}
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(written.Body) == "" {
+		return "The follow-up writer returned an empty message.", nil
+	}
+
+	arguments := map[string]any{"entity": models.EntityContact, "id": enrollment.ContactID, "channel": step.Channel, "body": written.Body}
+	if step.Channel == string(models.ChannelEmail) {
+		arguments["subject"] = cmp.Or(strings.TrimSpace(written.Subject), sequence.Name)
+	}
+	var taken []models.AgentAction
+	rules := policy{sends: workspace.AISendsMessages && agent.AppliesChanges, agentID: &agent.ID}
+	if err := suggest(acting, tenant, "send_message", arguments, rules, &taken); err != nil {
+		return "", err
+	}
+	proposed, applied := counted(taken)
+	if len(taken) == 1 && taken[0].Status == models.ActionFailed {
+		return clip(cmp.Or(valueOf(taken[0].Error), "The message could not be sent."), 256), nil
+	}
+
+	summary := fmt.Sprintf("Wrote step %d of %s.", step.Position+1, sequence.Name)
+	if err := finish(ctx, workspace, agent, &user.ID, models.RunDone, summary, nil, proposed, applied, started); err != nil {
+		return "", err
+	}
+	if proposed == 0 {
+		return "", nil
+	}
+
+	return "", notifications.Deliver(ctx, workspace, user, notifications.KindAgentReport, notifications.Notice{
+		Title: "A follow-up waits for you", Body: taken[0].Summary, Path: "/suggestions",
+	})
+}
+
+type ReplyJob struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	MessageID   uuid.UUID `json:"message_id"`
+}
+
+func (ReplyJob) JobName() string { return "agents.reply" }
+
+func (j ReplyJob) Handle(ctx context.Context) error {
+	return ReviewReply(tenancy.Without(ctx), j.WorkspaceID, j.MessageID)
+}
+
+func QueueReplyReview(ctx context.Context, e events.Happened) error {
+	if e.Type != "message.received" {
+		return nil
+	}
+	if _, on, err := followUpAgent(tenancy.Without(ctx), e.WorkspaceID); err != nil || !on {
+		return err
+	}
+	_, err := queue.Dispatch(ctx, ReplyJob{WorkspaceID: e.WorkspaceID, MessageID: e.RecordID})
+
+	return err
+}
+
+type ReplyKind string
+
+const (
+	ReplyInterested  ReplyKind = "interested"
+	ReplyNotNow      ReplyKind = "not_now"
+	ReplyWrongPerson ReplyKind = "wrong_person"
+	ReplyStop        ReplyKind = "unsubscribe"
+	ReplyAway        ReplyKind = "out_of_office"
+	ReplyOther       ReplyKind = "other"
+)
+
+type Reading struct {
+	Kind ReplyKind `json:"kind" jsonschema:"enum=interested,enum=not_now,enum=wrong_person,enum=unsubscribe,enum=out_of_office,enum=other"`
+	Why  string    `json:"why" jsonschema:"description=One short sentence on what they said"`
+}
+
+func ReviewReply(ctx context.Context, workspaceID, messageID uuid.UUID) error {
+	agent, on, err := followUpAgent(ctx, workspaceID)
+	if err != nil || !on {
+		return err
+	}
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+
+	type found struct {
+		message     models.Message
+		enrollments []models.SequenceEnrollment
+	}
+	loaded, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (found, error) {
+		message, err := model.Query[models.Message]().WhereEq("workspace_id", workspaceID).WhereEq("id", messageID).First(ctx)
+		if err != nil || message.ContactID == nil {
+			return found{message: message}, err
+		}
+		enrollments, err := model.Query[models.SequenceEnrollment]().With("contact", "sequence").
+			WhereEq("workspace_id", workspaceID).WhereEq("contact_id", *message.ContactID).
+			WhereEq("status", "stopped").WhereEq("stopped_reason", "They replied.").
+			WhereGe("updated_at", date.Now(ctx).Add(-30*time.Minute)).OrderBy("id").Get(ctx)
+		return found{message: message, enrollments: enrollments}, err
+	})
+	if err != nil || len(loaded.enrollments) == 0 {
+		return err
+	}
+	enrolled := loaded.enrollments[0]
+	started := date.Now(ctx)
+	tenant, user, err := tenancy.Member(ctx, workspaceID, enrolled.EnrollerID)
+	if err != nil {
+		return nil
+	}
+	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
+
+	reading, err := ai.Structured[Reading](acting, ai.Call{
+		WorkspaceID:         workspaceID,
+		UserID:              &user.ID,
+		Feature:             "reply_review",
+		Tier:                ai.TierQuick,
+		System:              "A contact replied to a follow-up sequence. Say what kind of reply it is.",
+		Prompt:              clip(cmp.Or(valueOf(loaded.message.BodyText), valueOf(loaded.message.Snippet)), 4000),
+		AgentID:             &agent.ID,
+		AgentBudgetMinor:    agent.BudgetMinor,
+		AgentBudgetCurrency: agent.Currency,
+	})
+	if errors.Is(err, ai.ErrOverBudget) {
+		return finish(ctx, workspace, agent, &user.ID, models.RunSkipped, "", err, 0, 0, started)
+	}
+	if err != nil {
+		return err
+	}
+
+	name := "them"
+	if enrolled.Contact != nil {
+		name = enrolled.Contact.FullName()
+	}
+	zone, err := time.LoadLocation(tenant.Timezone)
+	if err != nil {
+		zone = time.UTC
+	}
+	at := func(days int) string {
+		day := date.Now(ctx).In(zone).AddDate(0, 0, days)
+		return time.Date(day.Year(), day.Month(), day.Day(), 9, 0, 0, 0, zone).Format("2006-01-02T15:04")
+	}
+	task := func(subject string, days int) map[string]any {
+		return map[string]any{"subject": subject, "body": reading.Why, "due": at(days), "entity": models.EntityContact, "id": *loaded.message.ContactID}
+	}
+
+	var taken []models.AgentAction
+	rules := policy{changes: workspace.AIAppliesChanges && agent.AppliesChanges, agentID: &agent.ID}
+	switch reading.Kind {
+	case ReplyAway:
+		err = tenancy.Run(acting, workspaceID, func(ctx context.Context) error {
+			for _, enrollment := range loaded.enrollments {
+				if err := model.Update(ctx, &enrollment, db.Values{"status": "active", "stopped_reason": nil, "next_run_at": date.Now(ctx).AddDate(0, 0, 7)}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	case ReplyStop:
+		err = tenancy.Run(acting, workspaceID, func(ctx context.Context) error {
+			latest, err := actions.LatestConsent(ctx, workspaceID, *loaded.message.ContactID, string(loaded.message.Channel))
+			if err != nil || latest != nil && latest.Status == "withdrawn" {
+				return err
+			}
+			return actions.RecordConsent(ctx, models.Consent{
+				WorkspaceID: workspaceID, ContactID: *loaded.message.ContactID, Channel: string(loaded.message.Channel),
+				Status: "withdrawn", Basis: "consent", Source: "Asked to stop, read by the assistant", Note: &reading.Why,
+			})
+		})
+	case ReplyInterested:
+		err = suggest(acting, tenant, "create_task", task("Reply to "+name+": they are interested", 0), rules, &taken)
+	case ReplyNotNow:
+		err = suggest(acting, tenant, "create_task", task("Check back with "+name, 30), rules, &taken)
+	case ReplyWrongPerson:
+		err = suggest(acting, tenant, "create_task", task("Find the right person to talk to instead of "+name, 1), rules, &taken)
+	}
+	if err != nil {
+		return err
+	}
+
+	proposed, applied := counted(taken)
+
+	return finish(ctx, workspace, agent, &user.ID, models.RunDone, fmt.Sprintf("%s replied (%s): %s", name, strings.ReplaceAll(string(reading.Kind), "_", " "), reading.Why), nil, proposed, applied, started)
+}
+
+func firstName(name string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(name), " ")
+
+	return first
+}
+
+func valueOf(text *string) string {
+	if text == nil {
+		return ""
+	}
+
+	return *text
 }

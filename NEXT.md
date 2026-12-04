@@ -118,8 +118,10 @@ two approval switches, a model for quick work beside the one for reasoning, and 
 Agents (`agents/`, Settings, Agents) run on a schedule (`agents:run` every five minutes) as their
 owner, each with a monthly budget and a run history: the morning brief per person, meeting prep
 thirty minutes ahead (`meetings:prep`), the hygiene agent (duplicates, enrichment, quiet deals, each
-suggested once) and custom agents from plain instructions. Cmd-K sends a typed request straight to
-the assistant. Still to build: the follow-up writer inside sequences, and evals.
+suggested once) and custom agents from plain instructions. The follow-up writer drafts sequence
+steps marked for it per contact (sent or proposed by the approval switches) and reads replies: out
+of office resumes in a week, asking to stop records the opt-out, interest and wrong-person replies
+suggest a task. Cmd-K sends a typed request straight to the assistant. Still to build: evals.
 
 One agent runtime, used everywhere. An agent has instructions, tools, a trigger (asked, an event,
 a schedule) and an approval mode per kind of action (suggest, ask, do). Its tools are the typed

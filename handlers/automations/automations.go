@@ -259,17 +259,18 @@ func Destroy(r *web.Request) *web.Response {
 }
 
 type StepInput struct {
-	WaitDays int32   `json:"wait_days"`
-	Channel  string  `json:"channel"`
-	Subject  *string `json:"subject"`
-	Body     string  `json:"body"`
+	WaitDays    int32   `json:"wait_days"`
+	Channel     string  `json:"channel"`
+	Subject     *string `json:"subject"`
+	Body        string  `json:"body"`
+	WrittenByAI bool    `json:"written_by_ai"`
 }
 
 func (f *StepInput) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.WaitDays, rule.Min(0), rule.Max(365)),
 		rule.Field(&f.Channel, rule.Required, rule.In("email", "whatsapp", "sms", "task")),
-		rule.Field(&f.Subject, rule.When(f.Channel == "email", rule.Required), rule.Max(256)),
+		rule.Field(&f.Subject, rule.When(f.Channel == "email" && !f.WrittenByAI, rule.Required), rule.Max(256)),
 		rule.Field(&f.Body, rule.Required, rule.Max(20000)),
 	)
 }
@@ -532,6 +533,7 @@ func replaceSequenceSteps(ctx context.Context, tenant tenancy.Tenant, sequence m
 		step := models.SequenceStep{
 			WorkspaceID: tenant.WorkspaceID, SequenceID: sequence.ID, Position: int32(position),
 			WaitDays: input.WaitDays, Channel: input.Channel, Subject: input.Subject, Body: input.Body,
+			WrittenByAI: input.WrittenByAI && input.Channel != "task",
 		}
 		if err := model.Create(ctx, &step); err != nil {
 			return err

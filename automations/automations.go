@@ -500,6 +500,10 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 	return fmt.Errorf("unknown action %s", action.Kind)
 }
 
+var WriteStep = func(ctx context.Context, enrollment models.SequenceEnrollment, sequence models.Sequence, step models.SequenceStep) (string, error) {
+	return "The follow-up writer is off, and this step is written by it.", nil
+}
+
 var Assist = func(ctx context.Context, automation models.Automation, action models.AutomationAction, subject Subject) error {
 	return errors.New("AI actions are not available")
 }
@@ -654,7 +658,18 @@ func advance(ctx context.Context, enrollment models.SequenceEnrollment) error {
 	}
 
 	var stepErr error
-	if step.Channel == "task" {
+	if step.WrittenByAI && step.Channel != "task" {
+		if !consented(ctx, workspaceID, enrollment.ContactID, models.Channel(step.Channel)) {
+			return finish("stopped", "The contact opted out of "+step.Channel+".")
+		}
+		reason, err := WriteStep(ctx, enrollment, sequence, step)
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			return finish("stopped", reason)
+		}
+	} else if step.Channel == "task" {
 		stepErr = tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
 			due := date.Now(ctx)
 			task := models.Activity{
