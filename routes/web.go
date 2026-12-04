@@ -240,6 +240,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/notifications/reading", notificationhandlers.ReadAll)
 	route.Post("/notifications/{notification}/reading", notificationhandlers.Read)
 	route.Put("/notification-preferences", notificationhandlers.UpdatePreference)
+	route.Put("/text-alerts", notificationhandlers.UpdateTextAlerts)
 	route.Post("/records/{entity}/{record}/messages", messages.Store)
 	route.Get("/mailboxes/{provider}/connect", messages.Connect)
 	route.Post("/mailboxes/{mailbox}/sync", messages.SyncNow)

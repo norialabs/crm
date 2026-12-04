@@ -114,6 +114,8 @@ type NotificationPreference struct {
 	Kind        string    `json:"kind"`
 	InApp       bool      `json:"in_app" db:"in_app"`
 	Email       bool      `json:"email"`
+	SMS         bool      `json:"sms" db:"sms,default"`
+	WhatsApp    bool      `json:"whatsapp" db:"whatsapp,default"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }

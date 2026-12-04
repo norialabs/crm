@@ -20,6 +20,8 @@ import (
 	"app/mails"
 	"app/models"
 	"app/money"
+	"app/reach"
+	"app/services"
 	"app/telegram"
 	"app/tenancy"
 )
@@ -825,27 +827,52 @@ type KindInfo struct {
 	Label       string `json:"label"`
 	OffersInApp bool   `json:"offers_in_app"`
 	OffersEmail bool   `json:"offers_email"`
+	OffersText  bool   `json:"offers_text"`
 	inApp       bool
 	email       bool
 }
 
 var Kinds = []KindInfo{
-	{Kind: KindDealAssigned, Label: "A deal is handed to you", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
-	{Kind: KindDealWon, Label: "A deal is won", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
-	{Kind: KindDealStalled, Label: "Your deal goes quiet in its stage", OffersInApp: true, OffersEmail: true, inApp: true},
-	{Kind: KindTaskOverdue, Label: "Your task is overdue", OffersInApp: true, OffersEmail: true, inApp: true},
-	{Kind: KindQuoteAnswered, Label: "A quote is accepted or declined", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
-	{Kind: KindCommissionApproval, Label: "Commission waits for approval", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
-	{Kind: KindMemberJoined, Label: "Someone you invited joins", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
-	{Kind: KindMention, Label: "Someone mentions you", OffersInApp: true, OffersEmail: true, inApp: true, email: true},
-	{Kind: KindBooking, Label: "Someone books, moves or cancels time with you", OffersInApp: true, OffersEmail: true, inApp: true},
+	{Kind: KindDealAssigned, Label: "A deal is handed to you", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
+	{Kind: KindDealWon, Label: "A deal is won", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
+	{Kind: KindDealStalled, Label: "Your deal goes quiet in its stage", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
+	{Kind: KindTaskOverdue, Label: "Your task is overdue", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
+	{Kind: KindQuoteAnswered, Label: "A quote is accepted or declined", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
+	{Kind: KindCommissionApproval, Label: "Commission waits for approval", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
+	{Kind: KindMemberJoined, Label: "Someone you invited joins", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
+	{Kind: KindMention, Label: "Someone mentions you", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
+	{Kind: KindBooking, Label: "Someone books, moves or cancels time with you", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
 	{Kind: KindTaskDigest, Label: "Morning list of your tasks", OffersEmail: true, email: true},
 }
 
 type Preference struct {
 	KindInfo
-	InApp bool `json:"in_app"`
-	Email bool `json:"email"`
+	InApp    bool `json:"in_app"`
+	Email    bool `json:"email"`
+	SMS      bool `json:"sms"`
+	WhatsApp bool `json:"whatsapp"`
+}
+
+type Choice struct {
+	InApp, Email, SMS, WhatsApp bool
+}
+
+type TextChannels struct {
+	SMS      bool `json:"sms"`
+	WhatsApp bool `json:"whatsapp"`
+}
+
+func TextChannelsFor(ctx context.Context, workspace models.Workspace, user models.User) TextChannels {
+	hasPhone := user.Phone != nil && *user.Phone != ""
+
+	return TextChannels{
+		SMS:      workspace.SMSAlerts && hasPhone,
+		WhatsApp: workspace.WhatsAppAlerts && hasPhone && WhatsAppReady(ctx),
+	}
+}
+
+func WhatsAppReady(ctx context.Context) bool {
+	return services.From(ctx).Reach.AlertTemplate != ""
 }
 
 type Notice struct {
@@ -881,6 +908,8 @@ func PreferencesOf(ctx context.Context, workspaceID, userID uuid.UUID) ([]Prefer
 			if Kind(saved.Kind) == info.Kind {
 				preference.InApp = saved.InApp && info.OffersInApp
 				preference.Email = saved.Email && info.OffersEmail
+				preference.SMS = saved.SMS && info.OffersText
+				preference.WhatsApp = saved.WhatsApp && info.OffersText
 			}
 		}
 		preferences = append(preferences, preference)
@@ -903,24 +932,32 @@ func preferenceFor(ctx context.Context, workspaceID, userID uuid.UUID, kind Kind
 	return Preference{}, fmt.Errorf("unknown notification kind %s", kind)
 }
 
-func SavePreference(ctx context.Context, workspaceID, userID uuid.UUID, kind Kind, inApp, email bool) error {
+func SavePreference(ctx context.Context, workspaceID, userID uuid.UUID, kind Kind, choice Choice) error {
 	info, ok := kindInfo(kind)
 	if !ok {
 		return fmt.Errorf("unknown notification kind %s", kind)
 	}
-	inApp, email = inApp && info.OffersInApp, email && info.OffersEmail
+	values := db.Values{
+		"in_app":   choice.InApp && info.OffersInApp,
+		"email":    choice.Email && info.OffersEmail,
+		"sms":      choice.SMS && info.OffersText,
+		"whatsapp": choice.WhatsApp && info.OffersText,
+	}
 
 	return tenancy.Run(tenancy.Without(ctx), workspaceID, func(ctx context.Context) error {
 		saved, err := model.Query[models.NotificationPreference]().
 			WhereEq("workspace_id", workspaceID).WhereEq("user_id", userID).WhereEq("kind", string(kind)).First(ctx)
 		if err == nil {
-			return model.Update(ctx, &saved, db.Values{"in_app": inApp, "email": email})
+			return model.Update(ctx, &saved, values)
 		}
 		if !db.IsNotFound(err) {
 			return err
 		}
 
-		saved = models.NotificationPreference{WorkspaceID: workspaceID, UserID: userID, Kind: string(kind), InApp: inApp, Email: email}
+		saved = models.NotificationPreference{
+			WorkspaceID: workspaceID, UserID: userID, Kind: string(kind),
+			InApp: values["in_app"].(bool), Email: values["email"].(bool), SMS: values["sms"].(bool), WhatsApp: values["whatsapp"].(bool),
+		}
 
 		return model.Create(ctx, &saved)
 	})
@@ -946,16 +983,45 @@ func notify(ctx context.Context, workspace models.Workspace, user models.User, k
 		}
 	}
 
-	if !preference.Email {
-		return nil
-	}
-	if email == nil {
-		email = mails.NoticeEmail{
-			Name: firstName(user.Name), Title: notice.Title, Body: notice.Body, Workspace: workspace.Name, URL: link(ctx, workspace, notice.Path),
+	if preference.Email {
+		if email == nil {
+			email = mails.NoticeEmail{
+				Name: firstName(user.Name), Title: notice.Title, Body: notice.Body, Workspace: workspace.Name, URL: link(ctx, workspace, notice.Path),
+			}
+		}
+		if err := mail.To(recipient(user)).Queue(ctx, email); err != nil {
+			return err
 		}
 	}
 
-	return mail.To(recipient(user)).Queue(ctx, email)
+	return text(ctx, workspace, user, preference, notice)
+}
+
+func text(ctx context.Context, workspace models.Workspace, user models.User, preference Preference, notice Notice) error {
+	channels := TextChannelsFor(ctx, workspace, user)
+	url := link(ctx, workspace, notice.Path)
+	details := cmp.Or(clip(notice.Body, 200), notice.Title)
+
+	if preference.SMS && channels.SMS {
+		message := workspace.Name + ": " + notice.Title
+		if notice.Body != "" {
+			message += " - " + clip(notice.Body, 200)
+		}
+		if err := reach.Queue(ctx, reach.SMS(ctx, *user.Phone, message+"\n"+url, "notify:"+uuid.NewV7().String())); err != nil {
+			return err
+		}
+	}
+
+	if preference.WhatsApp && channels.WhatsApp {
+		settings := services.From(ctx).Reach
+		parameters := []string{workspace.Name + ": " + notice.Title, details, url}
+		outgoing := reach.WhatsAppTemplate(ctx, *user.Phone, settings.AlertTemplate, settings.AlertLanguage, parameters, "notify:"+uuid.NewV7().String())
+		if err := reach.Queue(ctx, outgoing); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 type Seat struct {

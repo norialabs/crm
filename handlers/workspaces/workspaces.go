@@ -358,6 +358,7 @@ func ShowSettings(r *web.Request) *web.Response {
 		"messaging": map[string]any{
 			"reach_hook":       config.From(r).App.URL + "/hooks/reach/" + workspace.ID.String(),
 			"has_reach_secret": workspace.ReachSigningSecret != nil,
+			"whatsapp_ready":   notifications.WhatsAppReady(r),
 		},
 		"workspace":   workspace,
 		"members":     members,

@@ -66,6 +66,8 @@ export interface Workspace {
     telegram_automations_topic?: number | null;
     tax_bps?: number;
     quote_terms?: string | null;
+    sms_alerts?: boolean;
+    whatsapp_alerts?: boolean;
 }
 
 export interface PipelineStage {

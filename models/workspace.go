@@ -29,6 +29,8 @@ type Workspace struct {
 	AIModel              *string                  `json:"ai_model" db:"ai_model"`
 	MessageRetentionDays *int32                   `json:"message_retention_days"`
 	OutreachNeedsConsent bool                     `json:"outreach_needs_consent" db:",default"`
+	SMSAlerts            bool                     `json:"sms_alerts" db:"sms_alerts,default"`
+	WhatsAppAlerts       bool                     `json:"whatsapp_alerts" db:"whatsapp_alerts,default"`
 	DeletionRequestedAt  *time.Time               `json:"deletion_requested_at"`
 	SuspendedAt          *time.Time               `json:"suspended_at"`
 	CreatedAt            time.Time                `json:"created_at"`

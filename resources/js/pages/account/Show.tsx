@@ -46,6 +46,7 @@ interface Props {
     mailboxes: MailboxConnection[];
     mailbox_providers: Record<string, boolean>;
     notifications: NotificationPreference[];
+    text_channels: TextChannels;
     booking: BookingConnection | null;
 }
 
@@ -59,6 +60,7 @@ export default function Account({
     mailboxes,
     mailbox_providers,
     notifications,
+    text_channels,
     booking,
 }: Props) {
     const tenant = useTenant();
@@ -173,7 +175,7 @@ export default function Account({
                 <TwoFactorPanel security={security} path={path} />
                 <PasskeysPanel security={security} path={path} />
                 <SessionsPanel security={security} path={path} />
-                <NotificationsPanel preferences={notifications} />
+                <NotificationsPanel preferences={notifications} channels={text_channels} />
                 <DeleteAccount path={path} />
             </div>
         </>
@@ -185,20 +187,45 @@ interface NotificationPreference {
     label: string;
     offers_in_app: boolean;
     offers_email: boolean;
+    offers_text: boolean;
     in_app: boolean;
     email: boolean;
+    sms: boolean;
+    whatsapp: boolean;
 }
 
-function NotificationsPanel({ preferences }: { preferences: NotificationPreference[] }) {
+interface TextChannels {
+    sms: boolean;
+    whatsapp: boolean;
+}
+
+function NotificationsPanel({
+    preferences,
+    channels,
+}: {
+    preferences: NotificationPreference[];
+    channels: TextChannels;
+}) {
     const save = (
         preference: NotificationPreference,
-        change: Partial<Pick<NotificationPreference, 'in_app' | 'email'>>,
+        change: Partial<Pick<NotificationPreference, 'in_app' | 'email' | 'sms' | 'whatsapp'>>,
     ) =>
         router.put(
             '/notification-preferences',
-            { kind: preference.kind, in_app: preference.in_app, email: preference.email, ...change },
+            {
+                kind: preference.kind,
+                in_app: preference.in_app,
+                email: preference.email,
+                sms: preference.sms,
+                whatsapp: preference.whatsapp,
+                ...change,
+            },
             { preserveScroll: true },
         );
+    const texts = [
+        { key: 'sms', label: 'SMS', on: channels.sms },
+        { key: 'whatsapp', label: 'WhatsApp', on: channels.whatsapp },
+    ] as const;
 
     return (
         <Panel title="Notifications" note="For this workspace" flush>
@@ -208,6 +235,14 @@ function NotificationsPanel({ preferences }: { preferences: NotificationPreferen
                         <Th>When</Th>
                         <Th align="right">In the app</Th>
                         <Th align="right">Email</Th>
+                        {texts.map(
+                            (text) =>
+                                text.on && (
+                                    <Th key={text.key} align="right">
+                                        {text.label}
+                                    </Th>
+                                ),
+                        )}
                     </tr>
                 </thead>
                 <tbody>
@@ -234,6 +269,23 @@ function NotificationsPanel({ preferences }: { preferences: NotificationPreferen
                                     />
                                 )}
                             </Td>
+                            {texts.map(
+                                (text) =>
+                                    text.on && (
+                                        <Td key={text.key} align="right">
+                                            {preference.offers_text && (
+                                                <input
+                                                    type="checkbox"
+                                                    aria-label={`${preference.label} by ${text.label}`}
+                                                    checked={preference[text.key]}
+                                                    onChange={(event) =>
+                                                        save(preference, { [text.key]: event.target.checked })
+                                                    }
+                                                />
+                                            )}
+                                        </Td>
+                                    ),
+                            )}
                         </tr>
                     ))}
                 </tbody>

@@ -36,6 +36,8 @@ type Reach struct {
 	SMSSender      string
 	TelegramSender string
 	WhatsAppSender string
+	AlertTemplate  string
+	AlertLanguage  string
 	SigninFallback string
 }
 
@@ -59,6 +61,8 @@ func New(env *config.Env, app *laravel.App) Services {
 			SMSSender:      env.String("REACH_SMS_SENDER", ""),
 			TelegramSender: env.String("REACH_TELEGRAM_SENDER", ""),
 			WhatsAppSender: env.String("REACH_WHATSAPP_SENDER", ""),
+			AlertTemplate:  env.String("REACH_WHATSAPP_ALERT_TEMPLATE", ""),
+			AlertLanguage:  env.String("REACH_WHATSAPP_ALERT_LANGUAGE", "en"),
 			SigninFallback: env.String("MAIL_SIGNIN_FALLBACK", ""),
 		},
 		Mailboxes: Mailboxes{

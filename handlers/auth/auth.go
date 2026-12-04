@@ -653,6 +653,10 @@ func ShowAccount(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	workspace, err := model.Find[models.Workspace](r, tenant.WorkspaceID)
+	if err != nil {
+		return web.Fail(err)
+	}
 	preferences, err := notifications.PreferencesOf(r, tenant.WorkspaceID, user.ID)
 	if err != nil {
 		return web.Fail(err)
@@ -687,6 +691,7 @@ func ShowAccount(r *web.Request) *web.Response {
 		"path":          tenant.Path("/account"),
 		"security":      security,
 		"notifications": preferences,
+		"text_channels": notifications.TextChannelsFor(r, workspace, *current),
 		"booking":       booking,
 	})
 }

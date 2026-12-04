@@ -43,7 +43,7 @@ interface Props {
     workspace: Workspace;
     members: Member[];
     invitations: Invitation[];
-    messaging: { reach_hook: string; has_reach_secret: boolean };
+    messaging: { reach_hook: string; has_reach_secret: boolean; whatsapp_ready: boolean };
     ai: {
         configured: boolean;
         enabled: boolean;
@@ -241,6 +241,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                     </form>
                 </Panel>
 
+                <TextAlerts workspace={workspace} whatsappReady={messaging.whatsapp_ready} canManage={canManage} />
                 {canManage && <QuoteDefaults workspace={workspace} />}
                 {canManage && <Messaging messaging={messaging} />}
                 {canManage && <Assistant ai={ai} />}
@@ -435,6 +436,59 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                 {tenant.role === 'owner' && <DeleteWorkspace name={tenant.name} />}
             </div>
         </>
+    );
+}
+
+function TextAlerts({
+    workspace,
+    whatsappReady,
+    canManage,
+}: {
+    workspace: Workspace;
+    whatsappReady: boolean;
+    canManage: boolean;
+}) {
+    const toggle = (channel: 'sms' | 'whatsapp', on: boolean) =>
+        router.put('/text-alerts', { [channel]: on }, { preserveScroll: true });
+
+    return (
+        <Panel title="Text alerts" note="Off unless turned on here; each person then picks theirs under Your account">
+            <div className="space-y-3">
+                <label className="flex items-start gap-3 text-sm">
+                    <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={!!workspace.sms_alerts}
+                        disabled={!canManage}
+                        onChange={(event) => toggle('sms', event.target.checked)}
+                    />
+                    <span>
+                        <span className="font-medium">SMS</span>
+                        <span className="block text-xs text-muted-foreground">
+                            Members with a phone on their account can get their notifications by SMS. Each message is
+                            billed through Reach.
+                        </span>
+                    </span>
+                </label>
+                <label className="flex items-start gap-3 text-sm">
+                    <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={!!workspace.whatsapp_alerts}
+                        disabled={!canManage || (!whatsappReady && !workspace.whatsapp_alerts)}
+                        onChange={(event) => toggle('whatsapp', event.target.checked)}
+                    />
+                    <span>
+                        <span className="font-medium">WhatsApp</span>
+                        <span className="block text-xs text-muted-foreground">
+                            {whatsappReady
+                                ? 'Sent with the approved alert template, so it reaches people who have not written in.'
+                                : 'Needs an approved WhatsApp template, set as REACH_WHATSAPP_ALERT_TEMPLATE, before it can be turned on.'}
+                        </span>
+                    </span>
+                </label>
+            </div>
+        </Panel>
     );
 }
 
