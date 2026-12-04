@@ -6,6 +6,7 @@ import {
     ArrowUpDown,
     Check,
     ChevronDown,
+    ChevronsUpDown,
     Columns3,
     ChevronLeft,
     ChevronRight,
@@ -20,14 +21,19 @@ import {
 } from 'lucide-react';
 import {
     type ButtonHTMLAttributes,
+    type ChangeEvent,
+    Children,
+    type CSSProperties,
+    Fragment,
+    isValidElement,
+    useCallback,
+    useLayoutEffect,
     type ComponentType,
     type InputHTMLAttributes,
     type ReactNode,
-    type SelectHTMLAttributes,
     type TextareaHTMLAttributes,
     forwardRef,
     useEffect,
-    useId,
     useMemo,
     useRef,
     useState,
@@ -273,22 +279,293 @@ export const Textarea = forwardRef<
     );
 });
 
+interface PickOption {
+    value: string;
+    label: string;
+    hint?: string;
+    group?: string;
+    disabled?: boolean;
+    empty?: boolean;
+}
+
+function textOf(node: ReactNode): string {
+    if (node === null || node === undefined || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    if (isValidElement<{ children?: ReactNode }>(node)) return textOf(node.props.children);
+    return '';
+}
+
+function optionsOf(children: ReactNode, group?: string): PickOption[] {
+    return Children.toArray(children).flatMap((child) => {
+        if (
+            !isValidElement<{ value?: string | number; label?: string; children?: ReactNode; disabled?: boolean }>(
+                child,
+            )
+        )
+            return [];
+        if (child.type === 'optgroup') return optionsOf(child.props.children, child.props.label);
+        if (child.type !== 'option') return [];
+        const label = textOf(child.props.children);
+        return [{ value: String(child.props.value ?? label), label, group, disabled: child.props.disabled }];
+    });
+}
+
+function PickerMenu({
+    anchor,
+    options,
+    value,
+    onPick,
+    onClose,
+}: {
+    anchor: HTMLElement;
+    options: PickOption[];
+    value: string | null;
+    onPick: (option: PickOption) => void;
+    onClose: () => void;
+}) {
+    const menu = useRef<HTMLDivElement>(null);
+    const list = useRef<HTMLUListElement>(null);
+    const search = useRef<HTMLInputElement>(null);
+    const [query, setQuery] = useState('');
+    const [place, setPlace] = useState<CSSProperties>({ position: 'fixed', opacity: 0 });
+    const matches = useMemo(() => {
+        const needle = query.trim().toLowerCase();
+        if (!needle) return options;
+        return options.filter(
+            (option) =>
+                !option.empty &&
+                (option.label.toLowerCase().includes(needle) ||
+                    option.hint?.toLowerCase().includes(needle) ||
+                    option.group?.toLowerCase().includes(needle)),
+        );
+    }, [options, query]);
+    const firstEnabled = (from: number, step: number) => {
+        for (let index = from; index >= 0 && index < matches.length; index += step) {
+            if (!matches[index]?.disabled) return index;
+        }
+        return -1;
+    };
+    const [cursor, setCursor] = useState(() => {
+        const selected = options.findIndex((option) => option.value === (value ?? '') && !option.disabled);
+        return selected >= 0 ? selected : 0;
+    });
+
+    useLayoutEffect(() => {
+        const element = menu.current;
+        if (!element) return;
+        try {
+            element.showPopover?.();
+        } catch {
+            // Already showing, or the browser has no popover support; fixed positioning still applies.
+        }
+        search.current?.focus({ preventScroll: true });
+        const position = () => {
+            const box = anchor.getBoundingClientRect();
+            const width = Math.min(Math.max(box.width, 240), window.innerWidth - 16);
+            const left = Math.min(Math.max(8, box.left), window.innerWidth - width - 8);
+            const below = window.innerHeight - box.bottom;
+            const upward = below < 300 && box.top > below;
+            setPlace({
+                position: 'fixed',
+                inset: 'auto',
+                margin: 0,
+                left,
+                width,
+                maxHeight: Math.min(360, (upward ? box.top : below) - 12),
+                ...(upward ? { bottom: window.innerHeight - box.top + 4 } : { top: box.bottom + 4 }),
+            });
+        };
+        position();
+        window.addEventListener('resize', position);
+        window.addEventListener('scroll', position, true);
+        return () => {
+            window.removeEventListener('resize', position);
+            window.removeEventListener('scroll', position, true);
+        };
+    }, [anchor]);
+
+    useEffect(() => {
+        const close = (event: MouseEvent) => {
+            const target = event.target as Node;
+            if (!menu.current?.contains(target) && !anchor.contains(target)) onClose();
+        };
+        document.addEventListener('mousedown', close);
+        return () => document.removeEventListener('mousedown', close);
+    }, [anchor, onClose]);
+
+    useEffect(() => {
+        list.current?.querySelector<HTMLElement>(`[data-index="${cursor}"]`)?.scrollIntoView({ block: 'nearest' });
+    }, [cursor]);
+
+    const host = anchor.closest('dialog') ?? document.body;
+
+    return createPortal(
+        <div
+            ref={menu}
+            popover="manual"
+            style={place}
+            className="flex animate-settle flex-col overflow-hidden rounded-xl border bg-card p-0 text-foreground shadow-xl ring-1 shadow-black/10 ring-black/5"
+        >
+            <div className="flex items-center gap-2 border-b px-3">
+                <Search className="size-4 shrink-0 text-muted-foreground" />
+                <input
+                    ref={search}
+                    value={query}
+                    placeholder="Search"
+                    aria-label="Search options"
+                    className="h-10 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
+                    onChange={(event) => {
+                        setQuery(event.target.value);
+                        setCursor(0);
+                    }}
+                    onKeyDown={(event) => {
+                        if (event.key === 'ArrowDown') {
+                            event.preventDefault();
+                            const next = firstEnabled(cursor + 1, 1);
+                            if (next >= 0) setCursor(next);
+                        } else if (event.key === 'ArrowUp') {
+                            event.preventDefault();
+                            const next = firstEnabled(cursor - 1, -1);
+                            if (next >= 0) setCursor(next);
+                        } else if (event.key === 'Enter') {
+                            event.preventDefault();
+                            const option = matches[cursor];
+                            if (option && !option.disabled) onPick(option);
+                        } else if (event.key === 'Escape') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            onClose();
+                        } else if (event.key === 'Tab') {
+                            onClose();
+                        }
+                    }}
+                />
+            </div>
+            <ul ref={list} role="listbox" className="flex-1 overflow-y-auto p-1">
+                {matches.map((option, index) => (
+                    <Fragment key={`${option.group ?? ''}:${option.value}`}>
+                        {option.group && option.group !== matches[index - 1]?.group && (
+                            <li className="px-2.5 pt-2 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                                {option.group}
+                            </li>
+                        )}
+                        <li
+                            role="option"
+                            aria-selected={option.value === (value ?? '')}
+                            aria-disabled={option.disabled}
+                        >
+                            <button
+                                type="button"
+                                data-index={index}
+                                disabled={option.disabled}
+                                onMouseEnter={() => !option.disabled && setCursor(index)}
+                                onClick={() => onPick(option)}
+                                className={cx(
+                                    'flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm disabled:opacity-45',
+                                    index === cursor && 'bg-accent',
+                                    option.empty && 'text-muted-foreground',
+                                )}
+                            >
+                                <span className="min-w-0 flex-1 truncate">
+                                    {option.label}
+                                    {option.hint && (
+                                        <span className="ml-2 text-xs text-muted-foreground">{option.hint}</span>
+                                    )}
+                                </span>
+                                {option.value === (value ?? '') && <Check className="size-4 shrink-0 text-primary" />}
+                            </button>
+                        </li>
+                    </Fragment>
+                ))}
+                {matches.length === 0 && <li className="px-2.5 py-3 text-sm text-muted-foreground">No matches</li>}
+            </ul>
+        </div>,
+        host,
+    );
+}
+
 export function Select({
-    className,
+    value,
+    onChange,
     children,
+    className,
     dense,
-    ...props
-}: SelectHTMLAttributes<HTMLSelectElement> & { dense?: boolean }) {
+    disabled,
+    id,
+    placeholder = 'Choose',
+    'aria-label': ariaLabel,
+}: {
+    value?: string | number | null;
+    onChange?: (event: ChangeEvent<HTMLSelectElement>) => void;
+    children: ReactNode;
+    className?: string;
+    dense?: boolean;
+    disabled?: boolean;
+    id?: string;
+    placeholder?: string;
+    'aria-label'?: string;
+}) {
+    const trigger = useRef<HTMLButtonElement>(null);
+    const [open, setOpen] = useState(false);
+    const options = useMemo(() => optionsOf(children), [children]);
+    const current = value === null || value === undefined ? '' : String(value);
+    const selected = options.find((option) => option.value === current);
+    const close = useCallback(() => {
+        setOpen(false);
+        trigger.current?.focus();
+    }, []);
+
     return (
-        <div className="relative">
-            <select
-                className={cx(control, 'appearance-none pr-9', dense ? 'h-8' : 'h-11 sm:h-10', className)}
-                {...props}
+        <>
+            <button
+                ref={trigger}
+                id={id}
+                type="button"
+                disabled={disabled}
+                aria-label={ariaLabel}
+                aria-haspopup="listbox"
+                aria-expanded={open}
+                onClick={(event) => {
+                    event.preventDefault();
+                    setOpen(!open);
+                }}
+                onKeyDown={(event) => {
+                    if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+                        event.preventDefault();
+                        setOpen(true);
+                    }
+                }}
+                className={cx(
+                    control,
+                    'flex items-center justify-between gap-2 text-left',
+                    dense ? 'h-8' : 'h-11 sm:h-10',
+                    open && 'border-ring ring-3 ring-ring/15',
+                    className,
+                )}
             >
-                {children}
-            </select>
-            <ChevronDown className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-muted-foreground" />
-        </div>
+                <span className={cx('min-w-0 truncate', !selected && 'text-muted-foreground')}>
+                    {selected?.label ?? placeholder}
+                </span>
+                <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+            </button>
+            {open && trigger.current && (
+                <PickerMenu
+                    anchor={trigger.current}
+                    options={options}
+                    value={current}
+                    onClose={close}
+                    onPick={(option) => {
+                        close();
+                        if (option.value !== current)
+                            onChange?.({
+                                target: { value: option.value },
+                                currentTarget: { value: option.value },
+                            } as ChangeEvent<HTMLSelectElement>);
+                    }}
+                />
+            )}
+        </>
     );
 }
 
@@ -344,131 +621,57 @@ export function Combobox({
     allowEmpty?: boolean;
     invalid?: boolean;
 }) {
+    const trigger = useRef<HTMLButtonElement>(null);
     const [open, setOpen] = useState(false);
-    const [query, setQuery] = useState('');
-    const [cursor, setCursor] = useState(0);
-    const root = useRef<HTMLDivElement>(null);
-    const listId = useId();
-
     const selected = choices.find((choice) => choice.id === value) ?? null;
-
-    const matches = useMemo(() => {
-        const needle = query.trim().toLowerCase();
-        const filtered = needle
-            ? choices.filter(
-                  (choice) =>
-                      choice.label.toLowerCase().includes(needle) || choice.hint?.toLowerCase().includes(needle),
-              )
-            : choices;
-        return filtered.slice(0, 80);
-    }, [choices, query]);
-
-    useEffect(() => {
-        if (!open) return;
-        const close = (event: MouseEvent) => {
-            if (!root.current?.contains(event.target as Node)) setOpen(false);
-        };
-        document.addEventListener('mousedown', close);
-        return () => document.removeEventListener('mousedown', close);
-    }, [open]);
-
-    const pick = (choice: Choice | null) => {
-        onChange(choice?.id ?? null);
+    const options = useMemo<PickOption[]>(
+        () => [
+            ...(allowEmpty ? [{ value: '', label: placeholder, empty: true }] : []),
+            ...choices.map((choice) => ({ value: choice.id, label: choice.label, hint: choice.hint ?? undefined })),
+        ],
+        [choices, allowEmpty, placeholder],
+    );
+    const close = useCallback(() => {
         setOpen(false);
-        setQuery('');
-    };
+        trigger.current?.focus();
+    }, []);
 
     return (
-        <div ref={root} className="relative">
+        <>
             <button
+                ref={trigger}
                 type="button"
+                aria-haspopup="listbox"
                 aria-expanded={open}
-                aria-controls={listId}
-                onClick={() => {
+                onClick={(event) => {
+                    event.preventDefault();
                     setOpen(!open);
-                    setCursor(0);
                 }}
                 className={cx(
                     control,
                     'flex h-11 items-center justify-between gap-2 text-left sm:h-10',
+                    open && 'border-ring ring-3 ring-ring/15',
                     invalid && 'border-destructive',
                 )}
             >
-                <span className={cx('truncate', !selected && 'text-muted-foreground')}>
+                <span className={cx('min-w-0 truncate', !selected && 'text-muted-foreground')}>
                     {selected ? selected.label : placeholder}
                 </span>
-                <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+                <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
             </button>
-            {open && (
-                <div className="absolute z-40 mt-1 w-full min-w-64 animate-settle overflow-hidden rounded-md border bg-card shadow-lg shadow-black/5">
-                    <div className="flex items-center gap-2 border-b px-3">
-                        <Search className="size-4 text-muted-foreground" />
-                        <input
-                            autoFocus
-                            value={query}
-                            onChange={(event) => {
-                                setQuery(event.target.value);
-                                setCursor(0);
-                            }}
-                            onKeyDown={(event) => {
-                                if (event.key === 'ArrowDown') {
-                                    event.preventDefault();
-                                    setCursor((position) => Math.min(position + 1, matches.length - 1));
-                                } else if (event.key === 'ArrowUp') {
-                                    event.preventDefault();
-                                    setCursor((position) => Math.max(position - 1, 0));
-                                } else if (event.key === 'Enter') {
-                                    event.preventDefault();
-                                    if (matches[cursor]) pick(matches[cursor]);
-                                } else if (event.key === 'Escape') {
-                                    setOpen(false);
-                                }
-                            }}
-                            placeholder="Search"
-                            className="h-10 w-full bg-transparent text-sm outline-none"
-                        />
-                        <CloseButton onClose={() => setOpen(false)} />
-                    </div>
-                    <ul id={listId} role="listbox" className="max-h-64 overflow-y-auto py-1">
-                        {allowEmpty && (
-                            <li>
-                                <button
-                                    type="button"
-                                    onClick={() => pick(null)}
-                                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-muted-foreground hover:bg-accent"
-                                >
-                                    <X className="size-3.5" /> {placeholder}
-                                </button>
-                            </li>
-                        )}
-                        {matches.map((choice, index) => (
-                            <li key={choice.id} role="option" aria-selected={choice.id === value}>
-                                <button
-                                    type="button"
-                                    onMouseEnter={() => setCursor(index)}
-                                    onClick={() => pick(choice)}
-                                    className={cx(
-                                        'flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-sm',
-                                        index === cursor && 'bg-accent',
-                                    )}
-                                >
-                                    <span className="truncate">
-                                        {choice.label}
-                                        {choice.hint && (
-                                            <span className="ml-2 text-xs text-muted-foreground">{choice.hint}</span>
-                                        )}
-                                    </span>
-                                    {choice.id === value && <Check className="size-3.5 text-primary" />}
-                                </button>
-                            </li>
-                        ))}
-                        {matches.length === 0 && (
-                            <li className="px-3 py-2 text-sm text-muted-foreground">No matches</li>
-                        )}
-                    </ul>
-                </div>
+            {open && trigger.current && (
+                <PickerMenu
+                    anchor={trigger.current}
+                    options={options}
+                    value={value ?? ''}
+                    onClose={close}
+                    onPick={(option) => {
+                        close();
+                        onChange(option.value || null);
+                    }}
+                />
             )}
-        </div>
+        </>
     );
 }
 
@@ -1012,24 +1215,41 @@ export function InlineSelect({
     onChange: (value: string) => void;
     children: ReactNode;
 }) {
+    const trigger = useRef<HTMLButtonElement>(null);
+    const [open, setOpen] = useState(false);
+    const options = useMemo(() => choices.map((choice) => ({ value: choice.id, label: choice.label })), [choices]);
+    const close = useCallback(() => setOpen(false), []);
+
     return (
-        <label className="group/inline relative -mx-1 inline-flex cursor-pointer items-center gap-1 rounded px-1 whitespace-nowrap hover:bg-accent">
-            <span>{children}</span>
-            <ChevronDown className="size-3 shrink-0 text-muted-foreground opacity-0 group-hover/inline:opacity-100" />
-            <select
+        <>
+            <button
+                ref={trigger}
+                type="button"
                 aria-label={label}
-                value={value ?? ''}
-                onChange={(event) => event.target.value && onChange(event.target.value)}
-                className="absolute inset-0 cursor-pointer opacity-0"
+                aria-haspopup="listbox"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className={cx(
+                    'group/inline -mx-1 inline-flex items-center gap-1 rounded px-1 whitespace-nowrap hover:bg-accent',
+                    open && 'bg-accent',
+                )}
             >
-                {value === null && <option value="">-</option>}
-                {choices.map((choice) => (
-                    <option key={choice.id} value={choice.id}>
-                        {choice.label}
-                    </option>
-                ))}
-            </select>
-        </label>
+                <span>{children}</span>
+                <ChevronDown className="size-3 shrink-0 text-muted-foreground opacity-0 group-hover/inline:opacity-100" />
+            </button>
+            {open && trigger.current && (
+                <PickerMenu
+                    anchor={trigger.current}
+                    options={options}
+                    value={value}
+                    onClose={close}
+                    onPick={(option) => {
+                        close();
+                        if (option.value !== value) onChange(option.value);
+                    }}
+                />
+            )}
+        </>
     );
 }
 
@@ -1123,23 +1343,24 @@ export function Pagination<T>({ page }: { page: Paginated<T> }) {
                 <span className="figure">
                     {page.from}-{page.to} of {page.total}
                 </span>
-                <label className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5">
                     Rows
-                    <select
+                    <Select
+                        dense
                         aria-label="Rows per page"
                         value={size}
                         onChange={(event) =>
                             visit({ per_page: Number(event.target.value) === 25 ? null : event.target.value })
                         }
-                        className="figure h-8 rounded-md border border-input bg-card px-2 text-xs text-foreground focus:border-ring focus:outline-none"
+                        className="figure w-20 text-xs"
                     >
                         {pageSizes.map((option) => (
                             <option key={option} value={option}>
                                 {option}
                             </option>
                         ))}
-                    </select>
-                </label>
+                    </Select>
+                </div>
             </div>
             {last > 1 && (
                 <div className="flex items-center gap-1">
