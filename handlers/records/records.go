@@ -961,7 +961,9 @@ func Find(ctx context.Context, tenant tenancy.Tenant, text string, limit int) ([
             FROM contacts WHERE workspace_id = ? AND deleted_at IS NULL
                 AND (first_name || ' ' || coalesce(last_name, '') || ' ' || coalesce(email, '') || ' ' || coalesce(phone, '')) ILIKE ?
             UNION ALL
-            SELECT 'deal', id, title, status, word_similarity(?, title)
+            SELECT 'deal', id, title,
+                initcap(status) || coalesce(', ' || (SELECT o.name FROM organizations o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.organization_id), ''),
+                word_similarity(?, title)
             FROM deals WHERE workspace_id = ? AND deleted_at IS NULL AND title ILIKE ?
             UNION ALL
             SELECT 'partner', id, name, status, word_similarity(?, name)

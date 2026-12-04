@@ -356,6 +356,12 @@ function ThemeToggle() {
         typeof document === 'undefined' ? false : document.documentElement.classList.contains('dark'),
     );
 
+    useEffect(() => {
+        const sync = () => setDark(document.documentElement.classList.contains('dark'));
+        window.addEventListener('noria:theme', sync);
+        return () => window.removeEventListener('noria:theme', sync);
+    }, []);
+
     return (
         <button
             title={dark ? 'Light theme' : 'Dark theme'}

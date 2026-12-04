@@ -20,7 +20,7 @@ import {
     useListQuery,
 } from '@/components/ui';
 import { money } from '@/lib/format';
-import { useTenant } from '@/layouts';
+import { useOpenOnNew, useTenant } from '@/layouts';
 import type { Paginated, Product } from '@/types';
 
 interface Props {
@@ -32,6 +32,7 @@ export default function ProductsIndex({ products, filters }: Props) {
     const tenant = useTenant();
     const canManage = tenant.role !== 'member';
     const [editing, setEditing] = useState<Product | 'new' | null>(null);
+    useOpenOnNew(() => canManage && setEditing('new'));
     const { visit } = useListQuery();
     const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
 

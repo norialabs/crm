@@ -376,7 +376,11 @@ export function AskDrawer() {
     const end = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
-        const opener = () => setOpen(true);
+        const opener = (event: Event) => {
+            const typed = (event as CustomEvent<string | undefined>).detail;
+            if (typeof typed === 'string') setQuestion(typed);
+            setOpen(true);
+        };
         window.addEventListener('open-ask', opener);
         return () => window.removeEventListener('open-ask', opener);
     }, []);
