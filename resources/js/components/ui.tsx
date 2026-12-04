@@ -1,7 +1,8 @@
 import { Link } from '@inertiajs/react';
-import { ArrowLeft, ArrowRight, Check, ChevronDown, LoaderCircle, Search, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Ellipsis, LoaderCircle, Search, X } from 'lucide-react';
 import {
     type ButtonHTMLAttributes,
+    type ComponentType,
     type InputHTMLAttributes,
     type ReactNode,
     type SelectHTMLAttributes,
@@ -13,6 +14,7 @@ import {
     useRef,
     useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { initials } from '@/lib/format';
 import type { Choice, DealStatus, Paginated } from '@/types';
 
@@ -700,4 +702,208 @@ export function Td({
 export function StatusBadge({ status }: { status: DealStatus }) {
     const tone = status === 'won' ? 'success' : status === 'lost' ? 'destructive' : 'primary';
     return <Badge tone={tone}>{status}</Badge>;
+}
+
+export interface RowAction {
+    label: string;
+    icon?: ComponentType<{ className?: string }>;
+    href?: string;
+    external?: boolean;
+    onSelect?: () => void;
+    destructive?: boolean;
+    confirm?: { title: string; description?: string; confirmLabel?: string };
+    disabledReason?: string | null;
+}
+
+export type MaybeAction = RowAction | null | false | undefined | '';
+
+export function RowActions({
+    actions,
+    label = 'Actions',
+    variant = 'row',
+}: {
+    actions: readonly MaybeAction[];
+    label?: string;
+    variant?: 'row' | 'page';
+}) {
+    const present = actions.filter((action): action is RowAction => Boolean(action));
+    const [place, setPlace] = useState<{ top: number; right: number; up: boolean } | null>(null);
+    const [confirming, setConfirming] = useState<RowAction | null>(null);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const menu = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!place) return;
+        const close = () => setPlace(null);
+        const outside = (event: MouseEvent) => {
+            const target = event.target as Node;
+            if (!menu.current?.contains(target) && !trigger.current?.contains(target)) close();
+        };
+        const escape = (event: KeyboardEvent) => event.key === 'Escape' && close();
+        document.addEventListener('mousedown', outside);
+        document.addEventListener('keydown', escape);
+        window.addEventListener('scroll', close, true);
+        window.addEventListener('resize', close);
+        return () => {
+            document.removeEventListener('mousedown', outside);
+            document.removeEventListener('keydown', escape);
+            window.removeEventListener('scroll', close, true);
+            window.removeEventListener('resize', close);
+        };
+    }, [place]);
+
+    if (present.length === 0) return null;
+
+    const toggle = () => {
+        if (place) {
+            setPlace(null);
+            return;
+        }
+        const box = trigger.current?.getBoundingClientRect();
+        if (!box) return;
+        const up = box.bottom + 44 * present.length + 24 > window.innerHeight;
+        setPlace({ top: up ? box.top - 4 : box.bottom + 4, right: window.innerWidth - box.right, up });
+    };
+
+    const run = (action: RowAction) => {
+        setPlace(null);
+        if (action.disabledReason) return;
+        if (action.confirm) {
+            setConfirming(action);
+            return;
+        }
+        action.onSelect?.();
+    };
+
+    const safe = present.filter((action) => !action.destructive);
+    const destructive = present.filter((action) => action.destructive);
+    const item = (action: RowAction) => {
+        const Icon = action.icon;
+        const className = cx(
+            'flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm transition-colors',
+            action.disabledReason
+                ? 'cursor-not-allowed text-muted-foreground/60'
+                : action.destructive
+                  ? 'text-destructive hover:bg-destructive/8'
+                  : 'hover:bg-accent',
+        );
+        const content = (
+            <>
+                {Icon && <Icon className="size-4 shrink-0" />}
+                <span className="flex-1 truncate">{action.label}</span>
+            </>
+        );
+        if (action.href && !action.disabledReason && !action.confirm) {
+            return action.external ? (
+                <a key={action.label} href={action.href} className={className} onClick={() => setPlace(null)}>
+                    {content}
+                </a>
+            ) : (
+                <Link key={action.label} href={action.href} className={className} onClick={() => setPlace(null)}>
+                    {content}
+                </Link>
+            );
+        }
+        return (
+            <button
+                key={action.label}
+                type="button"
+                role="menuitem"
+                title={action.disabledReason ?? undefined}
+                className={className}
+                onClick={() => run(action)}
+            >
+                {content}
+            </button>
+        );
+    };
+
+    return (
+        <>
+            {variant === 'page' ? (
+                <Button
+                    ref={trigger}
+                    iconAfter={<ChevronDown />}
+                    aria-haspopup="menu"
+                    aria-expanded={!!place}
+                    onClick={toggle}
+                >
+                    Actions
+                </Button>
+            ) : (
+                <button
+                    ref={trigger}
+                    type="button"
+                    aria-label={label}
+                    aria-haspopup="menu"
+                    aria-expanded={!!place}
+                    onClick={toggle}
+                    className={cx(
+                        'inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                        place && 'bg-accent text-foreground',
+                    )}
+                >
+                    <Ellipsis className="size-4" />
+                </button>
+            )}
+            {place &&
+                createPortal(
+                    <div
+                        ref={menu}
+                        role="menu"
+                        style={{ top: place.top, right: place.right }}
+                        className={cx(
+                            'fixed z-50 min-w-48 animate-settle overflow-hidden rounded-md border bg-card py-1 shadow-lg shadow-black/10',
+                            place.up && '-translate-y-full',
+                        )}
+                    >
+                        {safe.map(item)}
+                        {safe.length > 0 && destructive.length > 0 && <div className="my-1 border-t" />}
+                        {destructive.map(item)}
+                    </div>,
+                    document.body,
+                )}
+            <Dialog
+                open={confirming !== null}
+                onClose={() => setConfirming(null)}
+                title={confirming?.confirm?.title ?? ''}
+            >
+                {confirming && (
+                    <div className="space-y-4 text-left">
+                        {confirming.confirm?.description && (
+                            <p className="text-sm text-muted-foreground">{confirming.confirm.description}</p>
+                        )}
+                        <div className="flex justify-end gap-2">
+                            <Button tone="ghost" onClick={() => setConfirming(null)}>
+                                Cancel
+                            </Button>
+                            <Button
+                                tone={confirming.destructive ? 'danger' : 'primary'}
+                                icon={confirming.icon ? <confirming.icon /> : undefined}
+                                onClick={() => {
+                                    const action = confirming;
+                                    setConfirming(null);
+                                    action.onSelect?.();
+                                }}
+                            >
+                                {confirming.confirm?.confirmLabel ?? confirming.label}
+                            </Button>
+                        </div>
+                    </div>
+                )}
+            </Dialog>
+        </>
+    );
+}
+
+export function ActionsTh() {
+    return (
+        <th className="sticky right-0 z-10 h-9 w-12 border-b bg-card px-2 text-right">
+            <span className="sr-only">Actions</span>
+        </th>
+    );
+}
+
+export function ActionsTd({ children }: { children: ReactNode }) {
+    return <td className="sticky right-0 z-10 h-11 w-12 border-b border-rule bg-card px-2 text-right">{children}</td>;
 }

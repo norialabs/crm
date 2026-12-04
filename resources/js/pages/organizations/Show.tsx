@@ -1,8 +1,18 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Globe, Mail, MapPin, Pencil, Phone, Plus, Sparkles } from 'lucide-react';
+import { Globe, Mail, MapPin, Pencil, Phone, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ContactForm, DealForm, OrganizationForm } from '@/components/forms';
-import { Button, Dialog, Empty, PageHeader, Panel, Readout, ReadoutGrid, StatusBadge } from '@/components/ui';
+import {
+    Button,
+    Dialog,
+    Empty,
+    PageHeader,
+    Panel,
+    Readout,
+    ReadoutGrid,
+    RowActions,
+    StatusBadge,
+} from '@/components/ui';
 import { fullName, money } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import { RecordPage } from '@/components/records';
@@ -34,9 +44,23 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                         <Button tone="primary" icon={<Plus />} onClick={() => setSheet('deal')}>
                             New deal
                         </Button>
-                        <Button tone="ghost" icon={<Pencil />} onClick={() => setSheet('edit')}>
-                            Edit
-                        </Button>
+                        <RowActions
+                            variant="page"
+                            actions={[
+                                { label: 'Edit', icon: Pencil, onSelect: () => setSheet('edit') },
+                                {
+                                    label: 'Delete',
+                                    icon: Trash2,
+                                    destructive: true,
+                                    onSelect: () => router.delete(`/organizations/${organization.id}`),
+                                    confirm: {
+                                        title: `Delete ${organization.name}?`,
+                                        description: 'It moves to Settings, Deleted, where you can restore it.',
+                                        confirmLabel: 'Delete',
+                                    },
+                                },
+                            ]}
+                        />
                         {organization.website && (
                             <Button
                                 tone="ghost"
@@ -98,7 +122,6 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                 lookups={lookups}
                 activities={activities}
                 links={{ organization_id: organization.id }}
-                onDelete={() => router.delete(`/organizations/${organization.id}`)}
                 side={
                     <>
                         <Panel

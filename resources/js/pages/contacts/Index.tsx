@@ -1,10 +1,12 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Copy, Plus, Search } from 'lucide-react';
+import { Copy, ExternalLink, Mail, Pencil, Phone, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ContactForm } from '@/components/forms';
 import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
+    ActionsTd,
+    ActionsTh,
     Button,
     ButtonLink,
     Combobox,
@@ -13,6 +15,7 @@ import {
     Input,
     PageHeader,
     Pagination,
+    RowActions,
     Table,
     Td,
     Th,
@@ -32,6 +35,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
     const tenant = useTenant();
     const selection = useSelection(contacts.data.map((contact) => contact.id));
     const [creating, setCreating] = useState(false);
+    const [editing, setEditing] = useState<Contact | null>(null);
     useOpenOnNew(() => setCreating(true));
     const [q, setQ] = useState(filters.q ?? '');
 
@@ -115,6 +119,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                     <Th>Email</Th>
                                     <Th>Phone</Th>
                                     <Th>Owner</Th>
+                                    <ActionsTh />
                                 </tr>
                             </thead>
                             <tbody>
@@ -149,6 +154,50 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                         <Td className="figure text-xs">{contact.email ?? '-'}</Td>
                                         <Td className="figure text-xs">{contact.phone ?? '-'}</Td>
                                         <Td>{contact.owner?.name ?? '-'}</Td>
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${fullName(contact)}`}
+                                                actions={[
+                                                    {
+                                                        label: 'Open',
+                                                        icon: ExternalLink,
+                                                        href: `/contacts/${contact.id}`,
+                                                    },
+                                                    {
+                                                        label: 'Edit',
+                                                        icon: Pencil,
+                                                        onSelect: () => setEditing(contact),
+                                                    },
+                                                    contact.email && {
+                                                        label: 'Email',
+                                                        icon: Mail,
+                                                        href: `mailto:${contact.email}`,
+                                                        external: true,
+                                                    },
+                                                    contact.phone && {
+                                                        label: 'Call',
+                                                        icon: Phone,
+                                                        href: `tel:${contact.phone}`,
+                                                        external: true,
+                                                    },
+                                                    {
+                                                        label: 'Delete',
+                                                        icon: Trash2,
+                                                        destructive: true,
+                                                        onSelect: () =>
+                                                            router.delete(`/contacts/${contact.id}`, {
+                                                                preserveScroll: true,
+                                                            }),
+                                                        confirm: {
+                                                            title: `Delete ${fullName(contact)}?`,
+                                                            description:
+                                                                'They move to Settings, Deleted, where you can restore them.',
+                                                            confirmLabel: 'Delete',
+                                                        },
+                                                    },
+                                                ]}
+                                            />
+                                        </ActionsTd>
                                     </tr>
                                 ))}
                             </tbody>
@@ -164,6 +213,9 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                     tags={extras.tags}
                 />
             </div>
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit contact" side>
+                {editing && <ContactForm lookups={lookups} contact={editing} onDone={() => setEditing(null)} />}
+            </Dialog>
             <Dialog open={creating} onClose={() => setCreating(false)} title="New contact" side>
                 {creating && <ContactForm lookups={lookups} onDone={() => setCreating(false)} />}
             </Dialog>

@@ -3,7 +3,20 @@ import { Archive, ArchiveRestore, Pencil, Plus, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ProductForm, billingPeriods } from '@/components/forms';
 import { ExportMenu, ImportButton } from '@/components/transfer';
-import { Button, ConfirmButton, Dialog, Empty, Input, PageHeader, Segmented, Table, Td, Th } from '@/components/ui';
+import {
+    ActionsTd,
+    ActionsTh,
+    Button,
+    Dialog,
+    Empty,
+    Input,
+    PageHeader,
+    RowActions,
+    Segmented,
+    Table,
+    Td,
+    Th,
+} from '@/components/ui';
 import { money } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import type { Product } from '@/types';
@@ -84,7 +97,7 @@ export default function ProductsIndex({ products, filters }: Props) {
                                     <Th>Code</Th>
                                     <Th>Billed</Th>
                                     <Th align="right">List price</Th>
-                                    <Th />
+                                    {canManage && <ActionsTh />}
                                 </tr>
                             </thead>
                             <tbody>
@@ -108,30 +121,42 @@ export default function ProductsIndex({ products, filters }: Props) {
                                         <Td align="right" className="figure">
                                             {money(product.price_minor, product.currency)}
                                         </Td>
-                                        <Td align="right">
-                                            {canManage && (
-                                                <div className="flex justify-end gap-1">
-                                                    <Button
-                                                        size="sm"
-                                                        tone="ghost"
-                                                        icon={<Pencil />}
-                                                        onClick={() => setEditing(product)}
-                                                    >
-                                                        Edit
-                                                    </Button>
-                                                    <ConfirmButton
-                                                        icon={product.archived_at ? <ArchiveRestore /> : <Archive />}
-                                                        onConfirm={() =>
-                                                            router.delete(`/products/${product.id}`, {
-                                                                preserveScroll: true,
-                                                            })
-                                                        }
-                                                    >
-                                                        {product.archived_at ? 'Restore' : 'Archive'}
-                                                    </ConfirmButton>
-                                                </div>
-                                            )}
-                                        </Td>
+                                        {canManage && (
+                                            <ActionsTd>
+                                                <RowActions
+                                                    label={`Actions for ${product.name}`}
+                                                    actions={[
+                                                        {
+                                                            label: 'Edit',
+                                                            icon: Pencil,
+                                                            onSelect: () => setEditing(product),
+                                                        },
+                                                        product.archived_at
+                                                            ? {
+                                                                  label: 'Restore',
+                                                                  icon: ArchiveRestore,
+                                                                  onSelect: () =>
+                                                                      router.delete(`/products/${product.id}`, {
+                                                                          preserveScroll: true,
+                                                                      }),
+                                                              }
+                                                            : {
+                                                                  label: 'Archive',
+                                                                  icon: Archive,
+                                                                  onSelect: () =>
+                                                                      router.delete(`/products/${product.id}`, {
+                                                                          preserveScroll: true,
+                                                                      }),
+                                                                  confirm: {
+                                                                      title: `Archive ${product.name}?`,
+                                                                      description:
+                                                                          'It stops appearing when adding lines to deals and quotes. Existing lines keep it.',
+                                                                  },
+                                                              },
+                                                    ]}
+                                                />
+                                            </ActionsTd>
+                                        )}
                                     </tr>
                                 ))}
                             </tbody>

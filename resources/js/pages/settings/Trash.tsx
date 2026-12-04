@@ -1,7 +1,7 @@
 import { Head, router, usePage } from '@inertiajs/react';
 import { RotateCcw } from 'lucide-react';
 import { useState } from 'react';
-import { Badge, Button, Empty, PageHeader, Panel, Table, Td, Th } from '@/components/ui';
+import { ActionsTd, ActionsTh, Badge, Empty, PageHeader, Panel, RowActions, Table, Td, Th } from '@/components/ui';
 import { dateTime } from '@/lib/format';
 import { SettingsTabs, useTenant } from '@/layouts';
 
@@ -60,7 +60,7 @@ export default function Trash({ trashed, everyone }: { trashed: Trashed[]; every
                                     <Th>Record</Th>
                                     <Th>Name</Th>
                                     <Th>By</Th>
-                                    <Th />
+                                    <ActionsTh />
                                 </tr>
                             </thead>
                             <tbody>
@@ -76,26 +76,29 @@ export default function Trash({ trashed, everyone }: { trashed: Trashed[]; every
                                             </Td>
                                             <Td className="max-w-72 truncate">{record.name}</Td>
                                             <Td className="text-muted-foreground">{record.deleter_name ?? 'System'}</Td>
-                                            <Td align="right">
-                                                <Button
-                                                    size="sm"
-                                                    icon={<RotateCcw />}
-                                                    loading={restoring === record.id}
-                                                    onClick={() =>
-                                                        router.post(
-                                                            `/records/${record.entity}/${record.id}/restoration`,
-                                                            {},
-                                                            {
-                                                                preserveScroll: true,
-                                                                onStart: () => setRestoring(record.id),
-                                                                onFinish: () => setRestoring(null),
-                                                            },
-                                                        )
-                                                    }
-                                                >
-                                                    Restore
-                                                </Button>
-                                            </Td>
+                                            <ActionsTd>
+                                                <RowActions
+                                                    label={`Actions for ${record.name}`}
+                                                    actions={[
+                                                        {
+                                                            label: restoring === record.id ? 'Restoring' : 'Restore',
+                                                            icon: RotateCcw,
+                                                            disabledReason:
+                                                                restoring === record.id ? 'Already restoring' : null,
+                                                            onSelect: () =>
+                                                                router.post(
+                                                                    `/records/${record.entity}/${record.id}/restoration`,
+                                                                    {},
+                                                                    {
+                                                                        preserveScroll: true,
+                                                                        onStart: () => setRestoring(record.id),
+                                                                        onFinish: () => setRestoring(null),
+                                                                    },
+                                                                ),
+                                                        },
+                                                    ]}
+                                                />
+                                            </ActionsTd>
                                         </tr>
                                     ))}
                             </tbody>

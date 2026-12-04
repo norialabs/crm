@@ -1,10 +1,24 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Plus, Search } from 'lucide-react';
+import { ExternalLink, Mail, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PartnerForm, partnerStatuses, partnerTone } from '@/components/forms';
 import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
-import { Badge, Button, Dialog, Empty, Input, PageHeader, Select, Table, Td, Th } from '@/components/ui';
+import {
+    ActionsTd,
+    ActionsTh,
+    Badge,
+    Button,
+    Dialog,
+    Empty,
+    Input,
+    PageHeader,
+    RowActions,
+    Select,
+    Table,
+    Td,
+    Th,
+} from '@/components/ui';
 import { money, percent, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import type { Choice, ListExtras, Partner, PartnerFigures, PartnerStatus } from '@/types';
@@ -26,6 +40,7 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
     const tenant = useTenant();
     const selection = useSelection(partners.map((partner) => partner.id));
     const [creating, setCreating] = useState(false);
+    const [editing, setEditing] = useState<Partner | null>(null);
     const [q, setQ] = useState(filters.q ?? '');
 
     const navigate = (changes: Partial<Props['filters']>) => {
@@ -115,6 +130,7 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
                                     <Th align="right">Won</Th>
                                     <Th align="right">Owed</Th>
                                     <Th>Manager</Th>
+                                    <ActionsTh />
                                 </tr>
                             </thead>
                             <tbody>
@@ -169,6 +185,44 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
                                             )}
                                         </Td>
                                         <Td>{partner.owner?.name ?? '-'}</Td>
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${partner.name}`}
+                                                actions={[
+                                                    {
+                                                        label: 'Open',
+                                                        icon: ExternalLink,
+                                                        href: `/partners/${partner.id}`,
+                                                    },
+                                                    {
+                                                        label: 'Edit',
+                                                        icon: Pencil,
+                                                        onSelect: () => setEditing(partner),
+                                                    },
+                                                    partner.email && {
+                                                        label: 'Email',
+                                                        icon: Mail,
+                                                        href: `mailto:${partner.email}`,
+                                                        external: true,
+                                                    },
+                                                    {
+                                                        label: 'Delete',
+                                                        icon: Trash2,
+                                                        destructive: true,
+                                                        onSelect: () =>
+                                                            router.delete(`/partners/${partner.id}`, {
+                                                                preserveScroll: true,
+                                                            }),
+                                                        confirm: {
+                                                            title: `Delete ${partner.name}?`,
+                                                            description:
+                                                                'It moves to Settings, Deleted, where you can restore it.',
+                                                            confirmLabel: 'Delete',
+                                                        },
+                                                    },
+                                                ]}
+                                            />
+                                        </ActionsTd>
                                     </tr>
                                 ))}
                             </tbody>
@@ -183,6 +237,9 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
                     tags={extras.tags}
                 />
             </div>
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit partner" side>
+                {editing && <PartnerForm members={members} partner={editing} onDone={() => setEditing(null)} />}
+            </Dialog>
             <Dialog open={creating} onClose={() => setCreating(false)} title="New partner" side>
                 {creating && <PartnerForm members={members} onDone={() => setCreating(false)} />}
             </Dialog>

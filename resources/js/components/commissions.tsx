@@ -1,6 +1,6 @@
-import { Ban, Banknote, Check } from 'lucide-react';
+import { Ban, Banknote, Check, ExternalLink } from 'lucide-react';
 import { Link, router } from '@inertiajs/react';
-import { Badge, Button, ConfirmButton, Empty, Panel, Table, Td, Th } from '@/components/ui';
+import { ActionsTd, ActionsTh, Badge, Empty, Panel, RowActions, Table, Td, Th } from '@/components/ui';
 import { date, money, percent } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import type { Commission } from '@/types';
@@ -27,7 +27,7 @@ export function CommissionLedger({ commissions, showPartner }: { commissions: Co
                             <Th>Status</Th>
                             <Th align="right">Rate</Th>
                             <Th align="right">Amount</Th>
-                            <Th />
+                            <ActionsTh />
                         </tr>
                     </thead>
                     <tbody>
@@ -79,36 +79,48 @@ export function CommissionLedger({ commissions, showPartner }: { commissions: Co
                                 <Td align="right" className="figure">
                                     {money(commission.amount_minor, commission.currency)}
                                 </Td>
-                                <Td align="right">
-                                    {canManage &&
-                                        (commission.status === 'accrued' || commission.status === 'approved') && (
-                                            <div className="flex justify-end gap-1">
-                                                {commission.status === 'accrued' && (
-                                                    <Button
-                                                        size="sm"
-                                                        icon={<Check />}
-                                                        onClick={() => transition(commission, 'approved')}
-                                                    >
-                                                        Approve
-                                                    </Button>
-                                                )}
-                                                <Button
-                                                    size="sm"
-                                                    tone="primary"
-                                                    icon={<Banknote />}
-                                                    onClick={() => transition(commission, 'paid')}
-                                                >
-                                                    Paid
-                                                </Button>
-                                                <ConfirmButton
-                                                    icon={<Ban />}
-                                                    onConfirm={() => transition(commission, 'void')}
-                                                >
-                                                    Void
-                                                </ConfirmButton>
-                                            </div>
-                                        )}
-                                </Td>
+                                <ActionsTd>
+                                    <RowActions
+                                        label="Commission actions"
+                                        actions={[
+                                            commission.deal && {
+                                                label: 'Open deal',
+                                                icon: ExternalLink,
+                                                href: `/deals/${commission.deal.id}`,
+                                            },
+                                            canManage &&
+                                                commission.status === 'accrued' && {
+                                                    label: 'Approve',
+                                                    icon: Check,
+                                                    onSelect: () => transition(commission, 'approved'),
+                                                },
+                                            canManage &&
+                                                (commission.status === 'accrued' ||
+                                                    commission.status === 'approved') && {
+                                                    label: 'Mark paid',
+                                                    icon: Banknote,
+                                                    onSelect: () => transition(commission, 'paid'),
+                                                    confirm: {
+                                                        title: `Mark ${money(commission.amount_minor, commission.currency)} paid?`,
+                                                        description: 'The partner is emailed that it was paid.',
+                                                    },
+                                                },
+                                            canManage &&
+                                                (commission.status === 'accrued' ||
+                                                    commission.status === 'approved') && {
+                                                    label: 'Void',
+                                                    icon: Ban,
+                                                    destructive: true,
+                                                    onSelect: () => transition(commission, 'void'),
+                                                    confirm: {
+                                                        title: 'Void this commission?',
+                                                        description: 'It will not be paid. This cannot be undone.',
+                                                        confirmLabel: 'Void',
+                                                    },
+                                                },
+                                        ]}
+                                    />
+                                </ActionsTd>
                             </tr>
                         ))}
                     </tbody>

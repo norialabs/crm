@@ -1,12 +1,25 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ArrowRightLeft, Building2, Check, Mail, Pencil, Phone, Plus, RotateCcw, Trophy, X } from 'lucide-react';
+import {
+    ArrowRightLeft,
+    Building2,
+    Check,
+    Mail,
+    Pencil,
+    Phone,
+    Plus,
+    RotateCcw,
+    Trash2,
+    Trophy,
+    X,
+} from 'lucide-react';
 import { useState } from 'react';
 import { DealForm } from '@/components/forms';
 import {
+    ActionsTd,
+    ActionsTh,
     Avatar,
     Badge,
     Button,
-    ConfirmButton,
     Dialog,
     Empty,
     Field,
@@ -14,6 +27,7 @@ import {
     Input,
     PageHeader,
     Panel,
+    RowActions,
     Select,
     StatusBadge,
     Table,
@@ -107,9 +121,23 @@ export default function DealShow({
                                 Reopen
                             </Button>
                         )}
-                        <Button tone="ghost" icon={<Pencil />} onClick={() => setEditing(true)}>
-                            Edit
-                        </Button>
+                        <RowActions
+                            variant="page"
+                            actions={[
+                                { label: 'Edit', icon: Pencil, onSelect: () => setEditing(true) },
+                                {
+                                    label: 'Delete',
+                                    icon: Trash2,
+                                    destructive: true,
+                                    onSelect: () => router.delete(`/deals/${deal.id}`),
+                                    confirm: {
+                                        title: `Delete ${deal.title}?`,
+                                        description: 'It moves to Settings, Deleted, where you can restore it.',
+                                        confirmLabel: 'Delete',
+                                    },
+                                },
+                            ]}
+                        />
                     </>
                 }
             >
@@ -160,7 +188,6 @@ export default function DealShow({
                 lookups={lookups}
                 activities={activities}
                 links={{ deal_id: deal.id, organization_id: deal.organization_id, contact_id: deal.contact_id }}
-                onDelete={() => router.delete(`/deals/${deal.id}`)}
                 history={history.map((change) => ({
                     id: change.id,
                     at: change.changed_at,
@@ -459,6 +486,7 @@ function LoseDialog({ deal, open, onClose }: { deal: Deal; open: boolean; onClos
 
 function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookups: Lookups }) {
     const [adding, setAdding] = useState(false);
+    const [editing, setEditing] = useState<DealLine | null>(null);
     const form = useForm({ product_id: '', quantity: '1', unit_price: '', discount_percent: '' });
     const total = lines.reduce((sum, line) => sum + lineTotal(line), 0);
 
@@ -500,7 +528,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                             <Th align="right">Unit price</Th>
                             <Th align="right">Discount</Th>
                             <Th align="right">Total</Th>
-                            <Th />
+                            <ActionsTh />
                         </tr>
                     </thead>
                     <tbody>
@@ -524,17 +552,28 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                                 <Td align="right" className="figure">
                                     {money(lineTotal(line), line.currency)}
                                 </Td>
-                                <Td align="right">
-                                    <ConfirmButton
-                                        icon={<X />}
-                                        aria-label="Remove line"
-                                        onConfirm={() =>
-                                            router.delete(`/deals/${deal.id}/products/${line.id}`, {
-                                                preserveScroll: true,
-                                            })
-                                        }
+                                <ActionsTd>
+                                    <RowActions
+                                        label={`Actions for ${line.product.name}`}
+                                        actions={[
+                                            { label: 'Edit line', icon: Pencil, onSelect: () => setEditing(line) },
+                                            {
+                                                label: 'Remove line',
+                                                icon: Trash2,
+                                                destructive: true,
+                                                onSelect: () =>
+                                                    router.delete(`/deals/${deal.id}/products/${line.id}`, {
+                                                        preserveScroll: true,
+                                                    }),
+                                                confirm: {
+                                                    title: `Remove ${line.product.name}?`,
+                                                    description: 'The deal value drops by this line.',
+                                                    confirmLabel: 'Remove',
+                                                },
+                                            },
+                                        ]}
                                     />
-                                </Td>
+                                </ActionsTd>
                             </tr>
                         ))}
                         {lines.length > 0 && (
@@ -546,7 +585,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                                 <Td align="right" className="figure font-medium">
                                     {money(total, deal.currency)}
                                 </Td>
-                                <Td />
+                                <ActionsTd>{null}</ActionsTd>
                             </tr>
                         )}
                     </tbody>
@@ -624,7 +663,72 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                     </FieldAction>
                 </form>
             )}
+            <Dialog
+                open={editing !== null}
+                onClose={() => setEditing(null)}
+                title={`Edit ${editing?.product.name ?? 'line'}`}
+            >
+                {editing && <LineEditor deal={deal} line={editing} onDone={() => setEditing(null)} />}
+            </Dialog>
         </Panel>
+    );
+}
+
+function LineEditor({ deal, line, onDone }: { deal: Deal; line: DealLine; onDone: () => void }) {
+    const form = useForm({
+        product_id: line.product_id,
+        quantity: String(line.quantity),
+        unit_price: toMajor(line.unit_price_minor, line.currency),
+        discount_percent: line.discount_bps > 0 ? String(line.discount_bps / 100) : '',
+    });
+
+    return (
+        <form
+            className="space-y-4"
+            onSubmit={(event) => {
+                event.preventDefault();
+                form.transform((data) => ({ ...data, discount_percent: data.discount_percent || null }));
+                form.put(`/deals/${deal.id}/products/${line.id}`, { preserveScroll: true, onSuccess: onDone });
+            }}
+        >
+            <div className="grid gap-3 sm:grid-cols-3">
+                <Field label="Qty" error={form.errors.quantity}>
+                    <Input
+                        placeholder="1"
+                        inputMode="numeric"
+                        className="figure"
+                        value={form.data.quantity}
+                        onChange={(event) => form.setData('quantity', event.target.value)}
+                    />
+                </Field>
+                <Field label="Unit price" error={form.errors.unit_price}>
+                    <Input
+                        placeholder="List price"
+                        inputMode="decimal"
+                        className="figure"
+                        value={form.data.unit_price}
+                        onChange={(event) => form.setData('unit_price', event.target.value)}
+                    />
+                </Field>
+                <Field label="Discount %" error={form.errors.discount_percent}>
+                    <Input
+                        placeholder="0"
+                        inputMode="decimal"
+                        className="figure"
+                        value={form.data.discount_percent}
+                        onChange={(event) => form.setData('discount_percent', event.target.value)}
+                    />
+                </Field>
+            </div>
+            <div className="flex justify-end gap-2">
+                <Button tone="ghost" onClick={onDone}>
+                    Cancel
+                </Button>
+                <Button type="submit" tone="primary" icon={<Check />} loading={form.processing}>
+                    Save
+                </Button>
+            </div>
+        </form>
     );
 }
 

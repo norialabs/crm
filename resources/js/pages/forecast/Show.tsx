@@ -1,7 +1,9 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, KanbanSquare, ListChecks, ThumbsDown, Trophy } from 'lucide-react';
 import { useState } from 'react';
 import {
+    ActionsTd,
+    ActionsTh,
     Button,
     Empty,
     Input,
@@ -9,6 +11,7 @@ import {
     Panel,
     Readout,
     ReadoutGrid,
+    RowActions,
     Segmented,
     Select,
     Table,
@@ -139,6 +142,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                 <Th align="right">Best case</Th>
                                 <Th align="right">Pipeline</Th>
                                 <Th align="right">Gap to quota</Th>
+                                <ActionsTh />
                             </tr>
                         </thead>
                         <tbody>
@@ -191,6 +195,23 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                         <Td align="right" className="figure">
                                             {row.quota_minor ? money(gap, currency) : '-'}
                                         </Td>
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${row.name}`}
+                                                actions={[
+                                                    {
+                                                        label: 'View their open deals',
+                                                        icon: KanbanSquare,
+                                                        href: `/deals?view=list&status=open&owner=${row.user_id}`,
+                                                    },
+                                                    {
+                                                        label: 'View their tasks',
+                                                        icon: ListChecks,
+                                                        href: `/activities?whose=everyone&assignee=${row.user_id}`,
+                                                    },
+                                                ]}
+                                            />
+                                        </ActionsTd>
                                     </tr>
                                 );
                             })}
@@ -215,6 +236,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                     <Th>Expected close</Th>
                                     <Th align="right">Value</Th>
                                     <Th>Category</Th>
+                                    <ActionsTh />
                                 </tr>
                             </thead>
                             <tbody>
@@ -256,6 +278,43 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                                 </Select>
                                             </div>
                                         </Td>
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${deal.title}`}
+                                                actions={[
+                                                    {
+                                                        label: 'Open deal',
+                                                        icon: ExternalLink,
+                                                        href: `/deals/${deal.id}`,
+                                                    },
+                                                    {
+                                                        label: 'Mark won',
+                                                        icon: Trophy,
+                                                        onSelect: () =>
+                                                            router.post(
+                                                                `/deals/${deal.id}/outcome`,
+                                                                { outcome: 'won' },
+                                                                { preserveScroll: true },
+                                                            ),
+                                                    },
+                                                    {
+                                                        label: 'Mark lost',
+                                                        icon: ThumbsDown,
+                                                        onSelect: () =>
+                                                            router.post(
+                                                                `/deals/${deal.id}/outcome`,
+                                                                { outcome: 'lost' },
+                                                                { preserveScroll: true },
+                                                            ),
+                                                        confirm: {
+                                                            title: `Mark ${deal.title} lost?`,
+                                                            description:
+                                                                'You can add the reason on the deal, and reopen it later.',
+                                                        },
+                                                    },
+                                                ]}
+                                            />
+                                        </ActionsTd>
                                     </tr>
                                 ))}
                             </tbody>

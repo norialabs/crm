@@ -1,10 +1,12 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Copy, Plus, Search } from 'lucide-react';
+import { Copy, ExternalLink, Globe, Mail, Pencil, Phone, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { OrganizationForm } from '@/components/forms';
 import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
+    ActionsTd,
+    ActionsTh,
     Button,
     ButtonLink,
     Combobox,
@@ -13,6 +15,7 @@ import {
     Input,
     PageHeader,
     Pagination,
+    RowActions,
     Table,
     Td,
     Th,
@@ -31,6 +34,7 @@ interface Props {
 export default function OrganizationsIndex({ organizations, members, filters, extras }: Props) {
     const selection = useSelection(organizations.data.map((organization) => organization.id));
     const [creating, setCreating] = useState(false);
+    const [editing, setEditing] = useState<Organization | null>(null);
     useOpenOnNew(() => setCreating(true));
     const [q, setQ] = useState(filters.q ?? '');
 
@@ -114,6 +118,7 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                     <Th>Contact</Th>
                                     <Th>Owner</Th>
                                     <Th align="right">Updated</Th>
+                                    <ActionsTh />
                                 </tr>
                             </thead>
                             <tbody>
@@ -146,6 +151,58 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                         <Td align="right" className="figure text-xs text-muted-foreground">
                                             {ago(organization.updated_at)}
                                         </Td>
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${organization.name}`}
+                                                actions={[
+                                                    {
+                                                        label: 'Open',
+                                                        icon: ExternalLink,
+                                                        href: `/organizations/${organization.id}`,
+                                                    },
+                                                    {
+                                                        label: 'Edit',
+                                                        icon: Pencil,
+                                                        onSelect: () => setEditing(organization),
+                                                    },
+                                                    organization.website && {
+                                                        label: 'Visit website',
+                                                        icon: Globe,
+                                                        href: organization.website.startsWith('http')
+                                                            ? organization.website
+                                                            : `https://${organization.website}`,
+                                                        external: true,
+                                                    },
+                                                    organization.email && {
+                                                        label: 'Email',
+                                                        icon: Mail,
+                                                        href: `mailto:${organization.email}`,
+                                                        external: true,
+                                                    },
+                                                    organization.phone && {
+                                                        label: 'Call',
+                                                        icon: Phone,
+                                                        href: `tel:${organization.phone}`,
+                                                        external: true,
+                                                    },
+                                                    {
+                                                        label: 'Delete',
+                                                        icon: Trash2,
+                                                        destructive: true,
+                                                        onSelect: () =>
+                                                            router.delete(`/organizations/${organization.id}`, {
+                                                                preserveScroll: true,
+                                                            }),
+                                                        confirm: {
+                                                            title: `Delete ${organization.name}?`,
+                                                            description:
+                                                                'It moves to Settings, Deleted, where you can restore it.',
+                                                            confirmLabel: 'Delete',
+                                                        },
+                                                    },
+                                                ]}
+                                            />
+                                        </ActionsTd>
                                     </tr>
                                 ))}
                             </tbody>
@@ -161,6 +218,11 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                     tags={extras.tags}
                 />
             </div>
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit organization" side>
+                {editing && (
+                    <OrganizationForm members={members} organization={editing} onDone={() => setEditing(null)} />
+                )}
+            </Dialog>
             <Dialog open={creating} onClose={() => setCreating(false)} title="New organization" side>
                 <OrganizationForm members={members} onDone={() => setCreating(false)} />
             </Dialog>

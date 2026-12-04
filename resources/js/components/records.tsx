@@ -109,7 +109,6 @@ export function RecordPage({
     side,
     main,
     history,
-    onDelete,
 }: {
     entity: Entity;
     id: string;
@@ -120,7 +119,6 @@ export function RecordPage({
     side?: ReactNode;
     main?: ReactNode;
     history?: HistoryExtra[];
-    onDelete?: () => void;
 }) {
     return (
         <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] 2xl:grid-cols-[23rem_minmax(0,1fr)]">
@@ -129,13 +127,6 @@ export function RecordPage({
                 <DetailsPanel entity={entity} id={id} fields={extras.fields} />
                 <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />
                 <FilesPanel entity={entity} id={id} attachments={extras.attachments} />
-                {onDelete && (
-                    <div className="flex justify-end">
-                        <ConfirmButton icon={<Trash2 />} onConfirm={onDelete}>
-                            Delete
-                        </ConfirmButton>
-                    </div>
-                )}
             </aside>
             <div className="min-w-0 space-y-4">
                 <RecordComposer entity={entity} id={id} links={links} members={lookups.members} />

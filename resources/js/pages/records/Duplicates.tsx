@@ -1,7 +1,19 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ArrowLeftRight, Merge } from 'lucide-react';
+import { ArrowLeftRight, ExternalLink, Merge } from 'lucide-react';
 import { useState } from 'react';
-import { Badge, Button, Empty, PageHeader, Segmented, Table, Td, Th } from '@/components/ui';
+import {
+    ActionsTd,
+    ActionsTh,
+    Badge,
+    Button,
+    Empty,
+    PageHeader,
+    RowActions,
+    Segmented,
+    Table,
+    Td,
+    Th,
+} from '@/components/ui';
 import type { Uuid } from '@/types';
 import { useTenant } from '@/layouts';
 
@@ -52,7 +64,7 @@ export default function Duplicates({ entity, pairs }: { entity: Kind; pairs: Pai
                                     <Th />
                                     <Th>Merge in and remove</Th>
                                     <Th>Why</Th>
-                                    <Th />
+                                    <ActionsTh />
                                 </tr>
                             </thead>
                             <tbody>
@@ -116,21 +128,47 @@ export default function Duplicates({ entity, pairs }: { entity: Kind; pairs: Pai
                                                     {pair.reason}
                                                 </Badge>
                                             </Td>
-                                            <Td align="right">
-                                                <Button
-                                                    size="sm"
-                                                    icon={<Merge />}
-                                                    onClick={() =>
-                                                        router.post(
-                                                            '/merges',
-                                                            { entity, survivor_id: keep.id, duplicate_id: drop.id },
-                                                            { preserveScroll: true },
-                                                        )
-                                                    }
-                                                >
-                                                    Merge
-                                                </Button>
-                                            </Td>
+                                            <ActionsTd>
+                                                <RowActions
+                                                    label={`Actions for ${keep.name} and ${drop.name}`}
+                                                    actions={[
+                                                        {
+                                                            label: `Merge into ${keep.name}`,
+                                                            icon: Merge,
+                                                            onSelect: () =>
+                                                                router.post(
+                                                                    '/merges',
+                                                                    {
+                                                                        entity,
+                                                                        survivor_id: keep.id,
+                                                                        duplicate_id: drop.id,
+                                                                    },
+                                                                    { preserveScroll: true },
+                                                                ),
+                                                            confirm: {
+                                                                title: `Merge ${drop.name} into ${keep.name}?`,
+                                                                description: `Everything on ${drop.name} moves to ${keep.name}, and ${drop.name} is removed. A merge cannot be undone.`,
+                                                                confirmLabel: 'Merge',
+                                                            },
+                                                        },
+                                                        {
+                                                            label: 'Keep the other one',
+                                                            icon: ArrowLeftRight,
+                                                            onSelect: () => setFlipped({ ...flipped, [key]: !swap }),
+                                                        },
+                                                        {
+                                                            label: `Open ${keep.name}`,
+                                                            icon: ExternalLink,
+                                                            href: `${paths[entity]}/${keep.id}`,
+                                                        },
+                                                        {
+                                                            label: `Open ${drop.name}`,
+                                                            icon: ExternalLink,
+                                                            href: `${paths[entity]}/${drop.id}`,
+                                                        },
+                                                    ]}
+                                                />
+                                            </ActionsTd>
                                         </tr>
                                     );
                                 })}

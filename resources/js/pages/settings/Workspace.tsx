@@ -1,7 +1,9 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Check, Copy, Crown, LogOut, Send, Trash2, UserMinus, X } from 'lucide-react';
+import { Check, Copy, Crown, LogOut, Mail, Phone, Send, Trash2, UserMinus, X } from 'lucide-react';
 import { useState } from 'react';
 import {
+    ActionsTd,
+    ActionsTh,
     Badge,
     Button,
     ConfirmButton,
@@ -10,6 +12,7 @@ import {
     Input,
     PageHeader,
     Panel,
+    RowActions,
     Select,
     Table,
     Td,
@@ -267,7 +270,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                 <Th>Member</Th>
                                 <Th>Role</Th>
                                 <Th>Joined</Th>
-                                <Th />
+                                <ActionsTh />
                             </tr>
                         </thead>
                         <tbody>
@@ -315,35 +318,60 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                         <Td className="figure text-xs text-muted-foreground">
                                             {date(member.joined_at, tenant.timezone)}
                                         </Td>
-                                        <Td align="right" className="whitespace-nowrap">
-                                            {tenant.role === 'owner' && !isMe && (
-                                                <ConfirmButton
-                                                    icon={<Crown />}
-                                                    confirmLabel="Step down?"
-                                                    onConfirm={() =>
-                                                        router.post(
-                                                            `/members/${member.id}/ownership`,
-                                                            {},
-                                                            { preserveScroll: true },
-                                                        )
-                                                    }
-                                                >
-                                                    Hand over
-                                                </ConfirmButton>
-                                            )}
-                                            {(editable || isMe) && (
-                                                <ConfirmButton
-                                                    icon={isMe ? <LogOut /> : <UserMinus />}
-                                                    onConfirm={() =>
-                                                        router.delete(`/members/${member.id}`, {
-                                                            preserveScroll: true,
-                                                        })
-                                                    }
-                                                >
-                                                    {isMe ? 'Leave' : 'Remove'}
-                                                </ConfirmButton>
-                                            )}
-                                        </Td>
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${member.name}`}
+                                                actions={[
+                                                    {
+                                                        label: 'Email',
+                                                        icon: Mail,
+                                                        href: `mailto:${member.email}`,
+                                                        external: true,
+                                                    },
+                                                    member.phone && {
+                                                        label: 'Call',
+                                                        icon: Phone,
+                                                        href: `tel:${member.phone}`,
+                                                        external: true,
+                                                    },
+                                                    tenant.role === 'owner' &&
+                                                        !isMe && {
+                                                            label: 'Hand the workspace over',
+                                                            icon: Crown,
+                                                            onSelect: () =>
+                                                                router.post(
+                                                                    `/members/${member.id}/ownership`,
+                                                                    {},
+                                                                    { preserveScroll: true },
+                                                                ),
+                                                            confirm: {
+                                                                title: `Hand ${tenant.name} to ${member.name}?`,
+                                                                description:
+                                                                    'They become an owner and you step down to admin.',
+                                                                confirmLabel: 'Hand over',
+                                                            },
+                                                        },
+                                                    (editable || isMe) && {
+                                                        label: isMe ? 'Leave workspace' : 'Remove from workspace',
+                                                        icon: isMe ? LogOut : UserMinus,
+                                                        destructive: true,
+                                                        onSelect: () =>
+                                                            router.delete(`/members/${member.id}`, {
+                                                                preserveScroll: true,
+                                                            }),
+                                                        confirm: {
+                                                            title: isMe
+                                                                ? `Leave ${tenant.name}?`
+                                                                : `Remove ${member.name}?`,
+                                                            description: isMe
+                                                                ? 'Your deals pass to an owner, and you lose access until invited again.'
+                                                                : 'Their deals pass to you. They keep their account and can be invited again.',
+                                                            confirmLabel: isMe ? 'Leave' : 'Remove',
+                                                        },
+                                                    },
+                                                ]}
+                                            />
+                                        </ActionsTd>
                                     </tr>
                                 );
                             })}

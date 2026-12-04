@@ -1,11 +1,25 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { AlertTriangle, CalendarClock, Plus, Search, ThumbsDown, Trophy, X } from 'lucide-react';
+import {
+    AlertTriangle,
+    CalendarClock,
+    ExternalLink,
+    Pencil,
+    Plus,
+    RotateCcw,
+    Search,
+    ThumbsDown,
+    Trash2,
+    Trophy,
+    X,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { DealForm } from '@/components/forms';
 import { HealthBadge } from '@/components/assistant';
 import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
+    ActionsTd,
+    ActionsTh,
     Avatar,
     Badge,
     Button,
@@ -16,6 +30,7 @@ import {
     Input,
     PageHeader,
     Pagination,
+    RowActions,
     Segmented,
     Select,
     StatusBadge,
@@ -23,6 +38,7 @@ import {
     Td,
     Th,
     cx,
+    type MaybeAction,
 } from '@/components/ui';
 import { count, date, dateTime, daysSince, money } from '@/lib/format';
 import { useOpenOnNew, useTenant } from '@/layouts';
@@ -496,6 +512,7 @@ function NextStep({ task, timezone }: { task?: Activity; timezone: string }) {
 function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: Lookups; extras: ListExtras }) {
     const tenant = useTenant();
     const selection = useSelection(page.data.map((deal) => deal.id));
+    const [editing, setEditing] = useState<Deal | null>(null);
     const stages = lookups.pipelines.flatMap((pipeline) =>
         pipeline.stages.map((stage) => ({
             id: stage.id,
@@ -528,6 +545,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                             <Th>Owner</Th>
                             <Th>Expected close</Th>
                             <Th align="right">Value</Th>
+                            <ActionsTh />
                         </tr>
                     </thead>
                     <tbody>
@@ -559,6 +577,12 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                 <Td align="right" className="figure">
                                     {money(deal.value_minor, deal.currency)}
                                 </Td>
+                                <ActionsTd>
+                                    <RowActions
+                                        label={`Actions for ${deal.title}`}
+                                        actions={dealActions(deal, () => setEditing(deal))}
+                                    />
+                                </ActionsTd>
                             </tr>
                         ))}
                     </tbody>
@@ -573,6 +597,45 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                 tags={extras.tags}
                 stages={stages}
             />
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit deal" side>
+                {editing && <DealForm lookups={lookups} deal={editing} onDone={() => setEditing(null)} />}
+            </Dialog>
         </div>
     );
+}
+
+function dealActions(deal: Deal, edit: () => void): MaybeAction[] {
+    const outcome = (value: 'won' | 'lost') => () =>
+        router.post(`/deals/${deal.id}/outcome`, { outcome: value }, { preserveScroll: true });
+
+    return [
+        { label: 'Open', icon: ExternalLink, href: `/deals/${deal.id}` },
+        { label: 'Edit', icon: Pencil, onSelect: edit },
+        deal.status === 'open' && { label: 'Mark won', icon: Trophy, onSelect: outcome('won') },
+        deal.status === 'open' && {
+            label: 'Mark lost',
+            icon: ThumbsDown,
+            onSelect: outcome('lost'),
+            confirm: {
+                title: `Mark ${deal.title} lost?`,
+                description: 'You can add the reason on the deal, and reopen it later if it comes back.',
+            },
+        },
+        deal.status !== 'open' && {
+            label: 'Reopen',
+            icon: RotateCcw,
+            onSelect: () => router.delete(`/deals/${deal.id}/outcome`, { preserveScroll: true }),
+        },
+        {
+            label: 'Delete',
+            icon: Trash2,
+            destructive: true,
+            onSelect: () => router.delete(`/deals/${deal.id}`, { preserveScroll: true }),
+            confirm: {
+                title: `Delete ${deal.title}?`,
+                description: 'It moves to Settings, Deleted, where you can restore it.',
+                confirmLabel: 'Delete',
+            },
+        },
+    ];
 }

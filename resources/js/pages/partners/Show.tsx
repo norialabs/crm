@@ -1,9 +1,11 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Globe, Mail, Pencil, Phone, Plus, Trash2, X } from 'lucide-react';
+import { ExternalLink, Globe, Mail, Pencil, Phone, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { CommissionLedger } from '@/components/commissions';
 import { ContactForm, DealForm, PartnerForm, partnerTone } from '@/components/forms';
 import {
+    ActionsTd,
+    ActionsTh,
     Badge,
     Button,
     ConfirmButton,
@@ -16,6 +18,7 @@ import {
     Panel,
     Readout,
     ReadoutGrid,
+    RowActions,
     Select,
     StatusBadge,
     Table,
@@ -82,9 +85,23 @@ export default function PartnerShow(props: Props) {
                         <Button tone="primary" icon={<Plus />} onClick={() => setSheet('deal')}>
                             New deal
                         </Button>
-                        <Button tone="ghost" icon={<Pencil />} onClick={() => setSheet('edit')}>
-                            Edit
-                        </Button>
+                        <RowActions
+                            variant="page"
+                            actions={[
+                                { label: 'Edit', icon: Pencil, onSelect: () => setSheet('edit') },
+                                {
+                                    label: 'Delete',
+                                    icon: Trash2,
+                                    destructive: true,
+                                    onSelect: () => router.delete(`/partners/${partner.id}`),
+                                    confirm: {
+                                        title: `Delete ${partner.name}?`,
+                                        description: 'It moves to Settings, Deleted, where you can restore it.',
+                                        confirmLabel: 'Delete',
+                                    },
+                                },
+                            ]}
+                        />
                     </>
                 }
             >
@@ -127,7 +144,6 @@ export default function PartnerShow(props: Props) {
                 lookups={lookups}
                 activities={activities}
                 links={{ partner_id: partner.id }}
-                onDelete={() => router.delete(`/partners/${partner.id}`)}
                 side={
                     <>
                         <PortalPanel
@@ -210,6 +226,7 @@ export default function PartnerShow(props: Props) {
                                             <Th>Stage</Th>
                                             <Th>Status</Th>
                                             <Th align="right">Value</Th>
+                                            <ActionsTh />
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -233,6 +250,18 @@ export default function PartnerShow(props: Props) {
                                                 <Td align="right" className="figure">
                                                     {money(deal.value_minor, deal.currency)}
                                                 </Td>
+                                                <ActionsTd>
+                                                    <RowActions
+                                                        label={`Actions for ${deal.title}`}
+                                                        actions={[
+                                                            {
+                                                                label: 'Open deal',
+                                                                icon: ExternalLink,
+                                                                href: `/deals/${deal.id}`,
+                                                            },
+                                                        ]}
+                                                    />
+                                                </ActionsTd>
                                             </tr>
                                         ))}
                                     </tbody>

@@ -1,7 +1,20 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Check, Copy, Copy as Duplicate, ExternalLink, FileDown, Plus, Printer, Send, Trash2 } from 'lucide-react';
+import {
+    Check,
+    Copy,
+    Copy as Duplicate,
+    ExternalLink,
+    FileDown,
+    Pencil,
+    Plus,
+    Printer,
+    Send,
+    Trash2,
+} from 'lucide-react';
 import { useState } from 'react';
 import {
+    ActionsTd,
+    ActionsTh,
     Badge,
     Button,
     ButtonLink,
@@ -11,6 +24,7 @@ import {
     Input,
     PageHeader,
     Panel,
+    RowActions,
     Select,
     Table,
     Td,
@@ -95,7 +109,7 @@ export default function QuoteShow({ quote, reference, link, expired, products, c
                                     <Th align="right">Unit price</Th>
                                     <Th align="right">Discount</Th>
                                     <Th align="right">Total</Th>
-                                    {draft && <Th />}
+                                    {draft && <ActionsTh />}
                                 </tr>
                             </thead>
                             <tbody>
@@ -286,18 +300,21 @@ function LineRow({ line, quote, base, editable }: { line: QuoteLine; quote: Quot
                 {money(line.total_minor, quote.currency)}
             </Td>
             {editable && (
-                <Td align="right">
-                    <span className="flex justify-end gap-1 opacity-0 group-hover:opacity-100">
-                        <Button size="sm" tone="ghost" onClick={() => setEditing(true)}>
-                            Edit
-                        </Button>
-                        <ConfirmButton
-                            icon={<Trash2 />}
-                            aria-label="Remove line"
-                            onConfirm={() => router.delete(`${base}/lines/${line.id}`, { preserveScroll: true })}
-                        />
-                    </span>
-                </Td>
+                <ActionsTd>
+                    <RowActions
+                        label={`Actions for ${line.name}`}
+                        actions={[
+                            { label: 'Edit line', icon: Pencil, onSelect: () => setEditing(true) },
+                            {
+                                label: 'Remove line',
+                                icon: Trash2,
+                                destructive: true,
+                                onSelect: () => router.delete(`${base}/lines/${line.id}`, { preserveScroll: true }),
+                                confirm: { title: `Remove ${line.name}?`, confirmLabel: 'Remove' },
+                            },
+                        ]}
+                    />
+                </ActionsTd>
             )}
         </tr>
     );
