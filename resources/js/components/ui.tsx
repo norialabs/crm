@@ -11,6 +11,8 @@ import {
     ChevronsLeft,
     ChevronsRight,
     Ellipsis,
+    Eye,
+    EyeOff,
     LoaderCircle,
     Search,
     X,
@@ -189,19 +191,24 @@ export const Input = forwardRef<
     return <input ref={ref} className={cx(control, dense ? 'h-8' : 'h-11 sm:h-10', className)} {...props} />;
 });
 
+export const modifierKey =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
+
 export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { placeholder: string }) {
     const [visible, setVisible] = useState(false);
 
     return (
         <div className="relative">
-            <Input {...props} type={visible ? 'text' : 'password'} className="pr-16" />
+            <Input {...props} type={visible ? 'text' : 'password'} className="pr-10" />
             <button
                 type="button"
                 onClick={() => setVisible(!visible)}
                 aria-pressed={visible}
-                className="absolute top-1/2 right-2 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                aria-label={visible ? 'Hide password' : 'Show password'}
+                title={visible ? 'Hide password' : 'Show password'}
+                className="absolute top-1/2 right-1.5 inline-flex size-8 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
             >
-                {visible ? 'Hide' : 'Show'}
+                {visible ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
             </button>
         </div>
     );
@@ -1044,7 +1051,7 @@ export function Segmented<T extends string>({
 
 export function Table({ children, nowrap, scroll }: { children: ReactNode; nowrap?: boolean; scroll?: boolean }) {
     return (
-        <div className={cx('overflow-x-auto', scroll && 'max-h-[calc(100dvh-15rem)] overflow-y-auto')}>
+        <div className={cx('overflow-x-auto', scroll && 'max-h-[calc(100dvh-18rem)] overflow-y-auto')}>
             <table
                 className={cx(
                     'w-full text-sm',

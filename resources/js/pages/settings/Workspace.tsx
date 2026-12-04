@@ -195,12 +195,12 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                         }}
                     >
                         <Field
-                            label="Group chat ID"
+                            label="Chat ID"
                             error={general.errors.telegram_chat}
-                            hint="Add the Noria CRM bot to your team's Telegram group, then paste the group's chat ID. Group IDs start with -100."
+                            hint="A group: add the Noria CRM bot to it and paste the group's ID, which starts with a minus sign, or its @username if public. A person: send the bot /start and paste their numeric ID."
                         >
                             <Input
-                                placeholder="-1001234567890"
+                                placeholder="123456789, -1001234567890 or @channel"
                                 disabled={!canManage}
                                 className="figure"
                                 value={general.data.telegram_chat}
@@ -227,7 +227,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                 </Button>
                             </FieldAction>
                         )}
-                        {general.data.telegram_chat && (
+                        {/^\s*[-@]/.test(general.data.telegram_chat) && (
                             <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 lg:grid-cols-3">
                                 <p className="text-sm text-muted-foreground sm:col-span-2 lg:col-span-3">
                                     If the group uses topics, send each kind of alert to its own one: in Telegram, copy

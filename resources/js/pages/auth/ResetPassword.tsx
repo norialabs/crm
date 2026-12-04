@@ -9,7 +9,7 @@ interface Props {
 }
 
 export default function ResetPassword({ token, email, expired }: Props) {
-    const form = useForm({ token, email, password: '', password_confirmation: '' });
+    const form = useForm({ token, email, password: '' });
 
     if (expired) {
         return (
@@ -51,7 +51,7 @@ export default function ResetPassword({ token, email, expired }: Props) {
                     onSubmit={(event) => {
                         event.preventDefault();
                         form.post('/reset-password', {
-                            onFinish: () => form.reset('password', 'password_confirmation'),
+                            onFinish: () => form.reset('password'),
                         });
                     }}
                 >
@@ -70,14 +70,6 @@ export default function ResetPassword({ token, email, expired }: Props) {
                             autoFocus
                             value={form.data.password}
                             onChange={(event) => form.setData('password', event.target.value)}
-                        />
-                    </Field>
-                    <Field label="Confirm new password">
-                        <PasswordInput
-                            placeholder="Repeat the password"
-                            autoComplete="new-password"
-                            value={form.data.password_confirmation}
-                            onChange={(event) => form.setData('password_confirmation', event.target.value)}
                         />
                     </Field>
                     <Button

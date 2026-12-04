@@ -28,10 +28,28 @@ type entry struct {
 }
 
 func Index(r *web.Request) *web.Response {
+	list, seats, err := latest(r, listed)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("notifications/Index", inertia.Props{"notifications": list, "workspaces": seats})
+}
+
+func Latest(r *web.Request) *web.Response {
+	list, seats, err := latest(r, 8)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"notifications": list, "workspaces": seats})
+}
+
+func latest(r *web.Request, limit int) ([]entry, int, error) {
 	user := models.CurrentUser(r)
 	seats, err := alerts.SeatsOf(r, user.ID)
 	if err != nil {
-		return web.Fail(err)
+		return nil, 0, err
 	}
 
 	list := []entry{}
@@ -42,11 +60,11 @@ func Index(r *web.Request) *web.Response {
 				WhereEq("user_id", user.ID).
 				OrderByDesc("created_at").
 				OrderByDesc("id").
-				Limit(listed).
+				Limit(limit).
 				Get(ctx)
 		})
 		if err != nil {
-			return web.Fail(err)
+			return nil, 0, err
 		}
 		for _, notice := range found {
 			list = append(list, entry{Notification: notice, Workspace: seat.Name})
@@ -56,11 +74,11 @@ func Index(r *web.Request) *web.Response {
 	slices.SortFunc(list, func(a, b entry) int {
 		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(b.ID.String(), a.ID.String()))
 	})
-	if len(list) > listed {
-		list = list[:listed]
+	if len(list) > limit {
+		list = list[:limit]
 	}
 
-	return inertia.Render("notifications/Index", inertia.Props{"notifications": list, "workspaces": len(seats)})
+	return list, len(seats), nil
 }
 
 func Read(r *web.Request) *web.Response {

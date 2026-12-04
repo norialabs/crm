@@ -402,7 +402,7 @@ func UpdateSettings(r *web.Request) *web.Response {
 		for topic, field := range form.topics() {
 			raw, sent := field.Get()
 			switch {
-			case chat == "":
+			case !telegram.IsGroup(chat):
 				change[topic.Column()] = nil
 			case sent:
 				value := ""

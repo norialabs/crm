@@ -134,7 +134,7 @@ func (f *NewPasswordReset) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Token, rule.Required),
 		rule.Field(&f.Email, rule.Required, rule.Email),
-		rule.Field(&f.Password, rule.Required, rule.Password, hash.Password, rule.Confirmed),
+		rule.Field(&f.Password, rule.Required, rule.Password, hash.Password),
 	)
 }
 
@@ -173,7 +173,7 @@ func (NewPassword) Authorize(r *web.Request) error {
 
 func (f *NewPassword) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Password, rule.Required, rule.Password, hash.Password, rule.Confirmed),
+		rule.Field(&f.Password, rule.Required, rule.Password, hash.Password),
 	)
 }
 

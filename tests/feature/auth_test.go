@@ -341,8 +341,7 @@ func TestAPasswordIsOptionalAndCanBeSetChangedAndRemoved(t *testing.T) {
 
 	client.NewBrowser().ActingAs(&owner).From(account).
 		Put(password, url.Values{
-			"password":              {"first-long-passphrase"},
-			"password_confirmation": {"first-long-passphrase"},
+			"password": {"first-long-passphrase"},
 		}).
 		AssertRedirectBack()
 	assertQueuedSubject(t, emails, "Your Noria CRM password was set")
@@ -353,16 +352,14 @@ func TestAPasswordIsOptionalAndCanBeSetChangedAndRemoved(t *testing.T) {
 
 	client.NewBrowser().ActingAs(&owner).From(account).
 		Put(password, url.Values{
-			"password":              {"second-long-passphrase"},
-			"password_confirmation": {"second-long-passphrase"},
+			"password": {"second-long-passphrase"},
 		}).
 		AssertInvalid("current_password")
 
 	client.NewBrowser().ActingAs(&owner).From(account).
 		Put(password, url.Values{
-			"current_password":      {"first-long-passphrase"},
-			"password":              {"second-long-passphrase"},
-			"password_confirmation": {"second-long-passphrase"},
+			"current_password": {"first-long-passphrase"},
+			"password":         {"second-long-passphrase"},
 		}).
 		AssertRedirectBack()
 

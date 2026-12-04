@@ -376,7 +376,7 @@ function Method({
 }
 
 function PasswordPanel({ hasPassword, path }: { hasPassword: boolean; path: string }) {
-    const form = useForm({ current_password: '', password: '', password_confirmation: '' });
+    const form = useForm({ current_password: '', password: '' });
 
     const remove = () =>
         router.delete(`${path}/password`, {
@@ -403,7 +403,7 @@ function PasswordPanel({ hasPassword, path }: { hasPassword: boolean; path: stri
             <form
                 className={cx(
                     'grid gap-4 sm:items-start',
-                    hasPassword ? 'sm:grid-cols-[1fr_1fr_1fr_auto]' : 'sm:grid-cols-[1fr_1fr_auto]',
+                    hasPassword ? 'sm:grid-cols-[1fr_1fr_auto]' : 'sm:grid-cols-[1fr_auto]',
                 )}
                 onSubmit={(event) => {
                     event.preventDefault();
@@ -426,14 +426,6 @@ function PasswordPanel({ hasPassword, path }: { hasPassword: boolean; path: stri
                         autoComplete="new-password"
                         value={form.data.password}
                         onChange={(event) => form.setData('password', event.target.value)}
-                    />
-                </Field>
-                <Field label="Confirm password" error={form.errors.password_confirmation}>
-                    <PasswordInput
-                        placeholder="Repeat it"
-                        autoComplete="new-password"
-                        value={form.data.password_confirmation}
-                        onChange={(event) => form.setData('password_confirmation', event.target.value)}
                     />
                 </Field>
                 <FieldAction>

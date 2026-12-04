@@ -5,6 +5,7 @@ import {
     Building2,
     CalendarClock,
     ArrowLeftRight,
+    CheckCheck,
     ChevronsUpDown,
     Handshake,
     Inbox,
@@ -19,8 +20,10 @@ import {
     Moon,
     Package,
     Plus,
+    Search,
     Settings,
     ShieldCheck,
+    Sparkles,
     Sun,
     Target,
     Trophy,
@@ -33,7 +36,8 @@ import { BrandMark, Logo } from '@/components/brand';
 import { EditActivity, ScheduleNext } from '@/components/activity';
 import { AskButton, AskDrawer } from '@/components/assistant';
 import { CommandPalette, SearchButton } from '@/components/records';
-import { Avatar, Dialog, Readout, ReadoutGrid, cx } from '@/components/ui';
+import { Avatar, Dialog, Readout, ReadoutGrid, cx, modifierKey } from '@/components/ui';
+import { ago } from '@/lib/format';
 import type { SharedProps } from '@/types';
 
 const navigation = [
@@ -249,13 +253,46 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 </div>
             )}
             <div className="flex min-w-0 flex-1 flex-col">
-                <div className="flex h-12 items-center gap-3 border-b bg-card px-4 lg:hidden">
-                    <button aria-label="Open menu" onClick={() => setDrawer(true)}>
+                <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b bg-card/90 px-4 backdrop-blur sm:px-6">
+                    <button aria-label="Open menu" className="lg:hidden" onClick={() => setDrawer(true)}>
                         <Menu className="size-5" />
                     </button>
-                    <BrandMark className="size-6" />
-                    <span className="truncate text-sm font-semibold">{tenant.name}</span>
-                </div>
+                    <BrandMark className="size-6 lg:hidden" />
+                    <span className="truncate text-sm font-semibold lg:hidden">{tenant.name}</span>
+                    <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new Event('open-search'))}
+                        className="hidden h-9 w-full max-w-sm items-center gap-2 rounded-md border bg-background px-3 text-sm text-muted-foreground transition-colors hover:border-ring/40 hover:text-foreground lg:flex"
+                    >
+                        <Search className="size-4" />
+                        <span className="flex-1 text-left">Search or jump to</span>
+                        <kbd className="figure rounded border px-1 text-[10px]">{modifierKey} K</kbd>
+                    </button>
+                    <div className="ml-auto flex items-center gap-1">
+                        <button
+                            type="button"
+                            title="Search"
+                            aria-label="Search"
+                            onClick={() => window.dispatchEvent(new Event('open-search'))}
+                            className="rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground lg:hidden"
+                        >
+                            <Search className="size-[18px]" />
+                        </button>
+                        <button
+                            type="button"
+                            title="Ask the assistant"
+                            aria-label="Ask the assistant"
+                            onClick={() => window.dispatchEvent(new Event('open-ask'))}
+                            className="rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                            <Sparkles className="size-[18px]" />
+                        </button>
+                        <NotificationsBell unread={unread ?? 0} />
+                        <div className="ml-1">
+                            <AccountMenu placement="down" compact />
+                        </div>
+                    </div>
+                </header>
                 <main className="flex-1">{children}</main>
             </div>
             <Toasts />
@@ -320,6 +357,145 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
     );
 }
 
+interface LatestNotification {
+    id: string;
+    title: string;
+    body: string | null;
+    read_at: string | null;
+    created_at: string;
+    workspace: string;
+}
+
+function NotificationsBell({ unread }: { unread: number }) {
+    const [open, setOpen] = useState(false);
+    const [items, setItems] = useState<LatestNotification[] | null>(null);
+    const [workspaces, setWorkspaces] = useState(1);
+    const root = useRef<HTMLDivElement>(null);
+
+    useEffect(() => router.on('navigate', () => setOpen(false)), []);
+
+    useEffect(() => {
+        if (!open) return;
+        const controller = new AbortController();
+        fetch('/notifications/latest', { headers: { Accept: 'application/json' }, signal: controller.signal })
+            .then((response) => (response.ok ? response.json() : { notifications: [], workspaces: 1 }))
+            .then((body: { notifications: LatestNotification[]; workspaces: number }) => {
+                setItems(body.notifications);
+                setWorkspaces(body.workspaces);
+            })
+            .catch(() => undefined);
+        const close = (event: MouseEvent | globalThis.KeyboardEvent) => {
+            if (
+                event instanceof globalThis.KeyboardEvent
+                    ? event.key === 'Escape'
+                    : !root.current?.contains(event.target as Node)
+            )
+                setOpen(false);
+        };
+        document.addEventListener('mousedown', close);
+        document.addEventListener('keydown', close);
+        return () => {
+            controller.abort();
+            document.removeEventListener('mousedown', close);
+            document.removeEventListener('keydown', close);
+        };
+    }, [open, unread]);
+
+    return (
+        <div ref={root} className="relative">
+            <button
+                type="button"
+                title="Notifications"
+                aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className={cx(
+                    'relative rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                    open && 'bg-accent text-foreground',
+                )}
+            >
+                <Bell className="size-[18px]" />
+                {unread > 0 && (
+                    <span className="figure absolute top-1 right-1 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-semibold text-primary-foreground ring-2 ring-card">
+                        {unread > 99 ? '99+' : unread}
+                    </span>
+                )}
+            </button>
+            {open && (
+                <div className="absolute top-full right-0 z-50 mt-2 w-[min(24rem,calc(100vw-2rem))] animate-settle overflow-hidden rounded-lg border bg-card shadow-xl shadow-black/10">
+                    <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
+                        <p className="text-sm font-semibold">
+                            Notifications
+                            {unread > 0 && (
+                                <span className="ml-1.5 font-normal text-muted-foreground">{unread} unread</span>
+                            )}
+                        </p>
+                        <button
+                            type="button"
+                            disabled={unread === 0}
+                            onClick={() => router.post('/notifications/reading', {}, { preserveScroll: true })}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                        >
+                            <CheckCheck className="size-3.5" /> Mark all read
+                        </button>
+                    </div>
+                    <ul className="max-h-[min(28rem,70vh)] overflow-y-auto">
+                        {items === null && (
+                            <li className="px-4 py-6 text-center text-sm text-muted-foreground">Loading</li>
+                        )}
+                        {items?.length === 0 && (
+                            <li className="px-4 py-8 text-center">
+                                <p className="text-sm font-medium">You are all caught up</p>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                    Deals handed to you, wins, mentions and overdue tasks show up here.
+                                </p>
+                            </li>
+                        )}
+                        {items?.map((item) => (
+                            <li key={item.id} className="border-b border-rule last:border-0">
+                                <button
+                                    type="button"
+                                    onClick={() => router.post(`/notifications/${item.id}/reading`)}
+                                    className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-accent"
+                                >
+                                    <span
+                                        className={cx(
+                                            'mt-1.5 size-2 shrink-0 rounded-full',
+                                            item.read_at ? 'bg-transparent' : 'bg-primary',
+                                        )}
+                                    />
+                                    <span className="min-w-0 flex-1">
+                                        <span className={cx('block text-sm', !item.read_at && 'font-medium')}>
+                                            {item.title}
+                                        </span>
+                                        {(item.body || workspaces > 1) && (
+                                            <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">
+                                                {workspaces > 1 && (
+                                                    <span className="font-medium">{item.workspace}: </span>
+                                                )}
+                                                {item.body}
+                                            </span>
+                                        )}
+                                        <span className="figure mt-1 block text-[11px] text-muted-foreground">
+                                            {ago(item.created_at)}
+                                        </span>
+                                    </span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                    <Link
+                        href="/notifications"
+                        className="flex items-center justify-center gap-1 border-t px-4 py-2.5 text-sm font-medium text-primary hover:bg-accent"
+                    >
+                        See all notifications
+                    </Link>
+                </div>
+            )}
+        </div>
+    );
+}
+
 type Theme = 'light' | 'dark' | 'system';
 
 function storedTheme(): Theme {
@@ -368,7 +544,6 @@ const shortcuts: Array<[string[], string]> = [
 
 export function ShortcutsDialog() {
     const [open, setOpen] = useState(false);
-    const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
     useEffect(() => {
         const onKey = (event: globalThis.KeyboardEvent) => {
@@ -398,7 +573,7 @@ export function ShortcutsDialog() {
                                     key={`${key}-${index}`}
                                     className="figure min-w-6 rounded border bg-secondary px-1.5 py-0.5 text-center text-[11px]"
                                 >
-                                    {key === 'Ctrl' && mac ? 'Cmd' : key}
+                                    {key === 'Ctrl' ? modifierKey : key}
                                 </kbd>
                             ))}
                         </span>

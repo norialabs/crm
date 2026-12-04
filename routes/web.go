@@ -244,6 +244,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Put("/privacy", privacy.UpdateSettings)
 	route.Get("/inbox", messages.Inbox)
 	route.Get("/notifications", notificationhandlers.Index)
+	route.Get("/notifications/latest", notificationhandlers.Latest)
 	route.Post("/notifications/reading", notificationhandlers.ReadAll)
 	route.Post("/notifications/{notification}/reading", notificationhandlers.Read)
 	route.Delete("/notifications/{notification}/reading", notificationhandlers.Unread)

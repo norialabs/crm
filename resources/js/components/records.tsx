@@ -55,6 +55,7 @@ import {
     StatusBadge,
     Textarea,
     cx,
+    modifierKey,
     type MaybeAction,
 } from '@/components/ui';
 import { ActivityItem, Composer, NextUp, type Links } from '@/components/activity';
@@ -1795,7 +1796,7 @@ export function SearchButton({ children }: { children?: ReactNode }) {
         >
             <Search className="size-4" />
             <span className="flex-1 text-left">{children ?? 'Search'}</span>
-            <kbd className="figure rounded border px-1 text-[10px]">Ctrl K</kbd>
+            <kbd className="figure rounded border px-1 text-[10px]">{modifierKey} K</kbd>
         </button>
     );
 }
