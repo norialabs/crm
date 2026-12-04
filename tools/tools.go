@@ -159,6 +159,8 @@ var all = []Tool{
 		})},
 	{Name: "enrich_organization", Title: "Fill in an organization from its website", Effect: Change, Description: "Read the organization's own website and fill in its empty city, country, phone, email and a short description.",
 		InputSchema: object([]string{"organization_id"}, map[string]any{"organization_id": text("")})},
+	{Name: "search_knowledge", Title: "Search the workspace's documents", Description: "Search the product sheets, price lists, FAQs and pages the workspace uploaded. Use it for questions about products, prices, terms and policies, and name the source in your answer.",
+		InputSchema: object([]string{"query"}, map[string]any{"query": text("What to look for")})},
 	{Name: "run_report", Title: "Run a report", Description: "Count or total deals, contacts, organizations, activities or messages, grouped and over a period. Use it for questions like win rate by owner this quarter, or deals won by month.",
 		InputSchema: object([]string{"object"}, map[string]any{
 			"object":      choice("", "deals", "contacts", "organizations", "activities", "messages"),
@@ -435,6 +437,16 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		filled, err := assistant.EnrichOrganization(ctx, tenant, input.OrganizationID)
 		return map[string]any{"id": input.OrganizationID, "filled": filled, "path": tenant.Path("/organizations/" + input.OrganizationID.String())}, err
+	case "search_knowledge":
+		var input struct {
+			Query string `json:"query"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]ai.KnowledgeHit, error) {
+			return ai.SearchKnowledge(ctx, tenant, input.Query, 5)
+		})
 	case "run_report":
 		var spec reports.Spec
 		if err := decode(&spec); err != nil {

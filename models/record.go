@@ -540,3 +540,33 @@ type FormSubmission struct {
 	DealID      *uuid.UUID `json:"deal_id"`
 	CreatedAt   time.Time  `json:"created_at"`
 }
+
+type KnowledgeSource struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Title       string     `json:"title"`
+	Kind        string     `json:"kind"`
+	URL         *string    `json:"url" db:"url"`
+	Status      string     `json:"status" db:",default"`
+	Error       *string    `json:"error"`
+	Chunks      int32      `json:"chunks" db:",default"`
+	CreatorID   uuid.UUID  `json:"creator_id"`
+	DeletedAt   *time.Time `json:"deleted_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+
+	Creator *User `json:"creator,omitzero" model:"belongs_to,foreign_key=creator_id"`
+}
+
+func LiveKnowledge(q *model.Builder[KnowledgeSource]) *model.Builder[KnowledgeSource] {
+	return q.WhereNull("deleted_at")
+}
+
+type KnowledgeChunk struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	SourceID    uuid.UUID `json:"source_id"`
+	Position    int32     `json:"position"`
+	Content     string    `json:"content"`
+	CreatedAt   time.Time `json:"created_at"`
+}

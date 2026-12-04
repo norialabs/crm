@@ -76,6 +76,7 @@ soft_delete = [
     "reports",
     "forms",
     "message_templates",
+    "knowledge_sources",
 ]
 append_only = [
     "deal_stage_changes",
@@ -104,6 +105,7 @@ retire = [
 ]
 composed = [
     "form_submissions",
+    "knowledge_chunks",
     "user_identities",
     "passkeys",
     "team_members",

@@ -232,8 +232,11 @@ open pixel (Gmail mail is plain text, so opens count only there); opens show as 
 
 ### 11. Workspace knowledge
 
-Upload product sheets, price lists and FAQs, or point at web pages. They are chunked and embedded
-beside records, and drafts, Ask and agents answer from them with the source named.
+Done: Settings, Knowledge takes pasted text, a web page or a text, Markdown, CSV, HTML or JSON file.
+A queued job reads it, splits it into passages and embeds them beside records. Ask and agents have a
+`search_knowledge` tool and are told to name the document; drafts add the closest passages above a
+similarity floor. Without the assistant, passages are still found by their words.
+Later: PDF and Word files, and refreshing web pages on a schedule.
 
 ### 12. Sales depth
 

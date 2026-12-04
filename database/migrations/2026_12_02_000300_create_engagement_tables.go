@@ -484,6 +484,34 @@ func createEngagementTables(ctx context.Context) error {
         CONSTRAINT ai_usage_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id)
     )`,
 		`CREATE INDEX ai_usage_workspace_id_created_at_index ON ai_usage (workspace_id, created_at)`,
+		`CREATE TABLE knowledge_sources (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        title varchar(256) NOT NULL,
+        kind varchar(16) NOT NULL,
+        url varchar(2048),
+        status varchar(16) NOT NULL DEFAULT 'pending',
+        error varchar(1024),
+        chunks integer NOT NULL DEFAULT 0,
+        creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT knowledge_sources_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX knowledge_sources_workspace_id_creator_id_index ON knowledge_sources (workspace_id, creator_id)`,
+		`CREATE TABLE knowledge_chunks (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        source_id uuid NOT NULL,
+        position integer NOT NULL,
+        content text NOT NULL,
+        created_at timestamptz NOT NULL,
+        CONSTRAINT knowledge_chunks_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT knowledge_chunks_source_id_foreign FOREIGN KEY (workspace_id, source_id)
+            REFERENCES knowledge_sources (workspace_id, id) ON DELETE CASCADE
+    )`,
+		`CREATE INDEX knowledge_chunks_workspace_id_source_id_index ON knowledge_chunks (workspace_id, source_id, position)`,
 		`CREATE TABLE message_templates (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -669,6 +697,6 @@ func createEngagementTables(ctx context.Context) error {
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
 		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
-		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "message_templates", "forms", "form_submissions", "reports", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
+		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "knowledge_sources", "knowledge_chunks", "message_templates", "forms", "form_submissions", "reports", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
 	)
 }

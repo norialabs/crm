@@ -17,6 +17,7 @@ import (
 	"go.laravel.com/mail"
 	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
+	"go.laravel.com/queuetest"
 	"go.laravel.com/webtest"
 
 	"app/agents"
@@ -1511,5 +1512,70 @@ func TestPeopleTalkToTheAssistantFromWhatsAppAndTelegram(t *testing.T) {
 	client.ActingAs(&owner).From("/account").Delete("/account/assistant-links/telegram").AssertRedirect("/account")
 	if user, _ := model.Find[models.User](client.Context(), owner.ID); user.TelegramChat != nil {
 		t.Error("unlinking forgets the chat")
+	}
+}
+
+func TestWorkspaceKnowledgeIsReadSearchedAndCited(t *testing.T) {
+	client, fake := withRouter(t)
+	queued := queuetest.New(client, queuetest.Only(ai.KnowledgeJob{}))
+	var embedded [][]string
+	fakeEmbeddings(fake, &embedded)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	otherOwner, other := tests.OwnerWithWorkspace(t, client, "Globex")
+	enableAI(t, client, workspace)
+	contact := tests.Contact(t, client, workspace, "Achieng", new("achieng@client.co.ke"))
+	settings := tests.Path(workspace, "/settings/knowledge")
+	fake.http.Respond("docs.example.test/fleet", httpclienttest.Text("<html><body><h1>Fleet</h1><p>Truck tracking costs 900 a vehicle a month.</p></body></html>").
+		WithHeader("Content-Type", "text/html"))
+
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/knowledge"), map[string]any{"title": "Payroll prices", "kind": "text"}).AssertInvalid("text")
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/knowledge"), map[string]any{
+		"title": "Payroll prices", "kind": "text", "text": "Payroll costs 150 per employee a month.\n\nSalary advances are free for the first year.",
+	}).AssertRedirect(settings)
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/knowledge"), map[string]any{
+		"title": "Fleet page", "kind": "url", "url": "https://docs.example.test/fleet",
+	}).AssertRedirect(settings)
+	for _, job := range queued.Pushed[ai.KnowledgeJob]() {
+		if err := job.Job.Handle(client.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	client.ActingAs(&owner).Get(settings).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("sources.0.title", "Fleet page").Equals("sources.0.status", "ready").Equals("sources.1.status", "ready").Equals("sources.1.chunks", float64(1))
+	})
+	if len(embedded) != 2 || !strings.Contains(embedded[1][0], "Truck tracking") || strings.Contains(embedded[1][0], "<p>") {
+		t.Errorf("each source is embedded from its text: %v", embedded)
+	}
+
+	fake.replies = []any{
+		fake.reply("", fake.call("call_1", "search_knowledge", map[string]any{"query": "how much is truck tracking"})),
+		fake.reply("Truck tracking is 900 a vehicle a month, per the Fleet page."),
+	}
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "What do we charge for fleet tracking?"}).
+		AssertOK().AssertJSONPath("answer", "Truck tracking is 900 a vehicle a month, per the Fleet page.")
+	if followUp := fmt.Sprint(fake.requests[len(fake.requests)-1]["messages"]); !strings.Contains(followUp, "900 a vehicle") || !strings.Contains(followUp, "Fleet page") {
+		t.Errorf("the tool result must carry the passage and its source: %s", followUp)
+	}
+
+	fake.replies = []any{fake.text(map[string]any{"subject": "Payroll", "body": "Hi Achieng, payroll is 150 per employee."})}
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/records/contact/"+contact.ID.String()+"/ai/draft"), map[string]string{"channel": "email", "instruction": "Quote our payroll price"}).
+		AssertOK()
+	if prompt := fmt.Sprint(fake.requests[len(fake.requests)-1]["messages"]); !strings.Contains(prompt, "150 per employee") || strings.Contains(prompt, "900 a vehicle") {
+		t.Errorf("drafts draw on the closest passages: %s", prompt)
+	}
+
+	fleet := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.KnowledgeSource, error) {
+		return model.Query[models.KnowledgeSource]().WhereEq("workspace_id", workspace.ID).WhereEq("title", "Fleet page").First(ctx)
+	})
+	client.ActingAs(&otherOwner).From(tests.Path(other, "/settings/knowledge")).Delete(tests.Path(other, "/knowledge/"+fleet.ID.String())).AssertNotFound()
+	client.ActingAs(&member).From(settings).Delete(tests.Path(workspace, "/knowledge/"+fleet.ID.String())).AssertForbidden()
+	client.ActingAs(&owner).From(settings).Delete(tests.Path(workspace, "/knowledge/"+fleet.ID.String())).AssertRedirect(settings)
+	left := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		return db.SelectOne[int](ctx, "SELECT count(*) FROM embeddings WHERE workspace_id = ? AND entity = 'knowledge'", workspace.ID)
+	})
+	if left != 1 {
+		t.Errorf("removing a source drops its passages from search, %d left", left)
 	}
 }

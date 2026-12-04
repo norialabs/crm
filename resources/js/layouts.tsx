@@ -1451,6 +1451,7 @@ export function SettingsTabs({ current }: { current: string }) {
         { key: 'templates', label: 'Templates', href: '/settings/templates' },
         { key: 'forms', label: 'Forms', href: '/settings/forms' },
         { key: 'agents', label: 'Agents', href: '/settings/agents' },
+        { key: 'knowledge', label: 'Knowledge', href: '/settings/knowledge' },
         { key: 'imports', label: 'Imports', href: '/settings/imports' },
         { key: 'trash', label: 'Deleted', href: '/settings/trash' },
     ];

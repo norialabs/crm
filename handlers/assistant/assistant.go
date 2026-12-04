@@ -16,6 +16,7 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
+	"go.laravel.com/queue"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -27,6 +28,7 @@ import (
 	"app/handlers/deals"
 	"app/handlers/lookups"
 	"app/handlers/records"
+	"app/mailboxes"
 	"app/models"
 	"app/money"
 	"app/tenancy"
@@ -500,6 +502,122 @@ func plural(count int, word string) string {
 	}
 
 	return word + "s"
+}
+
+func Knowledge(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	sources, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.KnowledgeSource, error) {
+		return model.Query[models.KnowledgeSource]().With("creator").WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveKnowledge).
+			OrderByDesc("created_at").OrderByDesc("id").Get(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("settings/Knowledge", inertia.Props{"sources": sources, "ai_ready": ai.Ready(r, tenant.WorkspaceID) == nil})
+}
+
+type KnowledgeForm struct {
+	Title string      `json:"title"`
+	Kind  string      `json:"kind"`
+	Text  *string     `json:"text"`
+	URL   *string     `json:"url"`
+	File  *web.Upload `json:"file"`
+}
+
+func (f *KnowledgeForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Title, rule.Required, rule.Max(256)),
+		rule.Field(&f.Kind, rule.Required, rule.In("text", "url", "file")),
+		rule.Field(&f.Text, rule.When(f.Kind == "text", rule.Required), rule.Max(200000)),
+		rule.Field(&f.URL, rule.When(f.Kind == "url", rule.Required), rule.URL, rule.Max(2048)),
+		rule.Field(&f.File, rule.When(f.Kind == "file", rule.Required), rule.Extensions("txt", "md", "csv", "html", "htm", "json"), rule.Max(2048)),
+	)
+}
+
+func StoreKnowledge(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[KnowledgeForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	text := ""
+	switch form.Kind {
+	case "text":
+		text = *form.Text
+	case "file":
+		file, err := form.File.Open()
+		if err != nil {
+			return web.Fail(err)
+		}
+		raw, err := io.ReadAll(io.LimitReader(file, 2<<20))
+		_ = file.Close()
+		if err != nil {
+			return web.Fail(err)
+		}
+		text = string(raw)
+		if extension := form.File.Extension(); extension == "html" || extension == "htm" {
+			text = mailboxes.StripHTML(text)
+		}
+	}
+
+	source, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.KnowledgeSource, error) {
+		source := models.KnowledgeSource{WorkspaceID: tenant.WorkspaceID, Title: strings.TrimSpace(form.Title), Kind: form.Kind, URL: form.URL, CreatorID: tenant.UserID}
+		return source, model.Create(ctx, &source)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	if _, err := queue.Dispatch(r, ai.KnowledgeJob{WorkspaceID: tenant.WorkspaceID, SourceID: source.ID, Text: text}); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", source.Title+" added. The assistant can use it in a moment.")
+
+	return web.Back()
+}
+
+func DestroyKnowledge(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	id, err := lookups.RouteID(r, "source")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		source, err := model.Query[models.KnowledgeSource]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveKnowledge).First(ctx)
+		if db.IsNotFound(err) {
+			return &web.Error{Status: http.StatusNotFound}
+		}
+		if err != nil {
+			return err
+		}
+		if source.CreatorID != tenant.UserID && !tenant.Role.CanManageWorkspace() {
+			return &web.Error{Status: http.StatusForbidden}
+		}
+		if _, err := db.Exec(ctx, "DELETE FROM embeddings WHERE workspace_id = ? AND entity = 'knowledge' AND record_id IN (SELECT id FROM knowledge_chunks WHERE workspace_id = ? AND source_id = ?)",
+			tenant.WorkspaceID, tenant.WorkspaceID, source.ID); err != nil {
+			return err
+		}
+		return model.Update(ctx, &source, db.Values{"deleted_at": date.Now(ctx)})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Removed. The assistant no longer uses it.")
+
+	return web.Back()
 }
 
 func Enrich(r *web.Request) *web.Response {

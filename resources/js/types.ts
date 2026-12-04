@@ -554,3 +554,16 @@ export interface MessageTemplate {
     creator_id: Uuid;
     creator?: { name: string };
 }
+
+export interface KnowledgeSource {
+    id: Uuid;
+    title: string;
+    kind: 'text' | 'url' | 'file';
+    url: string | null;
+    status: 'pending' | 'ready' | 'failed';
+    error: string | null;
+    chunks: number;
+    creator_id: Uuid;
+    created_at: string;
+    creator?: { name: string };
+}

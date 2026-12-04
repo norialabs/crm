@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/model"
 
 	"app/actions"
+	"app/ai"
 	"app/models"
 	"app/tenancy"
 )
@@ -149,6 +150,9 @@ func (*DemoSeed) Run(ctx context.Context, c *console.Console) error {
 		return actions.ScoreWorkspace(ctx, workspace.ID)
 	})
 	if err != nil {
+		return err
+	}
+	if err := teachDemo(ctx, workspace.ID, owner); err != nil {
 		return err
 	}
 
@@ -439,5 +443,32 @@ func demoAutomations(ctx context.Context, workspaceID uuid.UUID, owner models.Us
 		}
 	}
 
+	subject := "Your quote from {{workspace}}"
+	templates := []models.MessageTemplate{
+		{Name: "Quote follow-up", Channel: models.ChannelEmail, Subject: &subject,
+			Body: "Hi {{first_name}},\n\nFollowing up on the quote for {{organization}}. Happy to adjust quantities or delivery dates.\n\n{{my_name}}"},
+		{Name: "Delivery reminder", Channel: models.ChannelWhatsApp, Body: "Hi {{first_name}}, your order is out for delivery today. Reply here if anything changes."},
+	}
+	for _, template := range templates {
+		template.WorkspaceID, template.CreatorID, template.Shared = workspaceID, owner.ID, true
+		if err := model.Create(ctx, &template); err != nil {
+			return err
+		}
+	}
+
 	return nil
+}
+
+func teachDemo(ctx context.Context, workspaceID uuid.UUID, owner models.User) error {
+	source, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.KnowledgeSource, error) {
+		source := models.KnowledgeSource{WorkspaceID: workspaceID, Title: "Delivery and payment terms", Kind: "text", CreatorID: owner.ID}
+		return source, model.Create(ctx, &source)
+	})
+	if err != nil {
+		return err
+	}
+
+	return ai.Ingest(ctx, source, `Orders above Ksh 50,000 are delivered free within Nairobi. Upcountry delivery takes three working days and costs Ksh 1,500.
+
+Invoices are due in 30 days. Schools and county offices may pay against an LPO. Prices hold for 14 days from the quote date.`)
 }

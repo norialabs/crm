@@ -24,14 +24,15 @@ var appendOnlyTables = []string{
 }
 
 var searchIndexes = map[string]string{
-	"organizations": `name || ' ' || coalesce(website, '') || ' ' || coalesce(email, '')`,
-	"contacts":      `first_name || ' ' || coalesce(last_name, '') || ' ' || coalesce(email, '') || ' ' || coalesce(phone, '')`,
-	"deals":         `title`,
-	"partners":      `name`,
-	"products":      `name || ' ' || code`,
-	"activities":    `subject`,
-	"messages":      `coalesce(subject, '') || ' ' || coalesce(snippet, '')`,
-	"objects":       `name`,
+	"organizations":    `name || ' ' || coalesce(website, '') || ' ' || coalesce(email, '')`,
+	"contacts":         `first_name || ' ' || coalesce(last_name, '') || ' ' || coalesce(email, '') || ' ' || coalesce(phone, '')`,
+	"deals":            `title`,
+	"partners":         `name`,
+	"products":         `name || ' ' || code`,
+	"activities":       `subject`,
+	"messages":         `coalesce(subject, '') || ' ' || coalesce(snippet, '')`,
+	"objects":          `name`,
+	"knowledge_chunks": `content`,
 }
 
 func createSchemaGuards(ctx context.Context) error {

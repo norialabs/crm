@@ -108,6 +108,7 @@ Use the tools to look things up and to make changes. Look things up rather than 
 Amounts are in %s. Dates for tools are YYYY-MM-DD and times are workspace local, YYYY-MM-DDTHH:MM.
 Some changes wait for the person to confirm them. When a tool answers that a change is waiting for confirmation, it has not happened yet: say in one line what you proposed and do not propose it again.
 When a later change needs the id of a record that is still waiting for confirmation, propose the first change only and say you will carry on once it is confirmed.
+For products, prices, terms and policies, search_knowledge first and name the document you used.
 When you mention a record, link it as a markdown link with the path the tools return, like [Acme renewal](/deals/ID).
 Keep answers short: a sentence or two, or a short list.`,
 		tenant.Name, user.Name, tenant.Role, now.Format("Monday 2 January 2006, 15:04"), tenant.Timezone, tenant.Currency)

@@ -807,7 +807,7 @@ func DraftMessage(ctx context.Context, tenant tenancy.Tenant, entity models.Enti
 		UserID:      &tenant.UserID,
 		Feature:     "draft",
 		System:      "Draft a message from the sender to the contact on this record. Write " + style + ". Match the language of their recent messages.",
-		Prompt:      fmt.Sprintf("Sender: %s at %s.\nToday is %s.\nWhat the sender wants: %s\n\n%s", sender.Name, tenant.Name, today(ctx, tenant), instruction, briefing),
+		Prompt:      fmt.Sprintf("Sender: %s at %s.\nToday is %s.\nWhat the sender wants: %s\n\n%s%s", sender.Name, tenant.Name, today(ctx, tenant), instruction, briefing, knowledgeFor(ctx, tenant, instruction)),
 		Effort:      "low",
 	})
 }
@@ -1410,7 +1410,7 @@ func ScoreDeal(ctx context.Context, workspaceID, dealID uuid.UUID) (Health, erro
 	})
 }
 
-var Jobs = []any{TriageJob{}, QualifyJob{}}
+var Jobs = []any{TriageJob{}, QualifyJob{}, KnowledgeJob{}}
 
 type Fit struct {
 	Fit string `json:"fit" jsonschema:"enum=strong,enum=possible,enum=poor"`
@@ -1764,4 +1764,226 @@ func embedBatch(ctx context.Context, workspaceID uuid.UUID, entity models.Entity
 
 		return nil
 	})
+}
+
+type KnowledgeJob struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	SourceID    uuid.UUID `json:"source_id"`
+	Text        string    `json:"text"`
+}
+
+func (KnowledgeJob) JobName() string { return "ai.knowledge" }
+
+func (j KnowledgeJob) Handle(ctx context.Context) error {
+	ctx = tenancy.Without(ctx)
+	text := j.Text
+	source, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.KnowledgeSource, error) {
+		return model.Query[models.KnowledgeSource]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.SourceID).Scope(models.LiveKnowledge).First(ctx)
+	})
+	if db.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if source.Kind == "url" && source.URL != nil {
+		if text, err = ReadPage(ctx, *source.URL); err != nil {
+			return failKnowledge(ctx, source, err.Error())
+		}
+	}
+
+	return Ingest(ctx, source, text)
+}
+
+func failKnowledge(ctx context.Context, source models.KnowledgeSource, message string) error {
+	return tenancy.Run(ctx, source.WorkspaceID, func(ctx context.Context) error {
+		return model.Update(ctx, &source, db.Values{"status": "failed", "error": clip(message, 1024)})
+	})
+}
+
+func Ingest(ctx context.Context, source models.KnowledgeSource, text string) error {
+	pieces := Chunks(text, 1200, 150)
+	if len(pieces) == 0 {
+		return failKnowledge(ctx, source, "There was no text to learn from.")
+	}
+
+	var rows []embeddingSource
+	err := tenancy.Run(ctx, source.WorkspaceID, func(ctx context.Context) error {
+		if _, err := db.Exec(ctx, "DELETE FROM embeddings WHERE workspace_id = ? AND entity = 'knowledge' AND record_id IN (SELECT id FROM knowledge_chunks WHERE workspace_id = ? AND source_id = ?)",
+			source.WorkspaceID, source.WorkspaceID, source.ID); err != nil {
+			return err
+		}
+		if _, err := db.Exec(ctx, "DELETE FROM knowledge_chunks WHERE workspace_id = ? AND source_id = ?", source.WorkspaceID, source.ID); err != nil {
+			return err
+		}
+		now := date.Now(ctx)
+		for position, piece := range pieces {
+			chunk := models.KnowledgeChunk{WorkspaceID: source.WorkspaceID, SourceID: source.ID, Position: int32(position), Content: piece, CreatedAt: now}
+			if err := model.Create(ctx, &chunk); err != nil {
+				return err
+			}
+			rows = append(rows, embeddingSource{ID: chunk.ID, Text: source.Title + "\n" + piece})
+		}
+		return model.Update(ctx, &source, db.Values{"status": "ready", "error": nil, "chunks": len(pieces)})
+	})
+	if err != nil || Ready(ctx, source.WorkspaceID) != nil {
+		return err
+	}
+
+	for start := 0; start < len(rows); start += embeddingBatch {
+		if err := embedBatch(ctx, source.WorkspaceID, models.Entity("knowledge"), rows[start:min(start+embeddingBatch, len(rows))]); err != nil {
+			slog.WarnContext(ctx, "knowledge could not be embedded; it is still found by its words", "source", source.ID, "error", err)
+			return nil
+		}
+	}
+
+	return nil
+}
+
+func Chunks(text string, size, overlap int) []string {
+	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
+	if text == "" {
+		return nil
+	}
+	paragraphs := strings.Split(text, "\n\n")
+
+	var chunks []string
+	var current strings.Builder
+	flush := func() {
+		if piece := strings.TrimSpace(current.String()); piece != "" {
+			chunks = append(chunks, piece)
+		}
+		current.Reset()
+	}
+	for _, paragraph := range paragraphs {
+		paragraph = strings.TrimSpace(paragraph)
+		for len([]rune(paragraph)) > size {
+			runes := []rune(paragraph)
+			flush()
+			chunks = append(chunks, string(runes[:size]))
+			paragraph = string(runes[size-overlap:])
+		}
+		if current.Len() > 0 && len([]rune(current.String()))+len([]rune(paragraph)) > size {
+			tail := []rune(current.String())
+			flush()
+			if len(tail) > overlap {
+				current.WriteString(string(tail[len(tail)-overlap:]) + "\n\n")
+			}
+		}
+		current.WriteString(paragraph + "\n\n")
+	}
+	flush()
+
+	return chunks
+}
+
+func ReadPage(ctx context.Context, address string) (string, error) {
+	page, err := url.Parse(address)
+	if err != nil || page.Hostname() == "" || (page.Scheme != "https" && page.Scheme != "http") {
+		return "", errors.New("that web address could not be read")
+	}
+	response, err := jobs.Outbound(ctx).Timeout(15*time.Second).UserAgent("Noria-CRM/1 (+knowledge)").Get(ctx, page.String())
+	if err != nil || !response.Successful() {
+		return "", errors.New("that page could not be fetched")
+	}
+	body := response.Text()
+	if strings.Contains(response.Header.Get("Content-Type"), "html") {
+		body = mailboxes.StripHTML(body)
+	}
+
+	return clip(body, 200000), nil
+}
+
+type KnowledgeHit struct {
+	SourceID uuid.UUID `json:"source_id"`
+	Source   string    `json:"source"`
+	URL      *string   `json:"url"`
+	Content  string    `json:"content"`
+	Score    float64   `json:"score"`
+	Match    string    `json:"match"`
+}
+
+func SearchKnowledge(ctx context.Context, tenant tenancy.Tenant, query string, limit int) ([]KnowledgeHit, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return []KnowledgeHit{}, nil
+	}
+	hits := []KnowledgeHit{}
+	seen := map[string]bool{}
+	add := func(found []KnowledgeHit) {
+		for _, hit := range found {
+			key := hit.SourceID.String() + hit.Content
+			if !seen[key] && len(hits) < limit {
+				seen[key] = true
+				hits = append(hits, hit)
+			}
+		}
+	}
+
+	if Ready(ctx, tenant.WorkspaceID) == nil {
+		indexed, err := db.SelectOne[bool](ctx, "SELECT EXISTS (SELECT 1 FROM embeddings WHERE workspace_id = ? AND entity = 'knowledge' AND model = ?)", tenant.WorkspaceID, EmbeddingModel)
+		if err == nil && indexed {
+			if vector, err := EmbedQuery(ctx, tenant.WorkspaceID, &tenant.UserID, query); err == nil {
+				literal := VectorLiteral(vector)
+				found, err := db.Select[KnowledgeHit](ctx, `SELECT s.id AS source_id, s.title AS source, s.url, k.content, 1 - (e.embedding <=> ?::halfvec) AS score, 'meaning' AS match
+                    FROM embeddings e
+                    JOIN knowledge_chunks k ON k.workspace_id = e.workspace_id AND k.id = e.record_id
+                    JOIN knowledge_sources s ON s.workspace_id = k.workspace_id AND s.id = k.source_id AND s.deleted_at IS NULL
+                    WHERE e.workspace_id = ? AND e.entity = 'knowledge' AND e.model = ?
+                    ORDER BY e.embedding <=> ?::halfvec, e.id LIMIT ?`, literal, tenant.WorkspaceID, EmbeddingModel, literal, limit)
+				if err != nil {
+					return nil, err
+				}
+				add(found)
+			}
+		}
+	}
+
+	words := strings.Fields(strings.ToLower(query))
+	clauses := make([]string, 0, len(words))
+	args := []any{tenant.WorkspaceID}
+	for _, word := range words {
+		if len([]rune(word)) < 4 {
+			continue
+		}
+		clauses = append(clauses, "k.content ILIKE ?")
+		args = append(args, "%"+strings.NewReplacer("%", "\\%", "_", "\\_").Replace(word)+"%")
+	}
+	if len(clauses) > 0 {
+		found, err := db.Select[KnowledgeHit](ctx, `SELECT s.id AS source_id, s.title AS source, s.url, k.content, 0::float8 AS score, 'words' AS match
+            FROM knowledge_chunks k JOIN knowledge_sources s ON s.workspace_id = k.workspace_id AND s.id = k.source_id AND s.deleted_at IS NULL
+            WHERE k.workspace_id = ? AND (`+strings.Join(clauses, " OR ")+`)
+            ORDER BY (`+strings.Join(clauses, ")::int + (")+`)::int DESC, k.id LIMIT ?`, append(append(args, args[1:]...), limit)...)
+		if err != nil {
+			return nil, err
+		}
+		add(found)
+	}
+
+	return hits, nil
+}
+
+const relevantKnowledge = 0.35
+
+func knowledgeFor(ctx context.Context, tenant tenancy.Tenant, about string) string {
+	hits, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]KnowledgeHit, error) {
+		return SearchKnowledge(ctx, tenant, about, 3)
+	})
+	if err != nil {
+		return ""
+	}
+	byMeaning := slices.ContainsFunc(hits, func(hit KnowledgeHit) bool { return hit.Match == "meaning" })
+	hits = slices.DeleteFunc(hits, func(hit KnowledgeHit) bool {
+		return byMeaning && (hit.Match != "meaning" || hit.Score < relevantKnowledge)
+	})
+	if len(hits) == 0 {
+		return ""
+	}
+	var text strings.Builder
+	text.WriteString("\n\nWhat the workspace's own documents say (name the source if you use them):\n")
+	for _, hit := range hits {
+		fmt.Fprintf(&text, "<source title=%q>\n%s\n</source>\n", hit.Source, clip(hit.Content, 1500))
+	}
+
+	return text.String()
 }
