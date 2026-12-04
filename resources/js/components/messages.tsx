@@ -1,8 +1,21 @@
 import { Link, useForm } from '@inertiajs/react';
-import { ArrowDownLeft, ArrowUpRight, CalendarPlus, Mail, MessageCircle, Send, Smartphone } from 'lucide-react';
+import {
+    ArrowDownLeft,
+    ArrowUpRight,
+    CalendarPlus,
+    Copy,
+    ExternalLink,
+    Eye,
+    Mail,
+    MessageCircle,
+    Reply,
+    Send,
+    Smartphone,
+    User,
+} from 'lucide-react';
 import { useState } from 'react';
 import { DraftButton } from '@/components/assistant';
-import { Badge, Button, Field, Input, Segmented, Textarea, cx } from '@/components/ui';
+import { Badge, Button, Field, Input, RowActions, Segmented, Textarea, cx, type MaybeAction } from '@/components/ui';
 import { ago, dateTime, fullName } from '@/lib/format';
 import { workspaceHeader } from '@/lib/http';
 import { useTenant } from '@/layouts';
@@ -231,7 +244,27 @@ function BookingLinkButton({ onPick }: { onPick: (url: string) => void }) {
     );
 }
 
-export function MessageRow({ message }: { message: Message }) {
+export function messageActions(message: Message, onRead: () => void): MaybeAction[] {
+    const record = message.deal
+        ? `/deals/${message.deal.id}`
+        : message.contact
+          ? `/contacts/${message.contact.id}`
+          : null;
+
+    return [
+        { label: 'Read', icon: Eye, onSelect: onRead },
+        record && { label: message.direction === 'inbound' ? 'Reply' : 'Follow up', icon: Reply, href: record },
+        message.contact && { label: 'Open contact', icon: User, href: `/contacts/${message.contact.id}` },
+        message.deal && { label: 'Open deal', icon: ExternalLink, href: `/deals/${message.deal.id}` },
+        message.from_address && {
+            label: 'Copy address',
+            icon: Copy,
+            onSelect: () => navigator.clipboard?.writeText(message.from_address ?? ''),
+        },
+    ];
+}
+
+export function MessageRow({ message, actions }: { message: Message; actions?: MaybeAction[] }) {
     const tenant = useTenant();
     const Icon = channelIcon(message.channel);
 
@@ -269,6 +302,7 @@ export function MessageRow({ message }: { message: Message }) {
             >
                 {ago(message.sent_at)}
             </span>
+            {actions && <RowActions label={`Actions for ${message.subject ?? 'this message'}`} actions={actions} />}
         </li>
     );
 }

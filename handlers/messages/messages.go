@@ -42,9 +42,17 @@ import (
 )
 
 type InboxQuery struct {
-	Channel   *models.Channel `json:"channel"`
-	Direction *string         `json:"direction"`
-	Q         *string         `json:"q"`
+	Channel       *models.Channel `json:"channel"`
+	Direction     *string         `json:"direction"`
+	Q             *string         `json:"q"`
+	lookups.Table `json:",inline"`
+}
+
+var inboxSorting = lookups.Sorting{
+	Table:    "messages",
+	Columns:  map[string]string{"sent": "messages.sent_at"},
+	Fallback: "sent",
+	Desc:     true,
 }
 
 func (f *InboxQuery) Rules() validation.Rules {
@@ -78,11 +86,14 @@ func Inbox(r *web.Request) *web.Response {
 				return q.WhereEq("direction", *query.Direction)
 			}).
 			When(query.Q != nil, func(q *model.Builder[models.Message]) *model.Builder[models.Message] {
-				return q.WhereRaw("(coalesce(subject, '') || ' ' || coalesce(snippet, '')) ILIKE ?", lookups.Containing(*query.Q))
+				return lookups.MatchingEveryWord[models.Message](*query.Q,
+					"messages.subject", "messages.snippet", "messages.from_name", "messages.from_address", "messages.to_addresses",
+					"(SELECT c.first_name || ' ' || coalesce(c.last_name, '') FROM contacts c WHERE c.workspace_id = messages.workspace_id AND c.id = messages.contact_id)")(q)
 			}).
-			OrderByDesc("sent_at").
-			OrderByDesc("id").
-			Paginate(ctx, r.Page(50))
+			Scope(func(q *model.Builder[models.Message]) *model.Builder[models.Message] {
+				return lookups.Sorted(q, query.Table, inboxSorting)
+			}).
+			Paginate(ctx, r.Page(query.Size()))
 		if err != nil {
 			return nil, err
 		}

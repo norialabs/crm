@@ -1,20 +1,10 @@
 import { Head, Link, router } from '@inertiajs/react';
-import {
-    AlertTriangle,
-    CalendarClock,
-    ExternalLink,
-    Pencil,
-    Plus,
-    RotateCcw,
-    ThumbsDown,
-    Trash2,
-    Trophy,
-    X,
-} from 'lucide-react';
+import { AlertTriangle, CalendarClock, CalendarPlus, Plus, ThumbsDown, Trophy, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/components/activity';
 import { DealForm } from '@/components/forms';
 import { HealthBadge } from '@/components/assistant';
-import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
+import { BulkBar, ListTools, SelectBox, TagChips, dealActions, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
     ActionsTd,
@@ -41,7 +31,6 @@ import {
     Th,
     cx,
     useListQuery,
-    type MaybeAction,
 } from '@/components/ui';
 import { count, date, dateTime, daysSince, money } from '@/lib/format';
 import { useOpenOnNew, useTenant } from '@/layouts';
@@ -327,17 +316,38 @@ function Board({
                                         }}
                                         onDragEnd={() => setDragging(null)}
                                         className={cx(
-                                            'cursor-grab rounded-md border bg-card p-3 shadow-xs transition-[opacity,box-shadow] hover:shadow-sm active:cursor-grabbing',
+                                            'group/card cursor-grab rounded-md border bg-card p-3 shadow-xs transition-[opacity,box-shadow] hover:shadow-sm active:cursor-grabbing',
                                             dragging === deal.id && 'opacity-40',
                                             stale && 'border-l-2 border-l-warning',
                                         )}
                                     >
-                                        <Link
-                                            href={`/deals/${deal.id}`}
-                                            className="line-clamp-2 text-sm font-medium hover:text-primary"
-                                        >
-                                            {deal.title}
-                                        </Link>
+                                        <div className="-mt-1 -mr-1.5 flex items-start gap-1">
+                                            <Link
+                                                href={`/deals/${deal.id}`}
+                                                className="mt-1 line-clamp-2 min-w-0 flex-1 text-sm font-medium hover:text-primary"
+                                            >
+                                                {deal.title}
+                                            </Link>
+                                            <span className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100">
+                                                <RowActions
+                                                    label={`Actions for ${deal.title}`}
+                                                    actions={[
+                                                        ...dealActions(deal).slice(0, 1),
+                                                        {
+                                                            label: 'Schedule a task',
+                                                            icon: CalendarPlus,
+                                                            onSelect: () =>
+                                                                scheduleTask({
+                                                                    deal_id: deal.id,
+                                                                    organization_id: deal.organization_id,
+                                                                    contact_id: deal.contact_id,
+                                                                }),
+                                                        },
+                                                        ...dealActions(deal).slice(1),
+                                                    ]}
+                                                />
+                                            </span>
+                                        </div>
                                         <p className="mt-0.5 truncate text-xs text-muted-foreground">
                                             {deal.organization?.name ?? deal.contact?.first_name ?? 'No organization'}
                                         </p>
@@ -590,40 +600,4 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
             </Dialog>
         </div>
     );
-}
-
-function dealActions(deal: Deal, edit: () => void): MaybeAction[] {
-    const outcome = (value: 'won' | 'lost') => () =>
-        router.post(`/deals/${deal.id}/outcome`, { outcome: value }, { preserveScroll: true });
-
-    return [
-        { label: 'Open', icon: ExternalLink, href: `/deals/${deal.id}` },
-        { label: 'Edit', icon: Pencil, onSelect: edit },
-        deal.status === 'open' && { label: 'Mark won', icon: Trophy, onSelect: outcome('won') },
-        deal.status === 'open' && {
-            label: 'Mark lost',
-            icon: ThumbsDown,
-            onSelect: outcome('lost'),
-            confirm: {
-                title: `Mark ${deal.title} lost?`,
-                description: 'You can add the reason on the deal, and reopen it later if it comes back.',
-            },
-        },
-        deal.status !== 'open' && {
-            label: 'Reopen',
-            icon: RotateCcw,
-            onSelect: () => router.delete(`/deals/${deal.id}/outcome`, { preserveScroll: true }),
-        },
-        {
-            label: 'Delete',
-            icon: Trash2,
-            destructive: true,
-            onSelect: () => router.delete(`/deals/${deal.id}`, { preserveScroll: true }),
-            confirm: {
-                title: `Delete ${deal.title}?`,
-                description: 'It moves to Settings, Deleted, where you can restore it.',
-                confirmLabel: 'Delete',
-            },
-        },
-    ];
 }

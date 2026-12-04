@@ -1,15 +1,22 @@
 import { Link, router } from '@inertiajs/react';
 import {
     Bookmark,
+    Copy,
     Download,
+    ExternalLink,
     FileText,
     History,
+    Mail,
     Paperclip,
     Pencil,
+    Phone,
     Plus,
+    RotateCcw,
     Search,
     Tag as TagIcon,
+    ThumbsDown,
     Trash2,
+    Trophy,
     X,
 } from 'lucide-react';
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -23,18 +30,23 @@ import {
     Field,
     Input,
     Panel,
+    RowActions,
     Select,
+    StatusBadge,
     Textarea,
     cx,
+    type MaybeAction,
 } from '@/components/ui';
 import { ActivityItem, Composer, NextUp, type Links } from '@/components/activity';
 import { AssistantPanel } from '@/components/assistant';
 import { MessageComposer, MessageItem } from '@/components/messages';
-import { ago, currencySymbol, dateTime, money } from '@/lib/format';
+import { ago, currencySymbol, dateTime, fullName, money } from '@/lib/format';
 import { useShared, useTenant } from '@/layouts';
 import type {
     Activity,
     Choice,
+    Contact,
+    Deal,
     CustomField,
     Entity,
     Extras,
@@ -1296,4 +1308,98 @@ export function SearchButton({ children }: { children?: ReactNode }) {
             <kbd className="figure rounded border px-1 text-[10px]">Ctrl K</kbd>
         </button>
     );
+}
+
+export function dealActions(deal: Deal, edit?: () => void): MaybeAction[] {
+    const outcome = (value: 'won' | 'lost') => () =>
+        router.post(`/deals/${deal.id}/outcome`, { outcome: value }, { preserveScroll: true });
+
+    return [
+        { label: 'Open', icon: ExternalLink, href: `/deals/${deal.id}` },
+        edit && { label: 'Edit', icon: Pencil, onSelect: edit },
+        deal.status === 'open' && { label: 'Mark won', icon: Trophy, onSelect: outcome('won') },
+        deal.status === 'open' && {
+            label: 'Mark lost',
+            icon: ThumbsDown,
+            onSelect: outcome('lost'),
+            confirm: {
+                title: `Mark ${deal.title} lost?`,
+                description: 'You can add the reason on the deal, and reopen it later if it comes back.',
+            },
+        },
+        deal.status !== 'open' && {
+            label: 'Reopen',
+            icon: RotateCcw,
+            onSelect: () => router.delete(`/deals/${deal.id}/outcome`, { preserveScroll: true }),
+        },
+        {
+            label: 'Delete',
+            icon: Trash2,
+            destructive: true,
+            onSelect: () => router.delete(`/deals/${deal.id}`, { preserveScroll: true }),
+            confirm: {
+                title: `Delete ${deal.title}?`,
+                description: 'It moves to Settings, Deleted, where you can restore it.',
+                confirmLabel: 'Delete',
+            },
+        },
+    ];
+}
+
+export function RecordDeals({ deals, empty }: { deals: Deal[]; empty: string }) {
+    return (
+        <Panel title="Deals" note={deals.length > 0 ? String(deals.length) : undefined} flush>
+            {deals.length === 0 ? (
+                <Empty title={empty} />
+            ) : (
+                <ul>
+                    {deals.map((deal) => (
+                        <li
+                            key={deal.id}
+                            className="flex items-center gap-3 border-b border-rule py-2.5 pr-2 pl-4 last:border-0"
+                        >
+                            <div className="min-w-0 flex-1">
+                                <Link href={`/deals/${deal.id}`} className="block truncate text-sm hover:text-primary">
+                                    {deal.title}
+                                </Link>
+                                <span className="text-xs text-muted-foreground">{deal.pipeline_stage?.name}</span>
+                            </div>
+                            <div className="text-right">
+                                <span className="figure block text-xs">
+                                    {money(deal.value_minor, deal.currency, { compact: true })}
+                                </span>
+                                <StatusBadge status={deal.status} />
+                            </div>
+                            <RowActions label={`Actions for ${deal.title}`} actions={dealActions(deal)} />
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </Panel>
+    );
+}
+
+export function contactActions(contact: Contact, edit?: () => void): MaybeAction[] {
+    return [
+        { label: 'Open', icon: ExternalLink, href: `/contacts/${contact.id}` },
+        edit && { label: 'Edit', icon: Pencil, onSelect: edit },
+        contact.email && { label: 'Email', icon: Mail, href: `mailto:${contact.email}`, external: true },
+        contact.phone && { label: 'Call', icon: Phone, href: `tel:${contact.phone}`, external: true },
+        contact.email && {
+            label: 'Copy email',
+            icon: Copy,
+            onSelect: () => navigator.clipboard?.writeText(contact.email ?? ''),
+        },
+        {
+            label: 'Delete',
+            icon: Trash2,
+            destructive: true,
+            onSelect: () => router.delete(`/contacts/${contact.id}`, { preserveScroll: true }),
+            confirm: {
+                title: `Delete ${fullName(contact)}?`,
+                description: 'They move to Settings, Deleted, where you can restore them.',
+                confirmLabel: 'Delete',
+            },
+        },
+    ];
 }

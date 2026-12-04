@@ -64,14 +64,31 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Read(r *web.Request) *web.Response {
-	user := models.CurrentUser(r)
-	id, err := lookups.RouteID(r, "notification")
+	notice, err := markNotice(r, func(ctx context.Context) any { return date.Now(ctx) })
 	if err != nil {
 		return web.Fail(err)
 	}
+
+	return inertia.Location(notice.URL)
+}
+
+func Unread(r *web.Request) *web.Response {
+	if _, err := markNotice(r, func(context.Context) any { return nil }); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+
+func markNotice(r *web.Request, readAt func(context.Context) any) (models.Notification, error) {
+	user := models.CurrentUser(r)
+	id, err := lookups.RouteID(r, "notification")
+	if err != nil {
+		return models.Notification{}, err
+	}
 	seats, err := alerts.SeatsOf(r, user.ID)
 	if err != nil {
-		return web.Fail(err)
+		return models.Notification{}, err
 	}
 
 	for _, seat := range seats {
@@ -81,23 +98,20 @@ func Read(r *web.Request) *web.Response {
 				WhereEq("user_id", user.ID).
 				WhereEq("id", id).
 				First(ctx)
-			if err != nil || notice.ReadAt != nil {
+			if err != nil {
 				return notice, err
 			}
 
-			return notice, model.Update(ctx, &notice, db.Values{"read_at": date.Now(ctx)})
+			return notice, model.Update(ctx, &notice, db.Values{"read_at": readAt(ctx)})
 		})
 		if db.IsNotFound(err) {
 			continue
 		}
-		if err != nil {
-			return web.Fail(err)
-		}
 
-		return inertia.Location(notice.URL)
+		return notice, err
 	}
 
-	return web.Abort(http.StatusNotFound)
+	return models.Notification{}, &web.Error{Status: http.StatusNotFound}
 }
 
 func ReadAll(r *web.Request) *web.Response {

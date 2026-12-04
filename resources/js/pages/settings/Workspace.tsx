@@ -6,7 +6,6 @@ import {
     ActionsTh,
     Badge,
     Button,
-    ConfirmButton,
     Field,
     FieldAction,
     Input,
@@ -458,16 +457,46 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                         </p>
                                     </div>
                                     {canManage && (
-                                        <ConfirmButton
-                                            icon={<X />}
-                                            onConfirm={() =>
-                                                router.delete(`/invitations/${invitation.id}`, {
-                                                    preserveScroll: true,
-                                                })
-                                            }
-                                        >
-                                            Revoke
-                                        </ConfirmButton>
+                                        <RowActions
+                                            label={`Actions for ${invitation.email}`}
+                                            actions={[
+                                                {
+                                                    label: 'Send a new link',
+                                                    icon: Send,
+                                                    onSelect: () =>
+                                                        router.post(
+                                                            '/invitations',
+                                                            { email: invitation.email, role: invitation.role },
+                                                            { preserveScroll: true },
+                                                        ),
+                                                    confirm: {
+                                                        title: `Send ${invitation.email} a new link?`,
+                                                        description:
+                                                            'The link they have stops working, and the new one lasts 14 days.',
+                                                        confirmLabel: 'Send',
+                                                    },
+                                                },
+                                                {
+                                                    label: 'Copy email',
+                                                    icon: Copy,
+                                                    onSelect: () => navigator.clipboard?.writeText(invitation.email),
+                                                },
+                                                {
+                                                    label: 'Revoke',
+                                                    icon: X,
+                                                    destructive: true,
+                                                    onSelect: () =>
+                                                        router.delete(`/invitations/${invitation.id}`, {
+                                                            preserveScroll: true,
+                                                        }),
+                                                    confirm: {
+                                                        title: `Revoke the invitation to ${invitation.email}?`,
+                                                        description: 'Their link stops working.',
+                                                        confirmLabel: 'Revoke',
+                                                    },
+                                                },
+                                            ]}
+                                        />
                                     )}
                                 </li>
                             ))}

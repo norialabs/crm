@@ -670,6 +670,10 @@ func TestAHandedOverDealArrivesInTheAppAndOpensWhereItPoints(t *testing.T) {
 	client.WithoutRedirects().ActingAs(&member).Post("/notifications/"+notices[0].ID.String()+"/reading", nil).
 		AssertRedirectContains("/workspaces/" + workspace.ID.String() + "/open?to=%2Fdeals%2F")
 	client.ActingAs(&member).Get("/activities").AssertProp("unread", float64(0))
+
+	client.ActingAs(&owner).From("/notifications").Delete("/notifications/" + notices[0].ID.String() + "/reading").AssertNotFound()
+	client.ActingAs(&member).From("/notifications").Delete("/notifications/" + notices[0].ID.String() + "/reading").AssertRedirectBack()
+	client.ActingAs(&member).Get("/activities").AssertProp("unread", float64(1))
 }
 
 func TestEachPersonChoosesHowTheyHearAboutEachKind(t *testing.T) {

@@ -1,7 +1,7 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Archive, ArrowDown, ArrowUp, Check, Pencil, Plus, X } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, Check, ExternalLink, Pencil, Plus, X } from 'lucide-react';
 import { useState } from 'react';
-import { Button, ConfirmButton, Field, FieldAction, Input, PageHeader, Panel, cx } from '@/components/ui';
+import { Button, Field, FieldAction, Input, PageHeader, Panel, RowActions, cx } from '@/components/ui';
 import { SettingsTabs, useTenant } from '@/layouts';
 import type { PipelineStage } from '@/types';
 
@@ -128,19 +128,28 @@ function PipelineCard({
             actions={
                 canManage &&
                 !renaming && (
-                    <>
-                        <Button size="sm" tone="ghost" icon={<Pencil />} onClick={() => setRenaming(true)}>
-                            Rename
-                        </Button>
-                        {removable && (
-                            <ConfirmButton
-                                icon={<Archive />}
-                                onConfirm={() => router.delete(`/pipelines/${pipeline.id}`, { preserveScroll: true })}
-                            >
-                                Archive
-                            </ConfirmButton>
-                        )}
-                    </>
+                    <RowActions
+                        label={`Actions for ${pipeline.name}`}
+                        actions={[
+                            { label: 'Rename', icon: Pencil, onSelect: () => setRenaming(true) },
+                            {
+                                label: 'Open the board',
+                                icon: ExternalLink,
+                                href: `/deals?view=board&pipeline=${pipeline.id}`,
+                            },
+                            removable && {
+                                label: 'Archive',
+                                icon: Archive,
+                                destructive: true,
+                                onSelect: () => router.delete(`/pipelines/${pipeline.id}`, { preserveScroll: true }),
+                                confirm: {
+                                    title: `Archive ${pipeline.name}?`,
+                                    description: 'It leaves the board and new deals can no longer use it.',
+                                    confirmLabel: 'Archive',
+                                },
+                            },
+                        ]}
+                    />
                 )
             }
             flush
@@ -306,12 +315,25 @@ function StageRow({
                     >
                         Save
                     </Button>
-                    <ConfirmButton
-                        icon={<X />}
-                        onConfirm={() => router.delete(`/stages/${stage.id}`, { preserveScroll: true })}
-                    >
-                        Remove
-                    </ConfirmButton>
+                    <RowActions
+                        label={`Actions for ${stage.name}`}
+                        actions={[
+                            onUp && { label: 'Move up', icon: ArrowUp, onSelect: onUp },
+                            onDown && { label: 'Move down', icon: ArrowDown, onSelect: onDown },
+                            {
+                                label: 'Remove',
+                                icon: X,
+                                destructive: true,
+                                disabledReason: stage.open_deals > 0 ? 'Move its open deals first' : null,
+                                onSelect: () => router.delete(`/stages/${stage.id}`, { preserveScroll: true }),
+                                confirm: {
+                                    title: `Remove ${stage.name}?`,
+                                    description: 'Closed deals that passed through it keep their history.',
+                                    confirmLabel: 'Remove',
+                                },
+                            },
+                        ]}
+                    />
                 </div>
             )}
             {Object.values(form.errors)[0] && (

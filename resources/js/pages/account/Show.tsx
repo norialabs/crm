@@ -16,6 +16,7 @@ import {
     Badge,
     Button,
     ConfirmButton,
+    RowActions,
     cx,
     Field,
     FieldAction,
@@ -138,14 +139,26 @@ export default function Account({
                                 title={identity.label}
                                 detail={identity.email ?? 'Linked'}
                                 action={
-                                    <ConfirmButton
-                                        icon={<Unlink />}
-                                        onConfirm={() =>
-                                            router.delete(`${path}/identities/${identity.id}`, { preserveScroll: true })
-                                        }
-                                    >
-                                        Unlink
-                                    </ConfirmButton>
+                                    <RowActions
+                                        label={`Actions for ${identity.label}`}
+                                        actions={[
+                                            {
+                                                label: 'Unlink',
+                                                icon: Unlink,
+                                                destructive: true,
+                                                onSelect: () =>
+                                                    router.delete(`${path}/identities/${identity.id}`, {
+                                                        preserveScroll: true,
+                                                    }),
+                                                confirm: {
+                                                    title: `Unlink ${identity.label}?`,
+                                                    description:
+                                                        'You can still sign in with an email code, and link it again later.',
+                                                    confirmLabel: 'Unlink',
+                                                },
+                                            },
+                                        ]}
+                                    />
                                 }
                             />
                         ))}

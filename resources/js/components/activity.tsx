@@ -394,13 +394,19 @@ export function NextUp({ activities }: { activities: Activity[] }) {
 
 const scheduleNextEvent = 'noria:schedule-next';
 
+export function scheduleTask(links: Links) {
+    window.dispatchEvent(
+        new CustomEvent<Links & { fresh: boolean }>(scheduleNextEvent, { detail: { ...links, fresh: true } }),
+    );
+}
+
 export function ScheduleNext() {
     const page = usePage();
     const tenant = useShared().tenant;
-    const [links, setLinks] = useState<Links | null>(null);
+    const [links, setLinks] = useState<(Links & { fresh?: boolean }) | null>(null);
 
     useEffect(() => {
-        const open = (event: Event) => setLinks((event as CustomEvent<Links>).detail);
+        const open = (event: Event) => setLinks((event as CustomEvent<Links & { fresh?: boolean }>).detail);
         window.addEventListener(scheduleNextEvent, open);
         return () => window.removeEventListener(scheduleNextEvent, open);
     }, []);
@@ -410,7 +416,11 @@ export function ScheduleNext() {
     const members: Choice[] = lookups?.members ?? [{ id: tenant.user_id, label: 'You', hint: null, parent_id: null }];
 
     return (
-        <Dialog open={links !== null} onClose={() => setLinks(null)} title="Done. What's the next step?">
+        <Dialog
+            open={links !== null}
+            onClose={() => setLinks(null)}
+            title={links?.fresh ? 'Schedule a task' : "Done. What's the next step?"}
+        >
             {links && <Composer links={links} members={members} defaultKind="task" onDone={() => setLinks(null)} />}
         </Dialog>
     );

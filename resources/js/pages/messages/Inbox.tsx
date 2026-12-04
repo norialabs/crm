@@ -1,8 +1,19 @@
-import { Head, Link, router } from '@inertiajs/react';
-import { Inbox as InboxIcon, Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { MessageRow } from '@/components/messages';
-import { Empty, Input, PageHeader, Pagination, Segmented } from '@/components/ui';
+import { Head, Link } from '@inertiajs/react';
+import { Inbox as InboxIcon } from 'lucide-react';
+import { useState } from 'react';
+import { MessageRow, channelLabels, messageActions } from '@/components/messages';
+import {
+    ClearFilters,
+    Dialog,
+    Empty,
+    PageHeader,
+    Pagination,
+    SearchInput,
+    Segmented,
+    useListQuery,
+} from '@/components/ui';
+import { dateTime, fullName } from '@/lib/format';
+import { useTenant } from '@/layouts';
 import type { Channel, MailboxConnection, Message, Paginated } from '@/types';
 
 interface Props {
@@ -12,20 +23,11 @@ interface Props {
 }
 
 export default function Inbox({ messages, filters, mailboxes }: Props) {
-    const [q, setQ] = useState(filters.q ?? '');
-    const navigate = (changes: Partial<Props['filters']>) => {
-        const next = { ...filters, ...changes };
-        router.get('/inbox', Object.fromEntries(Object.entries(next).filter(([, value]) => value)), {
-            preserveState: true,
-            replace: true,
-        });
-    };
-
-    useEffect(() => {
-        if (q === (filters.q ?? '')) return;
-        const timer = setTimeout(() => navigate({ q: q || null }), 300);
-        return () => clearTimeout(timer);
-    });
+    const tenant = useTenant();
+    const { params, visit } = useListQuery();
+    const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
+    const [reading, setReading] = useState<Message | null>(null);
+    const oldest = params.get('dir') === 'asc';
 
     return (
         <>
@@ -53,15 +55,18 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
                             { value: 'outbound', label: 'Sent' },
                         ]}
                     />
-                    <div className="relative w-64">
-                        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            className="pl-9"
-                            placeholder="Subject or text"
-                            value={q}
-                            onChange={(event) => setQ(event.target.value)}
-                        />
-                    </div>
+                    <Segmented
+                        value={oldest ? 'oldest' : 'newest'}
+                        onChange={(order) =>
+                            visit({ sort: order === 'oldest' ? 'sent' : null, dir: order === 'oldest' ? 'asc' : null })
+                        }
+                        options={[
+                            { value: 'newest', label: 'Newest' },
+                            { value: 'oldest', label: 'Oldest' },
+                        ]}
+                    />
+                    <SearchInput placeholder="Search messages" />
+                    <ClearFilters keys={['q', 'channel', 'direction']} />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">
@@ -83,13 +88,53 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
                     ) : (
                         <ul>
                             {messages.data.map((message) => (
-                                <MessageRow key={message.id} message={message} />
+                                <MessageRow
+                                    key={message.id}
+                                    message={message}
+                                    actions={messageActions(message, () => setReading(message))}
+                                />
                             ))}
                         </ul>
                     )}
                     <Pagination page={messages} />
                 </div>
             </div>
+            <Dialog open={reading !== null} onClose={() => setReading(null)} title={reading?.subject || 'Message'}>
+                {reading && (
+                    <div className="space-y-3 text-sm">
+                        <dl className="grid grid-cols-[5rem_1fr] gap-x-3 gap-y-1 text-xs">
+                            <dt className="text-muted-foreground">From</dt>
+                            <dd className="figure">
+                                {reading.from_name
+                                    ? `${reading.from_name} <${reading.from_address ?? ''}>`
+                                    : reading.from_address}
+                            </dd>
+                            <dt className="text-muted-foreground">To</dt>
+                            <dd className="figure">{reading.to_addresses ?? '-'}</dd>
+                            <dt className="text-muted-foreground">Sent</dt>
+                            <dd className="figure">
+                                {dateTime(reading.sent_at, tenant.timezone)}, {channelLabels[reading.channel]}
+                            </dd>
+                            {reading.contact && (
+                                <>
+                                    <dt className="text-muted-foreground">Contact</dt>
+                                    <dd>
+                                        <Link
+                                            href={`/contacts/${reading.contact.id}`}
+                                            className="text-primary hover:underline"
+                                        >
+                                            {fullName(reading.contact)}
+                                        </Link>
+                                    </dd>
+                                </>
+                            )}
+                        </dl>
+                        <p className="max-h-[60vh] overflow-y-auto border-t pt-3 whitespace-pre-line">
+                            {reading.body_text || reading.snippet || 'No text.'}
+                        </p>
+                    </div>
+                )}
+            </Dialog>
         </>
     );
 }

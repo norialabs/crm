@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { renderSVG } from 'uqr';
-import { Badge, Button, ConfirmButton, Empty, Field, FieldAction, Input, Panel } from '@/components/ui';
+import { Badge, Button, ConfirmButton, Empty, Field, FieldAction, Input, Panel, RowActions } from '@/components/ui';
 import { ago } from '@/lib/format';
 import { createPasskey, passkeysSupported } from '@/lib/passkeys';
 import { RequestError } from '@/lib/http';
@@ -242,12 +242,22 @@ export function PasskeysPanel({ security, path }: { security: Security; path: st
                                     {passkey.last_used_at && `, last used ${ago(passkey.last_used_at)}`}
                                 </p>
                             </div>
-                            <ConfirmButton
-                                icon={<Trash2 />}
-                                aria-label={`Remove ${passkey.name}`}
-                                onConfirm={() =>
-                                    router.delete(`${path}/passkeys/${passkey.id}`, { preserveScroll: true })
-                                }
+                            <RowActions
+                                label={`Actions for ${passkey.name}`}
+                                actions={[
+                                    {
+                                        label: 'Remove',
+                                        icon: Trash2,
+                                        destructive: true,
+                                        onSelect: () =>
+                                            router.delete(`${path}/passkeys/${passkey.id}`, { preserveScroll: true }),
+                                        confirm: {
+                                            title: `Remove ${passkey.name}?`,
+                                            description: 'That device can no longer sign you in with it.',
+                                            confirmLabel: 'Remove',
+                                        },
+                                    },
+                                ]}
                             />
                         </li>
                     ))}
@@ -321,12 +331,24 @@ export function SessionsPanel({ security, path }: { security: Security; path: st
                                 </p>
                             </div>
                             {!session.current && (
-                                <ConfirmButton
-                                    icon={<LogOut />}
-                                    aria-label="Sign out this device"
-                                    onConfirm={() =>
-                                        router.delete(`${path}/sessions/${session.id}`, { preserveScroll: true })
-                                    }
+                                <RowActions
+                                    label={`Actions for ${device(session.user_agent)}`}
+                                    actions={[
+                                        {
+                                            label: 'Sign out this device',
+                                            icon: LogOut,
+                                            destructive: true,
+                                            onSelect: () =>
+                                                router.delete(`${path}/sessions/${session.id}`, {
+                                                    preserveScroll: true,
+                                                }),
+                                            confirm: {
+                                                title: 'Sign out this device?',
+                                                description: `${device(session.user_agent)} will need to sign in again.`,
+                                                confirmLabel: 'Sign out',
+                                            },
+                                        },
+                                    ]}
                                 />
                             )}
                         </li>
@@ -488,25 +510,34 @@ export function MailboxesPanel({
                                 </p>
                                 {mailbox.last_error && <p className="text-xs text-destructive">{mailbox.last_error}</p>}
                             </div>
-                            <Button
-                                size="sm"
-                                tone="ghost"
-                                icon={<RefreshCw />}
-                                onClick={() =>
-                                    router.post(`${base}/mailboxes/${mailbox.id}/sync`, {}, { preserveScroll: true })
-                                }
-                            >
-                                Sync
-                            </Button>
-                            <ConfirmButton
-                                icon={<Trash2 />}
-                                confirmLabel="Disconnect"
-                                onConfirm={() =>
-                                    router.delete(`${base}/mailboxes/${mailbox.id}`, { preserveScroll: true })
-                                }
-                            >
-                                Disconnect
-                            </ConfirmButton>
+                            <RowActions
+                                label={`Actions for ${mailbox.email}`}
+                                actions={[
+                                    {
+                                        label: 'Sync now',
+                                        icon: RefreshCw,
+                                        onSelect: () =>
+                                            router.post(
+                                                `${base}/mailboxes/${mailbox.id}/sync`,
+                                                {},
+                                                { preserveScroll: true },
+                                            ),
+                                    },
+                                    {
+                                        label: 'Disconnect',
+                                        icon: Trash2,
+                                        destructive: true,
+                                        onSelect: () =>
+                                            router.delete(`${base}/mailboxes/${mailbox.id}`, { preserveScroll: true }),
+                                        confirm: {
+                                            title: `Disconnect ${mailbox.email}?`,
+                                            description:
+                                                'New mail and calendar events stop syncing. What already synced stays.',
+                                            confirmLabel: 'Disconnect',
+                                        },
+                                    },
+                                ]}
+                            />
                         </li>
                     ))}
                 </ul>

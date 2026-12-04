@@ -209,6 +209,30 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 		products = append(products, product)
 	}
 
+	tags := make([]models.Tag, 0, 3)
+	for _, seed := range [][2]string{{"Key account", "blue"}, {"Renewal due", "amber"}, {"At risk", "red"}} {
+		tag := models.Tag{WorkspaceID: workspaceID, Name: seed[0], Color: seed[1]}
+		if err := model.Create(ctx, &tag); err != nil {
+			return err
+		}
+		tags = append(tags, tag)
+	}
+
+	source := models.CustomField{WorkspaceID: workspaceID, Entity: models.EntityDeal, Key: "lead_source", Label: "Lead source", Kind: models.FieldChoice}
+	if err := model.Create(ctx, &source); err != nil {
+		return err
+	}
+	for position, label := range []string{"Referral", "Website", "Event", "Cold outreach"} {
+		option := models.CustomFieldOption{WorkspaceID: workspaceID, CustomFieldID: source.ID, Label: label, Position: int32(position)}
+		if err := model.Create(ctx, &option); err != nil {
+			return err
+		}
+	}
+
+	if err := demoAutomations(ctx, workspaceID, owner); err != nil {
+		return err
+	}
+
 	organizations := make([]models.Organization, 0, len(demoOrganizations))
 	for index, seed := range demoOrganizations {
 		organizationOwner := owner.ID
@@ -241,6 +265,13 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 		}
 
 		organizations = append(organizations, organization)
+
+		if index%4 == 0 {
+			tagging := models.Tagging{WorkspaceID: workspaceID, TagID: tags[0].ID, OrganizationID: &organization.ID}
+			if err := model.Create(ctx, &tagging); err != nil {
+				return err
+			}
+		}
 	}
 
 	for index, plan := range demoDeals {
@@ -269,6 +300,13 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 
 		if err := actions.RecordOpening(ctx, deal, dealOwner); err != nil {
 			return err
+		}
+
+		if index%3 == 1 {
+			tagging := models.Tagging{WorkspaceID: workspaceID, TagID: tags[1+index%2].ID, DealID: &deal.ID}
+			if err := model.Create(ctx, &tagging); err != nil {
+				return err
+			}
 		}
 
 		for _, line := range plan.lines {
@@ -338,6 +376,46 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 			if err := model.Create(ctx, &call); err != nil {
 				return err
 			}
+		}
+	}
+
+	return nil
+}
+
+func demoAutomations(ctx context.Context, workspaceID uuid.UUID, owner models.User) error {
+	welcome := models.Sequence{WorkspaceID: workspaceID, Name: "New lead follow-up", Active: true, StopOnReply: true, CreatorID: owner.ID}
+	if err := model.Create(ctx, &welcome); err != nil {
+		return err
+	}
+	steps := []models.SequenceStep{
+		{WaitDays: 0, Channel: "email", Subject: new("Thanks for your time"), Body: "Hi {{first_name}}, thanks for speaking with us. Here is what we covered."},
+		{WaitDays: 3, Channel: "email", Subject: new("Any questions?"), Body: "Hi {{first_name}}, just checking whether anything is unclear."},
+		{WaitDays: 7, Channel: "task", Body: "Call to see where they stand"},
+	}
+	for position, step := range steps {
+		step.WorkspaceID, step.SequenceID, step.Position = workspaceID, welcome.ID, int32(position)
+		if err := model.Create(ctx, &step); err != nil {
+			return err
+		}
+	}
+
+	plans := []struct {
+		name    string
+		trigger string
+		action  models.AutomationAction
+	}{
+		{"Kick-off after a win", "deal.won", models.AutomationAction{Kind: "create_task", Subject: new("Kick-off call with the customer"), DueInDays: new(int32(2))}},
+		{"Nudge the owner when a deal goes quiet", "deal.rotting", models.AutomationAction{Kind: "notify_owner", Body: new("This deal has had no activity for a while.")}},
+	}
+	for _, plan := range plans {
+		automation := models.Automation{WorkspaceID: workspaceID, Name: plan.name, Trigger: plan.trigger, Active: true, CreatorID: owner.ID}
+		if err := model.Create(ctx, &automation); err != nil {
+			return err
+		}
+		action := plan.action
+		action.WorkspaceID, action.AutomationID = workspaceID, automation.ID
+		if err := model.Create(ctx, &action); err != nil {
+			return err
 		}
 	}
 

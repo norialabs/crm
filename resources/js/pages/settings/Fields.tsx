@@ -1,19 +1,8 @@
 import { Head, router } from '@inertiajs/react';
-import { Archive, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Archive, Copy, ExternalLink, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { TagChip } from '@/components/records';
-import {
-    Button,
-    ConfirmButton,
-    Dialog,
-    Empty,
-    Field,
-    Input,
-    PageHeader,
-    Panel,
-    Select,
-    Textarea,
-} from '@/components/ui';
+import { Button, Dialog, Empty, Field, Input, PageHeader, Panel, RowActions, Select, Textarea } from '@/components/ui';
 import { SettingsTabs, useShared, useTenant } from '@/layouts';
 import type { CustomField, Entity, FieldKind, Tag } from '@/types';
 
@@ -105,29 +94,37 @@ export default function FieldsSettings({ fields, tags, kinds, colors, can_manage
                                                     <code className="figure text-[11px] text-muted-foreground">
                                                         {field.key}
                                                     </code>
-                                                    {can_manage && (
-                                                        <>
-                                                            <Button
-                                                                size="sm"
-                                                                tone="ghost"
-                                                                icon={<Pencil />}
-                                                                onClick={() => setEditing(field)}
-                                                            >
-                                                                Edit
-                                                            </Button>
-                                                            <ConfirmButton
-                                                                icon={<Archive />}
-                                                                confirmLabel="Archive"
-                                                                onConfirm={() =>
+                                                    <RowActions
+                                                        label={`Actions for ${field.label}`}
+                                                        actions={[
+                                                            can_manage && {
+                                                                label: 'Edit',
+                                                                icon: Pencil,
+                                                                onSelect: () => setEditing(field),
+                                                            },
+                                                            {
+                                                                label: 'Copy key',
+                                                                icon: Copy,
+                                                                onSelect: () =>
+                                                                    navigator.clipboard?.writeText(field.key),
+                                                            },
+                                                            can_manage && {
+                                                                label: 'Archive',
+                                                                icon: Archive,
+                                                                destructive: true,
+                                                                onSelect: () =>
                                                                     router.delete(`/fields/${field.id}`, {
                                                                         preserveScroll: true,
-                                                                    })
-                                                                }
-                                                            >
-                                                                Archive
-                                                            </ConfirmButton>
-                                                        </>
-                                                    )}
+                                                                    }),
+                                                                confirm: {
+                                                                    title: `Archive ${field.label}?`,
+                                                                    description:
+                                                                        'It leaves forms and lists. Values already saved are kept.',
+                                                                    confirmLabel: 'Archive',
+                                                                },
+                                                            },
+                                                        ]}
+                                                    />
                                                 </li>
                                             ))}
                                         </ul>
@@ -152,27 +149,44 @@ export default function FieldsSettings({ fields, tags, kinds, colors, can_manage
                                 {tags.map((tag) => (
                                     <li key={tag.id} className="flex items-center justify-between gap-2">
                                         <TagChip tag={tag} />
-                                        {can_manage && (
-                                            <span className="flex gap-1">
-                                                <Button
-                                                    size="sm"
-                                                    tone="ghost"
-                                                    aria-label={`Edit ${tag.name}`}
-                                                    onClick={() => setTagEditing(tag)}
-                                                >
-                                                    <Pencil className="size-3.5" />
-                                                </Button>
-                                                <ConfirmButton
-                                                    icon={<Trash2 />}
-                                                    aria-label={`Delete ${tag.name}`}
-                                                    onConfirm={() =>
-                                                        router.delete(`/tags/${tag.id}`, {
-                                                            preserveScroll: true,
-                                                        })
-                                                    }
-                                                />
-                                            </span>
-                                        )}
+                                        <RowActions
+                                            label={`Actions for ${tag.name}`}
+                                            actions={[
+                                                can_manage && {
+                                                    label: 'Edit',
+                                                    icon: Pencil,
+                                                    onSelect: () => setTagEditing(tag),
+                                                },
+                                                {
+                                                    label: 'Tagged deals',
+                                                    icon: ExternalLink,
+                                                    href: `/deals?view=list&tag=${tag.id}`,
+                                                },
+                                                {
+                                                    label: 'Tagged contacts',
+                                                    icon: ExternalLink,
+                                                    href: `/contacts?tag=${tag.id}`,
+                                                },
+                                                {
+                                                    label: 'Tagged organizations',
+                                                    icon: ExternalLink,
+                                                    href: `/organizations?tag=${tag.id}`,
+                                                },
+                                                can_manage && {
+                                                    label: 'Delete',
+                                                    icon: Trash2,
+                                                    destructive: true,
+                                                    onSelect: () =>
+                                                        router.delete(`/tags/${tag.id}`, { preserveScroll: true }),
+                                                    confirm: {
+                                                        title: `Delete ${tag.name}?`,
+                                                        description:
+                                                            'It comes off every record that has it. This cannot be undone.',
+                                                        confirmLabel: 'Delete',
+                                                    },
+                                                },
+                                            ]}
+                                        />
                                     </li>
                                 ))}
                             </ul>

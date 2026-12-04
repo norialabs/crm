@@ -243,6 +243,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Get("/notifications", notificationhandlers.Index)
 	route.Post("/notifications/reading", notificationhandlers.ReadAll)
 	route.Post("/notifications/{notification}/reading", notificationhandlers.Read)
+	route.Delete("/notifications/{notification}/reading", notificationhandlers.Unread)
 	route.Put("/notification-preferences", notificationhandlers.UpdatePreference)
 	route.Put("/text-alerts", notificationhandlers.UpdateTextAlerts)
 	route.Post("/records/{entity}/{record}/messages", messages.Store)

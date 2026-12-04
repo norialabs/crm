@@ -1,16 +1,16 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Pencil, Plus, Trash2, Workflow, X, Zap } from 'lucide-react';
+import { Copy, Pause, Pencil, Play, Plus, Trash2, Workflow, X, Zap } from 'lucide-react';
 import { useState } from 'react';
 import {
     Badge,
     Button,
-    ConfirmButton,
     Dialog,
     Empty,
     Field,
     Input,
     PageHeader,
     Panel,
+    RowActions,
     Select,
     Textarea,
     cx,
@@ -19,13 +19,13 @@ import { ago } from '@/lib/format';
 import { useShared, useTenant } from '@/layouts';
 import type { CustomField, Lookups, Tag } from '@/types';
 
-interface Condition {
+type Condition = {
     field: string;
     operator: string;
     value: string | null;
-}
+};
 
-interface Action {
+type Action = {
     kind: string;
     delay_minutes: number;
     subject: string | null;
@@ -37,7 +37,7 @@ interface Action {
     field: string | null;
     value: string | null;
     due_in_days: number | null;
-}
+};
 
 interface Automation {
     id: string;
@@ -50,12 +50,12 @@ interface Automation {
     actions?: Action[];
 }
 
-interface Step {
+type Step = {
     wait_days: number;
     channel: 'email' | 'whatsapp' | 'sms' | 'task';
     subject: string | null;
     body: string;
-}
+};
 
 interface Sequence {
     id: string;
@@ -227,25 +227,63 @@ export default function Automations(props: Props) {
                                             {automation.last_run_at && `, last ${ago(automation.last_run_at)}`}
                                         </span>
                                         {props.can_manage && (
-                                            <>
-                                                <Button
-                                                    size="sm"
-                                                    tone="ghost"
-                                                    icon={<Pencil />}
-                                                    onClick={() => setEditing(automation)}
-                                                >
-                                                    Edit
-                                                </Button>
-                                                <ConfirmButton
-                                                    icon={<Trash2 />}
-                                                    aria-label={`Remove ${automation.name}`}
-                                                    onConfirm={() =>
-                                                        router.delete(`/automations/${automation.id}`, {
-                                                            preserveScroll: true,
-                                                        })
-                                                    }
-                                                />
-                                            </>
+                                            <RowActions
+                                                label={`Actions for ${automation.name}`}
+                                                actions={[
+                                                    {
+                                                        label: 'Edit',
+                                                        icon: Pencil,
+                                                        onSelect: () => setEditing(automation),
+                                                    },
+                                                    {
+                                                        label: automation.active ? 'Pause' : 'Resume',
+                                                        icon: automation.active ? Pause : Play,
+                                                        onSelect: () =>
+                                                            router.put(
+                                                                `/automations/${automation.id}`,
+                                                                {
+                                                                    name: automation.name,
+                                                                    trigger: automation.trigger,
+                                                                    active: !automation.active,
+                                                                    conditions: automation.conditions ?? [],
+                                                                    actions: automation.actions ?? [],
+                                                                },
+                                                                { preserveScroll: true },
+                                                            ),
+                                                    },
+                                                    {
+                                                        label: 'Duplicate',
+                                                        icon: Copy,
+                                                        onSelect: () =>
+                                                            router.post(
+                                                                '/automations',
+                                                                {
+                                                                    name: `${automation.name} (copy)`.slice(0, 128),
+                                                                    trigger: automation.trigger,
+                                                                    active: false,
+                                                                    conditions: automation.conditions ?? [],
+                                                                    actions: automation.actions ?? [],
+                                                                },
+                                                                { preserveScroll: true },
+                                                            ),
+                                                    },
+                                                    {
+                                                        label: 'Delete',
+                                                        icon: Trash2,
+                                                        destructive: true,
+                                                        onSelect: () =>
+                                                            router.delete(`/automations/${automation.id}`, {
+                                                                preserveScroll: true,
+                                                            }),
+                                                        confirm: {
+                                                            title: `Delete ${automation.name}?`,
+                                                            description:
+                                                                'It stops running. It moves to Settings, Deleted, where you can restore it.',
+                                                            confirmLabel: 'Delete',
+                                                        },
+                                                    },
+                                                ]}
+                                            />
                                         )}
                                     </li>
                                 ))}
@@ -277,25 +315,42 @@ export default function Automations(props: Props) {
                                             </p>
                                         </div>
                                         {props.can_manage && (
-                                            <>
-                                                <Button
-                                                    size="sm"
-                                                    tone="ghost"
-                                                    icon={<Pencil />}
-                                                    onClick={() => setSequence(item)}
-                                                >
-                                                    Edit
-                                                </Button>
-                                                <ConfirmButton
-                                                    icon={<Trash2 />}
-                                                    aria-label={`Remove ${item.name}`}
-                                                    onConfirm={() =>
-                                                        router.delete(`/sequences/${item.id}`, {
-                                                            preserveScroll: true,
-                                                        })
-                                                    }
-                                                />
-                                            </>
+                                            <RowActions
+                                                label={`Actions for ${item.name}`}
+                                                actions={[
+                                                    { label: 'Edit', icon: Pencil, onSelect: () => setSequence(item) },
+                                                    {
+                                                        label: item.active ? 'Pause' : 'Resume',
+                                                        icon: item.active ? Pause : Play,
+                                                        onSelect: () =>
+                                                            router.put(
+                                                                `/sequences/${item.id}`,
+                                                                {
+                                                                    name: item.name,
+                                                                    active: !item.active,
+                                                                    stop_on_reply: item.stop_on_reply,
+                                                                    steps: item.steps ?? [],
+                                                                },
+                                                                { preserveScroll: true },
+                                                            ),
+                                                    },
+                                                    {
+                                                        label: 'Delete',
+                                                        icon: Trash2,
+                                                        destructive: true,
+                                                        onSelect: () =>
+                                                            router.delete(`/sequences/${item.id}`, {
+                                                                preserveScroll: true,
+                                                            }),
+                                                        confirm: {
+                                                            title: `Delete ${item.name}?`,
+                                                            description:
+                                                                'Nobody new is enrolled and pending steps stop. It moves to Settings, Deleted, where you can restore it.',
+                                                            confirmLabel: 'Delete',
+                                                        },
+                                                    },
+                                                ]}
+                                            />
                                         )}
                                     </li>
                                 ))}
