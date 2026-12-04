@@ -73,8 +73,8 @@ Every integration has only run against fakes in tests. Set the keys in `.env`, t
 once in the browser and fix what breaks.
 
 Production runs at `https://crm.noria.co.ke` (README, Deploying) with Google sign-in, Reach mail and
-SMS, the Telegram ops chat and OpenRouter keys set. `reach:test --user <email>` and `telegram:test`
-send a live check. Still to do there:
+SMS, the Telegram ops chat and OpenRouter keys set. `reach:send --user <email> --template <name>` (or
+`--sms "<text>"`) and `telegram:test` send a live check. Still to do there:
 
 - The Gmail and Calendar scopes are not declared on the `noria-crm` consent screen: saving them is
   Google's verification submission (a justification per scope and a demo video), so until then

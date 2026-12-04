@@ -41,73 +41,74 @@ var All = []laravel.Command{
 	&ScheduleLoop{},
 	&DemoSeed{},
 	&PlatformOwner{},
-	&ReachTest{},
+	&ReachSend{},
 }
 
-type ReachTest struct {
-	user, email, phone string
+type ReachSend struct {
+	user, email, phone, template, sms string
 }
 
-func (*ReachTest) Name() string { return "reach:test" }
+func (*ReachSend) Name() string { return "reach:send" }
 
-func (*ReachTest) Description() string {
-	return "Send a test email and SMS through Reach, to an account's address and phone or to the ones given"
+func (*ReachSend) Description() string {
+	return "Send an email template or an SMS through Reach now, to an account or to the address and phone given"
 }
 
-func (t *ReachTest) Flags(flags *flag.FlagSet) {
-	flags.StringVar(&t.user, "user", "", "The `email` of the account whose address and phone receive the messages")
-	flags.StringVar(&t.email, "email", "", "The `address` that receives the test email")
-	flags.StringVar(&t.phone, "phone", "", "The `phone`, in international format, that receives the test SMS")
+func (s *ReachSend) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&s.user, "user", "", "The `email` of the account whose address and phone receive it")
+	flags.StringVar(&s.email, "email", "", "The `address` that receives the email, in place of the account's")
+	flags.StringVar(&s.phone, "phone", "", "The `phone`, in international format, that receives the SMS, in place of the account's")
+	flags.StringVar(&s.template, "template", "", "The email `template` to send: "+strings.Join(mails.Samples, ", "))
+	flags.StringVar(&s.sms, "sms", "", "The `text` of the SMS to send")
 }
 
-func (t *ReachTest) Run(ctx context.Context, c *console.Console) error {
+func (s *ReachSend) Run(ctx context.Context, c *console.Console) error {
 	if !reach.Configured(ctx) {
 		return web.Errorf(http.StatusServiceUnavailable, "REACH_KEY is not set")
 	}
+	if s.template == "" && s.sms == "" {
+		return web.Errorf(http.StatusUnprocessableEntity, "Pass --template, --sms or both")
+	}
 
-	name, email, phone := "there", t.email, t.phone
-	if t.user != "" {
-		user, err := model.Query[models.User]().WhereEq("email", strings.ToLower(t.user)).WhereNull("retired_at").First(ctx)
+	email, phone := s.email, s.phone
+	if s.user != "" {
+		user, err := model.Query[models.User]().WhereEq("email", strings.ToLower(s.user)).WhereNull("retired_at").First(ctx)
 		if db.IsNotFound(err) {
-			return web.Errorf(http.StatusNotFound, "No account uses %s", t.user)
+			return web.Errorf(http.StatusNotFound, "No account uses %s", s.user)
 		}
 		if err != nil {
 			return err
 		}
-		name, email = strings.Fields(user.Name)[0], cmp.Or(email, user.Email)
+		email = cmp.Or(email, user.Email)
 		if phone == "" && user.Phone != nil {
 			phone = *user.Phone
 		}
 	}
-	if email == "" && phone == "" {
-		return web.Errorf(http.StatusUnprocessableEntity, "Pass --user, --email or --phone")
-	}
 
-	app := config.From(ctx).App
-	if email != "" {
-		err := mail.To(mail.Addr(email, name)).Send(ctx, mails.NoticeEmail{
-			Name:      name,
-			Title:     app.Name + " can send email",
-			Body:      "This test came through Reach from " + app.URL + ". Sign-in codes, invitations and alerts will arrive the same way.",
-			Workspace: app.Name,
-			URL:       app.URL,
-		})
-		if err != nil {
+	if s.template != "" {
+		mailable := mails.Sample(ctx, s.template)
+		if mailable == nil {
+			return web.Errorf(http.StatusUnprocessableEntity, "There is no %s template. Pick one of %s", s.template, strings.Join(mails.Samples, ", "))
+		}
+		if email == "" {
+			return web.Errorf(http.StatusUnprocessableEntity, "Pass --user or --email for the email")
+		}
+		if err := mail.To(mail.Addr(email, "")).Send(ctx, mailable); err != nil {
 			return err
 		}
-		c.Successf("Email sent to %s.", email)
+		c.Successf("The %s email went to %s.", s.template, email)
 	}
 
-	if phone != "" {
+	if s.sms != "" {
 		normalized, ok := models.NormalizePhone(phone)
 		if !ok {
-			return web.Errorf(http.StatusUnprocessableEntity, "%s is not an international phone number", phone)
+			return web.Errorf(http.StatusUnprocessableEntity, "Pass --user with a phone on the account, or --phone in international format")
 		}
-		accepted, err := reach.Send(ctx, reach.SMS(ctx, normalized, app.Name+" can send SMS. This test came through Reach.", "test:"+date.Now(ctx).Format(time.RFC3339Nano)))
+		accepted, err := reach.Send(ctx, reach.SMS(ctx, normalized, s.sms, "send:"+date.Now(ctx).Format(time.RFC3339Nano)))
 		if err != nil {
 			return err
 		}
-		c.Successf("SMS to %s accepted by Reach as %s (%s).", normalized, accepted.ID, accepted.Status)
+		c.Successf("The SMS to %s was accepted by Reach as %s (%s).", normalized, accepted.ID, accepted.Status)
 	}
 
 	return nil
