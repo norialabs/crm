@@ -4,8 +4,8 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-04, after widening the AI model families and setting the AI-native roadmap
-(items 2 to 15). Item 1 needs real keys; everything from 2 on can be built now.
+Last updated 2026-12-04, after reordering the AI-native roadmap. Item 1 runs alongside the rest:
+it needs keys and a few steps only Joseph can take. Items 2 to 13 are the current build, in order.
 
 ## Direction: AI-native
 
@@ -89,42 +89,46 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
 
 ### 1. Turn on the real integrations and try each one
 
-Every integration has only run against fakes in tests. Set the keys in `.env`, then use each feature
-once in the browser and fix what breaks.
+Every integration is proven only against fakes in tests (`httpclienttest`, a software
+authenticator). This item proves each one against the real service once, in the browser, and
+fixes what breaks. It does not block the build: it runs alongside it.
 
-Production runs at `https://crm.noria.co.ke` (README, Deploying) with Google sign-in, Reach mail and
-SMS, the Telegram ops chat and OpenRouter keys set. `reach:send --user <email> --template <name>` (or
-`--sms "<text>"`) and `telegram:test` send a live check. Still to do there:
+Production (`https://crm.noria.co.ke`) has Google sign-in, Reach mail and SMS, the Telegram ops chat
+and OpenRouter set. Locally only `REACH_KEY` is set.
 
-- The Gmail and Calendar scopes are not declared on the `noria-crm` consent screen: saving them is
-  Google's verification submission (a justification per scope and a demo video), so until then
-  Gmail shows the unverified-app warning and the 100-user cap applies.
-- A `noria-crm-local` client for `http://localhost:8600` in the same Google project, for local work.
-- WhatsApp alerts: get a template approved in Reach with three body parameters (workspace and title,
-  details, link) and set `REACH_WHATSAPP_ALERT_TEMPLATE`. SMS alerts work now once a workspace turns
-  them on.
+| Integration | Needs | Check | Who |
+| --- | --- | --- | --- |
+| OpenRouter | `OPENROUTER_API_KEY` | Turn AI on in Settings; run Summarize, Draft, Notes, Ask and Enrich on a demo record; `ai_usage` names the answering model | Claude, once the key is set |
+| Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The Google button signs in | Joseph makes a `noria-crm-local` client for `http://localhost:8600` |
+| Gmail and Calendar | The same client, scopes declared | Connect Gmail on Your account, sync, meetings with known contacts land on timelines, a CRM meeting appears in Calendar | Joseph submits Google's verification (a reason per scope and a demo video); until then the unverified-app warning and the 100-user cap apply |
+| Cal.com | A Cal.com API key, a public https `APP_URL` | Book a slot as a guest; the meeting lands on the contact | On production: Cal.com refuses localhost webhooks |
+| Reach SMS and WhatsApp | `REACH_SMS_SENDER`, `REACH_WHATSAPP_SENDER`, a Reach webhook at the address in Settings | Send from a contact, reply from the phone, the reply lands in the inbox | Joseph, on production |
+| WhatsApp alerts | A Reach template with three body parameters (workspace and title, details, link), `REACH_WHATSAPP_ALERT_TEMPLATE` | `reach:send --user <email> --template <name>` | Joseph gets the template approved |
+| Passkeys | A real device in Chrome | Add one on Your account, sign out, sign in with it | Joseph |
 
-- `OPENROUTER_API_KEY`: switch AI on in Settings, then run Summarize, Draft, Notes, Ask and
-  Enrich on a demo record. Check that `ai_usage` rows show the answering model.
-- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: the Google button appears on the sign-in page. Sign in
-  with Google, then connect Gmail from Your account and run a sync. Meetings with known contacts
-  should land on their timelines.
-- Cal.com: connect with a real API key on a server whose `APP_URL` is public https (Cal.com refuses
-  localhost webhooks), book a slot as a guest, and check the meeting lands on the contact.
-- Reach: send a real WhatsApp or SMS from a contact, and point a Reach webhook at the address shown
-  in Settings to receive replies.
-- Passkeys: add one from Your account with a real device in Chrome, sign out, and sign in with it.
-  The endpoints are tested with a software authenticator (`tests.Authenticator`).
+Done when every row has worked once against the real service.
 
-Done when each feature works once against the real service.
+### 2. Agents
 
-### 2. An assistant that acts, not only answers
+One agent runtime, used everywhere. An agent has instructions, tools, a trigger (asked, an event,
+a schedule) and an approval mode per kind of action (suggest, ask, do). Its tools are the typed
+tools the REST API and MCP use, run inside `tenancy.Run` as the person it acts for.
 
-Ask reads through six tools and changes nothing. Give it write tools with confirm cards: create
-and update deals, contacts, organizations and tasks, move a stage, log a call or note, enroll in a
-sequence, draft a message or quote for the person to send. A command bar (Cmd-K) takes the same
-requests anywhere: "move Acme to negotiation and remind me Friday". The MCP server gains the same
-write tools. This is the foundation for everything below.
+- Ask gains write tools with confirm cards: create and update deals, contacts, organizations and
+  tasks, move a stage, log a call or note, enroll in a sequence, draft a message or quote for the
+  person to send. A command bar (Cmd-K) takes the same requests anywhere. MCP gains the same tools.
+- A model per kind of task: cheap for triage and extraction, stronger for drafts and assessments,
+  each overridable per workspace.
+- Evals: recorded real cases with checked answers, run locally, so a prompt or model change cannot
+  quietly make answers worse.
+- A spend cap per agent beside the workspace's monthly ceiling.
+- Built-in agents a workspace switches on and edits, in this order: the daily brief and meeting
+  prep (each morning, per person, ranked: who to call, what is overdue, deals slipping, replies
+  waiting, with drafts; a brief thirty minutes before each meeting); the follow-up writer (sequence
+  steps written per contact from their history, replies classified as interested, not now, wrong
+  person or unsubscribe, and the enrollment paused, ended or branched on it); the hygiene agent
+  (nightly duplicates, missing fields from enrichment, bounced addresses and dead numbers, records
+  nobody has touched). Workspaces write their own too.
 
 ### 3. Capture without typing
 
@@ -135,79 +139,79 @@ filled. They queue on the record and in a Suggestions list to accept, edit or di
 their own where the workspace allows. Voice notes from the phone (quick capture) and uploaded call
 recordings are transcribed and go through the same path.
 
-### 4. Reports you ask for, and a report builder
+Relationship strength comes from the same data: who in the workspace talks to each contact and
+organization, how often and how recently, shown as the strongest link on the record.
+
+### 4. Setup and imports by AI
+
+A new workspace describes its business in a sentence and the CRM proposes pipelines, stages,
+custom fields and tags to accept or edit, all as workspace data. Imports from HubSpot, Pipedrive,
+Zoho or a spreadsheet get their columns matched by AI from headers and sample rows, beside the
+name-based `transfer.SuggestMapping`, with the mapping reviewed before commit as today.
+
+### 5. The CRM on WhatsApp and Telegram
+
+People talk to the CRM from their phone through Noria's own WhatsApp number and Telegram bot: a
+voice note or text ("met Wanjiku at Acme, they want 40 units, call back Friday") becomes proposed
+changes they confirm in the chat, and questions are answered by Ask. The daily brief and alerts
+arrive there for those who turn it on. A person links their number or Telegram account from Your
+account. This is Noria messaging its own users, so it works with the single Reach account.
+Replies within 24 hours of the person's last WhatsApp message are free text; anything Noria starts
+(the brief, alerts) needs an approved WhatsApp template, so the brief opens with one.
+
+### 6. Custom objects
+
+A workspace defines its own record types (whatever its business deals in) with fields, a list,
+a record page, links to deals, contacts and organizations, search, import, the API, MCP and agent
+tools. No vocabulary in the schema: the types are workspace data.
+
+### 7. Reports you ask for, and a report builder
 
 A report is a typed spec (object, filters, group by, measure, period, chart), never raw SQL, run
 inside the workspace scope. People build one by hand or by asking ("win rate by owner this
 quarter"), save it, and pin it to dashboards of their own. Ask answers with the same charts.
 
-### 5. Daily brief and meeting prep
-
-Each morning, per person, ranked: who to call, what is overdue, deals slipping, replies waiting,
-with one-tap drafts. Thirty minutes before a meeting, a brief on the people, the deal and the last
-conversation. In the app, by email, and on Telegram or WhatsApp where the person turned it on.
-
-### 6. Lead capture and routing
+### 8. Lead capture and routing
 
 Web forms (hosted page and embed snippet) that create or match contacts, with consent. Assignment
 rules: round-robin, by team, by field. AI qualifies each new lead against the workspace's own
 description of a good customer, writes why, and routes it.
 
-### 7. Lead and contact scoring
+### 9. Lead and contact scoring
 
 A rule-based fit and engagement score for contacts and organizations, free like deal health, plus
 an AI score with reasons on demand and nightly for changed records. Lists sort and filter by it.
 
-### 8. Templates and email tracking
+### 10. Templates and email tracking
 
 Message templates and snippets per channel with merge fields, shared or personal, and AI that
-fills the gaps per recipient. Opens and link clicks on email sent from the CRM, shown on the
-timeline and fed to scores, health and the brief.
+fills the gaps per recipient. Link clicks and replies on email sent from the CRM, shown on the
+timeline and fed to scores, health and the brief. Opens are recorded but shown as a weak signal:
+mail apps now load tracking images on their own.
 
-### 9. A WhatsApp and SMS agent
-
-An optional first-response agent on inbound WhatsApp and SMS: answers from the workspace's
-knowledge (item 10), qualifies, books a meeting through Cal.com, and hands over to a person with a
-summary. Business hours, a handover keyword, and a full transcript on the contact. Built in the
-CRM, not with Reach's AI replies, because it needs the deal, the history and the knowledge; Reach
-only carries the messages.
-
-### 10. Workspace knowledge
+### 11. Workspace knowledge
 
 Upload product sheets, price lists and FAQs, or point at web pages. They are chunked and embedded
-beside records, and drafts, Ask and the agent answer from them with the source named.
+beside records, and drafts, Ask and agents answer from them with the source named.
 
-### 11. Agentic sequences
-
-A sequence step can be "AI writes this from the brief", personalized per contact from their history.
-A reply is classified (interested, not now, wrong person, unsubscribe) and the enrollment pauses,
-ends or branches on it.
-
-### 12. Broadcasts
-
-Send one message to a list (saved view or tag) by email, WhatsApp template or SMS, honoring consent
-and quiet hours, with delivery, reply and unsubscribe counts.
-
-### 13. Sales depth
+### 12. Sales depth
 
 - Multi-currency: exchange rates per workspace, so pipeline, forecast and reports total in the
   workspace currency.
 - Quote approvals above a discount set per workspace, and a typed-name signature on the accept page.
+- Pay on the quote: an accepted quote offers M-Pesa or card through Noria Pay, payment marks the
+  deal won, and the invoice goes to NoriaBooks or BillGrid for eTIMS. Integration, not billing in
+  the CRM.
 - Win and loss: a reason picked on close, an AI review of the deal's history, and a report of why
   deals are won and lost.
 - AI forecast: a predicted close probability per deal from its history, beside the rep's category.
 
-### 14. Data hygiene agent
+### 13. MCP sign-in for Claude and ChatGPT
 
-Nightly: duplicate suggestions, missing fields filled from enrichment, bounced addresses and dead
-numbers flagged, records nobody has touched in a long time listed for review.
+The MCP server takes API tokens only. Add OAuth so a person adds the CRM as a connector in Claude
+or ChatGPT with one sign-in, acting as themselves in their current workspace.
 
-### 15. Support cases (optional feature)
-
-Off unless a workspace turns it on, like partners: inbound messages become cases with status,
-owner and an SLA, AI drafts the reply and suggests the answer from workspace knowledge.
-
-### 16. Finish the UI overhaul
+### 14. Finish the UI overhaul
 
 - Phone and tablet layouts: check every list, record page and the board at narrow widths.
 - Dashboard polish.
@@ -216,6 +220,28 @@ owner and an SLA, AI drafts the reply and suggests the answer from workspace kno
 
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
+
+## Waiting on the Reach work
+
+These can be built, but no merchant goes live on them until each workspace sends from its own
+number and senders (see Later: the CRM and Reach).
+
+- An inbound WhatsApp and SMS agent: answers from workspace knowledge, qualifies, books a meeting
+  through Cal.com, and hands over to a person with a summary. Business hours, a handover keyword,
+  a full transcript on the contact. Built on the agent runtime in the CRM, not Reach's AI replies;
+  Reach only carries the messages.
+- Broadcasts: one message to a list (saved view or tag) by email, WhatsApp template or SMS,
+  honoring consent and quiet hours, with delivery, reply and unsubscribe counts.
+
+## Parked
+
+On the roadmap, out of the current build.
+
+- Support cases (optional feature, off unless a workspace turns it on, like partners): inbound
+  messages become cases with status, owner and an SLA, and AI drafts the reply from workspace
+  knowledge.
+- A notetaker bot that joins video calls: third-party bot services charge per hour. Uploaded
+  recordings and voice notes (item 3) cover most of it.
 
 ## Later: the CRM and Reach
 
