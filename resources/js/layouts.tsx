@@ -33,19 +33,45 @@ import { Avatar, Readout, ReadoutGrid, cx } from '@/components/ui';
 import type { SharedProps } from '@/types';
 
 const navigation = [
-    { label: 'Dashboard', path: '', icon: LayoutDashboard },
-    { label: 'Deals', path: '/deals', icon: KanbanSquare },
-    { label: 'Forecast', path: '/forecast', icon: Target },
-    { label: 'Inbox', path: '/inbox', icon: Inbox },
-    { label: 'Notifications', path: '/notifications', icon: Bell },
-    { label: 'Tasks', path: '/activities', icon: ListChecks },
-    { label: 'Organizations', path: '/organizations', icon: Building2 },
-    { label: 'Contacts', path: '/contacts', icon: Users },
-    { label: 'Partners', path: '/partners', icon: Handshake, partners: true },
-    { label: 'Commissions', path: '/commissions', icon: BadgePercent, partners: true },
-    { label: 'Products', path: '/products', icon: Package },
-    { label: 'Automations', path: '/automations', icon: Zap },
-    { label: 'Settings', path: '/settings', icon: Settings },
+    {
+        group: null,
+        items: [
+            { label: 'Dashboard', path: '', icon: LayoutDashboard },
+            { label: 'Inbox', path: '/inbox', icon: Inbox },
+            { label: 'Notifications', path: '/notifications', icon: Bell },
+            { label: 'Tasks', path: '/activities', icon: ListChecks },
+        ],
+    },
+    {
+        group: 'Sales',
+        items: [
+            { label: 'Deals', path: '/deals', icon: KanbanSquare },
+            { label: 'Forecast', path: '/forecast', icon: Target },
+            { label: 'Products', path: '/products', icon: Package },
+        ],
+    },
+    {
+        group: 'Customers',
+        items: [
+            { label: 'Organizations', path: '/organizations', icon: Building2 },
+            { label: 'Contacts', path: '/contacts', icon: Users },
+        ],
+    },
+    {
+        group: 'Partners',
+        partners: true,
+        items: [
+            { label: 'Partners', path: '/partners', icon: Handshake },
+            { label: 'Commissions', path: '/commissions', icon: BadgePercent },
+        ],
+    },
+    {
+        group: 'Admin',
+        items: [
+            { label: 'Automations', path: '/automations', icon: Zap },
+            { label: 'Settings', path: '/settings', icon: Settings },
+        ],
+    },
 ];
 
 export function useShared(): SharedProps {
@@ -173,29 +199,34 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <SearchButton />
                 <AskButton />
             </div>
-            <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
+            <nav className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
                 {navigation
-                    .filter((item) => !('partners' in item) || tenant.partners)
-                    .map(({ label, path, icon: Icon }) => (
-                        <Link
-                            key={label}
-                            href={path || '/'}
-                            prefetch
-                            className={cx(
-                                'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors',
-                                isActive(path)
-                                    ? 'bg-secondary font-medium text-foreground'
-                                    : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                            )}
-                        >
-                            <Icon className="size-4" strokeWidth={1.75} />
-                            {label}
-                            {path === '/notifications' && (unread ?? 0) > 0 && (
-                                <span className="figure ml-auto rounded-sm bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground">
-                                    {unread}
-                                </span>
-                            )}
-                        </Link>
+                    .filter((section) => !section.partners || tenant.partners)
+                    .map((section) => (
+                        <div key={section.group ?? 'main'} className="space-y-0.5">
+                            {section.group && <p className="eyebrow px-2.5 pb-1">{section.group}</p>}
+                            {section.items.map(({ label, path, icon: Icon }) => (
+                                <Link
+                                    key={label}
+                                    href={path || '/'}
+                                    prefetch
+                                    className={cx(
+                                        'flex h-8 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors',
+                                        isActive(path)
+                                            ? 'bg-secondary font-medium text-foreground'
+                                            : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                                    )}
+                                >
+                                    <Icon className="size-4" strokeWidth={1.75} />
+                                    {label}
+                                    {path === '/notifications' && (unread ?? 0) > 0 && (
+                                        <span className="figure ml-auto rounded-sm bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground">
+                                            {unread}
+                                        </span>
+                                    )}
+                                </Link>
+                            ))}
+                        </div>
                     ))}
             </nav>
             <div className="flex items-center gap-2 border-t px-3 py-3">

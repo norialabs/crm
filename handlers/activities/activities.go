@@ -34,12 +34,25 @@ const (
 type TaskFilters struct {
 	Whose    *Whose     `json:"whose"`
 	Assignee *uuid.UUID `json:"assignee"`
+	View     *string    `json:"view"`
+	Week     *string    `json:"week"`
 }
 
 func (f *TaskFilters) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Whose, rule.In(WhoseMine, WhoseEveryone)),
+		rule.Field(&f.View, rule.In("list", "week")),
+		rule.Field(&f.Week, rule.Regex(`\A\d{4}-\d{2}-\d{2}\z`)),
 	)
+}
+
+func (f TaskFilters) weekly() bool {
+	return f.View != nil && *f.View == "week"
+}
+
+type calendar struct {
+	Start      string            `json:"start"`
+	Activities []models.Activity `json:"activities"`
 }
 
 func (f TaskFilters) whose() Whose {
@@ -140,6 +153,7 @@ func Index(r *web.Request) *web.Response {
 	assignee := filters.assignee(tenant)
 
 	var tasks agenda
+	var week *calendar
 	var choices lookups.Lookups
 	err = tenant.Scope(r, func(ctx context.Context) error {
 		zone, err := time.LoadLocation(tenant.Timezone)
@@ -172,6 +186,23 @@ func Index(r *web.Request) *web.Response {
 		if tasks.Upcoming, err = open().WhereGe("due_at", startOfTomorrow).Limit(100).Get(ctx); err != nil {
 			return err
 		}
+		if filters.weekly() {
+			anchor := today
+			if filters.Week != nil {
+				if picked, err := time.ParseInLocation("2006-01-02", *filters.Week, zone); err == nil {
+					anchor = picked
+				}
+			}
+			offset := (int(anchor.Weekday()) + 6) % 7
+			start := startOfDay(anchor.Year(), anchor.Month(), anchor.Day()-offset, zone)
+			end := startOfDay(start.Year(), start.Month(), start.Day()+7, zone)
+			planned, err := all().WhereGe("due_at", start).WhereLt("due_at", end).OrderBy("due_at").OrderBy("id").Get(ctx)
+			if err != nil {
+				return err
+			}
+			week = &calendar{Start: start.Format("2006-01-02"), Activities: planned}
+		}
+
 		tasks.Done, err = all().
 			WhereNotNull("completed_at").
 			WhereNotNull("due_at").
@@ -192,10 +223,11 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("activities/Index", inertia.Props{
-		"agenda":  tasks,
-		"lookups": choices,
-		"whose":   filters.whose(),
-		"filters": filters,
+		"agenda":   tasks,
+		"calendar": week,
+		"lookups":  choices,
+		"whose":    filters.whose(),
+		"filters":  filters,
 	})
 }
 

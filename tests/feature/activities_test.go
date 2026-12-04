@@ -134,3 +134,45 @@ func TestOfflineCapturesSyncOnceAsNotesAndTasks(t *testing.T) {
 		t.Errorf("task = %+v", captured[1])
 	}
 }
+
+func TestTheWeekShowsEveryTaskDueInItWithoutACap(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	nairobi, err := time.LoadLocation("Africa/Nairobi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.TravelTo(time.Date(2026, 12, 2, 10, 0, 0, 0, nairobi))
+
+	plan := func(subject string, due time.Time, done bool) {
+		tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+			task := models.Activity{
+				WorkspaceID: workspace.ID, Kind: models.ActivityTask, Subject: subject,
+				DueAt: &due, AssigneeID: &owner.ID, CreatorID: owner.ID,
+			}
+			if done {
+				task.CompletedAt = &due
+			}
+			return task, model.Create(ctx, &task)
+		})
+	}
+	thursday := time.Date(2026, 12, 3, 9, 0, 0, 0, nairobi)
+	for index := range 105 {
+		plan("Call back", thursday.Add(time.Duration(index)*time.Minute), false)
+	}
+	plan("Sent the proposal", time.Date(2026, 12, 6, 23, 30, 0, 0, nairobi), true)
+	plan("Next week", time.Date(2026, 12, 7, 0, 30, 0, 0, nairobi), false)
+
+	client.ActingAs(&owner).Get("/activities?view=week").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("calendar.start", "2026-11-30").Count("calendar.activities", 106)
+	})
+	client.ActingAs(&owner).Get("/activities?view=week&week=2026-12-09").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("calendar.start", "2026-12-07").Count("calendar.activities", 1)
+	})
+	client.ActingAs(&owner).Get("/activities").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("calendar", nil)
+	})
+	client.ActingAs(&owner).Get("/activities?view=month").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("calendar", nil)
+	})
+}
