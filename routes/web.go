@@ -101,6 +101,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/workspaces/{workspace}/switch", workspaces.Switch)
 		route.Get("/workspaces/{workspace}/open", workspaces.Open)
 		route.Post("/workspaces/{workspace}/keeping", workspaces.Keep)
+		route.Get("/oauth/authorize", access.Authorize)
+		route.Post("/oauth/authorize", access.Consented)
 
 		route.Middleware(web.MiddlewareFunc(platform.Gate)).Group(platformRoutes)
 		route.Middleware(web.MiddlewareFunc(tenancy.Resolve)).Group(workspaceRoutes)
@@ -374,6 +376,11 @@ func Bare(route *routing.Router, cfg *config.Config) {
 	route.Post("/hooks/reach/{workspace}", messages.ReachHook)
 	route.Post("/hooks/assistant", agents.AssistantHook)
 	route.Post("/hooks/calcom/{workspace}/{connection}", messages.CalcomHook)
+	route.Get("/.well-known/oauth-protected-resource", access.ProtectedResource)
+	route.Get("/.well-known/oauth-protected-resource/mcp", access.ProtectedResource)
+	route.Get("/.well-known/oauth-authorization-server", access.AuthorizationServer)
+	route.Post("/oauth/register", access.Register)
+	route.Post("/oauth/token", access.IssueOAuthToken)
 	route.Get("/mcp", mcp.Refuse)
 	route.Middleware(api.Authenticate(events.SourceMCP, models.AbilityRead, models.AbilityWrite)).Post("/mcp", mcp.Handle)
 

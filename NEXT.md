@@ -264,8 +264,16 @@ Later: PDF and Word files, and refreshing web pages on a schedule.
 
 ### 13. MCP sign-in for Claude and ChatGPT
 
-The MCP server takes API tokens only. Add OAuth so a person adds the CRM as a connector in Claude
-or ChatGPT with one sign-in, acting as themselves in their current workspace.
+Done: the MCP server at `/mcp` speaks OAuth 2.1 as the MCP authorization spec asks. It publishes
+protected resource and authorization server metadata, lets clients register themselves, and runs
+the code flow with PKCE (S256) and resource checks. A consent screen lets the person pick the
+workspace and read-only or read-and-change access. Access tokens are API tokens that last an hour,
+with rotating refresh tokens that last 60 days. Each connection shows as a "connected app" under
+Settings, Access and integrations, where revoking it ends the refresh too. Unauthenticated MCP
+calls answer with `WWW-Authenticate` pointing at the metadata.
+Not yet tried against the live Claude and ChatGPT connector flows: that needs the app on a public
+https address. Client ID metadata documents (the newer alternative to registration) are not
+supported yet.
 
 ### 14. Finish the UI overhaul
 

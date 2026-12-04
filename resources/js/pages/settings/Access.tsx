@@ -33,6 +33,7 @@ interface Token {
     ability: 'read' | 'write';
     last_used_at: string | null;
     expires_at: string | null;
+    oauth_client_id: string | null;
     created_at: string;
     user?: User;
 }
@@ -379,13 +380,16 @@ function TokensPanel({
                                     {token.name}{' '}
                                     <Badge tone={token.ability === 'read' ? 'neutral' : 'primary'}>
                                         {token.ability}
-                                    </Badge>
+                                    </Badge>{' '}
+                                    {token.oauth_client_id && <Badge>connected app</Badge>}
                                 </p>
                                 <p className="figure text-[11px] text-muted-foreground">
                                     {token.prefix}... {canManage && token.user && `- ${token.user.name} `}- created{' '}
                                     {ago(token.created_at)}
                                     {token.last_used_at ? `, used ${ago(token.last_used_at)}` : ', never used'}
-                                    {token.expires_at && `, expires ${dateTime(token.expires_at, tenant.timezone)}`}
+                                    {token.expires_at &&
+                                        !token.oauth_client_id &&
+                                        `, expires ${dateTime(token.expires_at, tenant.timezone)}`}
                                 </p>
                             </div>
                             <RowActions

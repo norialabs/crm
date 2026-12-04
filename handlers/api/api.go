@@ -47,7 +47,7 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 	return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 		plain := r.BearerToken()
 		if plain == "" {
-			return unauthorized()
+			return unauthorized(r, source)
 		}
 
 		token, err := tenancy.ByTokenHash(r, access.HashToken(plain), func(ctx context.Context) (models.APIToken, error) {
@@ -57,13 +57,13 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 				First(ctx)
 		})
 		if db.IsNotFound(err) {
-			return unauthorized()
+			return unauthorized(r, source)
 		}
 		if err != nil {
 			return web.Fail(err)
 		}
 		if token.ExpiresAt != nil && token.ExpiresAt.Before(date.Now(r)) {
-			return unauthorized()
+			return unauthorized(r, source)
 		}
 		if !containsAbility(abilities, token.Ability) {
 			return web.Abort(http.StatusForbidden)
@@ -79,7 +79,7 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 
 		tenant, user, err := tenantOf(r, token)
 		if err != nil {
-			return unauthorized()
+			return unauthorized(r, source)
 		}
 
 		if token.LastUsedAt == nil || token.LastUsedAt.Before(date.Now(r).Add(-time.Minute)) {
@@ -109,8 +109,13 @@ func containsAbility(abilities []models.TokenAbility, ability models.TokenAbilit
 	return false
 }
 
-func unauthorized() *web.Response {
-	return web.JSON(map[string]string{"message": "Send a valid API token as a Bearer token."}).WithStatus(http.StatusUnauthorized)
+func unauthorized(ctx context.Context, source events.Source) *web.Response {
+	response := web.JSON(map[string]string{"message": "Send a valid API token as a Bearer token."}).WithStatus(http.StatusUnauthorized)
+	if source == events.SourceMCP {
+		return response.WithHeader("WWW-Authenticate", `Bearer resource_metadata="`+access.ResourceMetadataURL(ctx)+`"`)
+	}
+
+	return response
 }
 
 func Me(r *web.Request) *web.Response {

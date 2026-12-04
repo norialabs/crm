@@ -2,6 +2,8 @@ package feature_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -192,4 +194,91 @@ func TestMCPToolsQuoteSettleMessageAndRestore(t *testing.T) {
 	client.ActingAs(&owner).Delete("/contacts/" + contact.ID.String()).AssertRedirect("/contacts")
 	tool("restore_record", map[string]any{"entity": "contact", "id": contact.ID.String()})
 	client.ActingAs(&owner).Get("/contacts/" + contact.ID.String()).AssertOK()
+}
+
+func TestClaudeAndChatGPTConnectThroughOAuth(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"APP_URL": "https://crm.example.com"}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	_, other := tests.OwnerWithWorkspace(t, client, "Globex")
+	callback := "https://claude.ai/api/mcp/auth_callback"
+
+	challenge := client.PostJSON("/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"}).AssertUnauthorized()
+	if got := challenge.Header.Get("WWW-Authenticate"); got != `Bearer resource_metadata="https://crm.example.com/.well-known/oauth-protected-resource"` {
+		t.Errorf("challenge = %q", got)
+	}
+	client.Get("/.well-known/oauth-protected-resource").AssertOK().AssertJSONPath("resource", "https://crm.example.com/mcp").
+		AssertJSONPath("authorization_servers.0", "https://crm.example.com")
+	client.Get("/.well-known/oauth-authorization-server").AssertOK().AssertJSONPath("token_endpoint", "https://crm.example.com/oauth/token").
+		AssertJSONPath("code_challenge_methods_supported.0", "S256")
+
+	client.PostJSON("/oauth/register", map[string]any{"redirect_uris": []string{"http://evil.example.com/cb"}, "client_name": "Evil"}).AssertBadRequest()
+	registered := client.PostJSON("/oauth/register", map[string]any{"redirect_uris": []string{callback}, "client_name": "Claude"}).AssertCreated().JSON[map[string]any]()
+	clientID := registered["client_id"].(string)
+
+	verifier := strings.Repeat("v", 50)
+	sum := sha256.Sum256([]byte(verifier))
+	authorize := "/oauth/authorize?" + url.Values{
+		"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {callback}, "state": {"xyz"}, "scope": {"crm:read crm:write"},
+		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}, "resource": {"https://crm.example.com/mcp"},
+	}.Encode()
+
+	client.NewBrowser().WithoutRedirects().Get(authorize).AssertRedirect("/login")
+	client.ActingAs(&owner).Get(strings.Replace(authorize, url.QueryEscape(callback), url.QueryEscape("https://elsewhere.example.com/cb"), 1)).
+		AssertInertia("oauth/Authorize").AssertPropMissing("client")
+	noPKCE := client.ActingAs(&owner).WithoutRedirects().Get(strings.Replace(authorize, "code_challenge_method=S256", "code_challenge_method=plain", 1))
+	if location := noPKCE.Header.Get("Location"); !strings.HasPrefix(location, callback+"?") || !strings.Contains(location, "error=invalid_request") || !strings.Contains(location, "state=xyz") {
+		t.Errorf("without PKCE the app hears back with an error: %q", location)
+	}
+	client.ActingAs(&owner).Get(authorize).AssertInertia("oauth/Authorize").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("client.name", "Claude").Equals("client.host", "claude.ai").Equals("write", true).Count("workspaces", 1)
+	})
+
+	consent := func(workspaceID string, allow bool) *webtest.Response {
+		return client.ActingAs(&owner).WithoutRedirects().PostJSON("/oauth/authorize", map[string]any{
+			"client_id": clientID, "redirect_uri": callback, "code_challenge": base64.RawURLEncoding.EncodeToString(sum[:]), "state": "xyz",
+			"workspace_id": workspaceID, "ability": "read", "allow": allow,
+		})
+	}
+	consent(other.ID.String(), true).AssertInvalid("workspace_id")
+	if denied := consent(workspace.ID.String(), false).Header.Get("Location"); !strings.Contains(denied, "error=access_denied") {
+		t.Errorf("denying tells the app: %q", denied)
+	}
+	granted, _ := url.Parse(consent(workspace.ID.String(), true).Header.Get("Location"))
+	code := granted.Query().Get("code")
+	if code == "" || granted.Query().Get("state") != "xyz" || granted.Query().Get("iss") != "https://crm.example.com" {
+		t.Fatalf("granted = %v", granted)
+	}
+
+	exchange := func(code, verifier string) *webtest.Response {
+		return client.Post("/oauth/token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {callback}, "client_id": {clientID}, "code_verifier": {verifier}})
+	}
+	exchange(code, strings.Repeat("w", 50)).AssertBadRequest().AssertJSONPath("error", "invalid_grant")
+	tokens := exchange(code, verifier).AssertOK().JSON[map[string]any]()
+	exchange(code, verifier).AssertBadRequest()
+	access, refreshToken := tokens["access_token"].(string), tokens["refresh_token"].(string)
+	if tokens["scope"] != "crm:read" || tokens["expires_in"] != float64(3600) {
+		t.Errorf("tokens = %v", tokens)
+	}
+
+	text, failed := toolText(t, mcpCall(t, client, access, "tools/call", map[string]any{"name": "pipeline_summary", "arguments": map[string]any{}}))
+	if failed {
+		t.Errorf("a connected app reads as the person: %s", text)
+	}
+	if _, failed := toolText(t, mcpCall(t, client, access, "tools/call", map[string]any{"name": "create_organization", "arguments": map[string]any{"name": "Nope"}})); !failed {
+		t.Error("a read-only connection cannot change anything")
+	}
+
+	refreshed := client.Post("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}, "client_id": {clientID}}).AssertOK().JSON[map[string]any]()
+	client.Post("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}, "client_id": {clientID}}).AssertBadRequest()
+	client.WithToken(access).PostJSON("/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"}).AssertUnauthorized()
+	mcpCall(t, client, refreshed["access_token"].(string), "ping", map[string]any{})
+
+	connection := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.APIToken, error) {
+		return model.Query[models.APIToken]().WhereEq("workspace_id", workspace.ID).WhereNotNull("oauth_client_id").First(ctx)
+	})
+	if connection.Name != "Claude" || connection.UserID != owner.ID {
+		t.Errorf("connection = %+v", connection)
+	}
+	client.ActingAs(&owner).From("/settings/access").Delete("/tokens/" + connection.ID.String()).AssertRedirect("/settings/access")
+	client.Post("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshed["refresh_token"].(string)}, "client_id": {clientID}}).AssertBadRequest()
 }

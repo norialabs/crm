@@ -152,20 +152,54 @@ const (
 )
 
 type APIToken struct {
-	ID          uuid.UUID    `json:"id"`
-	WorkspaceID uuid.UUID    `json:"workspace_id"`
-	UserID      uuid.UUID    `json:"user_id"`
-	Name        string       `json:"name"`
-	Prefix      string       `json:"prefix"`
-	TokenHash   string       `json:"-"`
-	Ability     TokenAbility `json:"ability"`
-	LastUsedAt  *time.Time   `json:"last_used_at"`
-	ExpiresAt   *time.Time   `json:"expires_at"`
-	RevokedAt   *time.Time   `json:"revoked_at"`
-	CreatedAt   time.Time    `json:"created_at"`
-	UpdatedAt   time.Time    `json:"updated_at"`
+	ID               uuid.UUID    `json:"id"`
+	WorkspaceID      uuid.UUID    `json:"workspace_id"`
+	UserID           uuid.UUID    `json:"user_id"`
+	Name             string       `json:"name"`
+	Prefix           string       `json:"prefix"`
+	TokenHash        string       `json:"-"`
+	Ability          TokenAbility `json:"ability"`
+	LastUsedAt       *time.Time   `json:"last_used_at"`
+	ExpiresAt        *time.Time   `json:"expires_at"`
+	RevokedAt        *time.Time   `json:"revoked_at"`
+	OAuthClientID    *uuid.UUID   `json:"oauth_client_id" db:"oauth_client_id"`
+	RefreshHash      *string      `json:"-"`
+	RefreshExpiresAt *time.Time   `json:"-"`
+	CreatedAt        time.Time    `json:"created_at"`
+	UpdatedAt        time.Time    `json:"updated_at"`
 
 	User *User `json:"user,omitzero" model:"belongs_to"`
+}
+
+type OAuthClient struct {
+	ID           uuid.UUID `json:"id"`
+	ClientID     string    `json:"client_id"`
+	Name         string    `json:"name"`
+	RedirectURIs string    `json:"-" db:"redirect_uris"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (OAuthClient) TableName() string {
+	return "oauth_clients"
+}
+
+type OAuthCode struct {
+	ID            uuid.UUID    `json:"id"`
+	WorkspaceID   uuid.UUID    `json:"workspace_id"`
+	UserID        uuid.UUID    `json:"user_id"`
+	OAuthClientID uuid.UUID    `json:"oauth_client_id" db:"oauth_client_id"`
+	CodeHash      string       `json:"-"`
+	RedirectURI   string       `json:"redirect_uri" db:"redirect_uri"`
+	CodeChallenge string       `json:"-"`
+	Ability       TokenAbility `json:"ability"`
+	ExpiresAt     time.Time    `json:"expires_at"`
+	UsedAt        *time.Time   `json:"used_at"`
+	CreatedAt     time.Time    `json:"created_at"`
+}
+
+func (OAuthCode) TableName() string {
+	return "oauth_codes"
 }
 
 func (APIToken) TableName() string {

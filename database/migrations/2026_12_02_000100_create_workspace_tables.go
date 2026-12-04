@@ -189,6 +189,14 @@ func createWorkspaceTables(ctx context.Context) error {
             ELSE true
         END
     $$`,
+		`CREATE TABLE oauth_clients (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        client_id varchar(64) NOT NULL UNIQUE,
+        name varchar(128) NOT NULL,
+        redirect_uris text NOT NULL,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL
+    )`,
 		`CREATE TABLE api_tokens (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -200,6 +208,9 @@ func createWorkspaceTables(ctx context.Context) error {
         last_used_at timestamptz,
         expires_at timestamptz,
         revoked_at timestamptz,
+        oauth_client_id uuid REFERENCES oauth_clients (id) ON DELETE CASCADE,
+        refresh_hash varchar(64),
+        refresh_expires_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT api_tokens_workspace_id_id_unique UNIQUE (workspace_id, id),
@@ -209,6 +220,23 @@ func createWorkspaceTables(ctx context.Context) error {
 		`CREATE UNIQUE INDEX api_tokens_token_hash_unique ON api_tokens (token_hash)`,
 		`CREATE INDEX api_tokens_workspace_id_user_id_index ON api_tokens (workspace_id, user_id)`,
 		`CREATE POLICY api_tokens_by_hash ON api_tokens FOR SELECT USING (token_hash = app_token_hash())`,
+		`CREATE UNIQUE INDEX api_tokens_refresh_hash_unique ON api_tokens (refresh_hash) WHERE refresh_hash IS NOT NULL`,
+		`CREATE POLICY api_tokens_by_refresh ON api_tokens FOR SELECT USING (refresh_hash = app_token_hash())`,
+		`CREATE TABLE oauth_codes (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        oauth_client_id uuid NOT NULL REFERENCES oauth_clients (id) ON DELETE CASCADE,
+        code_hash varchar(64) NOT NULL UNIQUE,
+        redirect_uri varchar(2048) NOT NULL,
+        code_challenge varchar(128) NOT NULL,
+        ability varchar(16) NOT NULL,
+        expires_at timestamptz NOT NULL,
+        used_at timestamptz,
+        created_at timestamptz NOT NULL,
+        CONSTRAINT oauth_codes_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE POLICY oauth_codes_by_hash ON oauth_codes FOR SELECT USING (code_hash = app_token_hash())`,
 		`CREATE TABLE webhook_endpoints (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -240,5 +268,5 @@ func createWorkspaceTables(ctx context.Context) error {
     )`,
 		`CREATE INDEX imports_workspace_id_created_at_index ON imports (workspace_id, created_at)`,
 		`CREATE INDEX imports_workspace_id_importer_id_index ON imports (workspace_id, importer_id)`,
-	}, "memberships", "invitations", "teams", "team_members", "api_tokens", "webhook_endpoints", "imports")
+	}, "memberships", "invitations", "teams", "team_members", "api_tokens", "webhook_endpoints", "imports", "oauth_codes")
 }

@@ -7,7 +7,7 @@ import { followWorkspace, guardChanges, workspaceHeader } from '@/lib/http';
 import { registerOffline } from '@/lib/offline';
 import type { SharedProps } from '@/types';
 
-const guestPages = ['auth/', 'invitations/', 'workspaces/'];
+const guestPages = ['auth/', 'invitations/', 'workspaces/', 'oauth/'];
 
 void createInertiaApp({
     serverHead: true,
