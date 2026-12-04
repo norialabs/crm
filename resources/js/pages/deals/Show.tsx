@@ -201,7 +201,12 @@ export default function DealShow({
             <RecordPage
                 entity="deal"
                 id={deal.id}
-                extras={extras}
+                extras={{
+                    ...extras,
+                    history: extras.history.filter(
+                        (event) => !stageEvents.has(event.type.slice(event.type.indexOf('.') + 1)),
+                    ),
+                }}
                 lookups={lookups}
                 activities={activities}
                 links={{ deal_id: deal.id, organization_id: deal.organization_id, contact_id: deal.contact_id }}
@@ -235,6 +240,8 @@ export default function DealShow({
     );
 }
 
+const stageEvents = new Set(['created', 'stage_changed', 'won', 'lost', 'reopened']);
+
 function describeChange(change: StageChange, names: Record<string, string>): string {
     const to = names[change.to_stage_id] ?? 'a stage';
 
@@ -255,12 +262,15 @@ function StageChangeItem({ change, names }: { change: StageChange; names: Record
             <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
                 <ArrowRightLeft className="size-3.5" />
             </span>
-            <div className="min-w-0 flex-1">
-                <p className="text-sm">{describeChange(change, names)}</p>
-                <p className="figure text-[11px] text-muted-foreground">
-                    {change.changer.name} - {dateTime(change.changed_at, tenant.timezone)}
-                </p>
-            </div>
+            <p className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 self-center">
+                <span className="text-sm">{describeChange(change, names)}</span>
+                <span
+                    className="figure text-[11px] text-muted-foreground"
+                    title={dateTime(change.changed_at, tenant.timezone)}
+                >
+                    {change.changer.name}, {ago(change.changed_at)}
+                </span>
+            </p>
         </li>
     );
 }
@@ -506,6 +516,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
     const [editing, setEditing] = useState<DealLine | null>(null);
     const form = useForm({ product_id: '', quantity: '1', unit_price: '', discount_percent: '' });
     const total = lines.reduce((sum, line) => sum + lineTotal(line), 0);
+    const discounted = lines.some((line) => line.discount_bps > 0);
 
     const pickProduct = (productId: string) => {
         const product = lookups.products.find((entry) => entry.id === productId);
@@ -543,7 +554,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                             <Th>Product</Th>
                             <Th align="right">Qty</Th>
                             <Th align="right">Unit price</Th>
-                            <Th align="right">Discount</Th>
+                            {discounted && <Th align="right">Discount</Th>}
                             <Th align="right">Total</Th>
                             <ActionsTh />
                         </tr>
@@ -552,8 +563,8 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                         {lines.map((line) => (
                             <tr key={line.id}>
                                 <Td>
-                                    {line.product.name}
-                                    <span className="figure ml-2 text-xs text-muted-foreground">
+                                    <span className="block">{line.product.name}</span>
+                                    <span className="figure block text-[11px] text-muted-foreground">
                                         {line.product.code}
                                     </span>
                                 </Td>
@@ -563,9 +574,11 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                                 <Td align="right" className="figure">
                                     {money(line.unit_price_minor, line.currency)}
                                 </Td>
-                                <Td align="right" className="figure text-muted-foreground">
-                                    {line.discount_bps > 0 ? percent(line.discount_bps) : '-'}
-                                </Td>
+                                {discounted && (
+                                    <Td align="right" className="figure text-muted-foreground">
+                                        {line.discount_bps > 0 ? percent(line.discount_bps) : '-'}
+                                    </Td>
+                                )}
                                 <Td align="right" className="figure">
                                     {money(lineTotal(line), line.currency)}
                                 </Td>
@@ -598,7 +611,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                                 <Td className="font-medium">Total</Td>
                                 <Td />
                                 <Td />
-                                <Td />
+                                {discounted && <Td />}
                                 <Td align="right" className="figure font-medium">
                                     {money(total, deal.currency)}
                                 </Td>

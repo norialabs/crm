@@ -155,7 +155,7 @@ export function RecordPage({
 }) {
     return (
         <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] 2xl:grid-cols-[23rem_minmax(0,1fr)]">
-            <aside className="min-w-0 space-y-4">
+            <aside className="min-w-0 space-y-4 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:[scrollbar-width:thin]">
                 {side}
                 <DetailsPanel entity={entity} id={id} fields={extras.fields} />
                 <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />
@@ -868,14 +868,22 @@ function HistoryItem({ event, describe }: { event: RecordEvent; describe: Change
                 <History className="size-3.5" />
             </span>
             <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="text-sm">
-                    <span className="font-medium">{event.actor?.name ?? 'System'}</span>{' '}
-                    {verbs[kind] ?? kind.replace(/_/g, ' ')}
-                    {event.source !== 'web' && (event.actor || event.source !== 'system') && (
-                        <span className="ml-1.5 align-middle">
-                            <Badge>{event.source}</Badge>
-                        </span>
-                    )}
+                <p className="flex items-baseline gap-2 text-sm">
+                    <span className="min-w-0 flex-1">
+                        <span className="font-medium">{event.actor?.name ?? 'System'}</span>{' '}
+                        {verbs[kind] ?? kind.replace(/_/g, ' ')}
+                        {event.source !== 'web' && (event.actor || event.source !== 'system') && (
+                            <span className="ml-1.5 align-middle">
+                                <Badge>{event.source}</Badge>
+                            </span>
+                        )}
+                    </span>
+                    <span
+                        className="figure shrink-0 text-[11px] text-muted-foreground"
+                        title={dateTime(event.occurred_at)}
+                    >
+                        {ago(event.occurred_at)}
+                    </span>
                 </p>
                 {changes.length > 0 && kind !== 'merged' && kind !== 'merged_into' && (
                     <ul className="space-y-0.5 text-xs text-muted-foreground">
@@ -889,7 +897,6 @@ function HistoryItem({ event, describe }: { event: RecordEvent; describe: Change
                         ))}
                     </ul>
                 )}
-                <p className="figure text-[11px] text-muted-foreground">{ago(event.occurred_at)}</p>
             </div>
         </li>
     );
