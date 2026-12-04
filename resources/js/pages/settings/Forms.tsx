@@ -1,9 +1,37 @@
-import { Head, router, useForm } from '@inertiajs/react';
-import { Copy, ExternalLink, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import { ArrowDown, ArrowUp, Copy, ExternalLink, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import { Badge, Button, Dialog, Empty, Field, Input, PageHeader, Panel, Select, Textarea } from '@/components/ui';
+import { Badge, Button, Dialog, Empty, Field, Input, PageHeader, Panel, Select, Textarea, cx } from '@/components/ui';
+import { fieldKindLabels } from '@/lib/format';
 import { SettingsTabs, useTenant } from '@/layouts';
-import type { Choice } from '@/types';
+import type { Choice, CustomField } from '@/types';
+
+type QuestionKind = 'name' | 'email' | 'phone' | 'company' | 'message' | 'custom';
+
+interface Question {
+    kind: QuestionKind;
+    custom_field_id: string | null;
+    label: string;
+    placeholder: string | null;
+    required: boolean;
+}
+
+interface Standard {
+    kind: QuestionKind;
+    label: string;
+    placeholder: string;
+    required: boolean;
+}
+
+const standardNames: Record<string, string> = {
+    name: "The person's name",
+    email: 'Their email',
+    phone: 'Their phone',
+    company: 'Their company, which becomes an organization',
+    message: 'What they wrote, saved as a note',
+};
+
+const entityNames: Record<string, string> = { contact: 'Contact', organization: 'Organization', deal: 'Deal' };
 
 interface LeadForm {
     id: string;
@@ -12,9 +40,8 @@ interface LeadForm {
     title: string;
     intro: string | null;
     thanks: string | null;
-    ask_phone: boolean;
-    ask_company: boolean;
-    ask_message: boolean;
+    submit_label: string | null;
+    fields: Question[];
     consent_text: string | null;
     creates_deal: boolean;
     pipeline_stage_id: string | null;
@@ -27,6 +54,8 @@ interface LeadForm {
 
 interface Props {
     forms: LeadForm[];
+    questions: Record<'contact' | 'organization' | 'deal', CustomField[]>;
+    standard: Standard[];
     members: Choice[];
     teams: Choice[];
     pipelines: Array<{ id: string; name: string; stages: Array<{ id: string; name: string }> }>;
@@ -182,9 +211,15 @@ function FormEditor({ form, props, onDone }: { form: LeadForm | null; props: Pro
         title: form?.title ?? 'Get in touch',
         intro: form?.intro ?? '',
         thanks: form?.thanks ?? '',
-        ask_phone: form?.ask_phone ?? true,
-        ask_company: form?.ask_company ?? true,
-        ask_message: form?.ask_message ?? true,
+        submit_label: form?.submit_label ?? '',
+        fields:
+            form?.fields.map((field) => ({
+                kind: field.kind,
+                custom_field_id: field.custom_field_id,
+                label: field.label,
+                placeholder: field.placeholder,
+                required: field.required,
+            })) ?? props.standard.map((field) => ({ ...field, custom_field_id: null as string | null })),
         consent_text: form?.consent_text ?? '',
         creates_deal: form?.creates_deal ?? false,
         pipeline_stage_id: form?.pipeline_stage_id ?? '',
@@ -193,7 +228,7 @@ function FormEditor({ form, props, onDone }: { form: LeadForm | null; props: Pro
         team_id: form?.team_id ?? '',
         active: form?.active ?? true,
     });
-    const check = (key: 'ask_phone' | 'ask_company' | 'ask_message' | 'creates_deal' | 'active', label: string) => (
+    const check = (key: 'creates_deal' | 'active', label: string) => (
         <label className="flex items-center gap-2 text-sm">
             <input
                 type="checkbox"
@@ -213,6 +248,8 @@ function FormEditor({ form, props, onDone }: { form: LeadForm | null; props: Pro
                     ...data,
                     intro: data.intro || null,
                     thanks: data.thanks || null,
+                    submit_label: data.submit_label || null,
+                    fields: data.fields.map((field) => ({ ...field, placeholder: field.placeholder || null })),
                     consent_text: data.consent_text || null,
                     pipeline_stage_id: data.creates_deal ? data.pipeline_stage_id || null : null,
                     owner_id: data.owner_id || null,
@@ -245,11 +282,20 @@ function FormEditor({ form, props, onDone }: { form: LeadForm | null; props: Pro
                     onChange={(event) => editor.setData('intro', event.target.value)}
                 />
             </Field>
-            <div className="flex flex-wrap gap-4 sm:col-span-2">
-                {check('ask_phone', 'Ask for a phone number')}
-                {check('ask_company', 'Ask for the company')}
-                {check('ask_message', 'Ask for a message')}
-            </div>
+            <QuestionsEditor
+                fields={editor.data.fields}
+                createsDeal={editor.data.creates_deal}
+                props={props}
+                error={editor.errors.fields}
+                onChange={(fields) => editor.setData('fields', fields)}
+            />
+            <Field label="Button" error={editor.errors.submit_label}>
+                <Input
+                    value={editor.data.submit_label}
+                    placeholder="Send message"
+                    onChange={(event) => editor.setData('submit_label', event.target.value)}
+                />
+            </Field>
             <Field
                 label="Consent tick box"
                 hint="Leave empty for none. Ticking it records consent to email."
@@ -334,5 +380,189 @@ function FormEditor({ form, props, onDone }: { form: LeadForm | null; props: Pro
                 </Button>
             </div>
         </form>
+    );
+}
+
+function QuestionsEditor({
+    fields,
+    createsDeal,
+    props,
+    error,
+    onChange,
+}: {
+    fields: Question[];
+    createsDeal: boolean;
+    props: Props;
+    error?: string;
+    onChange: (fields: Question[]) => void;
+}) {
+    const custom = new Map(
+        (['contact', 'organization', 'deal'] as const).flatMap((entity) =>
+            props.questions[entity].map((field) => [field.id, field] as const),
+        ),
+    );
+    const used = new Set(fields.map((field) => (field.kind === 'custom' ? field.custom_field_id : field.kind)));
+    const missingStandard = props.standard.filter((field) => !used.has(field.kind));
+    const update = (index: number, change: Partial<Question>) =>
+        onChange(fields.map((field, position) => (position === index ? { ...field, ...change } : field)));
+    const move = (index: number, by: number) => {
+        const next = [...fields];
+        const [moved] = next.splice(index, 1);
+        if (moved) next.splice(index + by, 0, moved);
+        onChange(next);
+    };
+    const add = (value: string) => {
+        const standard = props.standard.find((field) => field.kind === value);
+        if (standard) {
+            onChange([...fields, { ...standard, custom_field_id: null }]);
+            return;
+        }
+        const field = custom.get(value);
+        if (field)
+            onChange([
+                ...fields,
+                { kind: 'custom', custom_field_id: field.id, label: field.label, placeholder: null, required: false },
+            ]);
+    };
+
+    return (
+        <div className="space-y-2 sm:col-span-2">
+            <div className="flex items-baseline justify-between gap-2">
+                <p className="text-xs font-medium text-muted-foreground">Questions</p>
+                <Link href="/settings/fields" className="text-xs text-primary hover:underline">
+                    Add a field to ask about
+                </Link>
+            </div>
+            <ul className="divide-y rounded-lg border">
+                {fields.map((field, index) => {
+                    const definition = field.custom_field_id ? custom.get(field.custom_field_id) : undefined;
+                    const fixed = field.kind === 'name' || field.kind === 'email';
+                    const orphan = field.kind === 'custom' && !definition;
+                    const dealOnly = definition?.entity === 'deal' && !createsDeal;
+                    return (
+                        <li
+                            key={`${field.kind}:${field.custom_field_id ?? ''}`}
+                            className="grid gap-2 p-3 sm:grid-cols-[auto_1fr_1fr_auto] sm:items-center"
+                        >
+                            <div className="flex gap-0.5 sm:flex-col">
+                                <Button
+                                    size="sm"
+                                    tone="ghost"
+                                    icon={<ArrowUp />}
+                                    aria-label={`Move ${field.label} up`}
+                                    disabled={index === 0}
+                                    onClick={() => move(index, -1)}
+                                />
+                                <Button
+                                    size="sm"
+                                    tone="ghost"
+                                    icon={<ArrowDown />}
+                                    aria-label={`Move ${field.label} down`}
+                                    disabled={index === fields.length - 1}
+                                    onClick={() => move(index, 1)}
+                                />
+                            </div>
+                            <div className="space-y-1">
+                                <Input
+                                    dense
+                                    value={field.label}
+                                    placeholder="Question"
+                                    aria-label="Question"
+                                    onChange={(event) => update(index, { label: event.target.value })}
+                                />
+                                <p
+                                    className={cx(
+                                        'text-[11px]',
+                                        orphan || dealOnly ? 'text-destructive' : 'text-muted-foreground',
+                                    )}
+                                >
+                                    {orphan
+                                        ? 'Its field is no longer in use. Remove it.'
+                                        : definition
+                                          ? `${entityNames[definition.entity]}: ${definition.label}, ${fieldKindLabels[definition.kind].toLowerCase()}${dealOnly ? '. Only asked when the form opens a deal.' : ''}`
+                                          : standardNames[field.kind]}
+                                </p>
+                            </div>
+                            <Input
+                                dense
+                                value={field.placeholder ?? ''}
+                                placeholder="Hint inside the box"
+                                aria-label="Hint inside the box"
+                                disabled={
+                                    definition?.kind === 'boolean' ||
+                                    definition?.kind === 'choice' ||
+                                    definition?.kind === 'multi_choice'
+                                }
+                                onChange={(event) => update(index, { placeholder: event.target.value })}
+                            />
+                            <div className="flex items-center gap-2">
+                                <label
+                                    className={cx(
+                                        'flex items-center gap-1.5 text-xs',
+                                        fixed && 'text-muted-foreground',
+                                    )}
+                                >
+                                    <input
+                                        type="checkbox"
+                                        checked={fixed || field.required}
+                                        disabled={fixed}
+                                        onChange={(event) => update(index, { required: event.target.checked })}
+                                    />
+                                    Required
+                                </label>
+                                {fixed ? (
+                                    <span className="w-8" />
+                                ) : (
+                                    <Button
+                                        size="sm"
+                                        tone="ghost"
+                                        icon={<X />}
+                                        aria-label={`Remove ${field.label}`}
+                                        onClick={() => onChange(fields.filter((_, position) => position !== index))}
+                                    />
+                                )}
+                            </div>
+                        </li>
+                    );
+                })}
+            </ul>
+            <Select
+                value=""
+                placeholder="Add a question"
+                aria-label="Add a question"
+                onChange={(event) => add(event.target.value)}
+            >
+                {missingStandard.length > 0 && (
+                    <optgroup label="Standard">
+                        {missingStandard.map((field) => (
+                            <option key={field.kind} value={field.kind}>
+                                {field.label}
+                            </option>
+                        ))}
+                    </optgroup>
+                )}
+                {(['contact', 'organization', 'deal'] as const).map((entity) => {
+                    const open = props.questions[entity].filter((field) => !used.has(field.id));
+                    if (open.length === 0) return null;
+                    return (
+                        <optgroup
+                            key={entity}
+                            label={
+                                entity === 'deal' && !createsDeal
+                                    ? 'Deal (when the form opens a deal)'
+                                    : entityNames[entity]
+                            }
+                        >
+                            {open.map((field) => (
+                                <option key={field.id} value={field.id} disabled={entity === 'deal' && !createsDeal}>
+                                    {field.label}
+                                </option>
+                            ))}
+                        </optgroup>
+                    );
+                })}
+            </Select>
+            {error && <p className="text-xs text-destructive">{error}</p>}
+        </div>
     );
 }

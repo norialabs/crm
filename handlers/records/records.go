@@ -1665,6 +1665,12 @@ func describe(field models.CustomField, value models.CustomFieldValue, currency 
 
 var phonePattern = regexp.MustCompile(`^\+?[0-9 ()-]{6,20}$`)
 
+func CheckValue(tenant tenancy.Tenant, field models.CustomField, submitted []string) error {
+	_, _, err := parseValues(tenant, field, field.Entity, uuid.UUID{}, submitted)
+
+	return err
+}
+
 func parseValues(tenant tenancy.Tenant, field models.CustomField, entity models.Entity, id uuid.UUID, submitted []string) ([]models.CustomFieldValue, *string, error) {
 	cleaned := make([]string, 0, len(submitted))
 	for _, value := range submitted {

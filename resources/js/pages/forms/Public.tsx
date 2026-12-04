@@ -2,15 +2,24 @@ import { Head } from '@inertiajs/react';
 import { ArrowRight, Check, LoaderCircle, RotateCcw } from 'lucide-react';
 import { type InputHTMLAttributes, type ReactNode, useState } from 'react';
 import { BrandBackdrop, PoweredBy, WorkspaceMark, brandStyle, type WorkspaceBrand } from '@/components/brand';
-import { cx } from '@/components/ui';
+import { Select, cx } from '@/components/ui';
 import { RequestError, postJSON } from '@/lib/http';
+
+interface PublicField {
+    id: string;
+    kind: 'name' | 'email' | 'phone' | 'company' | 'message' | 'custom';
+    input: string;
+    label: string;
+    placeholder: string | null;
+    required: boolean;
+    options: Array<{ id: string; label: string }>;
+}
 
 interface PublicForm {
     title: string;
     intro: string | null;
-    ask_phone: boolean;
-    ask_company: boolean;
-    ask_message: boolean;
+    submit_label: string;
+    fields: PublicField[];
     consent_text: string | null;
     workspace: string;
     token: string;
@@ -18,6 +27,8 @@ interface PublicForm {
 }
 
 const blank = { name: '', email: '', phone: '', company: '', message: '', website: '', consented: false };
+const autoComplete: Record<string, string> = { name: 'name', email: 'email', phone: 'tel', company: 'organization' };
+const inputTypes: Record<string, string> = { email: 'email', phone: 'tel', url: 'url', date: 'date' };
 
 const fieldClass =
     'w-full rounded-xl border border-input bg-background/70 px-4 text-[15px] text-foreground shadow-xs transition-[border-color,box-shadow,background-color] placeholder:text-muted-foreground/60 hover:border-[color-mix(in_oklab,var(--brand)_35%,var(--border))] focus:border-[var(--brand)] focus:bg-background focus:ring-4 focus:ring-[color-mix(in_oklab,var(--brand)_16%,transparent)] focus:outline-none aria-invalid:border-destructive';
@@ -26,16 +37,21 @@ function PublicField({
     label,
     error,
     wide,
+    optional,
     children,
 }: {
     label: string;
     error?: string;
     wide?: boolean;
+    optional?: boolean;
     children: ReactNode;
 }) {
     return (
         <label className={cx('flex flex-col gap-2', wide && 'sm:col-span-2')}>
-            <span className="text-sm font-medium text-foreground">{label}</span>
+            <span className="flex items-baseline justify-between gap-2 text-sm font-medium text-foreground">
+                {label}
+                {optional && <span className="text-xs font-normal text-muted-foreground">Optional</span>}
+            </span>
             {children}
             {error && <span className="text-xs text-destructive">{error}</span>}
         </label>
@@ -48,6 +64,7 @@ function PublicInput(props: InputHTMLAttributes<HTMLInputElement> & { placeholde
 
 export default function FormPage({ form, embedded }: { form: PublicForm; embedded: boolean }) {
     const [values, setValues] = useState(blank);
+    const [answers, setAnswers] = useState<Record<string, string[]>>({});
     const [errors, setErrors] = useState<Record<string, string[]>>({});
     const [thanks, setThanks] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
@@ -60,7 +77,11 @@ export default function FormPage({ form, embedded }: { form: PublicForm; embedde
         setErrors({});
         try {
             const page = embedded && document.referrer ? document.referrer : window.location.href;
-            const result = await postJSON<{ message: string }>(`/f/${form.token}`, { ...values, page_url: page });
+            const result = await postJSON<{ message: string }>(`/f/${form.token}`, {
+                ...values,
+                answers,
+                page_url: page,
+            });
             setThanks(result.message);
         } catch (failure) {
             const fields = failure instanceof RequestError ? failure.errors : {};
@@ -96,6 +117,7 @@ export default function FormPage({ form, embedded }: { form: PublicForm; embedde
                 type="button"
                 onClick={() => {
                     setValues(blank);
+                    setAnswers({});
                     setThanks(null);
                 }}
                 className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--brand)] hover:underline"
@@ -112,60 +134,19 @@ export default function FormPage({ form, embedded }: { form: PublicForm; embedde
                 void submit();
             }}
         >
-            <PublicField label="Your name" error={errors.name?.[0]}>
-                <PublicInput
-                    value={values.name}
-                    placeholder="Jane Wanjiru"
-                    autoComplete="name"
-                    aria-invalid={!!errors.name}
-                    onChange={(event) => set('name', event.target.value)}
+            {form.fields.map((field) => (
+                <Question
+                    key={field.id}
+                    field={field}
+                    value={field.kind === 'custom' ? (answers[field.id] ?? []) : [values[field.kind]]}
+                    error={(field.kind === 'custom' ? errors[`answers.${field.id}`] : errors[field.kind])?.[0]}
+                    onChange={(next) =>
+                        field.kind === 'custom'
+                            ? setAnswers((current) => ({ ...current, [field.id]: next }))
+                            : set(field.kind, next[0] ?? '')
+                    }
                 />
-            </PublicField>
-            <PublicField label="Email" error={errors.email?.[0]}>
-                <PublicInput
-                    type="email"
-                    value={values.email}
-                    placeholder="jane@company.com"
-                    autoComplete="email"
-                    aria-invalid={!!errors.email}
-                    onChange={(event) => set('email', event.target.value)}
-                />
-            </PublicField>
-            {form.ask_phone && (
-                <PublicField label="Phone" error={errors.phone?.[0]}>
-                    <PublicInput
-                        type="tel"
-                        value={values.phone}
-                        placeholder="+254 712 345 678"
-                        autoComplete="tel"
-                        aria-invalid={!!errors.phone}
-                        onChange={(event) => set('phone', event.target.value)}
-                    />
-                </PublicField>
-            )}
-            {form.ask_company && (
-                <PublicField label="Company" error={errors.company?.[0]}>
-                    <PublicInput
-                        value={values.company}
-                        placeholder="Where you work"
-                        autoComplete="organization"
-                        aria-invalid={!!errors.company}
-                        onChange={(event) => set('company', event.target.value)}
-                    />
-                </PublicField>
-            )}
-            {form.ask_message && (
-                <PublicField label="How can we help?" error={errors.message?.[0]} wide>
-                    <textarea
-                        rows={5}
-                        value={values.message}
-                        placeholder="A few words about what you need"
-                        aria-invalid={!!errors.message}
-                        className={cx(fieldClass, 'resize-y py-3 leading-relaxed')}
-                        onChange={(event) => set('message', event.target.value)}
-                    />
-                </PublicField>
-            )}
+            ))}
             <input
                 type="text"
                 tabIndex={-1}
@@ -198,7 +179,7 @@ export default function FormPage({ form, embedded }: { form: PublicForm; embedde
                 className="group inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-6 text-[15px] font-semibold text-[var(--brand-ink)] shadow-lg shadow-[color-mix(in_oklab,var(--brand)_30%,transparent)] transition-[transform,filter,box-shadow] hover:brightness-110 active:scale-[0.99] disabled:opacity-70 sm:col-span-2"
             >
                 {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
-                Send message
+                {form.submit_label}
                 {!busy && <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />}
             </button>
         </form>
@@ -260,5 +241,134 @@ export default function FormPage({ form, embedded }: { form: PublicForm; embedde
                 </section>
             </div>
         </main>
+    );
+}
+
+function Question({
+    field,
+    value,
+    error,
+    onChange,
+}: {
+    field: PublicField;
+    value: string[];
+    error?: string;
+    onChange: (value: string[]) => void;
+}) {
+    const first = value[0] ?? '';
+    const wide =
+        field.input === 'long_text' ||
+        field.input === 'multi_choice' ||
+        field.input === 'boolean' ||
+        (field.input === 'choice' && field.options.length <= 6);
+    const optional = !field.required;
+
+    if (field.input === 'boolean')
+        return (
+            <div className="sm:col-span-2">
+                <label className="flex cursor-pointer items-center gap-3 rounded-xl border p-3.5 text-sm">
+                    <input
+                        type="checkbox"
+                        className="size-4 shrink-0 accent-[var(--brand)]"
+                        checked={first === '1'}
+                        onChange={(event) => onChange(event.target.checked ? ['1'] : [])}
+                    />
+                    <span className="font-medium">{field.label}</span>
+                </label>
+                {error && <span className="mt-1 block text-xs text-destructive">{error}</span>}
+            </div>
+        );
+
+    if (field.input === 'choice' || field.input === 'multi_choice') {
+        const many = field.input === 'multi_choice';
+        if (!many && field.options.length > 6)
+            return (
+                <PublicField label={field.label} error={error} optional={optional}>
+                    <Select
+                        value={first}
+                        placeholder={field.placeholder ?? 'Choose one'}
+                        className="h-12 rounded-xl text-[15px]"
+                        onChange={(event) => onChange([event.target.value])}
+                    >
+                        {field.options.map((option) => (
+                            <option key={option.id} value={option.id}>
+                                {option.label}
+                            </option>
+                        ))}
+                    </Select>
+                </PublicField>
+            );
+
+        return (
+            <fieldset className="flex flex-col gap-2 sm:col-span-2">
+                <legend className="mb-2 flex w-full items-baseline justify-between gap-2 text-sm font-medium">
+                    {field.label}
+                    <span className="text-xs font-normal text-muted-foreground">
+                        {many ? 'Pick any' : optional ? 'Optional' : ''}
+                    </span>
+                </legend>
+                <div className="flex flex-wrap gap-2">
+                    {field.options.map((option) => {
+                        const chosen = value.includes(option.id);
+                        return (
+                            <button
+                                key={option.id}
+                                type="button"
+                                aria-pressed={chosen}
+                                onClick={() =>
+                                    onChange(
+                                        many
+                                            ? chosen
+                                                ? value.filter((id) => id !== option.id)
+                                                : [...value, option.id]
+                                            : chosen
+                                              ? []
+                                              : [option.id],
+                                    )
+                                }
+                                className={cx(
+                                    'inline-flex h-10 items-center gap-1.5 rounded-full border px-4 text-sm transition-colors',
+                                    chosen
+                                        ? 'border-[var(--brand)] bg-[color-mix(in_oklab,var(--brand)_12%,transparent)] font-medium text-[var(--brand)]'
+                                        : 'hover:border-[color-mix(in_oklab,var(--brand)_40%,var(--border))]',
+                                )}
+                            >
+                                {chosen && <Check className="size-3.5" />}
+                                {option.label}
+                            </button>
+                        );
+                    })}
+                </div>
+                {error && <span className="text-xs text-destructive">{error}</span>}
+            </fieldset>
+        );
+    }
+
+    if (field.input === 'long_text')
+        return (
+            <PublicField label={field.label} error={error} wide optional={optional}>
+                <textarea
+                    rows={5}
+                    value={first}
+                    placeholder={field.placeholder ?? ''}
+                    aria-invalid={!!error}
+                    className={cx(fieldClass, 'resize-y py-3 leading-relaxed')}
+                    onChange={(event) => onChange([event.target.value])}
+                />
+            </PublicField>
+        );
+
+    return (
+        <PublicField label={field.label} error={error} wide={wide} optional={optional}>
+            <PublicInput
+                type={inputTypes[field.input] ?? 'text'}
+                inputMode={field.input === 'number' || field.input === 'money' ? 'decimal' : undefined}
+                value={first}
+                placeholder={field.placeholder ?? ''}
+                autoComplete={autoComplete[field.kind]}
+                aria-invalid={!!error}
+                onChange={(event) => onChange([event.target.value])}
+            />
+        </PublicField>
     );
 }

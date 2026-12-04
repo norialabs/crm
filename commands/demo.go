@@ -456,6 +456,27 @@ func demoAutomations(ctx context.Context, workspaceID uuid.UUID, owner models.Us
 	if err := model.Create(ctx, &contactForm); err != nil {
 		return err
 	}
+	if err := actions.DefaultFormFields(ctx, workspaceID, contactForm.ID); err != nil {
+		return err
+	}
+	staff := models.CustomField{WorkspaceID: workspaceID, Entity: models.EntityOrganization, Key: "staff_on_site", Label: "Staff on site", Kind: models.FieldChoice}
+	if err := model.Create(ctx, &staff); err != nil {
+		return err
+	}
+	for position, label := range []string{"1 to 10", "11 to 50", "51 to 200", "Over 200"} {
+		option := models.CustomFieldOption{WorkspaceID: workspaceID, CustomFieldID: staff.ID, Label: label, Position: int32(position)}
+		if err := model.Create(ctx, &option); err != nil {
+			return err
+		}
+	}
+	if _, err := db.Exec(ctx, "UPDATE form_fields SET position = 6 WHERE workspace_id = ? AND form_id = ? AND kind = 'message'", workspaceID, contactForm.ID); err != nil {
+		return err
+	}
+	staffQuestion := models.FormField{WorkspaceID: workspaceID, FormID: contactForm.ID, Position: 5, Kind: models.FormCustom, CustomFieldID: &staff.ID,
+		Label: "How many people work at your office?", CreatedAt: date.Now(ctx), UpdatedAt: date.Now(ctx)}
+	if err := model.Create(ctx, &staffQuestion); err != nil {
+		return err
+	}
 	if _, err := db.Exec(ctx, "UPDATE workspaces SET brand_color = '#c2410c' WHERE id = ?", workspaceID); err != nil {
 		return err
 	}

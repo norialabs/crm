@@ -22,7 +22,7 @@ import (
 func leadForm(t *testing.T, client *laraveltest.Client, owner models.User, workspace models.Workspace, settings map[string]any) models.Form {
 	t.Helper()
 	page := tests.Path(workspace, "/settings/forms")
-	form := map[string]any{"name": "Website enquiries", "title": "Get in touch", "ask_phone": true, "ask_company": true, "ask_message": true,
+	form := map[string]any{"name": "Website enquiries", "title": "Get in touch",
 		"assignment": "fixed", "owner_id": owner.ID, "active": true}
 	for key, value := range settings {
 		form[key] = value
@@ -201,4 +201,116 @@ func TestAWorkspaceBrandsItsPublicForms(t *testing.T) {
 	client.NewBrowser().Get("/f/" + form.Token).AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("form.brand.color", nil).Equals("form.brand.logo", nil)
 	})
+}
+
+func TestEachFormAsksItsOwnQuestionsAndFilesTheAnswers(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	stage := tests.Stages(t, client, workspace)[0]
+	type made struct {
+		budget, branches, timeline models.CustomField
+		options                    []models.CustomFieldOption
+	}
+	fields := tests.Scoped(t, client, workspace, func(ctx context.Context) (made, error) {
+		var out made
+		out.budget = models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityContact, Key: "budget", Label: "Budget", Kind: models.FieldNumber}
+		out.branches = models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityOrganization, Key: "branches", Label: "Branches", Kind: models.FieldChoice}
+		out.timeline = models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityDeal, Key: "timeline", Label: "Timeline", Kind: models.FieldText}
+		for _, field := range []*models.CustomField{&out.budget, &out.branches, &out.timeline} {
+			if err := model.Create(ctx, field); err != nil {
+				return out, err
+			}
+		}
+		for position, label := range []string{"One", "2 to 10", "Over 10"} {
+			option := models.CustomFieldOption{WorkspaceID: workspace.ID, CustomFieldID: out.branches.ID, Label: label, Position: int32(position)}
+			if err := model.Create(ctx, &option); err != nil {
+				return out, err
+			}
+			out.options = append(out.options, option)
+		}
+		return out, nil
+	})
+	page := tests.Path(workspace, "/settings/forms")
+	questions := []map[string]any{
+		{"kind": "name", "label": "Full name", "placeholder": "Jane Doe"},
+		{"kind": "email", "label": "Work email"},
+		{"kind": "custom", "custom_field_id": fields.branches.ID, "label": "How many branches?", "required": true},
+		{"kind": "phone", "label": "Mobile", "required": true},
+		{"kind": "company", "label": "Business name"},
+		{"kind": "custom", "custom_field_id": fields.budget.ID, "label": "Rough budget", "placeholder": "In shillings"},
+		{"kind": "custom", "custom_field_id": fields.timeline.ID, "label": "When do you need it?"},
+		{"kind": "message", "label": "What are you looking for?"},
+	}
+	base := map[string]any{"name": "Site", "title": "Let's talk", "assignment": "fixed", "owner_id": owner.ID, "active": true, "submit_label": "Request a call"}
+	with := func(changes map[string]any) map[string]any {
+		out := map[string]any{}
+		for key, value := range base {
+			out[key] = value
+		}
+		for key, value := range changes {
+			out[key] = value
+		}
+		return out
+	}
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/forms"), with(map[string]any{"fields": questions})).AssertInvalid("fields")
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/forms"), with(map[string]any{"fields": questions[1:], "creates_deal": true, "pipeline_stage_id": stage.ID})).
+		AssertInvalid("fields")
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/forms"), with(map[string]any{"fields": append(questions, questions[2]), "creates_deal": true, "pipeline_stage_id": stage.ID})).
+		AssertInvalid("fields")
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/forms"), with(map[string]any{"fields": questions, "creates_deal": true, "pipeline_stage_id": stage.ID})).
+		AssertRedirect(page)
+	form := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Form, error) {
+		return model.Query[models.Form]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+
+	var ids []string
+	client.NewBrowser().Get("/f/" + form.Token).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("form.submit_label", "Request a call").Count("form.fields", 8).
+			Equals("form.fields.0.label", "Full name").Equals("form.fields.0.required", true).Equals("form.fields.1.required", true).
+			Equals("form.fields.2.input", "choice").Equals("form.fields.2.options.1.label", "2 to 10").
+			Equals("form.fields.5.input", "number").Equals("form.fields.5.placeholder", "In shillings")
+	})
+	fieldsOnForm := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.FormField, error) {
+		return model.Query[models.FormField]().WhereEq("workspace_id", workspace.ID).WhereEq("form_id", form.ID).OrderBy("position").Get(ctx)
+	})
+	for _, field := range fieldsOnForm {
+		ids = append(ids, field.ID.String())
+	}
+
+	missing := submitLead(client.NewBrowser(), form, map[string]any{"name": "Amina", "email": "amina@kilimo.co.ke"}).AssertUnprocessable().JSON[map[string]any]()
+	errors := fmt.Sprint(missing["errors"])
+	if !strings.Contains(errors, "phone") || !strings.Contains(errors, "answers."+ids[2]) || !strings.Contains(errors, "Please fill this in.") {
+		t.Errorf("required questions = %s", errors)
+	}
+	submitLead(client.NewBrowser(), form, map[string]any{"name": "Amina", "email": "amina@kilimo.co.ke", "phone": "+254712000111",
+		"answers": map[string][]string{ids[2]: {"Not an option"}}}).AssertUnprocessable()
+	submitLead(client.NewBrowser(), form, map[string]any{"name": "Amina", "email": "amina@kilimo.co.ke", "phone": "+254712000111",
+		"answers": map[string][]string{ids[2]: {fields.options[1].ID.String()}, ids[5]: {"lots"}}}).AssertUnprocessable()
+	submitLead(client.NewBrowser(), form, map[string]any{"name": "Amina", "email": "amina@kilimo.co.ke", "phone": "+254712000111", "company": "Kilimo Ltd",
+		"message": "Printers for every branch",
+		"answers": map[string][]string{ids[2]: {fields.options[1].ID.String()}, ids[5]: {"250000"}, ids[6]: {"Before March"}}}).AssertOK()
+
+	type stored struct {
+		Label string `json:"label"`
+		Value string `json:"value"`
+		Owner string `json:"owner"`
+	}
+	values := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]stored, error) {
+		return db.Select[stored](ctx, `SELECT f.label, coalesce(o.label, v.text_value, v.number_value::text, '') AS value,
+                CASE WHEN v.contact_id IS NOT NULL THEN 'contact' WHEN v.organization_id IS NOT NULL THEN 'organization' ELSE 'deal' END AS owner
+            FROM custom_field_values v JOIN custom_fields f ON f.workspace_id = v.workspace_id AND f.id = v.custom_field_id
+            LEFT JOIN custom_field_options o ON o.workspace_id = v.workspace_id AND o.id = v.option_id
+            WHERE v.workspace_id = ? ORDER BY f.label`, workspace.ID)
+	})
+	got := fmt.Sprint(values)
+	if len(values) != 3 || !strings.Contains(got, "{Branches 2 to 10 organization}") || !strings.Contains(got, "{Budget 250000") ||
+		!strings.Contains(got, "{Timeline Before March deal}") {
+		t.Errorf("answers were filed as %s", got)
+	}
+	note := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("kind", models.ActivityNote).First(ctx)
+	})
+	if note.Body == nil || !strings.Contains(*note.Body, "How many branches?: 2 to 10") || !strings.Contains(*note.Body, "Printers for every branch") {
+		t.Errorf("note = %v", note.Body)
+	}
 }

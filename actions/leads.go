@@ -20,6 +20,7 @@ type Lead struct {
 	Phone     string
 	Company   string
 	Message   string
+	Details   []string
 	PageURL   string
 	Consented bool
 }
@@ -79,6 +80,9 @@ func TakeLead(ctx context.Context, form models.Form, lead Lead) (Intake, error) 
 	}
 
 	body := strings.TrimSpace(lead.Message)
+	if len(lead.Details) > 0 {
+		body = strings.TrimSpace(body + "\n\n" + strings.Join(lead.Details, "\n"))
+	}
 	if phone := strings.TrimSpace(lead.Phone); phone != "" {
 		if _, ok := models.NormalizePhone(phone); !ok {
 			body = strings.TrimSpace(body + "\n\nPhone as typed: " + clipText(phone, 32))
@@ -354,4 +358,16 @@ func ScoreRecords(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func DefaultFormFields(ctx context.Context, workspaceID, formID uuid.UUID) error {
+	now := date.Now(ctx)
+	rows := make([]models.FormField, 0, len(models.StandardFormFields))
+	for position, standard := range models.StandardFormFields {
+		placeholder := standard.Placeholder
+		rows = append(rows, models.FormField{WorkspaceID: workspaceID, FormID: formID, Position: int32(position), Kind: standard.Kind,
+			Label: standard.Label, Placeholder: &placeholder, Required: standard.Required, CreatedAt: now, UpdatedAt: now})
+	}
+
+	return model.InsertMany(ctx, rows)
 }

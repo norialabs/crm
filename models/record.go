@@ -512,9 +512,7 @@ type Form struct {
 	Title           string     `json:"title"`
 	Intro           *string    `json:"intro"`
 	Thanks          *string    `json:"thanks"`
-	AskPhone        bool       `json:"ask_phone" db:",default"`
-	AskCompany      bool       `json:"ask_company" db:",default"`
-	AskMessage      bool       `json:"ask_message" db:",default"`
+	SubmitLabel     *string    `json:"submit_label"`
 	ConsentText     *string    `json:"consent_text"`
 	CreatesDeal     bool       `json:"creates_deal" db:",default"`
 	PipelineStageID *uuid.UUID `json:"pipeline_stage_id"`
@@ -526,6 +524,48 @@ type Form struct {
 	DeletedAt       *time.Time `json:"deleted_at"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+type FormFieldKind string
+
+const (
+	FormName    FormFieldKind = "name"
+	FormEmail   FormFieldKind = "email"
+	FormPhone   FormFieldKind = "phone"
+	FormCompany FormFieldKind = "company"
+	FormMessage FormFieldKind = "message"
+	FormCustom  FormFieldKind = "custom"
+)
+
+var FormFieldKinds = []FormFieldKind{FormName, FormEmail, FormPhone, FormCompany, FormMessage, FormCustom}
+
+type FormField struct {
+	ID            uuid.UUID     `json:"id"`
+	WorkspaceID   uuid.UUID     `json:"workspace_id"`
+	FormID        uuid.UUID     `json:"form_id"`
+	Position      int32         `json:"position" db:",default"`
+	Kind          FormFieldKind `json:"kind"`
+	CustomFieldID *uuid.UUID    `json:"custom_field_id"`
+	Label         string        `json:"label"`
+	Placeholder   *string       `json:"placeholder"`
+	Required      bool          `json:"required" db:",default"`
+	CreatedAt     time.Time     `json:"created_at"`
+	UpdatedAt     time.Time     `json:"updated_at"`
+}
+
+type standardField struct {
+	Kind        FormFieldKind `json:"kind"`
+	Label       string        `json:"label"`
+	Placeholder string        `json:"placeholder"`
+	Required    bool          `json:"required"`
+}
+
+var StandardFormFields = []standardField{
+	{FormName, "Your name", "Full name", true},
+	{FormEmail, "Email", "you@company.com", true},
+	{FormPhone, "Phone", "Best number to reach you", false},
+	{FormCompany, "Company", "Company or organization", false},
+	{FormMessage, "What are you looking for?", "Tell us what you need, and by when", false},
 }
 
 func LiveForms(q *model.Builder[Form]) *model.Builder[Form] {

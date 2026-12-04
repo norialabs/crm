@@ -283,6 +283,9 @@ supported yet.
   `PATCH /deals/{deal}`; a deal whose value comes from its products refuses a typed value.
 - Done: every select is a searchable picker (one `PickerMenu` behind `Select`, `Combobox` and
   `InlineSelect`).
+- Done: each form is a list of questions the workspace controls: labels, hints, required, order, the
+  button text, and its own questions on contact, organization or deal custom fields, whose answers
+  are filed onto those records and listed in the lead's note. Name and email are always asked.
 - Done: workspaces set a brand color and logo; the public web form, the public quote page and the
   partner portal wear them, with a small Powered by Noria CRM.
 - The screens added in this round (templates, knowledge, reasons, currencies, quote approval,

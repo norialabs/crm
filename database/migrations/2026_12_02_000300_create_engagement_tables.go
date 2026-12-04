@@ -535,9 +535,7 @@ func createEngagementTables(ctx context.Context) error {
         title varchar(128) NOT NULL,
         intro varchar(1024),
         thanks varchar(512),
-        ask_phone boolean NOT NULL DEFAULT true,
-        ask_company boolean NOT NULL DEFAULT true,
-        ask_message boolean NOT NULL DEFAULT true,
+        submit_label varchar(64),
         consent_text varchar(512),
         creates_deal boolean NOT NULL DEFAULT false,
         pipeline_stage_id uuid,
@@ -559,6 +557,26 @@ func createEngagementTables(ctx context.Context) error {
         CONSTRAINT forms_last_assignee_id_foreign FOREIGN KEY (workspace_id, last_assignee_id)
             REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (last_assignee_id)
     )`,
+		`CREATE TABLE form_fields (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        form_id uuid NOT NULL,
+        position integer NOT NULL DEFAULT 0,
+        kind varchar(16) NOT NULL,
+        custom_field_id uuid,
+        label varchar(128) NOT NULL,
+        placeholder varchar(256),
+        required boolean NOT NULL DEFAULT false,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT form_fields_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT form_fields_form_id_foreign FOREIGN KEY (workspace_id, form_id)
+            REFERENCES forms (workspace_id, id) ON DELETE CASCADE,
+        CONSTRAINT form_fields_custom_field_id_foreign FOREIGN KEY (workspace_id, custom_field_id)
+            REFERENCES custom_fields (workspace_id, id) ON DELETE CASCADE
+    )`,
+		`CREATE UNIQUE INDEX form_fields_form_id_kind_unique ON form_fields (workspace_id, form_id, kind) WHERE kind <> 'custom'`,
+		`CREATE UNIQUE INDEX form_fields_form_id_custom_field_id_unique ON form_fields (workspace_id, form_id, custom_field_id) WHERE custom_field_id IS NOT NULL`,
 		`CREATE UNIQUE INDEX forms_token_unique ON forms (token)`,
 		`CREATE INDEX forms_workspace_id_pipeline_stage_id_index ON forms (workspace_id, pipeline_stage_id)`,
 		`CREATE INDEX forms_workspace_id_owner_id_index ON forms (workspace_id, owner_id)`,
@@ -697,6 +715,6 @@ func createEngagementTables(ctx context.Context) error {
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
 		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
-		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "knowledge_sources", "knowledge_chunks", "message_templates", "forms", "form_submissions", "reports", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
+		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "knowledge_sources", "knowledge_chunks", "message_templates", "forms", "form_fields", "form_submissions", "reports", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
 	)
 }
