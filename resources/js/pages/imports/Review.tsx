@@ -28,6 +28,7 @@ interface Props {
     headers: string[];
     rows: string[][];
     mapping: Record<string, number | null>;
+    guessed: string[];
     path: string;
     back: string;
 }
@@ -207,7 +208,14 @@ export default function ReviewImport(props: Props) {
                     />
                 </ReadoutGrid>
 
-                <Panel title="Columns" note="Match each field to a column in your file">
+                <Panel
+                    title="Columns"
+                    note={
+                        props.guessed.length > 0
+                            ? 'Check the columns the assistant matched before you import'
+                            : 'Match each field to a column in your file'
+                    }
+                >
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         {fields.map((field) => {
                             const column = mapping[field.key];
@@ -216,6 +224,14 @@ export default function ReviewImport(props: Props) {
                                     <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                                         {field.label}
                                         {field.required && <span className="text-destructive">*</span>}
+                                        {props.guessed.includes(field.key) && column === props.mapping[field.key] && (
+                                            <span
+                                                className="text-primary"
+                                                title="Matched by the assistant from the values in the file"
+                                            >
+                                                matched by the assistant
+                                            </span>
+                                        )}
                                     </span>
                                     <Select
                                         value={column == null ? '' : String(column)}

@@ -16,6 +16,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/ai"
 	"app/handlers/lookups"
 	"app/models"
 	"app/tenancy"
@@ -115,7 +116,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("settings/Pipelines", inertia.Props{"pipelines": pipelines})
+	return inertia.Render("settings/Pipelines", inertia.Props{"pipelines": pipelines, "ai_ready": ai.Ready(r, tenant.WorkspaceID) == nil})
 }
 
 func Store(r *web.Request) *web.Response {

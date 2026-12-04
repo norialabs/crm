@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -25,6 +26,7 @@ import (
 	"app/handlers/activities"
 	"app/handlers/deals"
 	"app/handlers/lookups"
+	"app/handlers/records"
 	"app/models"
 	"app/money"
 	"app/tenancy"
@@ -290,6 +292,192 @@ func listen(ctx context.Context, tenant tenancy.Tenant, upload *web.Upload) (str
 	format := upload.Extension()
 
 	return ai.Transcribe(ctx, tenant.WorkspaceID, &tenant.UserID, audio, format)
+}
+
+type SetupDescription struct {
+	Description string `json:"description"`
+}
+
+func (f *SetupDescription) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Description, rule.Required, rule.Max(2000)))
+}
+
+func StorePlan(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[SetupDescription]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	plan, err := ai.PlanWorkspace(r, tenant, form.Description)
+	if err != nil {
+		return web.Fail(Explain(err))
+	}
+
+	return web.JSON(plan)
+}
+
+type SetupForm struct {
+	Plan ai.SetupPlan `json:"plan"`
+}
+
+func (f *SetupForm) Rules() validation.Rules {
+	return validation.For(f)
+}
+
+func StoreSetup(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[SetupForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	pipelines, err := applyPipelines(r, tenant, form.Plan.Pipelines)
+	if err != nil {
+		return web.Fail(err)
+	}
+	fields, err := applyFields(r, tenant, form.Plan.Fields)
+	if err != nil {
+		return web.Fail(err)
+	}
+	tags := 0
+	for _, name := range form.Plan.Tags {
+		name = strings.TrimSpace(name)
+		if name == "" || len([]rune(name)) > 64 || tags == 20 {
+			continue
+		}
+		err := tenant.Scope(r, func(ctx context.Context) error {
+			_, err := records.EnsureTag(ctx, tenant, name)
+			return err
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+		tags++
+	}
+	if pipelines+fields+tags == 0 {
+		return web.Fail(lookups.Invalid("plan", "Keep at least one pipeline, field or tag to set up."))
+	}
+
+	inertia.Flash(r, "toast", fmt.Sprintf("Set up %d %s, %d %s and %d %s.",
+		pipelines, plural(pipelines, "pipeline"), fields, plural(fields, "field"), tags, plural(tags, "tag")))
+
+	return web.Back()
+}
+
+func applyPipelines(ctx context.Context, tenant tenancy.Tenant, planned []ai.PlannedPipeline) (int, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (int, error) {
+		existing, err := model.Query[models.Pipeline]().WhereEq("workspace_id", tenant.WorkspaceID).OrderBy("position").OrderBy("id").Get(ctx)
+		if err != nil {
+			return 0, err
+		}
+		dealt, err := db.SelectOne[bool](ctx, "SELECT EXISTS (SELECT 1 FROM deals WHERE workspace_id = ?)", tenant.WorkspaceID)
+		if err != nil {
+			return 0, err
+		}
+
+		made := 0
+		for _, plan := range planned {
+			name := strings.TrimSpace(plan.Name)
+			var stages []ai.PlannedStage
+			for _, stage := range plan.Stages {
+				if title := strings.TrimSpace(stage.Name); title != "" && len([]rune(title)) <= 64 && len(stages) < 10 {
+					stage.Name = title
+					stages = append(stages, stage)
+				}
+			}
+			if name == "" || len([]rune(name)) > 64 || len(stages) < 2 || made == 3 {
+				continue
+			}
+
+			var pipeline models.Pipeline
+			if made == 0 && len(existing) == 1 && !dealt {
+				pipeline = existing[0]
+				if _, err := db.Exec(ctx, "DELETE FROM pipeline_stages WHERE workspace_id = ? AND pipeline_id = ?", tenant.WorkspaceID, pipeline.ID); err != nil {
+					return made, err
+				}
+				if err := model.Update(ctx, &pipeline, db.Values{"name": name}); err != nil {
+					return made, err
+				}
+			} else {
+				pipeline = models.Pipeline{WorkspaceID: tenant.WorkspaceID, Name: name, Position: int32(len(existing) + made)}
+				if err := model.Create(ctx, &pipeline); err != nil {
+					return made, err
+				}
+			}
+
+			for position, stage := range stages {
+				created := models.PipelineStage{
+					WorkspaceID: tenant.WorkspaceID, PipelineID: pipeline.ID, Name: stage.Name, Position: int32(position),
+					Probability: int16(min(max(stage.Probability, 0), 100)),
+				}
+				if stage.RotDays > 0 {
+					created.RotDays = new(int16(min(stage.RotDays, 365)))
+				}
+				if err := model.Create(ctx, &created); err != nil {
+					return made, err
+				}
+			}
+			made++
+		}
+
+		return made, nil
+	})
+}
+
+func applyFields(ctx context.Context, tenant tenancy.Tenant, planned []ai.PlannedField) (int, error) {
+	made := 0
+	for _, plan := range planned {
+		entity := models.Entity(plan.Entity)
+		kind := models.FieldKind(plan.Kind)
+		label := strings.TrimSpace(plan.Label)
+		usable := entity == models.EntityDeal || entity == models.EntityContact || entity == models.EntityOrganization
+		if !usable || !slices.Contains(models.FieldKinds, kind) || label == "" || len([]rune(label)) > 128 || made == 12 {
+			continue
+		}
+		taken, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (bool, error) {
+			return model.Query[models.CustomField]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("entity", entity).
+				WhereRaw("lower(label) = lower(?)", label).Exists(ctx)
+		})
+		if err != nil {
+			return made, err
+		}
+		if taken {
+			continue
+		}
+		options := plan.Options
+		if !kind.HasOptions() {
+			options = nil
+		} else if len(options) == 0 {
+			continue
+		}
+		if err := records.CreateField(ctx, tenant, records.NewField{Entity: entity, Label: label, Kind: kind, Options: options}); err != nil {
+			return made, err
+		}
+		made++
+	}
+
+	return made, nil
+}
+
+func plural(count int, word string) string {
+	if count == 1 {
+		return word
+	}
+
+	return word + "s"
 }
 
 func Enrich(r *web.Request) *web.Response {

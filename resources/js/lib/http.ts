@@ -192,6 +192,13 @@ function describe(method: string, path: string, data: Payload): Confirmation {
                   destructive: true,
               }
             : { title: 'Make the assistant ask before sending anything?', confirmLabel: 'Ask first' };
+    if (path === '/setup')
+        return {
+            title: 'Set this up?',
+            description:
+                'The pipelines, fields and tags you kept are added to the workspace. You can rename or remove them later.',
+            confirmLabel: 'Set it up',
+        };
     if (/^\/agents\/[^/]+\/runs$/.test(path))
         return {
             title: 'Run this agent now?',

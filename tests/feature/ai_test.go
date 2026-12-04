@@ -1291,3 +1291,112 @@ func TestARecordingAndAVoiceNoteAreTranscribed(t *testing.T) {
 		t.Errorf("a voice note is saved once as a note: %+v", notes)
 	}
 }
+
+func TestAManagerSetsUpTheWorkspaceFromADescription(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	enableAI(t, client, workspace)
+	page := tests.Path(workspace, "/settings/pipelines")
+
+	plan := map[string]any{
+		"pipelines": []any{
+			map[string]any{"name": "Homes", "stages": []any{
+				map[string]any{"name": "Enquiry", "probability": 10, "rot_days": 3},
+				map[string]any{"name": "Site visit", "probability": 40, "rot_days": 7},
+				map[string]any{"name": "Quote sent", "probability": 140, "rot_days": 0},
+			}},
+			map[string]any{"name": "Businesses", "stages": []any{
+				map[string]any{"name": "Lead", "probability": 5, "rot_days": 14},
+				map[string]any{"name": "Proposal", "probability": 50, "rot_days": 30},
+			}},
+			map[string]any{"name": "Broken", "stages": []any{map[string]any{"name": "Only one", "probability": 5, "rot_days": 0}}},
+		},
+		"fields": []any{
+			map[string]any{"entity": "deal", "label": "Roof type", "kind": "choice", "options": []string{"Iron sheet", "Tile", "Concrete"}},
+			map[string]any{"entity": "deal", "label": "System size (kW)", "kind": "number", "options": []string{}},
+			map[string]any{"entity": "partner", "label": "Not allowed here", "kind": "text", "options": []string{}},
+		},
+		"tags": []string{"Referral", "Expo lead"},
+	}
+	fake.replies = []any{fake.text(plan)}
+
+	client.ActingAs(&member).PostJSON(tests.Path(workspace, "/setup/plan"), map[string]any{"description": "Solar installs"}).AssertForbidden()
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/setup/plan"), map[string]any{"description": "We install solar for homes and businesses."}).
+		AssertOK().AssertJSONPath("pipelines.0.name", "Homes").AssertJSONPath("tags.1", "Expo lead")
+	if prompt := fmt.Sprint(fake.requests[0]["messages"]); !strings.Contains(prompt, "install solar for homes and businesses") {
+		t.Errorf("the plan must come from the description: %s", prompt)
+	}
+
+	client.ActingAs(&member).From(page).PostJSON(tests.Path(workspace, "/setup"), map[string]any{"plan": plan}).AssertForbidden()
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/setup"), map[string]any{"plan": plan}).AssertRedirect(page)
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/setup"), map[string]any{"plan": map[string]any{"fields": plan["fields"]}}).AssertInvalid("plan")
+
+	pipelines := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Pipeline, error) {
+		return model.Query[models.Pipeline]().
+			WithQuery("stages", func(q *model.Builder[models.PipelineStage]) *model.Builder[models.PipelineStage] {
+				return q.OrderBy("position")
+			}).
+			WhereEq("workspace_id", workspace.ID).OrderBy("position").Get(ctx)
+	})
+	if len(pipelines) != 2 || pipelines[0].Name != "Homes" || pipelines[1].Name != "Businesses" {
+		t.Fatalf("pipelines = %+v, want the default replaced by Homes and Businesses added", pipelines)
+	}
+	stages := pipelines[0].Stages
+	if len(stages) != 3 || stages[1].Name != "Site visit" || stages[2].Probability != 100 || stages[2].RotDays != nil || stages[0].RotDays == nil || *stages[0].RotDays != 3 {
+		t.Errorf("stages = %+v", stages)
+	}
+	fields := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.CustomField, error) {
+		return model.Query[models.CustomField]().WhereEq("workspace_id", workspace.ID).OrderBy("position").Get(ctx)
+	})
+	if len(fields) != 2 || fields[0].Label != "Roof type" || fields[0].Kind != models.FieldChoice {
+		t.Errorf("fields = %+v, want the two deal fields and nothing on partners", fields)
+	}
+	tags := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		return model.Query[models.Tag]().WhereEq("workspace_id", workspace.ID).Count(ctx)
+	})
+	if tags != 2 {
+		t.Errorf("tags = %d", tags)
+	}
+
+	tests.Deal(t, client, workspace, owner, "First install", 300_000, nil)
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/setup"), map[string]any{"plan": plan}).AssertRedirect(page)
+	again := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		return model.Query[models.Pipeline]().WhereEq("workspace_id", workspace.ID).Count(ctx)
+	})
+	if again != 4 {
+		t.Errorf("once deals exist the plan adds pipelines beside the old ones: %d pipelines", again)
+	}
+	if refields := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		return model.Query[models.CustomField]().WhereEq("workspace_id", workspace.ID).Count(ctx)
+	}); refields != 2 {
+		t.Errorf("a field the workspace already has is not added twice: %d", refields)
+	}
+}
+
+func TestTheAssistantMatchesImportColumnsTheNamesMissed(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	body := []byte("Company,Simu,Mahali\nKilimo Traders,+254711000601,Nakuru\nSavannah Tools,+254711000602,Eldoret\n")
+
+	fake.replies = []any{fake.text(map[string]any{"matches": []any{
+		map[string]any{"field": "phone", "column": 1},
+		map[string]any{"field": "city", "column": 2},
+		map[string]any{"field": "email", "column": 0},
+		map[string]any{"field": "nonsense", "column": 2},
+	}})}
+	review := upload(t, client, owner, workspace, "organizations", "accounts.csv", body)
+	for range 2 {
+		client.ActingAs(&owner).Get(review).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Equals("mapping.name", float64(0)).Equals("mapping.phone", float64(1)).Equals("mapping.city", float64(2)).
+				Equals("mapping.email", nil).Count("guessed", 2)
+		})
+	}
+	if len(fake.requests) != 1 {
+		t.Errorf("the match is asked once per file, made %d requests", len(fake.requests))
+	}
+	if prompt := fmt.Sprint(fake.requests[0]["messages"]); !strings.Contains(prompt, "Simu") || !strings.Contains(prompt, "+254711000601") || strings.Contains(prompt, "- name (") {
+		t.Errorf("the assistant sees only the unmatched fields, with the headers and sample values: %s", prompt)
+	}
+}

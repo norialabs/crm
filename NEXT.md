@@ -160,10 +160,13 @@ Not yet tried against the real service: OpenRouter's audio input with browser `w
 
 ### 4. Setup and imports by AI
 
-A new workspace describes its business in a sentence and the CRM proposes pipelines, stages,
-custom fields and tags to accept or edit, all as workspace data. Imports from HubSpot, Pipedrive,
-Zoho or a spreadsheet get their columns matched by AI from headers and sample rows, beside the
-name-based `transfer.SuggestMapping`, with the mapping reviewed before commit as today.
+Done: Settings, Pipelines has "Set up with the assistant" for managers when AI is on: a description
+of the business becomes proposed pipelines with stages, probabilities and quiet days, custom fields
+and tags, each kept or dropped before it is applied. The first pipeline replaces the default while the
+workspace has no deals; otherwise pipelines are added, and a field the workspace already has is not
+added twice. Import review asks the assistant to match only the fields the column names missed, from
+the headers and the first rows, once per file, and marks what it matched. Neither screen has been
+seen in Chrome yet: both appear only with a real OpenRouter key.
 
 ### 5. The CRM on WhatsApp and Telegram
 

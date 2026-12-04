@@ -250,6 +250,8 @@ func workspaceRoutes(route *routing.Router) {
 	route.Delete("/agents/{agent}", agents.DestroyAgent)
 	route.Post("/agents/{agent}/runs", agents.StoreRun)
 	route.Put("/ai", assistant.UpdateSettings)
+	route.Post("/setup/plan", assistant.StorePlan).Timeout(3 * time.Minute)
+	route.Post("/setup", assistant.StoreSetup)
 	route.Post("/contacts/{contact}/consents", privacy.StoreConsent)
 	route.Get("/contacts/{contact}/personal-data", privacy.Export)
 	route.Delete("/contacts/{contact}/personal-data", privacy.Erase)

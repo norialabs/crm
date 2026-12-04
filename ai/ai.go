@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -590,6 +591,94 @@ func record(ctx context.Context, call Call, answer completion) {
 
 		return model.Create(ctx, &row)
 	})
+}
+
+type SetupPlan struct {
+	Pipelines []PlannedPipeline `json:"pipelines" jsonschema:"description=One to three pipelines\\, one per distinct way this business sells"`
+	Fields    []PlannedField    `json:"fields" jsonschema:"description=Up to eight custom fields worth tracking that a CRM does not already have"`
+	Tags      []string          `json:"tags" jsonschema:"description=Up to eight short tags for grouping records"`
+}
+
+type PlannedPipeline struct {
+	Name   string         `json:"name" jsonschema:"description=A short name"`
+	Stages []PlannedStage `json:"stages" jsonschema:"description=Four to seven open stages in order\\, before won or lost"`
+}
+
+type PlannedStage struct {
+	Name        string `json:"name"`
+	Probability int    `json:"probability" jsonschema:"description=Chance of winning from this stage\\, 0 to 100\\, rising stage by stage"`
+	RotDays     int    `json:"rot_days" jsonschema:"description=Days a deal may sit in this stage before it counts as quiet\\, 0 for no limit"`
+}
+
+type PlannedField struct {
+	Entity  string   `json:"entity" jsonschema:"enum=deal,enum=contact,enum=organization"`
+	Label   string   `json:"label"`
+	Kind    string   `json:"kind" jsonschema:"enum=text,enum=long_text,enum=number,enum=money,enum=date,enum=boolean,enum=choice,enum=multi_choice,enum=url,enum=email,enum=phone"`
+	Options []string `json:"options" jsonschema:"description=The choices\\, for choice and multi_choice only\\, otherwise empty"`
+}
+
+func PlanWorkspace(ctx context.Context, tenant tenancy.Tenant, description string) (SetupPlan, error) {
+	return Structured[SetupPlan](ctx, Call{
+		WorkspaceID: tenant.WorkspaceID,
+		UserID:      &tenant.UserID,
+		Feature:     "setup",
+		System: `Set up a CRM for the business described. Propose the pipelines its deals move through, the custom fields worth tracking
+beyond the usual name, email, phone, value and close date, and a few tags. Use the business's own words for stages and fields.
+Keep it lean: what a small sales team would actually fill in.`,
+		Prompt: description,
+	})
+}
+
+type ColumnMatch struct {
+	Field  string `json:"field"`
+	Column int    `json:"column" jsonschema:"description=The column number from the list\\, or -1 when no column fits"`
+}
+
+type ColumnMatches struct {
+	Matches []ColumnMatch `json:"matches"`
+}
+
+func MatchColumns(ctx context.Context, tenant tenancy.Tenant, fields map[string]string, headers []string, samples [][]string) (map[string]int, error) {
+	var prompt strings.Builder
+	prompt.WriteString("Fields to fill:\n")
+	keys := slices.Sorted(maps.Keys(fields))
+	for _, key := range keys {
+		fmt.Fprintf(&prompt, "- %s (%s)\n", key, fields[key])
+	}
+	prompt.WriteString("\nColumns in the file, with sample values:\n")
+	for index, header := range headers {
+		var seen []string
+		for _, row := range samples {
+			if index < len(row) && strings.TrimSpace(row[index]) != "" {
+				seen = append(seen, clip(row[index], 60))
+			}
+		}
+		fmt.Fprintf(&prompt, "%d. %s: %s\n", index, header, strings.Join(seen, " | "))
+	}
+
+	matched, err := Structured[ColumnMatches](ctx, Call{
+		WorkspaceID: tenant.WorkspaceID,
+		UserID:      &tenant.UserID,
+		Feature:     "import_mapping",
+		Tier:        TierQuick,
+		System:      "Match each CRM field to the spreadsheet column that holds it, judging by the header and the sample values. Use each column once at most, and -1 when nothing fits.",
+		Prompt:      prompt.String(),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	columns := map[string]int{}
+	used := map[int]bool{}
+	for _, match := range matched.Matches {
+		if _, known := fields[match.Field]; !known || match.Column < 0 || match.Column >= len(headers) || used[match.Column] {
+			continue
+		}
+		used[match.Column] = true
+		columns[match.Field] = match.Column
+	}
+
+	return columns, nil
 }
 
 var ErrNoListener = errors.New("none of the offered models can listen to audio right now")

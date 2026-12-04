@@ -415,26 +415,13 @@ func (f *FieldChange) Rules() validation.Rules {
 	)
 }
 
-func StoreField(r *web.Request) *web.Response {
-	tenant, err := tenancy.Current(r)
-	if err != nil {
-		return web.Fail(err)
-	}
-	if err := tenant.RequireManager(); err != nil {
-		return web.Fail(err)
-	}
-
-	form, err := r.Validate[NewField]()
-	if err != nil {
-		return web.Fail(err)
-	}
-
+func CreateField(ctx context.Context, tenant tenancy.Tenant, form NewField) error {
 	options := cleanOptions(form.Options)
 	if form.Kind.HasOptions() && len(options) == 0 {
-		return web.Fail(lookups.Invalid("options", "List at least one choice."))
+		return lookups.Invalid("options", "List at least one choice.")
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	return tenant.Scope(ctx, func(ctx context.Context) error {
 		key, err := freeKey(ctx, tenant, form.Entity, form.Label)
 		if err != nil {
 			return err
@@ -466,7 +453,23 @@ func StoreField(r *web.Request) *web.Response {
 
 		return syncOptions(ctx, tenant, field, options)
 	})
+}
+
+func StoreField(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
 	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[NewField]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := CreateField(r, tenant, form); err != nil {
 		return web.Fail(err)
 	}
 

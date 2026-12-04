@@ -17,6 +17,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/ai"
 	"app/models"
 	"app/tenancy"
 	"app/transfer"
@@ -214,6 +215,9 @@ func Review(r *web.Request) *web.Response {
 		return failed
 	}
 
+	mapping := transfer.SuggestMapping(kind, stored.Sheet.Headers)
+	guessed := guessColumns(r, tenant, kind, id.String(), stored.Sheet, mapping)
+
 	return inertia.Render("imports/Review", inertia.Props{
 		"kind":       kind,
 		"fields":     transfer.Fields(kind),
@@ -221,11 +225,54 @@ func Review(r *web.Request) *web.Response {
 		"file_name":  stored.FileName,
 		"headers":    stored.Sheet.Headers,
 		"rows":       stored.Sheet.Rows,
-		"mapping":    transfer.SuggestMapping(kind, stored.Sheet.Headers),
+		"mapping":    mapping,
+		"guessed":    guessed,
 		"path":       tenant.Path(fmt.Sprintf("/import/%s/%s", kind.Label(), id)),
 		"back":       listPath(tenant, kind),
 		"currency":   tenant.Currency,
 	})
+}
+
+func guessColumns(ctx context.Context, tenant tenancy.Tenant, kind models.TransferKind, draftID string, sheet transfer.Sheet, mapping map[string]*int) []string {
+	guessed := []string{}
+	if ai.Ready(ctx, tenant.WorkspaceID) != nil {
+		return guessed
+	}
+
+	used := map[int]bool{}
+	missing := map[string]string{}
+	for _, f := range transfer.Fields(kind) {
+		if column := mapping[f.Key]; column != nil {
+			used[*column] = true
+		} else {
+			missing[f.Key] = f.Label
+		}
+	}
+	if len(missing) == 0 || len(used) == len(sheet.Headers) {
+		return guessed
+	}
+
+	key := "imports:columns:" + tenant.WorkspaceID.String() + ":" + draftID
+	matches, found, err := cache.Get[map[string]int](ctx, key)
+	if err != nil || !found {
+		samples := sheet.Rows[:min(len(sheet.Rows), 3)]
+		if matches, err = ai.MatchColumns(ctx, tenant, missing, sheet.Headers, samples); err != nil {
+			return guessed
+		}
+		_ = cache.Put(ctx, key, matches, time.Hour)
+	}
+
+	for field, column := range matches {
+		if _, wanted := missing[field]; !wanted || used[column] {
+			continue
+		}
+		used[column] = true
+		mapping[field] = &column
+		guessed = append(guessed, field)
+	}
+	slices.Sort(guessed)
+
+	return guessed
 }
 
 func Check(r *web.Request) *web.Response {
