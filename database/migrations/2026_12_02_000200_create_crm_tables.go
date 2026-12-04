@@ -186,6 +186,7 @@ func createCRMTables(ctx context.Context) error {
         stage_entered_at timestamptz NOT NULL,
         closed_at timestamptz,
         lost_reason varchar(256),
+        won_reason varchar(256),
         description text,
         rot_alerted_at timestamptz,
         health_score smallint,
@@ -548,9 +549,20 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX objects_workspace_id_contact_id_index ON objects (workspace_id, contact_id)`,
 		`CREATE INDEX objects_workspace_id_deal_id_index ON objects (workspace_id, deal_id)`,
 		`CREATE POLICY objects_visible ON objects AS RESTRICTIVE FOR SELECT USING (app_can_see(owner_id))`,
+		`CREATE TABLE close_reasons (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        outcome varchar(8) NOT NULL,
+        label varchar(128) NOT NULL,
+        position integer NOT NULL DEFAULT 0,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT close_reasons_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT close_reasons_workspace_id_outcome_label_unique UNIQUE (workspace_id, outcome, label)
+    )`,
 	},
 		"products", "organizations", "partners", "contacts", "partner_products", "pipelines", "pipeline_stages",
 		"deals", "deal_products", "deal_stage_changes", "commissions", "activities", "quotes", "quote_lines", "quotas",
-		"portal_users", "deal_registrations", "contact_consents", "data_requests", "object_types", "objects",
+		"portal_users", "deal_registrations", "contact_consents", "data_requests", "object_types", "objects", "close_reasons",
 	)
 }

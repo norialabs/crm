@@ -243,11 +243,12 @@ Later: PDF and Word files, and refreshing web pages on a schedule.
 - Multi-currency: exchange rates per workspace, so pipeline, forecast and reports total in the
   workspace currency.
 - Quote approvals above a discount set per workspace, and a typed-name signature on the accept page.
-- Pay on the quote: an accepted quote offers M-Pesa or card through Noria Pay, payment marks the
-  deal won, and the invoice goes to NoriaBooks or BillGrid for eTIMS. Integration, not billing in
-  the CRM.
-- Win and loss: a reason picked on close, an AI review of the deal's history, and a report of why
-  deals are won and lost.
+- Pay on the quote (needs Noria Pay's API and keys, so it waits with item 1): an accepted quote
+  offers M-Pesa or card through Noria Pay, payment marks the deal won, and the invoice goes to
+  NoriaBooks or BillGrid for eTIMS. Integration, not billing in the CRM.
+- Done, win and loss: each workspace keeps its own win and loss reasons (Settings, Pipelines), offered
+  when a deal closes on its page or the board; the assistant reviews a closed deal's history into a
+  "Why it was won/lost" panel; reports group deals by reason.
 - AI forecast: a predicted close probability per deal from its history, beside the rep's category.
 
 ### 13. MCP sign-in for Claude and ChatGPT

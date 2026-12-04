@@ -34,6 +34,7 @@ type Deal struct {
 	StageEnteredAt   time.Time         `json:"stage_entered_at"`
 	ClosedAt         *time.Time        `json:"closed_at"`
 	LostReason       *string           `json:"lost_reason"`
+	WonReason        *string           `json:"won_reason"`
 	Description      *string           `json:"description"`
 	ForecastCategory *ForecastCategory `json:"forecast_category"`
 	RotAlertedAt     *time.Time        `json:"rot_alerted_at"`
@@ -128,4 +129,19 @@ type DealStageChange struct {
 	ChangedAt   time.Time   `json:"changed_at"`
 
 	Changer *User `json:"changer,omitzero" model:"belongs_to,foreign_key=changer_id"`
+}
+
+type CloseReason struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Outcome     DealStatus `json:"outcome"`
+	Label       string     `json:"label"`
+	Position    int32      `json:"position" db:",default"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+var DefaultCloseReasons = map[DealStatus][]string{
+	DealWon:  {"Price", "Product fit", "Relationship", "Speed", "Referral"},
+	DealLost: {"Price", "Went with a competitor", "No budget", "No decision", "Timing", "Not a fit"},
 }

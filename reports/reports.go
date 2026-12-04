@@ -18,7 +18,7 @@ import (
 type Spec struct {
 	Object     string `json:"object" jsonschema:"enum=deals,enum=contacts,enum=organizations,enum=activities,enum=messages"`
 	Measure    string `json:"measure" jsonschema:"enum=count,enum=value,enum=average_value,enum=weighted_value,enum=win_rate,description=value and the ones after it are for deals only"`
-	GroupBy    string `json:"group_by" jsonschema:"enum=none,enum=stage,enum=pipeline,enum=owner,enum=status,enum=month,enum=week,enum=organization,enum=forecast,enum=kind,enum=channel,enum=direction,enum=city,enum=country"`
+	GroupBy    string `json:"group_by" jsonschema:"enum=none,enum=stage,enum=pipeline,enum=owner,enum=status,enum=reason,enum=month,enum=week,enum=organization,enum=forecast,enum=kind,enum=channel,enum=direction,enum=city,enum=country"`
 	DateField  string `json:"date_field" jsonschema:"enum=created,enum=closed,enum=expected_close,enum=due,enum=completed,enum=sent,description=Which date the period and month or week grouping use"`
 	Period     string `json:"period" jsonschema:"enum=all,enum=this_month,enum=last_month,enum=this_quarter,enum=last_quarter,enum=this_year,enum=last_year,enum=last_30_days,enum=last_90_days,enum=last_12_months"`
 	Status     string `json:"status" jsonschema:"enum=any,enum=open,enum=won,enum=lost,description=Deals only"`
@@ -67,6 +67,7 @@ var shapes = map[string]shape{
 			"owner":        {key: "coalesce(u.id::text, '')", label: "coalesce(u.name, 'No owner')", join: "LEFT JOIN users u ON u.id = t.owner_id"},
 			"status":       {key: "t.status", label: "initcap(t.status)"},
 			"organization": {key: "coalesce(o.id::text, '')", label: "coalesce(o.name, 'No organization')", join: "LEFT JOIN organizations o ON o.workspace_id = t.workspace_id AND o.id = t.organization_id"},
+			"reason":       {key: "coalesce(t.won_reason, t.lost_reason, '')", label: "coalesce(t.won_reason, t.lost_reason, 'No reason given')"},
 			"forecast":     {key: "coalesce(t.forecast_category, '')", label: "coalesce(initcap(replace(t.forecast_category, '_', ' ')), 'From the stage')"},
 		},
 	},

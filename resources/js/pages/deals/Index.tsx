@@ -1,11 +1,11 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { AlertTriangle, CalendarClock, CalendarPlus, Plus, ThumbsDown, Trophy, X } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CalendarPlus, Plus, ThumbsDown, Trophy } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { scheduleTask } from '@/components/activity';
 import { confirmFirst } from '@/lib/http';
 import { DealForm } from '@/components/forms';
 import { HealthBadge } from '@/components/assistant';
-import { BulkBar, ListTools, SelectBox, TagChips, dealActions, useSelection } from '@/components/records';
+import { BulkBar, CloseDialog, ListTools, SelectBox, TagChips, dealActions, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
     ActionsTd,
@@ -18,9 +18,7 @@ import {
     Combobox,
     Dialog,
     Empty,
-    Field,
     InlineSelect,
-    Input,
     PageHeader,
     Pagination,
     RowActions,
@@ -162,6 +160,7 @@ export default function DealsIndex(props: Props) {
                     stages={pipeline.stages}
                     nextTasks={props.next_tasks ?? {}}
                     tags={props.extras.row_tags}
+                    reasons={props.lookups.close_reasons}
                     onAdd={(stageId) => setCreating(stageId)}
                 />
             ) : (
@@ -186,20 +185,21 @@ function Board({
     stages,
     nextTasks,
     tags,
+    reasons,
     onAdd,
 }: {
     deals: Deal[];
     stages: Lookups['pipelines'][number]['stages'];
     nextTasks: Record<string, Activity>;
     tags: ListExtras['row_tags'];
+    reasons: Lookups['close_reasons'];
     onAdd: (stageId: string) => void;
 }) {
     const tenant = useTenant();
     const [placement, setPlacement] = useState<Record<string, string>>({});
     const [dragging, setDragging] = useState<string | null>(null);
     const [over, setOver] = useState<string | null>(null);
-    const [losing, setLosing] = useState<Deal | null>(null);
-    const [reason, setReason] = useState('');
+    const [closing, setClosing] = useState<{ deal: Deal; outcome: 'won' | 'lost' } | null>(null);
 
     useEffect(() => setPlacement({}), [deals]);
 
@@ -248,11 +248,11 @@ function Board({
         );
     };
 
-    const close = (dealId: string, outcome: 'won' | 'lost', lostReason?: string) => {
+    const close = (dealId: string, outcome: 'won' | 'lost', reason: string | null) => {
         setPlacement((current) => ({ ...current, [dealId]: 'closed' }));
         router.post(
             `/deals/${dealId}/outcome`,
-            { outcome, lost_reason: lostReason || null },
+            outcome === 'won' ? { outcome, won_reason: reason } : { outcome, lost_reason: reason },
             {
                 preserveScroll: true,
                 onError: () =>
@@ -271,19 +271,7 @@ function Board({
         setDragging(null);
         const deal = deals.find((entry) => entry.id === dealId);
         if (!deal) return;
-        if (outcome === 'won')
-            confirmFirst(
-                {
-                    title: `Mark ${deal.title} won?`,
-                    description: 'It closes as won and leaves the board. You can reopen it later.',
-                    confirmLabel: 'Mark won',
-                },
-                () => close(deal.id, 'won'),
-            );
-        else {
-            setReason('');
-            setLosing(deal);
-        }
+        setClosing({ deal, outcome });
     };
 
     return (
@@ -449,36 +437,16 @@ function Board({
                     ))}
                 </div>
             )}
-            <Dialog
-                open={losing !== null}
-                onClose={() => setLosing(null)}
-                title={`Mark ${losing?.title ?? 'deal'} lost`}
-            >
-                <form
-                    className="space-y-4"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        if (losing) close(losing.id, 'lost', reason);
-                        setLosing(null);
-                    }}
-                >
-                    <Field label="Why was it lost?" hint="Optional, but it makes the win rate report useful.">
-                        <Input
-                            placeholder="Went with a competitor, no budget, timing"
-                            value={reason}
-                            onChange={(event) => setReason(event.target.value)}
-                        />
-                    </Field>
-                    <div className="flex justify-end gap-2">
-                        <Button tone="ghost" icon={<X />} onClick={() => setLosing(null)}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" tone="danger" icon={<ThumbsDown />}>
-                            Mark lost
-                        </Button>
-                    </div>
-                </form>
-            </Dialog>
+            <CloseDialog
+                deal={closing?.deal ?? null}
+                outcome={closing?.outcome ?? 'lost'}
+                reasons={reasons}
+                onClose={() => setClosing(null)}
+                onConfirm={(reason) => {
+                    if (closing) close(closing.deal.id, closing.outcome, reason);
+                    setClosing(null);
+                }}
+            />
         </>
     );
 }

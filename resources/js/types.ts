@@ -163,6 +163,7 @@ export interface Deal {
     stage_entered_at: Instant;
     closed_at: Instant | null;
     lost_reason: string | null;
+    won_reason: string | null;
     description: string | null;
     forecast_category?: ForecastCategory | null;
     health_score?: number | null;
@@ -275,6 +276,14 @@ export interface Lookups {
     partners: Choice[];
     products: ProductChoice[];
     pipelines: PipelineChoice[];
+    close_reasons: CloseReason[];
+}
+
+export interface CloseReason {
+    id: Uuid;
+    outcome: 'won' | 'lost';
+    label: string;
+    position: number;
 }
 
 export interface Paginated<T> {
@@ -388,6 +397,7 @@ export interface Extras {
     links: RecordLink[];
     score: { score: number; reasons: string } | null;
     fit: Insight | null;
+    retro: Insight | null;
 }
 
 export interface RecordLink {

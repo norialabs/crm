@@ -1410,7 +1410,7 @@ func ScoreDeal(ctx context.Context, workspaceID, dealID uuid.UUID) (Health, erro
 	})
 }
 
-var Jobs = []any{TriageJob{}, QualifyJob{}, KnowledgeJob{}}
+var Jobs = []any{TriageJob{}, QualifyJob{}, KnowledgeJob{}, RetroJob{}}
 
 type Fit struct {
 	Fit string `json:"fit" jsonschema:"enum=strong,enum=possible,enum=poor"`
@@ -1986,4 +1986,63 @@ func knowledgeFor(ctx context.Context, tenant tenancy.Tenant, about string) stri
 	}
 
 	return text.String()
+}
+
+type Retro struct {
+	Summary string   `json:"summary" jsonschema:"description=Why this deal was won or lost\\, in two or three sentences grounded in its history"`
+	Factors []string `json:"factors" jsonschema:"description=The deciding factors\\, at most four short phrases"`
+	Lesson  string   `json:"lesson" jsonschema:"description=One thing to repeat or change on the next deal like it"`
+}
+
+type RetroJob struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	DealID      uuid.UUID `json:"deal_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (RetroJob) JobName() string { return "ai.retro" }
+
+func (j RetroJob) Handle(ctx context.Context) error {
+	ctx = tenancy.Without(ctx)
+	workspace, err := ready(ctx, j.WorkspaceID)
+	if err != nil {
+		return nil
+	}
+	tenant := tenancy.Tenant{WorkspaceID: j.WorkspaceID, UserID: j.UserID, Currency: workspace.Currency, Timezone: workspace.Timezone}
+	deal, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.Deal, error) {
+		return model.Query[models.Deal]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.DealID).Scope(models.LiveDeals).First(ctx)
+	})
+	if db.IsNotFound(err) || err == nil && deal.Status == models.DealOpen {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	briefing, err := Brief(ctx, tenant, models.EntityDeal, j.DealID)
+	if err != nil {
+		return err
+	}
+	given := "none given"
+	if reason := cmp.Or(deal.WonReason, deal.LostReason); reason != nil {
+		given = *reason
+	}
+
+	retro, answeredBy, err := structured[Retro](ctx, Call{
+		WorkspaceID: j.WorkspaceID,
+		Feature:     "retro",
+		System:      "Review a closed deal for the sales team. Explain from its history why it was " + string(deal.Status) + ". Be specific and fair; when the history is too thin to tell, say so.",
+		Prompt:      "The reason the rep gave: " + given + "\n\n" + briefing,
+		Effort:      "low",
+	})
+	if errors.Is(err, ErrRefused) || errors.Is(err, ErrOverBudget) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	encoded, _ := json.Marshal(retro)
+	return tenancy.Run(events.As(ctx, nil, events.SourceAI), j.WorkspaceID, func(ctx context.Context) error {
+		return saveInsight(ctx, tenant, models.EntityDeal, j.DealID, "retro", string(encoded), answeredBy, nil)
+	})
 }

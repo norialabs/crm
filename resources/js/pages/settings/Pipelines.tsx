@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Badge, Button, Field, FieldAction, Input, PageHeader, Panel, RowActions, Textarea, cx } from '@/components/ui';
 import { RequestError, postJSON } from '@/lib/http';
 import { SettingsTabs, useTenant } from '@/layouts';
-import type { PipelineStage } from '@/types';
+import type { CloseReason, PipelineStage } from '@/types';
 
 const stageGrid = 'grid grid-cols-[1.25rem_1fr_5rem_6rem_3.5rem_11rem] items-center gap-2 px-3';
 
@@ -14,7 +14,15 @@ interface PipelineRow {
     stages: Array<PipelineStage & { open_deals: number }>;
 }
 
-export default function PipelineSettings({ pipelines, ai_ready }: { pipelines: PipelineRow[]; ai_ready: boolean }) {
+export default function PipelineSettings({
+    pipelines,
+    close_reasons,
+    ai_ready,
+}: {
+    pipelines: PipelineRow[];
+    close_reasons: CloseReason[];
+    ai_ready: boolean;
+}) {
     const tenant = useTenant();
     const canManage = tenant.role !== 'member';
     const create = useForm({ name: '' });
@@ -72,8 +80,96 @@ export default function PipelineSettings({ pipelines, ai_ready }: { pipelines: P
                         </form>
                     </Panel>
                 )}
+                <CloseReasons reasons={close_reasons} canManage={canManage} />
             </div>
         </>
+    );
+}
+
+function CloseReasons({ reasons, canManage }: { reasons: CloseReason[]; canManage: boolean }) {
+    return (
+        <Panel title="Win and loss reasons" note="Offered when a deal closes, and grouped in reports">
+            {reasons.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-sm text-muted-foreground">No reasons yet. People can still type their own.</p>
+                    {canManage && (
+                        <Button
+                            size="sm"
+                            icon={<Plus />}
+                            onClick={() => router.post('/close-reasons/usual', {}, { preserveScroll: true })}
+                        >
+                            Add the usual reasons
+                        </Button>
+                    )}
+                </div>
+            ) : (
+                <div className="grid gap-4 sm:grid-cols-2">
+                    {(['won', 'lost'] as const).map((outcome) => (
+                        <ReasonList
+                            key={outcome}
+                            outcome={outcome}
+                            reasons={reasons.filter((reason) => reason.outcome === outcome)}
+                            canManage={canManage}
+                        />
+                    ))}
+                </div>
+            )}
+        </Panel>
+    );
+}
+
+function ReasonList({
+    outcome,
+    reasons,
+    canManage,
+}: {
+    outcome: 'won' | 'lost';
+    reasons: CloseReason[];
+    canManage: boolean;
+}) {
+    const form = useForm({ outcome, label: '' });
+
+    return (
+        <div className="space-y-2">
+            <p className="eyebrow">{outcome === 'won' ? 'Won because' : 'Lost because'}</p>
+            <ul className="divide-y rounded-md border">
+                {reasons.map((reason) => (
+                    <li key={reason.id} className="flex items-center gap-2 px-3 py-1.5 text-sm">
+                        <span className="flex-1">{reason.label}</span>
+                        {canManage && (
+                            <Button
+                                size="sm"
+                                tone="ghost"
+                                icon={<X />}
+                                aria-label={`Remove ${reason.label}`}
+                                onClick={() => router.delete(`/close-reasons/${reason.id}`, { preserveScroll: true })}
+                            />
+                        )}
+                    </li>
+                ))}
+                {reasons.length === 0 && <li className="px-3 py-2 text-sm text-muted-foreground">None yet.</li>}
+            </ul>
+            {canManage && (
+                <form
+                    className="flex gap-2"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        form.post('/close-reasons', { preserveScroll: true, onSuccess: () => form.reset('label') });
+                    }}
+                >
+                    <Input
+                        value={form.data.label}
+                        placeholder={outcome === 'won' ? 'Faster delivery' : 'Lost to a cheaper quote'}
+                        aria-invalid={!!form.errors.label}
+                        onChange={(event) => form.setData('label', event.target.value)}
+                    />
+                    <Button type="submit" icon={<Plus />} loading={form.processing} disabled={!form.data.label.trim()}>
+                        Add
+                    </Button>
+                </form>
+            )}
+            {form.errors.label && <p className="text-xs text-destructive">{form.errors.label}</p>}
+        </div>
     );
 }
 

@@ -2,6 +2,7 @@ package deals
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"uuid"
@@ -11,11 +12,13 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
+	"go.laravel.com/queue"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/ai"
 	"app/handlers/lookups"
 	"app/handlers/records"
 	"app/models"
@@ -139,12 +142,14 @@ func (f *StageMove) Rules() validation.Rules {
 type Closing struct {
 	Outcome    Outcome `json:"outcome"`
 	LostReason *string `json:"lost_reason"`
+	WonReason  *string `json:"won_reason"`
 }
 
 func (f *Closing) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Outcome, rule.Required, rule.In(Won, Lost)),
 		rule.Field(&f.LostReason, rule.Max(256)),
+		rule.Field(&f.WonReason, rule.Max(256)),
 	)
 }
 
@@ -711,7 +716,7 @@ func Close(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Closin
 		}
 
 		if form.Outcome == Won {
-			return actions.Win(ctx, deal, tenant.UserID)
+			return actions.Win(ctx, deal, form.WonReason, tenant.UserID)
 		}
 
 		return actions.Lose(ctx, deal, form.LostReason, tenant.UserID)
@@ -724,6 +729,11 @@ func Close(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Closin
 		notifications.Settle(ctx, notifications.DealWon(ctx, tenant.WorkspaceID, deal.ID, tenant.UserID))
 	} else {
 		notifications.Settle(ctx, notifications.DealLost(ctx, tenant.WorkspaceID, deal.ID))
+	}
+	if ai.Ready(ctx, tenant.WorkspaceID) == nil {
+		if _, err := queue.Dispatch(ctx, ai.RetroJob{WorkspaceID: tenant.WorkspaceID, DealID: deal.ID, UserID: tenant.UserID}); err != nil {
+			slog.WarnContext(ctx, "the deal review could not be queued", "deal", deal.ID, "error", err)
+		}
 	}
 
 	return deal, nil

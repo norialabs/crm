@@ -67,6 +67,7 @@ import type {
     Activity,
     AgentAction,
     Choice,
+    CloseReason,
     Contact,
     Deal,
     CustomField,
@@ -2162,5 +2163,120 @@ export function HotToggle({ hot, onChange }: { hot: boolean; onChange: (hot: boo
         <Button tone={hot ? 'primary' : 'secondary'} onClick={() => onChange(hot ? null : true)} aria-pressed={hot}>
             Score 60 and up
         </Button>
+    );
+}
+
+export function CloseDialog({
+    deal,
+    outcome,
+    reasons,
+    onClose,
+    onConfirm,
+}: {
+    deal: Pick<Deal, 'title' | 'value_minor' | 'currency'> | null;
+    outcome: 'won' | 'lost';
+    reasons: CloseReason[];
+    onClose: () => void;
+    onConfirm: (reason: string | null) => void;
+}) {
+    const [reason, setReason] = useState('');
+    const offered = reasons.filter((entry) => entry.outcome === outcome);
+    const won = outcome === 'won';
+
+    useEffect(() => setReason(''), [deal, outcome]);
+
+    return (
+        <Dialog
+            open={deal !== null}
+            onClose={onClose}
+            title={won ? `Mark ${deal?.title ?? 'deal'} won` : `Mark ${deal?.title ?? 'deal'} lost`}
+        >
+            <form
+                className="space-y-4"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    onConfirm(reason.trim() || null);
+                }}
+            >
+                {won && deal && (
+                    <p className="text-sm text-muted-foreground">
+                        It closes as won at {money(deal.value_minor, deal.currency)}. You can reopen it later.
+                    </p>
+                )}
+                {offered.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                        {offered.map((entry) => (
+                            <button
+                                key={entry.id}
+                                type="button"
+                                onClick={() => setReason(reason === entry.label ? '' : entry.label)}
+                                className={cx(
+                                    'h-8 rounded-md border px-2.5 text-xs',
+                                    reason === entry.label
+                                        ? 'border-primary bg-primary/10 text-primary'
+                                        : 'hover:bg-accent',
+                                )}
+                            >
+                                {entry.label}
+                            </button>
+                        ))}
+                    </div>
+                )}
+                <Field
+                    label={won ? 'Why it was won' : 'Why it was lost'}
+                    hint="Optional, and it feeds the win and loss report."
+                >
+                    <Input
+                        placeholder={
+                            won ? 'Pick one above or type your own' : 'Went with a competitor, no budget, timing'
+                        }
+                        value={reason}
+                        onChange={(event) => setReason(event.target.value)}
+                    />
+                </Field>
+                <div className="flex justify-end gap-2">
+                    <Button tone="ghost" icon={<X />} onClick={onClose}>
+                        Cancel
+                    </Button>
+                    <Button type="submit" tone={won ? 'primary' : 'danger'} icon={won ? <Trophy /> : <ThumbsDown />}>
+                        {won ? 'Mark won' : 'Mark lost'}
+                    </Button>
+                </div>
+            </form>
+        </Dialog>
+    );
+}
+
+export function RetroPanel({ retro, outcome }: { retro: Extras['retro']; outcome: string }) {
+    if (!retro) return null;
+    let review: { summary: string; factors: string[]; lesson: string };
+    try {
+        review = JSON.parse(retro.content);
+    } catch {
+        return null;
+    }
+
+    return (
+        <Panel
+            title={outcome === 'won' ? 'Why it was won' : 'Why it was lost'}
+            note={`Reviewed by the assistant ${ago(retro.created_at)}`}
+        >
+            <div className="space-y-3 text-sm">
+                <p>{review.summary}</p>
+                {review.factors.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                        {review.factors.map((factor) => (
+                            <Badge key={factor}>{factor}</Badge>
+                        ))}
+                    </div>
+                )}
+                {review.lesson && (
+                    <p className="text-muted-foreground">
+                        <span className="font-medium text-foreground">Next time: </span>
+                        {review.lesson}
+                    </p>
+                )}
+            </div>
+        </Panel>
     );
 }

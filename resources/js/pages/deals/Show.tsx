@@ -39,7 +39,7 @@ import {
 import { ago, date, dateTime, fullName, lineTotal, money, percent, toMajor } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import { HealthBadge } from '@/components/assistant';
-import { RecordPage } from '@/components/records';
+import { CloseDialog, RecordPage, RetroPanel } from '@/components/records';
 import type { Extras, Activity, Commission, Deal, DealLine, Lookups, Quote, StageChange } from '@/types';
 import { quoteTone } from '@/pages/quotes/Show';
 
@@ -68,7 +68,7 @@ export default function DealShow({
 }: Props) {
     const tenant = useTenant();
     const [editing, setEditing] = useState(false);
-    const [losing, setLosing] = useState(false);
+    const [closing, setClosing] = useState<'won' | 'lost' | null>(null);
     const stages = lookups.pipelines.find((pipeline) => pipeline.id === deal.pipeline_id)?.stages ?? [];
     const currentIndex = stages.findIndex((stage) => stage.id === deal.pipeline_stage_id);
     const open = deal.status === 'open';
@@ -97,28 +97,10 @@ export default function DealShow({
                         </span>
                         {open ? (
                             <>
-                                <Button
-                                    tone="primary"
-                                    icon={<Trophy />}
-                                    onClick={() =>
-                                        confirmFirst(
-                                            {
-                                                title: `Mark ${deal.title} won?`,
-                                                description: `It closes as won at ${money(deal.value_minor, deal.currency)}. You can reopen it later.`,
-                                                confirmLabel: 'Mark won',
-                                            },
-                                            () =>
-                                                router.post(
-                                                    `/deals/${deal.id}/outcome`,
-                                                    { outcome: 'won' },
-                                                    { preserveScroll: true },
-                                                ),
-                                        )
-                                    }
-                                >
+                                <Button tone="primary" icon={<Trophy />} onClick={() => setClosing('won')}>
                                     Won
                                 </Button>
-                                <Button icon={<X />} onClick={() => setLosing(true)}>
+                                <Button icon={<X />} onClick={() => setClosing('lost')}>
                                     Lost
                                 </Button>
                             </>
@@ -191,9 +173,10 @@ export default function DealShow({
                         );
                     })}
                 </ol>
-                {deal.status === 'lost' && deal.lost_reason && (
+                {deal.status !== 'open' && (deal.lost_reason || deal.won_reason) && (
                     <p className="text-sm text-muted-foreground">
-                        Lost {ago(deal.closed_at)}: <span className="text-foreground">{deal.lost_reason}</span>
+                        {deal.status === 'won' ? 'Won' : 'Lost'} {ago(deal.closed_at)}:{' '}
+                        <span className="text-foreground">{deal.won_reason ?? deal.lost_reason}</span>
                     </p>
                 )}
             </PageHeader>
@@ -227,6 +210,7 @@ export default function DealShow({
                 }
                 main={
                     <>
+                        {deal.status !== 'open' && <RetroPanel retro={extras.retro} outcome={deal.status} />}
                         <Lines deal={deal} lines={lines} lookups={lookups} />
                         <QuotesPanel deal={deal} quotes={quotes} />
                     </>
@@ -236,7 +220,21 @@ export default function DealShow({
             <Dialog open={editing} onClose={() => setEditing(false)} title="Edit deal" side>
                 <DealForm lookups={lookups} deal={deal} onDone={() => setEditing(false)} />
             </Dialog>
-            <LoseDialog deal={deal} open={losing} onClose={() => setLosing(false)} />
+            <CloseDialog
+                deal={closing ? deal : null}
+                outcome={closing ?? 'lost'}
+                reasons={lookups.close_reasons}
+                onClose={() => setClosing(null)}
+                onConfirm={(reason) =>
+                    router.post(
+                        `/deals/${deal.id}/outcome`,
+                        closing === 'won'
+                            ? { outcome: 'won', won_reason: reason }
+                            : { outcome: 'lost', lost_reason: reason },
+                        { preserveScroll: true, onSuccess: () => setClosing(null) },
+                    )
+                }
+            />
         </>
     );
 }
@@ -458,57 +456,6 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
             <dt className="text-muted-foreground">{label}</dt>
             <dd className="min-w-0 truncate">{children}</dd>
         </div>
-    );
-}
-
-function LoseDialog({ deal, open, onClose }: { deal: Deal; open: boolean; onClose: () => void }) {
-    const form = useForm({ outcome: 'lost', lost_reason: '' });
-    const reasons = ['Price', 'Went with a competitor', 'No budget', 'No decision', 'Timing', 'Not a fit'];
-
-    return (
-        <Dialog open={open} onClose={onClose} title="Mark as lost">
-            <form
-                className="space-y-4"
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    form.post(`/deals/${deal.id}/outcome`, { preserveScroll: true, onSuccess: onClose });
-                }}
-            >
-                <div className="flex flex-wrap gap-1.5">
-                    {reasons.map((reason) => (
-                        <button
-                            key={reason}
-                            type="button"
-                            onClick={() => form.setData('lost_reason', reason)}
-                            className={cx(
-                                'h-8 rounded-md border px-2.5 text-xs',
-                                form.data.lost_reason === reason
-                                    ? 'border-primary bg-primary/10 text-primary'
-                                    : 'hover:bg-accent',
-                            )}
-                        >
-                            {reason}
-                        </button>
-                    ))}
-                </div>
-                <Field label="Reason" error={form.errors.lost_reason}>
-                    <Input
-                        placeholder="Why it was lost"
-                        autoFocus
-                        value={form.data.lost_reason}
-                        onChange={(event) => form.setData('lost_reason', event.target.value)}
-                    />
-                </Field>
-                <div className="flex justify-end gap-2">
-                    <Button tone="ghost" onClick={onClose}>
-                        Cancel
-                    </Button>
-                    <Button type="submit" tone="danger" icon={<X />} loading={form.processing}>
-                        Lost
-                    </Button>
-                </div>
-            </form>
-        </Dialog>
     );
 }
 

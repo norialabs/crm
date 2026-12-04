@@ -44,12 +44,13 @@ type PipelineChoice struct {
 }
 
 type Lookups struct {
-	Members       []Choice         `json:"members"`
-	Organizations []Choice         `json:"organizations"`
-	Contacts      []Choice         `json:"contacts"`
-	Partners      []Choice         `json:"partners"`
-	Products      []ProductChoice  `json:"products"`
-	Pipelines     []PipelineChoice `json:"pipelines"`
+	Members       []Choice             `json:"members"`
+	Organizations []Choice             `json:"organizations"`
+	Contacts      []Choice             `json:"contacts"`
+	Partners      []Choice             `json:"partners"`
+	Products      []ProductChoice      `json:"products"`
+	Pipelines     []PipelineChoice     `json:"pipelines"`
+	CloseReasons  []models.CloseReason `json:"close_reasons"`
 }
 
 func Invalid(field, message string) error {
@@ -199,9 +200,17 @@ func Load(ctx context.Context, tenant tenancy.Tenant) (Lookups, error) {
 		})
 	}
 
-	lookups.Pipelines, err = Pipelines(ctx, tenant)
+	if lookups.Pipelines, err = Pipelines(ctx, tenant); err != nil {
+		return lookups, err
+	}
+	lookups.CloseReasons, err = CloseReasons(ctx, tenant)
 
 	return lookups, err
+}
+
+func CloseReasons(ctx context.Context, tenant tenancy.Tenant) ([]models.CloseReason, error) {
+	return model.Query[models.CloseReason]().WhereEq("workspace_id", tenant.WorkspaceID).
+		OrderBy("outcome").OrderBy("position").OrderBy("label").Get(ctx)
 }
 
 func Members(ctx context.Context, tenant tenancy.Tenant) ([]Choice, error) {

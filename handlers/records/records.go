@@ -52,6 +52,7 @@ type Extras struct {
 	Links       []Link               `json:"links"`
 	Score       *actions.Score       `json:"score"`
 	Fit         *models.Insight      `json:"fit"`
+	Retro       *models.Insight      `json:"retro"`
 }
 
 type Suggestion struct {
@@ -116,7 +117,7 @@ func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		}
 	}
 
-	for kind, into := range map[string]**models.Insight{"summary": &extras.Summary, "health": &extras.Health, "qualification": &extras.Fit} {
+	for kind, into := range map[string]**models.Insight{"summary": &extras.Summary, "health": &extras.Health, "qualification": &extras.Fit, "retro": &extras.Retro} {
 		insight, err := model.Query[models.Insight]().
 			WhereEq("workspace_id", tenant.WorkspaceID).
 			WhereEq("kind", kind).

@@ -341,7 +341,7 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 
 		switch plan.outcome {
 		case "won":
-			won, err := actions.Win(ctx, deal, dealOwner)
+			won, err := actions.Win(ctx, deal, new("Relationship"), dealOwner)
 			if err != nil {
 				return err
 			}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
@@ -554,4 +555,59 @@ func TestPipelinesAndStagesOfAnotherWorkspaceAreNotFound(t *testing.T) {
 	client.ActingAs(&outsider).Post("/pipelines/"+theirs.ID.String()+"/stages", url.Values{"name": {"Mine"}, "probability": {"10"}}).AssertNotFound()
 	client.ActingAs(&outsider).Put("/stages/"+stage, url.Values{"name": {"Mine"}, "probability": {"10"}}).AssertNotFound()
 	client.ActingAs(&outsider).Delete("/stages/" + stage).AssertNotFound()
+}
+
+func TestDealsCloseWithTheWorkspacesOwnReasonsAndReportOnThem(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	otherOwner, other := tests.OwnerWithWorkspace(t, client, "Globex")
+	settings := tests.Path(workspace, "/settings/pipelines")
+
+	client.ActingAs(&owner).Get(settings).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("close_reasons.0.outcome", "lost").Equals("close_reasons.0.label", "Price")
+	})
+	client.ActingAs(&member).From(settings).PostJSON(tests.Path(workspace, "/close-reasons"), map[string]any{"outcome": "won", "label": "Faster delivery"}).AssertForbidden()
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/close-reasons"), map[string]any{"outcome": "won", "label": "Faster delivery"}).AssertRedirect(settings)
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/close-reasons"), map[string]any{"outcome": "won", "label": "faster DELIVERY"}).AssertInvalid("label")
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/close-reasons"), map[string]any{"outcome": "open", "label": "Nope"}).AssertInvalid("outcome")
+
+	won := tests.Deal(t, client, workspace, owner, "Payroll", 500_000, nil)
+	lostDeal := tests.Deal(t, client, workspace, owner, "Fleet", 200_000, nil)
+	tests.Deal(t, client, workspace, owner, "Open one", 100_000, nil)
+	wonPage := tests.Path(workspace, "/deals/"+won.ID.String())
+	client.ActingAs(&owner).From(wonPage).PostJSON(wonPage+"/outcome", map[string]any{"outcome": "won", "won_reason": "Faster delivery", "lost_reason": "ignored"}).AssertRedirect(wonPage)
+	lostPage := tests.Path(workspace, "/deals/"+lostDeal.ID.String())
+	client.ActingAs(&owner).From(lostPage).PostJSON(lostPage+"/outcome", map[string]any{"outcome": "lost", "lost_reason": "Price"}).AssertRedirect(lostPage)
+
+	client.ActingAs(&owner).Get(wonPage).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("deal.won_reason", "Faster delivery").Equals("deal.lost_reason", nil).Has("lookups.close_reasons")
+	})
+	byReason := client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/reports/preview"), map[string]any{"spec": map[string]any{"object": "deals", "measure": "count", "group_by": "reason", "status": "any"}}).
+		AssertOK().JSON[reportResult]()
+	labels := map[string]float64{}
+	for _, row := range byReason.Rows {
+		labels[row.Label] = row.Value
+	}
+	if labels["Faster delivery"] != 1 || labels["Price"] != 1 || labels["No reason given"] != 1 {
+		t.Errorf("deals by reason = %v", labels)
+	}
+
+	reason := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.CloseReason, error) {
+		return model.Query[models.CloseReason]().WhereEq("workspace_id", workspace.ID).WhereEq("label", "Faster delivery").First(ctx)
+	})
+	client.ActingAs(&otherOwner).From(tests.Path(other, "/settings/pipelines")).Delete(tests.Path(other, "/close-reasons/"+reason.ID.String())).AssertNotFound()
+	client.ActingAs(&owner).From(settings).Delete(tests.Path(workspace, "/close-reasons/"+reason.ID.String())).AssertRedirect(settings)
+	client.ActingAs(&owner).Get(wonPage).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("deal.won_reason", "Faster delivery")
+	})
+
+	if _, err := db.Exec(client.Context(), "DELETE FROM close_reasons WHERE workspace_id = ?", workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	client.ActingAs(&owner).From(settings).Post(tests.Path(workspace, "/close-reasons/usual"), url.Values{}).AssertRedirect(settings)
+	client.ActingAs(&owner).From(settings).Post(tests.Path(workspace, "/close-reasons/usual"), url.Values{}).AssertRedirect(settings)
+	client.ActingAs(&owner).Get(settings).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("close_reasons", len(models.DefaultCloseReasons[models.DealWon])+len(models.DefaultCloseReasons[models.DealLost]))
+	})
 }

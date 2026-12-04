@@ -47,9 +47,11 @@ func CreateWorkspace(ctx context.Context, owner models.User, name, currency stri
 				return err
 			}
 
-			_, err := SeedDefaultPipeline(ctx, workspace.ID)
+			if _, err := SeedDefaultPipeline(ctx, workspace.ID); err != nil {
+				return err
+			}
 
-			return err
+			return SeedCloseReasons(ctx, workspace.ID)
 		})
 
 		return workspace, err
@@ -76,6 +78,19 @@ func SeedDefaultPipeline(ctx context.Context, workspaceID uuid.UUID) (models.Pip
 	}
 
 	return pipeline, nil
+}
+
+func SeedCloseReasons(ctx context.Context, workspaceID uuid.UUID) error {
+	for _, outcome := range []models.DealStatus{models.DealWon, models.DealLost} {
+		for position, label := range models.DefaultCloseReasons[outcome] {
+			reason := models.CloseReason{WorkspaceID: workspaceID, Outcome: outcome, Label: label, Position: int32(position)}
+			if err := model.Create(ctx, &reason); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
 }
 
 func HashToken(token string) string {

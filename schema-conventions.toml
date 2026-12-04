@@ -104,6 +104,7 @@ retire = [
     "object_types",
 ]
 composed = [
+    "close_reasons",
     "form_submissions",
     "knowledge_chunks",
     "user_identities",

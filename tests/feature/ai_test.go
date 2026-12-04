@@ -1579,3 +1579,39 @@ func TestWorkspaceKnowledgeIsReadSearchedAndCited(t *testing.T) {
 		t.Errorf("removing a source drops its passages from search, %d left", left)
 	}
 }
+
+func TestClosingADealQueuesAReviewOfWhyItWasWonOrLost(t *testing.T) {
+	client, fake := withRouter(t)
+	queued := queuetest.New(client, queuetest.Only(ai.RetroJob{}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
+	page := tests.Path(workspace, "/deals/"+deal.ID.String())
+
+	client.ActingAs(&owner).From(page).PostJSON(page+"/outcome", map[string]any{"outcome": "lost", "lost_reason": "Price"}).AssertRedirect(page)
+	jobs := queued.Pushed[ai.RetroJob]()
+	if len(jobs) != 1 || jobs[0].Job.DealID != deal.ID {
+		t.Fatalf("queued %d reviews", len(jobs))
+	}
+
+	fake.replies = []any{fake.text(map[string]any{
+		"summary": "They chose a cheaper tracker after the trial ran long.", "factors": []string{"Price", "Slow trial"}, "lesson": "Time-box trials to two weeks.",
+	})}
+	if err := jobs[0].Job.Handle(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if prompt := fmt.Sprint(fake.requests[len(fake.requests)-1]["messages"]); !strings.Contains(prompt, "The reason the rep gave: Price") || !strings.Contains(prompt, "Fleet tracking") {
+		t.Errorf("the review reads the deal and the rep's reason: %s", prompt)
+	}
+	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Has("extras.retro.content")
+	})
+
+	client.ActingAs(&owner).From(page).Delete(page + "/outcome").AssertRedirect(page)
+	if err := jobs[0].Job.Handle(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 1 {
+		t.Errorf("a reopened deal is not reviewed, made %d calls", len(fake.requests))
+	}
+}

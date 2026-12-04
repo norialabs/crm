@@ -4597,7 +4597,7 @@ func insertDeal(ctx context.Context, d *draft, tenant tenancy.Tenant, importID u
 	var err error
 	switch d.dealStatus {
 	case models.DealWon:
-		closed, err = actions.Win(ctx, deal, tenant.UserID)
+		closed, err = actions.Win(ctx, deal, nil, tenant.UserID)
 	case models.DealLost:
 		closed, err = actions.Lose(ctx, deal, d.lostReason, tenant.UserID)
 	default:

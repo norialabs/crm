@@ -36,13 +36,14 @@ func MoveToStage(ctx context.Context, deal models.Deal, stage models.PipelineSta
 	return deal, recordChange(ctx, deal, &fromStageID, &status, changerID)
 }
 
-func Win(ctx context.Context, deal models.Deal, changerID uuid.UUID) (models.Deal, error) {
+func Win(ctx context.Context, deal models.Deal, reason *string, changerID uuid.UUID) (models.Deal, error) {
 	fromStatus := deal.Status
 
 	err := model.Update(ctx, &deal, db.Values{
 		"status":      models.DealWon,
 		"closed_at":   date.Now(ctx),
 		"lost_reason": nil,
+		"won_reason":  reason,
 	})
 	if err != nil {
 		return deal, err
@@ -65,6 +66,7 @@ func Lose(ctx context.Context, deal models.Deal, reason *string, changerID uuid.
 		"status":      models.DealLost,
 		"closed_at":   date.Now(ctx),
 		"lost_reason": reason,
+		"won_reason":  nil,
 	})
 	if err != nil {
 		return deal, err

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"uuid"
 
 	"go.laravel.com/date"
@@ -84,7 +85,12 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	var reasons []models.CloseReason
 	pipelines, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]pipelineRow, error) {
+		var err error
+		if reasons, err = lookups.CloseReasons(ctx, tenant); err != nil {
+			return nil, err
+		}
 		choices, err := lookups.Pipelines(ctx, tenant)
 		if err != nil {
 			return nil, err
@@ -116,7 +122,109 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("settings/Pipelines", inertia.Props{"pipelines": pipelines, "ai_ready": ai.Ready(r, tenant.WorkspaceID) == nil})
+	return inertia.Render("settings/Pipelines", inertia.Props{"pipelines": pipelines, "close_reasons": reasons, "ai_ready": ai.Ready(r, tenant.WorkspaceID) == nil})
+}
+
+type ReasonForm struct {
+	Outcome models.DealStatus `json:"outcome"`
+	Label   string            `json:"label"`
+}
+
+func (f *ReasonForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Outcome, rule.Required, rule.In(models.DealWon, models.DealLost)),
+		rule.Field(&f.Label, rule.Required, rule.Max(128)),
+	)
+}
+
+func StoreReason(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[ReasonForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		label := strings.TrimSpace(form.Label)
+		taken, err := model.Query[models.CloseReason]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("outcome", form.Outcome).
+			WhereRaw("lower(label) = lower(?)", label).Exists(ctx)
+		if err != nil {
+			return err
+		}
+		if taken {
+			return lookups.Invalid("label", "That reason is already on the list.")
+		}
+		last, err := db.SelectOne[int32](ctx, "SELECT coalesce(max(position) + 1, 0) FROM close_reasons WHERE workspace_id = ? AND outcome = ?", tenant.WorkspaceID, form.Outcome)
+		if err != nil {
+			return err
+		}
+		reason := models.CloseReason{WorkspaceID: tenant.WorkspaceID, Outcome: form.Outcome, Label: label, Position: last}
+		return model.Create(ctx, &reason)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+
+func StoreUsualReasons(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		any, err := model.Query[models.CloseReason]().WhereEq("workspace_id", tenant.WorkspaceID).Exists(ctx)
+		if err != nil || any {
+			return err
+		}
+		return actions.SeedCloseReasons(ctx, tenant.WorkspaceID)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+
+func DestroyReason(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	id, err := lookups.RouteID(r, "reason")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		deleted, err := db.Exec(ctx, "DELETE FROM close_reasons WHERE workspace_id = ? AND id = ?", tenant.WorkspaceID, id)
+		if err != nil {
+			return err
+		}
+		if rows, _ := deleted.RowsAffected(); rows == 0 {
+			return &web.Error{Status: http.StatusNotFound}
+		}
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
 }
 
 func Store(r *web.Request) *web.Response {
