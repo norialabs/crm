@@ -519,7 +519,11 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDet
 
 	var reassigned bool
 	deal, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Deal, error) {
-		err := ensureReferences(ctx, tenant, form.OwnerID, form.OrganizationID, form.ContactID, form.PartnerID)
+		partnerID := form.PartnerID
+		if !tenant.Partners {
+			partnerID = nil
+		}
+		err := ensureReferences(ctx, tenant, form.OwnerID, form.OrganizationID, form.ContactID, partnerID)
 		if err != nil {
 			return models.Deal{}, err
 		}
@@ -550,6 +554,9 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDet
 		}
 		if !hasLines {
 			change["value_minor"] = value.Minor
+		}
+		if !tenant.Partners {
+			delete(change, "partner_id")
 		}
 
 		return deal, model.Update(ctx, &deal, change)

@@ -40,8 +40,8 @@ const navigation = [
     { label: 'Tasks', path: '/activities', icon: ListChecks },
     { label: 'Organizations', path: '/organizations', icon: Building2 },
     { label: 'Contacts', path: '/contacts', icon: Users },
-    { label: 'Partners', path: '/partners', icon: Handshake },
-    { label: 'Commissions', path: '/commissions', icon: BadgePercent },
+    { label: 'Partners', path: '/partners', icon: Handshake, partners: true },
+    { label: 'Commissions', path: '/commissions', icon: BadgePercent, partners: true },
     { label: 'Products', path: '/products', icon: Package },
     { label: 'Automations', path: '/automations', icon: Zap },
     { label: 'Settings', path: '/settings', icon: Settings },
@@ -87,27 +87,29 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <AskButton />
             </div>
             <nav className="flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
-                {navigation.map(({ label, path, icon: Icon }) => (
-                    <Link
-                        key={label}
-                        href={path || '/'}
-                        prefetch
-                        className={cx(
-                            'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors',
-                            isActive(path)
-                                ? 'bg-secondary font-medium text-foreground'
-                                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                        )}
-                    >
-                        <Icon className="size-4" strokeWidth={1.75} />
-                        {label}
-                        {path === '/notifications' && (unread ?? 0) > 0 && (
-                            <span className="figure ml-auto rounded-sm bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground">
-                                {unread}
-                            </span>
-                        )}
-                    </Link>
-                ))}
+                {navigation
+                    .filter((item) => !('partners' in item) || tenant.partners)
+                    .map(({ label, path, icon: Icon }) => (
+                        <Link
+                            key={label}
+                            href={path || '/'}
+                            prefetch
+                            className={cx(
+                                'flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors',
+                                isActive(path)
+                                    ? 'bg-secondary font-medium text-foreground'
+                                    : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                            )}
+                        >
+                            <Icon className="size-4" strokeWidth={1.75} />
+                            {label}
+                            {path === '/notifications' && (unread ?? 0) > 0 && (
+                                <span className="figure ml-auto rounded-sm bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground">
+                                    {unread}
+                                </span>
+                            )}
+                        </Link>
+                    ))}
             </nav>
             <div className="flex items-center gap-2 border-t px-3 py-3">
                 <Link
@@ -304,9 +306,9 @@ const highlights = [
         body: 'Move deals between stages and watch the weighted value follow.',
     },
     {
-        icon: Handshake,
-        title: 'Partners and their commission',
-        body: "Accrued on every won deal, at each reseller's own rates.",
+        icon: Inbox,
+        title: 'Every conversation in one place',
+        body: 'Email, WhatsApp and SMS land on the contact and deal they belong to.',
     },
     {
         icon: ListChecks,
@@ -318,9 +320,9 @@ const highlights = [
 const sampleStages = ['Lead', 'Qualified', 'Proposal', 'Negotiation', 'Commitment'];
 
 const sampleWins = [
-    { organization: 'Mwangaza Supermarkets', deal: 'NoriaPOS for 12 branches', partner: 'Savannah Systems' },
-    { organization: 'Tumaini Academy', deal: 'SchoolTrack, 2027 intake', partner: 'Lakeside Tech' },
-    { organization: 'Umoja Sacco', deal: 'Member billing on BillGrid', partner: 'Coastline Digital' },
+    { organization: 'Mwangaza Supermarkets', deal: 'Store fit-out, 12 branches' },
+    { organization: 'Tumaini Academy', deal: 'School transport, 2027' },
+    { organization: 'Umoja Sacco', deal: 'Member insurance cover' },
 ];
 
 const sampleSteps = ['Call the finance lead', 'Send the revised proposal', 'Demo for the branch managers'];
@@ -343,7 +345,7 @@ function sampleFigures() {
         stages,
         win,
         value,
-        commission: Math.round(value * between(8, 15)) / 100,
+        days: between(9, 48),
         step: sampleSteps[between(0, sampleSteps.length - 1)],
         time: `${between(9, 16)}:${between(0, 1) ? '00' : '30'}`,
     };
@@ -430,9 +432,7 @@ function BrandAside() {
                             <div className="mt-4 flex items-end justify-between gap-3 border-t border-white/10 pt-3">
                                 <span className="figure text-base">Ksh {shillings.format(sample.value)}</span>
                                 <span className="text-right text-[11px] leading-tight text-white/50">
-                                    Ksh {shillings.format(sample.commission)} accrued
-                                    <br />
-                                    for {sample.win.partner}
+                                    Won in {sample.days} days
                                 </span>
                             </div>
                         </div>
@@ -453,10 +453,11 @@ function BrandAside() {
 
                 <div className="max-w-md">
                     <p className="font-display text-4xl leading-[1.08] font-semibold tracking-tight xl:text-[2.75rem]">
-                        Every deal, partner and follow-up in one pipeline.
+                        Every deal, contact and follow-up in one place.
                     </p>
                     <p className="mt-4 text-[15px] leading-relaxed text-white/60">
-                        See what's moving, what's stuck, what your resellers brought in and what you owe them.
+                        See what's moving, what's stuck and what to do next, with every conversation beside the deal it
+                        belongs to.
                     </p>
                     <ul className="mt-8 space-y-4">
                         {highlights.map((item) => (

@@ -16,7 +16,7 @@ import {
     cx,
 } from '@/components/ui';
 import { ago } from '@/lib/format';
-import { useShared } from '@/layouts';
+import { useShared, useTenant } from '@/layouts';
 import type { CustomField, Lookups, Tag } from '@/types';
 
 interface Condition {
@@ -376,6 +376,7 @@ function AutomationForm({
     onDone,
     ...props
 }: Props & { automation: Automation | null; onDone: () => void }) {
+    const tenant = useTenant();
     const { errors } = useShared();
     const form = useForm({
         name: automation?.name ?? '',
@@ -464,11 +465,13 @@ function AutomationForm({
                 </Field>
                 <Field label="When" error={form.errors.trigger}>
                     <Select value={form.data.trigger} onChange={(event) => form.setData('trigger', event.target.value)}>
-                        {props.triggers.map((trigger) => (
-                            <option key={trigger} value={trigger}>
-                                {triggerLabels[trigger] ?? trigger}
-                            </option>
-                        ))}
+                        {props.triggers
+                            .filter((trigger) => tenant.partners || !trigger.startsWith('partner.'))
+                            .map((trigger) => (
+                                <option key={trigger} value={trigger}>
+                                    {triggerLabels[trigger] ?? trigger}
+                                </option>
+                            ))}
                     </Select>
                 </Field>
                 <label className="flex items-center gap-2 self-end pb-2.5 text-sm">
@@ -520,9 +523,11 @@ function AutomationForm({
                     </div>
                 ))}
                 <datalist id="automation-fields">
-                    {commonFields.map((field) => (
-                        <option key={field} value={field} />
-                    ))}
+                    {commonFields
+                        .filter((field) => tenant.partners || field !== 'partner_id')
+                        .map((field) => (
+                            <option key={field} value={field} />
+                        ))}
                 </datalist>
                 <Button
                     size="sm"

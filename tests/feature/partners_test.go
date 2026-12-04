@@ -19,6 +19,7 @@ import (
 func TestAPartnerRateIsEnteredAsAPercentage(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	tests.EnablePartners(t, client, workspace)
 
 	client.ActingAs(&owner).
 		Post(tests.Path(workspace, "/partners"), url.Values{
@@ -253,4 +254,62 @@ func TestAPartnerWithOpenDealsCannotBeDeleted(t *testing.T) {
 	client.ActingAs(&owner).
 		Delete(tests.Path(workspace, "/partners/"+reseller.ID.String())).
 		AssertInvalid("partner")
+}
+
+func TestPartnersStayOutOfAWorkspaceUntilItTurnsThemOn(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	stage := tests.Stages(t, client, workspace)[0]
+	token := apiToken(t, client, workspace, owner, models.AbilityWrite)
+
+	client.ActingAs(&owner).Get("/").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("tenant.partners", false)
+	})
+	for _, path := range []string{"/partners", "/commissions"} {
+		client.ActingAs(&owner).Get(path).AssertNotFound()
+	}
+	client.WithToken(token).GetJSON("/api/v1/partners").AssertNotFound()
+	client.WithToken(token).GetJSON("/api/v1/commissions").AssertNotFound()
+	client.Get("/p/" + workspace.Slug + "/login").AssertNotFound()
+
+	client.ActingAs(&member).From("/settings").PutJSON("/features", map[string]bool{"partners": true}).AssertForbidden()
+	client.ActingAs(&owner).From("/settings").PutJSON("/features", map[string]bool{"partners": true}).AssertRedirect("/settings")
+	client.ActingAs(&owner).Get("/partners").AssertOK()
+	client.WithToken(token).GetJSON("/api/v1/partners").AssertOK()
+	client.Get("/p/" + workspace.Slug + "/login").AssertOK()
+
+	partner := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 100_000, &partner.ID)
+
+	client.ActingAs(&owner).From("/settings").PutJSON("/features", map[string]bool{"partners": false}).AssertRedirect("/settings")
+	client.AssertDatabaseHas("workspaces", db.Values{"id": workspace.ID, "partners_enabled": false})
+
+	client.ActingAs(&owner).From("/deals").PostJSON("/deals", map[string]any{
+		"title": "Sourced by a partner", "pipeline_stage_id": stage.ID, "partner_id": partner.ID,
+	}).AssertInvalid("partner_id")
+
+	page := "/deals/" + deal.ID.String()
+	client.ActingAs(&owner).From(page).PutJSON(page, map[string]any{
+		"title": "Fleet tracking, renamed", "owner_id": owner.ID, "partner_id": nil,
+	}).AssertRedirect(page)
+	kept := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+		return model.Find[models.Deal](ctx, deal.ID)
+	})
+	if kept.Title != "Fleet tracking, renamed" || kept.PartnerID == nil || *kept.PartnerID != partner.ID {
+		t.Fatalf("after the edit the deal is %q with partner %v", kept.Title, kept.PartnerID)
+	}
+
+	client.ActingAs(&owner).From(page).Post(page+"/outcome", url.Values{"outcome": {"won"}}).AssertRedirect(page)
+	commissions := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		return model.Query[models.Commission]().WhereEq("workspace_id", workspace.ID).Count(ctx)
+	})
+	if commissions != 0 {
+		t.Fatalf("%d commissions accrued while partners were off", commissions)
+	}
+
+	client.ActingAs(&owner).GetJSON("/search?q=Savannah").AssertOK().AssertJSONCount("results", 0)
+	client.ActingAs(&owner).Get("/").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("partners", 0).Equals("commission_owed", float64(0))
+	})
 }

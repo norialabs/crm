@@ -158,14 +158,16 @@ export function DealForm({
                         onChange={(value) => form.setData('contact_id', value)}
                     />
                 </Field>
-                <Field label="Sourced by partner" error={form.errors.partner_id}>
-                    <Combobox
-                        choices={lookups.partners}
-                        value={form.data.partner_id}
-                        placeholder="Direct"
-                        onChange={(value) => form.setData('partner_id', value)}
-                    />
-                </Field>
+                {tenant.partners && (
+                    <Field label="Sourced by partner" error={form.errors.partner_id}>
+                        <Combobox
+                            choices={lookups.partners}
+                            value={form.data.partner_id}
+                            placeholder="Direct"
+                            onChange={(value) => form.setData('partner_id', value)}
+                        />
+                    </Field>
+                )}
                 <Field label="Owner" error={form.errors.owner_id}>
                     <Combobox
                         choices={lookups.members}
@@ -375,13 +377,15 @@ export function ContactForm({
                         onChange={(value) => form.setData('organization_id', value)}
                     />
                 </Field>
-                <Field label="Works at partner" error={form.errors.partner_id}>
-                    <Combobox
-                        choices={lookups.partners}
-                        value={form.data.partner_id}
-                        onChange={(value) => form.setData('partner_id', value)}
-                    />
-                </Field>
+                {tenant.partners && (
+                    <Field label="Works at partner" error={form.errors.partner_id}>
+                        <Combobox
+                            choices={lookups.partners}
+                            value={form.data.partner_id}
+                            onChange={(value) => form.setData('partner_id', value)}
+                        />
+                    </Field>
+                )}
             </div>
             <Field label="Notes" error={form.errors.notes}>
                 <Textarea
@@ -431,7 +435,7 @@ export function PartnerForm({
         >
             <Field label="Name" error={form.errors.name}>
                 <Input
-                    placeholder="Reseller company name"
+                    placeholder="Partner company name"
                     autoFocus
                     value={form.data.name}
                     onChange={(event) => form.setData('name', event.target.value)}
@@ -480,7 +484,7 @@ export function PartnerForm({
                 </Field>
                 <Field label="Email" error={form.errors.email}>
                     <Input
-                        placeholder="partners@reseller.co.ke"
+                        placeholder="hello@partner.co.ke"
                         type="email"
                         value={form.data.email}
                         onChange={(event) => form.setData('email', event.target.value)}

@@ -75,7 +75,7 @@ export default function Dashboard(props: Props) {
             <Head title="Dashboard" />
             <PageHeader eyebrow={tenant.name} title="Dashboard" />
             <div className="space-y-4 p-4 sm:p-6">
-                <ReadoutGrid columns={6}>
+                <ReadoutGrid columns={tenant.partners ? 6 : 5}>
                     <Readout
                         label="Open pipeline"
                         value={money(props.pipeline.open_value_minor, currency, { compact: true })}
@@ -106,12 +106,14 @@ export default function Dashboard(props: Props) {
                                 : `${Math.round(props.cycle.average_cycle_days)} days to win, on average`
                         }
                     />
-                    <Readout
-                        label="Commission owed"
-                        value={money(props.commission_owed, currency, { compact: true })}
-                        detail={<Link href={'/commissions?status=accrued'}>Accrued and approved</Link>}
-                        tone={props.commission_owed > 0 ? 'warning' : undefined}
-                    />
+                    {tenant.partners && (
+                        <Readout
+                            label="Commission owed"
+                            value={money(props.commission_owed, currency, { compact: true })}
+                            detail={<Link href={'/commissions?status=accrued'}>Accrued and approved</Link>}
+                            tone={props.commission_owed > 0 ? 'warning' : undefined}
+                        />
+                    )}
                 </ReadoutGrid>
 
                 <ForecastPanel forecast={props.forecast} currency={currency} />
@@ -289,36 +291,42 @@ export default function Dashboard(props: Props) {
                     </Panel>
                 </div>
 
-                <Panel title="Partners this quarter" note="Won since the quarter began, plus what they have open" flush>
-                    {props.partners.length === 0 ? (
-                        <Empty title="No partner deals yet">Deals sourced by a reseller partner show up here.</Empty>
-                    ) : (
-                        <ul>
-                            {props.partners.map((partner) => (
-                                <li
-                                    key={partner.partner_id}
-                                    className="grid grid-cols-[1fr_auto_auto] items-center gap-6 border-b border-rule px-4 py-2.5 last:border-0"
-                                >
-                                    <Link
-                                        href={`/partners/${partner.partner_id}`}
-                                        className="truncate text-sm font-medium hover:text-primary"
+                {tenant.partners && (
+                    <Panel
+                        title="Partners this quarter"
+                        note="Won since the quarter began, plus what they have open"
+                        flush
+                    >
+                        {props.partners.length === 0 ? (
+                            <Empty title="No partner deals yet">Deals brought in by a partner show up here.</Empty>
+                        ) : (
+                            <ul>
+                                {props.partners.map((partner) => (
+                                    <li
+                                        key={partner.partner_id}
+                                        className="grid grid-cols-[1fr_auto_auto] items-center gap-6 border-b border-rule px-4 py-2.5 last:border-0"
                                     >
-                                        {partner.partner}
-                                    </Link>
-                                    <span className="figure text-right text-sm text-success">
-                                        {money(partner.won_value_minor, currency)}
-                                        <span className="ml-1.5 text-xs text-muted-foreground">
-                                            {partner.won_deals} won
+                                        <Link
+                                            href={`/partners/${partner.partner_id}`}
+                                            className="truncate text-sm font-medium hover:text-primary"
+                                        >
+                                            {partner.partner}
+                                        </Link>
+                                        <span className="figure text-right text-sm text-success">
+                                            {money(partner.won_value_minor, currency)}
+                                            <span className="ml-1.5 text-xs text-muted-foreground">
+                                                {partner.won_deals} won
+                                            </span>
                                         </span>
-                                    </span>
-                                    <span className="figure w-40 text-right text-xs text-muted-foreground">
-                                        {money(partner.open_value_minor, currency, { compact: true })} open
-                                    </span>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </Panel>
+                                        <span className="figure w-40 text-right text-xs text-muted-foreground">
+                                            {money(partner.open_value_minor, currency, { compact: true })} open
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </Panel>
+                )}
             </div>
         </>
     );

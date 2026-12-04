@@ -128,7 +128,7 @@ func dispatch(ctx context.Context, tenant tenancy.Tenant, token models.APIToken,
 	case "ping":
 		reply.Result = map[string]any{}
 	case "tools/list":
-		reply.Result = map[string]any{"tools": catalogue(token.Ability)}
+		reply.Result = map[string]any{"tools": catalogue(tenant, token.Ability)}
 	case "tools/call":
 		var params struct {
 			Name      string          `json:"name"`
@@ -156,6 +156,7 @@ type tool struct {
 	InputSchema map[string]any `json:"inputSchema"`
 	Annotations map[string]any `json:"annotations"`
 	writes      bool
+	partners    bool
 }
 
 func object(required []string, properties map[string]any) map[string]any {
@@ -228,9 +229,9 @@ var tools = []tool{
 		InputSchema: object([]string{"deal_id"}, map[string]any{"deal_id": text("")})},
 	{Name: "send_quote", Title: "Send a quote", writes: true, Description: "Publish a quote's accept page, and email it when an address is given.",
 		InputSchema: object([]string{"quote_id"}, map[string]any{"quote_id": text(""), "email": text("Recipient address"), "message": text("A note above the quote")})},
-	{Name: "list_commissions", Title: "List commissions", Description: "Commission owed to partners, newest first.",
+	{Name: "list_commissions", partners: true, Title: "List commissions", Description: "Commission owed to partners, newest first.",
 		InputSchema: object(nil, map[string]any{"status": choice("", "accrued", "approved", "paid", "void"), "partner_id": text(""), "limit": map[string]any{"type": "integer", "maximum": 100}})},
-	{Name: "settle_commission", Title: "Approve or pay a commission", writes: true, Description: "Move a commission to approved or paid. Managers only.",
+	{Name: "settle_commission", partners: true, Title: "Approve or pay a commission", writes: true, Description: "Move a commission to approved or paid. Managers only.",
 		InputSchema: object([]string{"commission_id", "status"}, map[string]any{"commission_id": text(""), "status": choice("", "approved", "paid", "void"), "reference": text("Payment reference")})},
 	{Name: "send_message", Title: "Send a message", writes: true, Description: "Send an email, WhatsApp or SMS to a deal, organization, contact or partner.",
 		InputSchema: object([]string{"entity", "id", "channel", "body"}, map[string]any{
@@ -243,10 +244,10 @@ var tools = []tool{
 		InputSchema: object([]string{"entity", "id"}, map[string]any{"entity": choice("", "deal", "organization", "contact", "partner", "activity"), "id": text("")})},
 }
 
-func catalogue(ability models.TokenAbility) []tool {
+func catalogue(tenant tenancy.Tenant, ability models.TokenAbility) []tool {
 	listed := make([]tool, 0, len(tools))
 	for _, entry := range tools {
-		if entry.writes && ability != models.AbilityWrite {
+		if entry.writes && ability != models.AbilityWrite || entry.partners && !tenant.Partners {
 			continue
 		}
 		entry.Annotations = map[string]any{"readOnlyHint": !entry.writes, "destructiveHint": false, "openWorldHint": false}
@@ -258,7 +259,7 @@ func catalogue(ability models.TokenAbility) []tool {
 
 func run(ctx context.Context, tenant tenancy.Tenant, token models.APIToken, name string, arguments json.RawMessage) map[string]any {
 	index := slices.IndexFunc(tools, func(entry tool) bool { return entry.Name == name })
-	if index < 0 {
+	if index < 0 || tools[index].partners && !tenant.Partners {
 		return failed("There is no tool called " + name + ".")
 	}
 	if tools[index].writes && token.Ability != models.AbilityWrite {
@@ -317,7 +318,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 			return nil, err
 		}
 		id, err := uuid.Parse(input.ID)
-		if err != nil || !input.Entity.Linkable() {
+		if err != nil || !offered(tenant, input.Entity) {
 			return nil, errors.New("give an entity and the record's id")
 		}
 		brief, err := ai.Brief(ctx, tenant, input.Entity, id)
@@ -411,7 +412,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 			payload["due_at"] = input.Due
 		}
 		if input.ID != nil {
-			if !input.Entity.Linkable() {
+			if !offered(tenant, input.Entity) {
 				return nil, errors.New("say which kind of record the id belongs to")
 			}
 			payload[input.Entity.Column()] = input.ID
@@ -563,7 +564,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		if err := decode(&input); err != nil {
 			return nil, err
 		}
-		if !input.Entity.Linkable() {
+		if !offered(tenant, input.Entity) {
 			return nil, errors.New("say which kind of record the id belongs to")
 		}
 		if err := valid(ctx, &input.Outgoing); err != nil {
@@ -589,7 +590,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		if err := decode(&input); err != nil {
 			return nil, err
 		}
-		if !input.Entity.Linkable() && input.Entity != models.EntityActivity {
+		if !offered(tenant, input.Entity) && input.Entity != models.EntityActivity {
 			return nil, errors.New("only deals, organizations, contacts, partners and tasks can be restored here")
 		}
 		err := tenant.Scope(ctx, func(ctx context.Context) error {
@@ -754,4 +755,8 @@ func failed(message string) map[string]any {
 
 func rpcFailure(id json.RawMessage, code int, message string) *web.Response {
 	return web.JSON(response{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: message}}).WithStatus(http.StatusBadRequest)
+}
+
+func offered(tenant tenancy.Tenant, entity models.Entity) bool {
+	return entity.Linkable() && tenant.Offers(entity)
 }

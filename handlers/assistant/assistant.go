@@ -679,7 +679,7 @@ func subject(r *web.Request) (tenancy.Tenant, models.Entity, uuid.UUID, error) {
 	}
 
 	entity := models.Entity(r.PathValue("entity"))
-	if !entity.Linkable() {
+	if !entity.Linkable() || !tenant.Offers(entity) {
 		return tenant, entity, uuid.UUID{}, &web.Error{Status: http.StatusNotFound}
 	}
 	id, err := lookups.RouteID(r, "record")

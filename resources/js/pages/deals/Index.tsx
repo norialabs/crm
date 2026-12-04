@@ -52,6 +52,7 @@ interface Props {
 }
 
 export default function DealsIndex(props: Props) {
+    const tenant = useTenant();
     const [creating, setCreating] = useState<string | null>(null);
     const [q, setQ] = useState(props.filters.q ?? '');
 
@@ -135,14 +136,16 @@ export default function DealsIndex(props: Props) {
                             onChange={(owner) => navigate({ owner })}
                         />
                     </div>
-                    <div className="w-48">
-                        <Combobox
-                            choices={props.lookups.partners}
-                            value={props.filters.partner}
-                            placeholder="Any source"
-                            onChange={(partner) => navigate({ partner })}
-                        />
-                    </div>
+                    {tenant.partners && (
+                        <div className="w-48">
+                            <Combobox
+                                choices={props.lookups.partners}
+                                value={props.filters.partner}
+                                placeholder="Any source"
+                                onChange={(partner) => navigate({ partner })}
+                            />
+                        </div>
+                    )}
                     <div className="relative w-56">
                         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
                         <Input
@@ -316,7 +319,9 @@ function Board({
                                             {money(deal.value_minor, deal.currency)}
                                         </span>
                                         <div className="flex min-w-0 items-center justify-end gap-1.5">
-                                            {deal.partner && <Badge tone="primary">{deal.partner.name}</Badge>}
+                                            {tenant.partners && deal.partner && (
+                                                <Badge tone="primary">{deal.partner.name}</Badge>
+                                            )}
                                             {deal.owner && <Avatar name={deal.owner.name} size="sm" />}
                                         </div>
                                     </div>
@@ -361,6 +366,7 @@ function Board({
 }
 
 function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: Lookups; extras: ListExtras }) {
+    const tenant = useTenant();
     const selection = useSelection(page.data.map((deal) => deal.id));
     const stages = lookups.pipelines.flatMap((pipeline) =>
         pipeline.stages.map((stage) => ({
@@ -412,7 +418,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                     </Link>
                                     <span className="block text-xs text-muted-foreground">
                                         {deal.organization?.name ?? 'No organization'}
-                                        {deal.partner && ` via ${deal.partner.name}`}
+                                        {tenant.partners && deal.partner && ` via ${deal.partner.name}`}
                                     </span>
                                     <TagChips tags={extras.row_tags[deal.id]} />
                                 </Td>

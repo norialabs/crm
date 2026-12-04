@@ -131,6 +131,7 @@ func tenantOf(ctx context.Context, token models.APIToken) (tenancy.Tenant, model
 		UserID:      membership.UserID,
 		Role:        membership.Role,
 		Visibility:  workspace.Visibility,
+		Partners:    workspace.PartnersEnabled,
 	}, *membership.User, nil
 }
 

@@ -289,6 +289,9 @@ func EnsurePartner(ctx context.Context, tenant tenancy.Tenant, id *uuid.UUID) er
 	if id == nil {
 		return nil
 	}
+	if !tenant.Partners {
+		return Invalid("partner_id", "Partners are turned off in this workspace.")
+	}
 
 	found, err := model.Query[models.Partner]().
 		WhereEq("workspace_id", tenant.WorkspaceID).

@@ -29,6 +29,7 @@ type Workspace struct {
 	AIModel              *string                  `json:"ai_model" db:"ai_model"`
 	MessageRetentionDays *int32                   `json:"message_retention_days"`
 	OutreachNeedsConsent bool                     `json:"outreach_needs_consent" db:",default"`
+	PartnersEnabled      bool                     `json:"partners_enabled" db:"partners_enabled,default"`
 	SMSAlerts            bool                     `json:"sms_alerts" db:"sms_alerts,default"`
 	WhatsAppAlerts       bool                     `json:"whatsapp_alerts" db:"whatsapp_alerts,default"`
 	DeletionRequestedAt  *time.Time               `json:"deletion_requested_at"`
@@ -72,6 +73,8 @@ func AlertTopics() []AlertTopic {
 }
 
 func (t AlertTopic) Column() string { return "telegram_" + string(t) + "_topic" }
+
+func (t AlertTopic) ForPartners() bool { return t == AlertPartners || t == AlertCommissions }
 
 func (t AlertTopic) Describe() string {
 	return map[AlertTopic]string{

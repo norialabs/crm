@@ -42,6 +42,7 @@ func TestPartnersSignInWithACodeAndSeeOnlyTheirOwnBusiness(t *testing.T) {
 	client := tests.New(t)
 	emails := mailtest.New(client)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	tests.EnablePartners(t, client, workspace)
 	savannah := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
 	lakeside := tests.Partner(t, client, workspace, "Lakeside Tech", 1_000)
 	tests.Deal(t, client, workspace, owner, "Savannah's deal", 50_000, &savannah.ID)
@@ -74,6 +75,8 @@ func TestPartnersSignInWithACodeAndSeeOnlyTheirOwnBusiness(t *testing.T) {
 	}
 
 	_, other := tests.OwnerWithWorkspace(t, client, "Globex")
+	partner.Get("/p/" + other.Slug).AssertNotFound()
+	tests.EnablePartners(t, client, other)
 	partner.Get("/p/" + other.Slug).AssertRedirect("/p/" + other.Slug + "/login")
 
 	partner.Post("/p/"+workspace.Slug+"/logout", nil).AssertRedirect("/p/" + workspace.Slug + "/login")

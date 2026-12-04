@@ -197,15 +197,17 @@ export default function DealShow({
                                     '-'
                                 )}
                             </Detail>
-                            <Detail label="Source">
-                                {deal.partner ? (
-                                    <Link href={`/partners/${deal.partner.id}`} className="hover:text-primary">
-                                        {deal.partner.name}
-                                    </Link>
-                                ) : (
-                                    'Direct'
-                                )}
-                            </Detail>
+                            {tenant.partners && (
+                                <Detail label="Source">
+                                    {deal.partner ? (
+                                        <Link href={`/partners/${deal.partner.id}`} className="hover:text-primary">
+                                            {deal.partner.name}
+                                        </Link>
+                                    ) : (
+                                        'Direct'
+                                    )}
+                                </Detail>
+                            )}
                             <Detail label="Owner">{deal.owner?.name}</Detail>
                             <Detail label="Expected close">
                                 <span className="figure">{date(deal.expected_close_on)}</span>
@@ -224,7 +226,7 @@ export default function DealShow({
                         )}
                     </Panel>
 
-                    {(deal.partner || commissions.length > 0) && (
+                    {tenant.partners && (deal.partner || commissions.length > 0) && (
                         <Panel title="Partner commission" flush>
                             {commissions.length === 0 ? (
                                 <p className="px-4 py-3 text-sm text-muted-foreground">

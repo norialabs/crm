@@ -71,7 +71,7 @@ func TelegramCheck(ctx context.Context, workspace models.Workspace, open telegra
 
 	for _, topic := range models.AlertTopics() {
 		thread := workspace.TelegramThread(topic)
-		if thread == 0 {
+		if thread == 0 || !workspace.PartnersEnabled && topic.ForPartners() {
 			continue
 		}
 		message := telegram.Titled("📌", "This topic gets Noria CRM alerts").Line(topic.Describe()).InTopic(thread)

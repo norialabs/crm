@@ -70,6 +70,7 @@ export default function ContactShow({
     consents,
     consent_history,
 }: Props) {
+    const tenant = useTenant();
     const [sheet, setSheet] = useState<'edit' | 'deal' | null>(null);
 
     return (
@@ -99,7 +100,7 @@ export default function ContactShow({
                             <Building2 className="size-3.5" /> {contact.organization.name}
                         </Link>
                     )}
-                    {contact.partner && (
+                    {tenant.partners && contact.partner && (
                         <Link
                             href={`/partners/${contact.partner.id}`}
                             className="flex items-center gap-1.5 hover:text-primary"

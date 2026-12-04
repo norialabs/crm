@@ -331,7 +331,7 @@ func allowed(r *web.Request, kind models.TransferKind) (tenancy.Tenant, *web.Res
 	if err != nil {
 		return tenant, web.Fail(err)
 	}
-	if !kind.Importable() {
+	if !kind.Importable() || kind == models.TransferPartners && !tenant.Partners {
 		return tenant, web.Abort(http.StatusNotFound)
 	}
 	if kind == models.TransferProducts {

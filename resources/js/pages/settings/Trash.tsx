@@ -64,38 +64,40 @@ export default function Trash({ trashed, everyone }: { trashed: Trashed[]; every
                                 </tr>
                             </thead>
                             <tbody>
-                                {trashed.map((record) => (
-                                    <tr key={record.id}>
-                                        <Td className="figure text-xs whitespace-nowrap text-muted-foreground">
-                                            {dateTime(record.deleted_at, tenant.timezone)}
-                                        </Td>
-                                        <Td>
-                                            <Badge>{entityLabels[record.entity]}</Badge>
-                                        </Td>
-                                        <Td className="max-w-72 truncate">{record.name}</Td>
-                                        <Td className="text-muted-foreground">{record.deleter_name ?? 'System'}</Td>
-                                        <Td align="right">
-                                            <Button
-                                                size="sm"
-                                                icon={<RotateCcw />}
-                                                loading={restoring === record.id}
-                                                onClick={() =>
-                                                    router.post(
-                                                        `/records/${record.entity}/${record.id}/restoration`,
-                                                        {},
-                                                        {
-                                                            preserveScroll: true,
-                                                            onStart: () => setRestoring(record.id),
-                                                            onFinish: () => setRestoring(null),
-                                                        },
-                                                    )
-                                                }
-                                            >
-                                                Restore
-                                            </Button>
-                                        </Td>
-                                    </tr>
-                                ))}
+                                {trashed
+                                    .filter((record) => tenant.partners || record.entity !== 'partner')
+                                    .map((record) => (
+                                        <tr key={record.id}>
+                                            <Td className="figure text-xs whitespace-nowrap text-muted-foreground">
+                                                {dateTime(record.deleted_at, tenant.timezone)}
+                                            </Td>
+                                            <Td>
+                                                <Badge>{entityLabels[record.entity]}</Badge>
+                                            </Td>
+                                            <Td className="max-w-72 truncate">{record.name}</Td>
+                                            <Td className="text-muted-foreground">{record.deleter_name ?? 'System'}</Td>
+                                            <Td align="right">
+                                                <Button
+                                                    size="sm"
+                                                    icon={<RotateCcw />}
+                                                    loading={restoring === record.id}
+                                                    onClick={() =>
+                                                        router.post(
+                                                            `/records/${record.entity}/${record.id}/restoration`,
+                                                            {},
+                                                            {
+                                                                preserveScroll: true,
+                                                                onStart: () => setRestoring(record.id),
+                                                                onFinish: () => setRestoring(null),
+                                                            },
+                                                        )
+                                                    }
+                                                >
+                                                    Restore
+                                                </Button>
+                                            </Td>
+                                        </tr>
+                                    ))}
                             </tbody>
                         </Table>
                     )}

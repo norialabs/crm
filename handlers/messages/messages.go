@@ -149,7 +149,7 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	entity := models.Entity(r.PathValue("entity"))
-	if !entity.Linkable() {
+	if !entity.Linkable() || !tenant.Offers(entity) {
 		return web.Abort(http.StatusNotFound)
 	}
 	id, err := lookups.RouteID(r, "record")

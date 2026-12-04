@@ -14,6 +14,7 @@ import (
 	"uuid"
 
 	"go.laravel.com/date"
+	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 
@@ -94,8 +95,17 @@ func Deal(t testing.TB, client *laraveltest.Client, workspace models.Workspace, 
 	})
 }
 
+func EnablePartners(t testing.TB, client *laraveltest.Client, workspace models.Workspace) {
+	t.Helper()
+
+	if _, err := db.Exec(tenancy.Without(client.Context()), "UPDATE workspaces SET partners_enabled = true WHERE id = ?", workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func Partner(t testing.TB, client *laraveltest.Client, workspace models.Workspace, name string, commissionBps int32) models.Partner {
 	t.Helper()
+	EnablePartners(t, client, workspace)
 
 	return Scoped(t, client, workspace, func(ctx context.Context) (models.Partner, error) {
 		partner := models.Partner{

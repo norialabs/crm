@@ -920,3 +920,49 @@ func HandOver(r *web.Request) *web.Response {
 
 	return web.Back()
 }
+
+type Features struct {
+	Partners *bool `json:"partners"`
+}
+
+func (f *Features) Rules() validation.Rules {
+	return validation.For(f)
+}
+
+func UpdateFeatures(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[Features]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if form.Partners == nil {
+		return web.Back()
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+		if err != nil {
+			return err
+		}
+
+		return model.Update(ctx, &workspace, db.Values{"partners_enabled": *form.Partners})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if *form.Partners {
+		inertia.Flash(r, "toast", "Partners and commission are on.")
+	} else {
+		inertia.Flash(r, "toast", "Partners and commission are off. Nothing was deleted.")
+	}
+
+	return web.Back()
+}

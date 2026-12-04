@@ -965,7 +965,7 @@ func Find(ctx context.Context, tenant tenancy.Tenant, text string, limit int) ([
             FROM deals WHERE workspace_id = ? AND deleted_at IS NULL AND title ILIKE ?
             UNION ALL
             SELECT 'partner', id, name, status, word_similarity(?, name)
-            FROM partners WHERE workspace_id = ? AND deleted_at IS NULL AND name ILIKE ?
+            FROM partners WHERE workspace_id = ? AND ? AND deleted_at IS NULL AND name ILIKE ?
             UNION ALL
             SELECT 'product', id, name, code, word_similarity(?, name || ' ' || code)
             FROM products WHERE workspace_id = ? AND archived_at IS NULL AND (name || ' ' || code) ILIKE ?
@@ -976,7 +976,7 @@ func Find(ctx context.Context, tenant tenancy.Tenant, text string, limit int) ([
 		text, tenant.WorkspaceID, pattern,
 		text, tenant.WorkspaceID, pattern,
 		text, tenant.WorkspaceID, pattern,
-		text, tenant.WorkspaceID, pattern,
+		text, tenant.WorkspaceID, tenant.Partners, pattern,
 		text, tenant.WorkspaceID, pattern,
 		text, tenant.WorkspaceID, pattern,
 		limit)
@@ -1053,6 +1053,9 @@ func byMeaning(ctx context.Context, tenant tenancy.Tenant, text string, found []
 	hits := make([]Hit, 0, meaningHits)
 	for _, hit := range candidates {
 		if seen[hit.Entity+hit.ID.String()] || len(hits) == meaningHits {
+			continue
+		}
+		if !tenant.Offers(models.Entity(hit.Entity)) || hit.ParentOf != nil && !tenant.Offers(models.Entity(*hit.ParentOf)) {
 			continue
 		}
 		hit.Match = "meaning"
@@ -1384,7 +1387,11 @@ func applyBulk(ctx context.Context, tenant tenancy.Tenant, form Bulk) (actions.B
 
 func recordParams(r *web.Request) (models.Entity, uuid.UUID, error) {
 	entity := models.Entity(r.PathValue("entity"))
-	if !entity.Linkable() {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return entity, uuid.UUID{}, err
+	}
+	if !entity.Linkable() || !tenant.Offers(entity) {
 		return entity, uuid.UUID{}, &web.Error{Status: http.StatusNotFound}
 	}
 
@@ -1884,6 +1891,9 @@ func Restore(r *web.Request) *web.Response {
 	}
 
 	entity := models.Entity(r.PathValue("entity"))
+	if !tenant.Offers(entity) {
+		return web.Abort(http.StatusNotFound)
+	}
 	id, err := lookups.RouteID(r, "record")
 	if err != nil {
 		return web.Fail(err)
