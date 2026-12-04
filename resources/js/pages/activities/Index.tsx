@@ -1,31 +1,68 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Composer, TaskRow, kindIcon } from '@/components/activity';
+import { CompleteToggle, Composer, TaskRow, activityActions, editActivity, kindIcon } from '@/components/activity';
 import { ExportMenu, ImportButton } from '@/components/transfer';
-import { Button, Combobox, Empty, PageHeader, Panel, Segmented, cx } from '@/components/ui';
-import { fullName } from '@/lib/format';
+import {
+    ActionsTd,
+    ActionsTh,
+    Avatar,
+    Button,
+    ClearFilters,
+    Combobox,
+    Empty,
+    PageHeader,
+    Pagination,
+    Panel,
+    RowActions,
+    SearchInput,
+    Segmented,
+    Select,
+    SortTh,
+    Table,
+    Td,
+    Th,
+    cx,
+    useListQuery,
+} from '@/components/ui';
+import { dateTime, fullName } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import type { Activity, Lookups } from '@/types';
+import type { Activity, ActivityKind, Lookups, Paginated } from '@/types';
 
 type Whose = 'mine' | 'everyone';
 
-type View = 'list' | 'week';
+type View = 'list' | 'table' | 'week';
+
+type Status = 'open' | 'overdue' | 'done' | 'all';
 
 interface Props {
     agenda: { overdue: Activity[]; today: Activity[]; upcoming: Activity[]; done: Activity[] };
     calendar: { start: string; activities: Activity[] } | null;
+    table: Paginated<Activity> | null;
     lookups: Lookups;
     whose: Whose;
-    filters: { whose: Whose | null; assignee: string | null; view: View | null; week: string | null };
+    filters: {
+        whose: Whose | null;
+        assignee: string | null;
+        view: View | null;
+        week: string | null;
+        q: string | null;
+        kind: ActivityKind | null;
+        status: Status | null;
+    };
 }
 
-export default function ActivitiesIndex({ agenda, calendar, lookups, whose, filters }: Props) {
+const kindLabels: Record<ActivityKind, string> = {
+    task: 'Task',
+    call: 'Call',
+    meeting: 'Meeting',
+    email: 'Email',
+    note: 'Note',
+};
+
+export default function ActivitiesIndex({ agenda, calendar, table, lookups, whose, filters }: Props) {
     const view: View = filters.view ?? 'list';
-    const navigate = (changes: Partial<Props['filters']>) => {
-        const next = { ...filters, whose, ...changes };
-        const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get('/activities', query, { preserveState: true, replace: true });
-    };
+    const { visit } = useListQuery();
+    const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
 
     const sections: Array<{ title: string; tasks: Activity[]; overdue?: boolean; empty: string }> = [
         { title: 'Overdue', tasks: agenda.overdue, overdue: true, empty: 'Nothing overdue.' },
@@ -57,12 +94,53 @@ export default function ActivitiesIndex({ agenda, calendar, lookups, whose, filt
                     />
                     <Segmented
                         value={view}
-                        onChange={(value) => navigate({ view: value === 'list' ? null : value, week: null })}
+                        onChange={(value) =>
+                            visit(
+                                { view: value === 'list' ? null : value, week: null, sort: null, dir: null },
+                                { replace: true },
+                            )
+                        }
                         options={[
-                            { value: 'list', label: 'List' },
+                            { value: 'list', label: 'Agenda' },
+                            { value: 'table', label: 'Table' },
                             { value: 'week', label: 'Week' },
                         ]}
                     />
+                    <SearchInput placeholder="Search tasks" className="w-56" />
+                    <div className="w-36">
+                        <Select
+                            aria-label="Type"
+                            value={filters.kind ?? ''}
+                            onChange={(event) =>
+                                navigate({ kind: (event.target.value || null) as ActivityKind | null })
+                            }
+                        >
+                            <option value="">Any type</option>
+                            {Object.entries(kindLabels).map(([value, label]) => (
+                                <option key={value} value={value}>
+                                    {label}
+                                </option>
+                            ))}
+                        </Select>
+                    </div>
+                    {view === 'table' && (
+                        <div className="w-36">
+                            <Select
+                                aria-label="Status"
+                                value={filters.status ?? 'open'}
+                                onChange={(event) =>
+                                    navigate({
+                                        status: event.target.value === 'open' ? null : (event.target.value as Status),
+                                    })
+                                }
+                            >
+                                <option value="open">Open</option>
+                                <option value="overdue">Overdue</option>
+                                <option value="done">Done</option>
+                                <option value="all">All</option>
+                            </Select>
+                        </div>
+                    )}
                     {whose === 'everyone' && (
                         <div className="w-52">
                             <Combobox
@@ -73,10 +151,13 @@ export default function ActivitiesIndex({ agenda, calendar, lookups, whose, filt
                             />
                         </div>
                     )}
+                    <ClearFilters keys={['q', 'kind', 'status', 'assignee']} />
                 </div>
             </PageHeader>
             {view === 'week' && calendar ? (
                 <WeekView calendar={calendar} onWeek={(week) => navigate({ view: 'week', week })} />
+            ) : view === 'table' && table ? (
+                <TaskTable page={table} />
             ) : (
                 <div className="grid gap-4 p-4 sm:p-6 xl:grid-cols-[1fr_24rem]">
                     <div className="min-w-0 space-y-4">
@@ -113,6 +194,125 @@ export default function ActivitiesIndex({ agenda, calendar, lookups, whose, filt
                 </div>
             )}
         </>
+    );
+}
+
+function TaskTable({ page }: { page: Paginated<Activity> }) {
+    const tenant = useTenant();
+    const now = new Date().toISOString();
+
+    return (
+        <div className="p-4 sm:p-6">
+            <div className="rounded-lg border bg-card">
+                {page.data.length === 0 ? (
+                    <Empty title="No tasks match">Try another filter, or schedule one from a record.</Empty>
+                ) : (
+                    <Table scroll>
+                        <thead>
+                            <tr>
+                                <Th>
+                                    <span className="sr-only">Done</span>
+                                </Th>
+                                <SortTh column="subject">Task</SortTh>
+                                <SortTh column="kind">Type</SortTh>
+                                <Th>About</Th>
+                                <SortTh column="assignee">Assignee</SortTh>
+                                <SortTh column="due">Due</SortTh>
+                                <SortTh column="done" first="desc">
+                                    Done
+                                </SortTh>
+                                <ActionsTh />
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {page.data.map((task) => {
+                                const done = task.completed_at !== null;
+                                const overdue = !done && (task.due_at ?? '') < now;
+                                const about = task.deal
+                                    ? { label: task.deal.title, href: `/deals/${task.deal.id}` }
+                                    : task.organization
+                                      ? {
+                                            label: task.organization.name,
+                                            href: `/organizations/${task.organization.id}`,
+                                        }
+                                      : task.contact
+                                        ? { label: fullName(task.contact), href: `/contacts/${task.contact.id}` }
+                                        : task.partner && tenant.partners
+                                          ? { label: task.partner.name, href: `/partners/${task.partner.id}` }
+                                          : null;
+                                const Icon = kindIcon(task.kind);
+
+                                return (
+                                    <tr key={task.id} className="hover:bg-accent/60">
+                                        <Td className="w-10">
+                                            <CompleteToggle activity={task} />
+                                        </Td>
+                                        <Td>
+                                            <button
+                                                type="button"
+                                                onClick={() => editActivity(task)}
+                                                className={cx(
+                                                    'text-left font-medium hover:text-primary',
+                                                    done && 'text-muted-foreground line-through',
+                                                )}
+                                            >
+                                                {task.subject}
+                                            </button>
+                                        </Td>
+                                        <Td className="text-muted-foreground">
+                                            <span className="inline-flex items-center gap-1.5 text-xs">
+                                                <Icon className="size-3.5" />
+                                                {kindLabels[task.kind]}
+                                            </span>
+                                        </Td>
+                                        <Td className="max-w-56 truncate">
+                                            {about ? (
+                                                <Link
+                                                    href={about.href}
+                                                    className="text-muted-foreground hover:text-primary"
+                                                >
+                                                    {about.label}
+                                                </Link>
+                                            ) : (
+                                                <span className="text-muted-foreground">-</span>
+                                            )}
+                                        </Td>
+                                        <Td>
+                                            {task.assignee ? (
+                                                <span className="inline-flex items-center gap-2">
+                                                    <Avatar name={task.assignee.name} size="sm" />
+                                                    {task.assignee.name}
+                                                </span>
+                                            ) : (
+                                                '-'
+                                            )}
+                                        </Td>
+                                        <Td
+                                            className={cx(
+                                                'figure text-xs whitespace-nowrap',
+                                                overdue ? 'text-destructive' : 'text-muted-foreground',
+                                            )}
+                                        >
+                                            {dateTime(task.due_at, tenant.timezone)}
+                                        </Td>
+                                        <Td className="figure text-xs whitespace-nowrap text-muted-foreground">
+                                            {done ? dateTime(task.completed_at, tenant.timezone) : '-'}
+                                        </Td>
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${task.subject}`}
+                                                actions={activityActions(task, tenant.timezone, tenant.partners)}
+                                            />
+                                        </ActionsTd>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </Table>
+                )}
+                <Pagination page={page} />
+            </div>
+        </div>
     );
 }
 
@@ -231,13 +431,14 @@ function WeekView({
                                     );
                                     return (
                                         <li key={activity.id}>
-                                            {about ? (
-                                                <Link href={about.href} className={tone}>
-                                                    {body}
-                                                </Link>
-                                            ) : (
-                                                <div className={tone}>{body}</div>
-                                            )}
+                                            <button
+                                                type="button"
+                                                title="Edit"
+                                                onClick={() => editActivity(activity)}
+                                                className={cx(tone, 'w-full text-left')}
+                                            >
+                                                {body}
+                                            </button>
                                         </li>
                                     );
                                 })}

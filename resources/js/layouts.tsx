@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { BrandMark, Logo } from '@/components/brand';
-import { ScheduleNext } from '@/components/activity';
+import { EditActivity, ScheduleNext } from '@/components/activity';
 import { AskButton, AskDrawer } from '@/components/assistant';
 import { CommandPalette, SearchButton } from '@/components/records';
 import { Avatar, Readout, ReadoutGrid, cx } from '@/components/ui';
@@ -294,6 +294,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <CommandPalette />
             <AskDrawer />
             <ScheduleNext />
+            <EditActivity />
         </div>
     );
 }

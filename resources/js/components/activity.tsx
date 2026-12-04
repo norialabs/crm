@@ -1,18 +1,33 @@
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import {
+    CalendarArrowUp,
     CalendarClock,
     CalendarPlus,
     Check,
+    ExternalLink,
     Mail,
     MessageSquareText,
+    Pencil,
     Phone,
+    RotateCcw,
     SquareCheck,
     Trash2,
     Users,
 } from 'lucide-react';
-import { Avatar, Button, Combobox, ConfirmButton, Dialog, Input, Panel, Textarea, cx } from '@/components/ui';
-import { ago, dateTime, fullName } from '@/lib/format';
+import {
+    Avatar,
+    Button,
+    Combobox,
+    Dialog,
+    Input,
+    Panel,
+    RowActions,
+    Textarea,
+    cx,
+    type MaybeAction,
+} from '@/components/ui';
+import { ago, dateTime, fullName, localInput } from '@/lib/format';
 import { useShared, useTenant } from '@/layouts';
 import type { Activity, ActivityKind, Choice } from '@/types';
 
@@ -343,14 +358,12 @@ export function ActivityItem({ activity }: { activity: Activity }) {
                     {activity.completed_at && activity.due_at && ' - done'}
                 </p>
             </div>
-            <div className="flex items-start gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+            <div className="flex items-start gap-1">
                 {activity.due_at && <CompleteToggle activity={activity} />}
-                <ConfirmButton
-                    icon={<Trash2 />}
-                    onConfirm={() => router.delete(`/activities/${activity.id}`, { preserveScroll: true })}
-                >
-                    Delete
-                </ConfirmButton>
+                <RowActions
+                    label={`Actions for ${activity.subject}`}
+                    actions={activityActions(activity, tenant.timezone)}
+                />
             </div>
         </li>
     );
@@ -477,6 +490,257 @@ export function TaskRow({ task, overdue }: { task: Activity; overdue?: boolean }
             <span className={cx('figure shrink-0 text-xs', overdue ? 'text-destructive' : 'text-muted-foreground')}>
                 {dateTime(task.due_at, tenant.timezone)}
             </span>
+            <RowActions
+                label={`Actions for ${task.subject}`}
+                actions={activityActions(task, tenant.timezone, partners)}
+            />
         </li>
+    );
+}
+
+const editActivityEvent = 'noria:edit-activity';
+
+export function editActivity(activity: Activity) {
+    window.dispatchEvent(new CustomEvent<Activity>(editActivityEvent, { detail: activity }));
+}
+
+function payloadOf(activity: Activity, timezone: string) {
+    return {
+        kind: activity.kind,
+        subject: activity.subject,
+        body: activity.body ?? '',
+        due_at: localInput(activity.due_at, timezone),
+        ends_at: localInput(activity.ends_at ?? null, timezone),
+        invite_contact: activity.invite_contact ?? false,
+        assignee_id: activity.assignee_id,
+        deal_id: activity.deal_id,
+        organization_id: activity.organization_id,
+        contact_id: activity.contact_id,
+        partner_id: activity.partner_id,
+    };
+}
+
+function dayIn(timezone: string, offsetDays: number): string {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
+    const moved = new Date(`${today}T00:00:00Z`);
+    moved.setUTCDate(moved.getUTCDate() + offsetDays);
+    return moved.toISOString().slice(0, 10);
+}
+
+function daysUntilMonday(timezone: string): number {
+    const weekday = new Intl.DateTimeFormat('en-US', { timeZone: timezone, weekday: 'short' }).format(new Date());
+    const index = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(weekday);
+    return 7 - Math.max(index, 0);
+}
+
+function reschedule(activity: Activity, timezone: string, offsetDays: number) {
+    const time = localInput(activity.due_at, timezone).slice(11) || '09:00';
+    router.put(
+        `/activities/${activity.id}`,
+        { ...payloadOf(activity, timezone), due_at: `${dayIn(timezone, offsetDays)}T${time}`, ends_at: null },
+        { preserveScroll: true },
+    );
+}
+
+function recordOf(activity: Activity, partners: boolean): { label: string; href: string } | null {
+    if (activity.deal) return { label: 'Open deal', href: `/deals/${activity.deal.id}` };
+    if (activity.organization)
+        return { label: 'Open organization', href: `/organizations/${activity.organization.id}` };
+    if (activity.contact) return { label: 'Open contact', href: `/contacts/${activity.contact.id}` };
+    if (activity.partner && partners) return { label: 'Open partner', href: `/partners/${activity.partner.id}` };
+    return null;
+}
+
+export function activityActions(activity: Activity, timezone: string, partners = false): MaybeAction[] {
+    const scheduled = activity.due_at !== null;
+    const done = activity.completed_at !== null;
+    const movable = scheduled && !done && activity.kind !== 'meeting';
+    const record = recordOf(activity, partners);
+    const completion = `/activities/${activity.id}/completion`;
+
+    return [
+        { label: 'Edit', icon: Pencil, onSelect: () => editActivity(activity) },
+        scheduled &&
+            !done && {
+                label: 'Mark done',
+                icon: Check,
+                onSelect: () => router.post(completion, {}, { preserveScroll: true }),
+            },
+        scheduled &&
+            done && {
+                label: 'Mark not done',
+                icon: RotateCcw,
+                onSelect: () => router.delete(completion, { preserveScroll: true }),
+            },
+        movable && {
+            label: 'Move to tomorrow',
+            icon: CalendarArrowUp,
+            onSelect: () => reschedule(activity, timezone, 1),
+        },
+        movable && {
+            label: 'Move to next Monday',
+            icon: CalendarClock,
+            onSelect: () => reschedule(activity, timezone, daysUntilMonday(timezone)),
+        },
+        record && { label: record.label, icon: ExternalLink, href: record.href },
+        {
+            label: 'Delete',
+            icon: Trash2,
+            destructive: true,
+            onSelect: () => router.delete(`/activities/${activity.id}`, { preserveScroll: true }),
+            confirm: {
+                title: `Delete "${activity.subject}"?`,
+                description: 'It moves to Settings, Deleted, where you can restore it.',
+                confirmLabel: 'Delete',
+            },
+        },
+    ];
+}
+
+function ActivityEditor({ activity, members, onDone }: { activity: Activity; members: Choice[]; onDone: () => void }) {
+    const tenant = useTenant();
+    const form = useForm(payloadOf(activity, tenant.timezone));
+    const isMeeting = form.data.kind === 'meeting';
+    const scheduled = form.data.kind === 'task' || isMeeting || form.data.due_at !== '';
+
+    return (
+        <form
+            className="space-y-3"
+            onSubmit={(event) => {
+                event.preventDefault();
+                form.transform((data) => ({
+                    ...data,
+                    due_at: data.due_at || null,
+                    ends_at: data.kind === 'meeting' ? data.ends_at || null : null,
+                    invite_contact: data.kind === 'meeting' && data.invite_contact,
+                }));
+                form.put(`/activities/${activity.id}`, { preserveScroll: true, onSuccess: onDone });
+            }}
+        >
+            <div className="grid grid-cols-5 gap-1">
+                {kinds.map(({ value, label, icon: Icon }) => (
+                    <button
+                        key={value}
+                        type="button"
+                        onClick={() => form.setData('kind', value)}
+                        className={cx(
+                            'inline-flex h-8 items-center justify-center gap-1 rounded-md text-xs font-medium transition-colors',
+                            form.data.kind === value
+                                ? 'bg-secondary text-foreground'
+                                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                        )}
+                    >
+                        <Icon className="size-3.5" />
+                        {label}
+                    </button>
+                ))}
+            </div>
+            <Input
+                placeholder="Summary"
+                aria-label="Summary"
+                value={form.data.subject}
+                onChange={(event) => form.setData('subject', event.target.value)}
+            />
+            {form.errors.subject && <p className="text-xs text-destructive">{form.errors.subject}</p>}
+            <MentionTextarea
+                members={members}
+                value={form.data.body}
+                onChange={(value) => form.setData('body', value)}
+            />
+            {scheduled && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                        <Input
+                            placeholder={isMeeting ? 'Starts' : 'Due date and time'}
+                            aria-label={isMeeting ? 'Starts' : 'Due'}
+                            type="datetime-local"
+                            value={form.data.due_at}
+                            onChange={(event) => form.setData('due_at', event.target.value)}
+                        />
+                        {form.errors.due_at && <p className="text-xs text-destructive">{form.errors.due_at}</p>}
+                    </div>
+                    {isMeeting ? (
+                        <div className="space-y-1">
+                            <Input
+                                placeholder="Ends"
+                                aria-label="Ends"
+                                type="datetime-local"
+                                value={form.data.ends_at}
+                                min={form.data.due_at || undefined}
+                                onChange={(event) => form.setData('ends_at', event.target.value)}
+                            />
+                            {form.errors.ends_at && <p className="text-xs text-destructive">{form.errors.ends_at}</p>}
+                        </div>
+                    ) : (
+                        <Combobox
+                            choices={members}
+                            value={form.data.assignee_id}
+                            allowEmpty={false}
+                            onChange={(value) => form.setData('assignee_id', value)}
+                        />
+                    )}
+                </div>
+            )}
+            {isMeeting && form.data.contact_id && (
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <input
+                        type="checkbox"
+                        checked={form.data.invite_contact}
+                        onChange={(event) => form.setData('invite_contact', event.target.checked)}
+                    />
+                    Send the contact a calendar invitation
+                </label>
+            )}
+            <div className="flex justify-end gap-2">
+                <Button type="button" tone="ghost" onClick={onDone}>
+                    Cancel
+                </Button>
+                <Button
+                    type="submit"
+                    tone="primary"
+                    icon={<Check />}
+                    loading={form.processing}
+                    disabled={!form.data.subject}
+                >
+                    Save
+                </Button>
+            </div>
+        </form>
+    );
+}
+
+export function EditActivity() {
+    const page = usePage();
+    const tenant = useShared().tenant;
+    const [activity, setActivity] = useState<Activity | null>(null);
+
+    useEffect(() => {
+        const open = (event: Event) => setActivity((event as CustomEvent<Activity>).detail);
+        window.addEventListener(editActivityEvent, open);
+        return () => window.removeEventListener(editActivityEvent, open);
+    }, []);
+
+    if (!tenant) return null;
+    const props = page.props as { lookups?: { members?: Choice[] }; members?: Choice[] };
+    const members: Choice[] = props.lookups?.members ??
+        props.members ?? [{ id: tenant.user_id, label: 'You', hint: null, parent_id: null }];
+
+    return (
+        <Dialog
+            open={activity !== null}
+            onClose={() => setActivity(null)}
+            title={
+                activity ? `Edit ${kinds.find((kind) => kind.value === activity.kind)?.label.toLowerCase()}` : 'Edit'
+            }
+        >
+            {activity && (
+                <ActivityEditor
+                    key={activity.id}
+                    activity={activity}
+                    members={members}
+                    onDone={() => setActivity(null)}
+                />
+            )}
+        </Dialog>
     );
 }

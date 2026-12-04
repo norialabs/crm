@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/pagination"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -32,18 +33,50 @@ const (
 )
 
 type TaskFilters struct {
-	Whose    *Whose     `json:"whose"`
-	Assignee *uuid.UUID `json:"assignee"`
-	View     *string    `json:"view"`
-	Week     *string    `json:"week"`
+	Whose         *Whose               `json:"whose"`
+	Assignee      *uuid.UUID           `json:"assignee"`
+	View          *string              `json:"view"`
+	Week          *string              `json:"week"`
+	Q             *string              `json:"q"`
+	Kind          *models.ActivityKind `json:"kind"`
+	Status        *string              `json:"status"`
+	lookups.Table `json:",inline"`
 }
 
 func (f *TaskFilters) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Whose, rule.In(WhoseMine, WhoseEveryone)),
-		rule.Field(&f.View, rule.In("list", "week")),
+		rule.Field(&f.View, rule.In("list", "table", "week")),
 		rule.Field(&f.Week, rule.Regex(`\A\d{4}-\d{2}-\d{2}\z`)),
+		rule.Field(&f.Q, rule.Max(128)),
+		rule.Field(&f.Kind, rule.In(models.ActivityKinds...)),
+		rule.Field(&f.Status, rule.In("open", "overdue", "done", "all")),
 	)
+}
+
+var taskSorting = lookups.Sorting{
+	Table: "activities",
+	Columns: map[string]string{
+		"subject":  "lower(activities.subject)",
+		"kind":     "activities.kind",
+		"due":      "activities.due_at",
+		"assignee": "(SELECT lower(u.name) FROM users u WHERE u.id = activities.assignee_id)",
+		"done":     "activities.completed_at",
+		"created":  "activities.created_at",
+	},
+	Fallback: "due",
+}
+
+func (f TaskFilters) tabular() bool {
+	return f.View != nil && *f.View == "table"
+}
+
+func (f TaskFilters) status() string {
+	if f.Status == nil {
+		return "open"
+	}
+
+	return *f.Status
 }
 
 func (f TaskFilters) weekly() bool {
@@ -154,6 +187,7 @@ func Index(r *web.Request) *web.Response {
 
 	var tasks agenda
 	var week *calendar
+	var table *pagination.Paginator[models.Activity]
 	var choices lookups.Lookups
 	err = tenant.Scope(r, func(ctx context.Context) error {
 		zone, err := time.LoadLocation(tenant.Timezone)
@@ -171,7 +205,33 @@ func Index(r *web.Request) *web.Response {
 				Scope(models.LiveActivities).
 				When(assignee != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
 					return q.WhereEq("assignee_id", *assignee)
+				}).
+				When(filters.Kind != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+					return q.WhereEq("kind", *filters.Kind)
+				}).
+				When(filters.Q != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+					return lookups.MatchingEveryWord[models.Activity](*filters.Q,
+						"activities.subject", "activities.body",
+						"(SELECT d.title FROM deals d WHERE d.workspace_id = activities.workspace_id AND d.id = activities.deal_id)",
+						"(SELECT o.name FROM organizations o WHERE o.workspace_id = activities.workspace_id AND o.id = activities.organization_id)",
+						"(SELECT c.first_name || ' ' || coalesce(c.last_name, '') FROM contacts c WHERE c.workspace_id = activities.workspace_id AND c.id = activities.contact_id)")(q)
 				})
+		}
+
+		if filters.tabular() {
+			scheduled := all().WhereNotNull("due_at")
+			switch filters.status() {
+			case "open":
+				scheduled = scheduled.WhereNull("completed_at")
+			case "overdue":
+				scheduled = scheduled.WhereNull("completed_at").WhereLt("due_at", startOfToday)
+			case "done":
+				scheduled = scheduled.WhereNotNull("completed_at")
+			}
+			table, err = lookups.Sorted(scheduled, filters.Table, taskSorting).Paginate(ctx, r.Page(filters.Size()))
+			if err != nil {
+				return err
+			}
 		}
 		open := func() *model.Builder[models.Activity] {
 			return all().Scope(models.OpenTasks).OrderBy("due_at").OrderBy("id")
@@ -225,6 +285,7 @@ func Index(r *web.Request) *web.Response {
 	return inertia.Render("activities/Index", inertia.Props{
 		"agenda":   tasks,
 		"calendar": week,
+		"table":    table,
 		"lookups":  choices,
 		"whose":    filters.whose(),
 		"filters":  filters,
