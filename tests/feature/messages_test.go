@@ -620,9 +620,10 @@ func TestCalcomStaysConnectedWhenItCannotReachThisServer(t *testing.T) {
 	}
 }
 
-func TestReachTestSendsAnEmailAndAnSMSToAnAccount(t *testing.T) {
+func TestReachSendDeliversATemplateAndAnSMSToAnAccount(t *testing.T) {
 	client := tests.New(t, laraveltest.Env(map[string]string{
 		"REACH_KEY": "reach_test_key", "REACH_URL": "https://reach.example.com", "MAIL_MAILER": "reach",
+		"APP_URL": "https://crm.example.com",
 	}))
 	sent := httpclienttest.New(client).Respond("reach.example.com/v1/messages", httpclienttest.JSON(map[string]any{
 		"id": "rm_1", "status": "queued",
@@ -632,22 +633,24 @@ func TestReachTestSendsAnEmailAndAnSMSToAnAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client.Command("reach:test --user " + strings.ToUpper(owner.Email)).AssertSuccessful().
-		AssertErrorOutputContains("Email sent to " + owner.Email).
-		AssertErrorOutputContains("SMS to +254729448449 accepted by Reach as rm_1")
+	client.Command(`reach:send --user ` + strings.ToUpper(owner.Email) + ` --template deal-won --sms "Your quote is ready"`).AssertSuccessful().
+		AssertErrorOutputContains("The deal-won email went to " + owner.Email).
+		AssertErrorOutputContains("The SMS to +254729448449 was accepted by Reach as rm_1")
 
-	for _, channel := range []string{"email", "sms"} {
-		sent.AssertSent(func(req *httpclienttest.Request) bool {
-			var body map[string]any
-			_ = json.Unmarshal(req.Body, &body)
-			to := owner.Email
-			if channel == "sms" {
-				to = "+254729448449"
-			}
-			return body["channel"] == channel && body["to"] == to
-		})
-	}
+	sent.AssertSent(func(req *httpclienttest.Request) bool {
+		var body map[string]any
+		_ = json.Unmarshal(req.Body, &body)
+		html := fmt.Sprint(body["html"])
+		return body["channel"] == "email" && body["to"] == owner.Email && body["attachments"] == nil &&
+			strings.Contains(html, `src="https://crm.example.com/brand/logo-mail.png"`) && strings.Contains(html, "NoriaPOS for 12 branches")
+	})
+	sent.AssertSent(func(req *httpclienttest.Request) bool {
+		var body map[string]any
+		_ = json.Unmarshal(req.Body, &body)
+		return body["channel"] == "sms" && body["to"] == "+254729448449" && body["text"] == "Your quote is ready"
+	})
 
-	client.Command("reach:test --user nobody@example.com").AssertFailed().AssertErrorOutputContains("No account uses nobody@example.com")
-	client.Command("reach:test --phone 0729448449").AssertFailed()
+	client.Command("reach:send --user " + owner.Email + " --template nonsense").AssertFailed().AssertErrorOutputContains("There is no nonsense template")
+	client.Command("reach:send --user nobody@example.com --template welcome").AssertFailed().AssertErrorOutputContains("No account uses nobody@example.com")
+	client.Command(`reach:send --phone 0729448449 --sms "hi"`).AssertFailed()
 }

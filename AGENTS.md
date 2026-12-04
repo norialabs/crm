@@ -22,7 +22,7 @@ done or changes.
 - `mails/`, `notifications/`, `telegram/`, `reach/` - the mailables, the business events that send
   email and Telegram alerts, the Telegram channel and error reporter, and the Reach client.
 - `transfer/` - reading, reviewing, committing and undoing imports, and writing exports.
-- `commands/` - the schedule, `invitations:prune`, `telegram:test`, `platform:owner` and the local-only `demo:seed`.
+- `commands/` - the schedule, `invitations:prune`, `telegram:test`, `reach:send`, `platform:owner` and the local-only `demo:seed`.
 - `database/migrations/` - raw SQL, carried by each migration.
 - `resources/js/` - pages, `components/` by area, `layouts.tsx`, `types.ts`, `lib/format.ts`.
 - `resources/views/` - the Inertia root view and the mail views.
