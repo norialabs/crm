@@ -60,7 +60,7 @@ func View(action models.AgentAction) Action {
 		Error: action.Error, Created: action.CreatedAt,
 		Undoable: action.Status == models.ActionApplied && undoable(action),
 	}
-	if action.Entity != nil && action.RecordID != nil && action.Status != models.ActionUndone && action.Entity.Linkable() {
+	if action.Entity != nil && action.RecordID != nil && action.Status != models.ActionUndone && action.Entity.Attachable() {
 		path := "/" + action.Entity.Table() + "/" + action.RecordID.String()
 		view.Path = &path
 	}
@@ -376,6 +376,7 @@ var creates = map[string]models.Entity{
 	"create_contact":      models.EntityContact,
 	"log_activity":        models.EntityActivity,
 	"create_task":         models.EntityActivity,
+	"create_record":       models.EntityObject,
 }
 
 func created(tool string, result any) (*models.Entity, *uuid.UUID) {
@@ -414,6 +415,8 @@ func subject(tool string, fields map[string]any) (*models.Entity, *uuid.UUID) {
 		return pick(models.EntityOrganization, "organization_id")
 	case "update_contact":
 		return pick(models.EntityContact, "contact_id")
+	case "update_record":
+		return pick(models.EntityObject, "record_id")
 	case "merge_records":
 		entity := models.Entity(fmt.Sprint(fields["entity"]))
 		if entity.Linkable() {

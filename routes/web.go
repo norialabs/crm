@@ -26,6 +26,7 @@ import (
 	"app/handlers/mcp"
 	"app/handlers/messages"
 	notificationhandlers "app/handlers/notifications"
+	"app/handlers/objects"
 	"app/handlers/partners"
 	"app/handlers/pipelines"
 	"app/handlers/platform"
@@ -247,6 +248,15 @@ func workspaceRoutes(route *routing.Router) {
 	route.Delete("/agent-actions/{action}", agents.Destroy)
 	route.Post("/agent-actions/{action}/undo", agents.StoreUndo)
 	route.Get("/settings/agents", agents.Agents)
+	route.Get("/settings/objects", objects.Types)
+	route.Post("/object-types", objects.StoreType)
+	route.Put("/object-types/{type}", objects.UpdateType)
+	route.Delete("/object-types/{type}", objects.DestroyType)
+	route.Get("/objects", objects.Index)
+	route.Post("/objects", objects.Store)
+	route.Get("/objects/{object}", objects.Show)
+	route.Put("/objects/{object}", objects.Update)
+	route.Delete("/objects/{object}", objects.Destroy)
 	route.Post("/agents", agents.StoreAgent)
 	route.Put("/agents/{agent}", agents.UpdateAgent)
 	route.Delete("/agents/{agent}", agents.DestroyAgent)

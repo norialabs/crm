@@ -133,6 +133,12 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 	inertia.Share(r, "unread", inertia.Lazy(func(ctx context.Context) (int, error) {
 		return Unread(ctx, user.ID)
 	}))
+	inertia.Share(r, "object_types", inertia.Lazy(func(ctx context.Context) ([]models.ObjectType, error) {
+		return RunValue(Without(ctx), workspace.ID, func(ctx context.Context) ([]models.ObjectType, error) {
+			return model.Query[models.ObjectType]().WhereEq("workspace_id", workspace.ID).Scope(models.ActiveObjectTypes).
+				OrderBy("position").OrderBy("id").Get(ctx)
+		})
+	}))
 	inertia.Share(r, "suggestions", inertia.Lazy(func(ctx context.Context) (int, error) {
 		return RunValue(Without(ctx), workspace.ID, func(ctx context.Context) (int, error) {
 			return model.Query[models.AgentAction]().

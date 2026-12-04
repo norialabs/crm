@@ -72,6 +72,7 @@ soft_delete = [
     "quotes",
     "portal_users",
     "agents",
+    "objects",
 ]
 append_only = [
     "deal_stage_changes",
@@ -96,6 +97,7 @@ retire = [
     "sequence_enrollments",
     "deal_registrations",
     "agent_actions",
+    "object_types",
 ]
 composed = [
     "user_identities",

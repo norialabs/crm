@@ -320,7 +320,7 @@ func each[T any](ctx context.Context, workspaceID uuid.UUID, ids []uuid.UUID, li
 
 var Restorable = []models.Entity{
 	models.EntityDeal, models.EntityOrganization, models.EntityContact, models.EntityPartner, models.EntityActivity,
-	models.EntityTeam, models.EntityAutomation, models.EntitySequence,
+	models.EntityTeam, models.EntityAutomation, models.EntitySequence, models.EntityObject,
 }
 
 var managedSettings = []models.Entity{models.EntityTeam, models.EntityAutomation, models.EntitySequence}
@@ -336,10 +336,12 @@ var trashedNames = map[models.Entity]string{
 	models.EntityTeam:         "r.name",
 	models.EntityAutomation:   "r.name",
 	models.EntitySequence:     "r.name",
+	models.EntityObject:       "r.name",
 }
 
 var restoreParents = map[models.Entity][]models.Entity{
 	models.EntityDeal:     {models.EntityOrganization, models.EntityContact, models.EntityPartner},
+	models.EntityObject:   {models.EntityOrganization, models.EntityContact, models.EntityDeal},
 	models.EntityContact:  {models.EntityOrganization, models.EntityPartner},
 	models.EntityActivity: {models.EntityDeal, models.EntityOrganization, models.EntityContact, models.EntityPartner},
 }
@@ -360,6 +362,11 @@ func ownerColumn(entity models.Entity) string {
 func trashedClause(entity models.Entity) (string, []any) {
 	if slices.Contains(managedSettings, entity) {
 		return "r.deleted_at IS NOT NULL", nil
+	}
+	if entity == models.EntityObject {
+		return `r.deleted_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM record_events e WHERE e.workspace_id = r.workspace_id AND e.entity = ? AND e.record_id = r.id AND e.type IN (?, ?))`,
+			[]any{entity, string(entity) + "." + gonePermanently[0], string(entity) + "." + gonePermanently[1]}
 	}
 
 	return `r.deleted_at IS NOT NULL
@@ -468,6 +475,8 @@ func Restore(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, i
 		_, err = restoreRow[models.Automation](ctx, workspaceID, id, change)
 	case models.EntitySequence:
 		err = restoreSequence(ctx, workspaceID, id, change)
+	case models.EntityObject:
+		_, err = restoreRow[models.Object](ctx, workspaceID, id, change)
 	}
 
 	return err

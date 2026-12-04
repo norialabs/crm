@@ -1,4 +1,4 @@
-import type { Currency } from '@/types';
+import type { Currency, FieldKind } from '@/types';
 
 let currencies: Record<string, Currency> = {};
 
@@ -137,3 +137,17 @@ export function lineTotal(line: { unit_price_minor: number; quantity: number; di
 export function plural(amount: number, noun: string): string {
     return `${count(amount)} ${noun}${amount === 1 ? '' : 's'}`;
 }
+
+export const fieldKindLabels: Record<FieldKind, string> = {
+    text: 'Short text',
+    long_text: 'Long text',
+    number: 'Number',
+    money: 'Amount',
+    date: 'Date',
+    boolean: 'Yes or no',
+    choice: 'One choice',
+    multi_choice: 'Several choices',
+    url: 'Web address',
+    email: 'Email',
+    phone: 'Phone',
+};

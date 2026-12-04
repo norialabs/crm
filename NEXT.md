@@ -185,9 +185,13 @@ check them against a real event. Voice notes sent on WhatsApp are not transcribe
 
 ### 6. Custom objects
 
-A workspace defines its own record types (whatever its business deals in) with fields, a list,
-a record page, links to deals, contacts and organizations, search, import, the API, MCP and agent
-tools. No vocabulary in the schema: the types are workspace data.
+Done: Settings, Records lets a manager define the workspace's own kinds of records (one and several
+names), each with its own custom fields. Each kind gets a list in the sidebar under Records, search,
+a record page with owner, links to an organization, contact or deal, notes, custom fields, tags,
+files and history, deletion with Undo and Settings, Deleted, and the `list_records`,
+`create_record` and `update_record` tools for Ask, agents and MCP (field values by label). The
+schema keeps kinds as workspace data: `object_types`, `objects`, and `object_id` beside the other
+record parents. Still to add: tasks and notes logged on a custom record, imports and the REST API.
 
 ### 7. Reports you ask for, and a report builder
 

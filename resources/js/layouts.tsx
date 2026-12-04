@@ -2,6 +2,7 @@ import { Link, router, usePage } from '@inertiajs/react';
 import {
     BadgePercent,
     Bell,
+    Boxes,
     Building2,
     CalendarClock,
     ArrowLeftRight,
@@ -85,6 +86,20 @@ const navigation = [
         ],
     },
 ];
+
+function useNavigation() {
+    const { object_types } = useShared();
+    const kinds = object_types ?? [];
+    if (kinds.length === 0) return navigation;
+    const records = {
+        group: 'Records',
+        partners: false,
+        items: kinds.map((kind) => ({ label: kind.plural, path: `/objects?type=${kind.key}`, icon: Boxes })),
+    };
+    const at = navigation.findIndex((section) => section.group === 'Customers') + 1;
+
+    return [...navigation.slice(0, at), records, ...navigation.slice(at)];
+}
 
 export function useShared(): SharedProps {
     return usePage().props as unknown as SharedProps;
@@ -192,7 +207,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
 
     const current = url.split('?')[0] ?? '';
 
+    const sections = useNavigation();
     const isActive = (path: string) => {
+        if (path.includes('?')) return url === path || url.startsWith(`${path}&`);
         if (path === '') return current === '/' || current === '';
         if (path === '/settings') return current.startsWith('/settings');
         return current === path || current.startsWith(`${path}/`);
@@ -210,7 +227,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <AskButton />
             </div>
             <nav className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
-                {navigation
+                {sections
                     .filter((section) => !section.partners || tenant.partners)
                     .map((section) => (
                         <div key={section.group ?? 'main'} className="space-y-0.5">
@@ -498,6 +515,7 @@ function MobileNav({
     counts: Record<string, number>;
 }) {
     const { auth, tenant, seats } = useShared();
+    const sections = useNavigation();
     const [open, setOpen] = useState<'menu' | 'add' | 'workspaces' | null>(null);
     const close = useCallback(() => setOpen(null), []);
 
@@ -601,7 +619,7 @@ function MobileNav({
                         <div className="flex-1 overflow-y-auto px-3 py-3">
                             <p className="eyebrow px-2 pb-1.5">Workspace</p>
                             <WorkspaceList seats={seats} slug={tenant.slug} />
-                            {navigation
+                            {sections
                                 .filter((group) => !group.partners || partners)
                                 .map((group) => (
                                     <div key={group.group ?? 'main'} className="mt-4">
@@ -1426,6 +1444,7 @@ export function SettingsTabs({ current }: { current: string }) {
         { key: 'workspace', label: 'Workspace and team', href: '/settings' },
         { key: 'pipelines', label: 'Pipelines', href: '/settings/pipelines' },
         { key: 'fields', label: 'Fields and tags', href: '/settings/fields' },
+        { key: 'objects', label: 'Records', href: '/settings/objects' },
         { key: 'access', label: 'Access and integrations', href: '/settings/access' },
         { key: 'agents', label: 'Agents', href: '/settings/agents' },
         { key: 'imports', label: 'Imports', href: '/settings/imports' },

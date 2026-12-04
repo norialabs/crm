@@ -500,9 +500,53 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX data_requests_workspace_id_completed_at_index ON data_requests (workspace_id, completed_at)`,
 		`CREATE INDEX data_requests_workspace_id_contact_id_index ON data_requests (workspace_id, contact_id)`,
 		`CREATE INDEX data_requests_workspace_id_handler_id_index ON data_requests (workspace_id, handler_id)`,
+		`CREATE TABLE object_types (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        key varchar(64) NOT NULL,
+        singular varchar(64) NOT NULL,
+        plural varchar(64) NOT NULL,
+        position integer NOT NULL DEFAULT 0,
+        archived_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT object_types_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE UNIQUE INDEX object_types_workspace_id_key_unique ON object_types (workspace_id, key)`,
+		`CREATE TABLE objects (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        object_type_id uuid NOT NULL,
+        name varchar(256) NOT NULL,
+        owner_id uuid,
+        organization_id uuid,
+        contact_id uuid,
+        deal_id uuid,
+        notes text,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT objects_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT objects_object_type_id_foreign FOREIGN KEY (workspace_id, object_type_id)
+            REFERENCES object_types (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT objects_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id),
+        CONSTRAINT objects_organization_id_foreign FOREIGN KEY (workspace_id, organization_id)
+            REFERENCES organizations (workspace_id, id) ON DELETE SET NULL (organization_id),
+        CONSTRAINT objects_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
+            REFERENCES contacts (workspace_id, id) ON DELETE SET NULL (contact_id),
+        CONSTRAINT objects_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
+            REFERENCES deals (workspace_id, id) ON DELETE SET NULL (deal_id)
+    )`,
+		`CREATE INDEX objects_workspace_id_object_type_id_index ON objects (workspace_id, object_type_id, created_at)`,
+		`CREATE INDEX objects_workspace_id_owner_id_index ON objects (workspace_id, owner_id)`,
+		`CREATE INDEX objects_workspace_id_organization_id_index ON objects (workspace_id, organization_id)`,
+		`CREATE INDEX objects_workspace_id_contact_id_index ON objects (workspace_id, contact_id)`,
+		`CREATE INDEX objects_workspace_id_deal_id_index ON objects (workspace_id, deal_id)`,
+		`CREATE POLICY objects_visible ON objects AS RESTRICTIVE FOR SELECT USING (app_can_see(owner_id))`,
 	},
 		"products", "organizations", "partners", "contacts", "partner_products", "pipelines", "pipeline_stages",
 		"deals", "deal_products", "deal_stage_changes", "commissions", "activities", "quotes", "quote_lines", "quotas",
-		"portal_users", "deal_registrations", "contact_consents", "data_requests",
+		"portal_users", "deal_registrations", "contact_consents", "data_requests", "object_types", "objects",
 	)
 }

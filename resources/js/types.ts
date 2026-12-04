@@ -51,6 +51,7 @@ export interface SharedProps {
     seats: Seat[];
     unread?: number;
     suggestions?: number;
+    object_types?: ObjectType[];
     errors: Record<string, string>;
     [key: string]: unknown;
 }
@@ -292,7 +293,7 @@ export interface PartnerFigures {
     paid_commission_minor: number;
 }
 
-export type Entity = 'deal' | 'organization' | 'contact' | 'partner';
+export type Entity = 'deal' | 'organization' | 'contact' | 'partner' | 'object';
 export type FieldKind =
     | 'text'
     | 'long_text'
@@ -508,4 +509,29 @@ export interface MailboxConnection {
     last_error: string | null;
     mail_synced_until: Instant | null;
     calendar_synced_at: Instant | null;
+}
+
+export interface ObjectType {
+    id: Uuid;
+    key: string;
+    singular: string;
+    plural: string;
+}
+
+export interface ObjectRecord {
+    id: Uuid;
+    object_type_id: Uuid;
+    name: string;
+    owner_id: Uuid | null;
+    organization_id: Uuid | null;
+    contact_id: Uuid | null;
+    deal_id: Uuid | null;
+    notes: string | null;
+    created_at: Instant;
+    updated_at: Instant;
+    type?: ObjectType;
+    owner?: User;
+    organization?: { id: Uuid; name: string };
+    contact?: { id: Uuid; first_name: string; last_name: string | null };
+    deal?: { id: Uuid; title: string };
 }

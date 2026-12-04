@@ -3,6 +3,7 @@ import { Archive, Copy, ExternalLink, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react';
 import { TagChip } from '@/components/records';
 import { Button, Dialog, Empty, Field, Input, PageHeader, Panel, RowActions, Select, Textarea } from '@/components/ui';
+import { fieldKindLabels } from '@/lib/format';
 import { SettingsTabs, useShared, useTenant } from '@/layouts';
 import type { CustomField, Entity, FieldKind, Tag } from '@/types';
 
@@ -20,20 +21,6 @@ const entities: Array<{ value: Entity; label: string }> = [
     { value: 'contact', label: 'Contacts' },
     { value: 'partner', label: 'Partners' },
 ];
-
-const kindLabels: Record<FieldKind, string> = {
-    text: 'Short text',
-    long_text: 'Long text',
-    number: 'Number',
-    money: 'Amount',
-    date: 'Date',
-    boolean: 'Yes or no',
-    choice: 'One choice',
-    multi_choice: 'Several choices',
-    url: 'Web address',
-    email: 'Email',
-    phone: 'Phone',
-};
 
 export default function FieldsSettings({ fields, tags, kinds, colors, can_manage }: Props) {
     const tenant = useTenant();
@@ -85,7 +72,7 @@ export default function FieldsSettings({ fields, tags, kinds, colors, can_manage
                                                     <div className="min-w-0 flex-1">
                                                         <p className="text-sm font-medium">{field.label}</p>
                                                         <p className="text-xs text-muted-foreground">
-                                                            {kindLabels[field.kind]}
+                                                            {fieldKindLabels[field.kind]}
                                                             {field.options &&
                                                                 field.options.length > 0 &&
                                                                 `: ${field.options.map((option) => option.label).join(', ')}`}
@@ -273,7 +260,7 @@ function FieldForm({
                 <Select value={kind} disabled={!!field} onChange={(event) => setKind(event.target.value as FieldKind)}>
                     {kinds.map((option) => (
                         <option key={option} value={option}>
-                            {kindLabels[option]}
+                            {fieldKindLabels[option]}
                         </option>
                     ))}
                 </Select>

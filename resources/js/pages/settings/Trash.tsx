@@ -5,7 +5,16 @@ import { ActionsTd, ActionsTh, Badge, Empty, PageHeader, Panel, RowActions, Tabl
 import { dateTime } from '@/lib/format';
 import { SettingsTabs, useTenant } from '@/layouts';
 
-type TrashedEntity = 'deal' | 'organization' | 'contact' | 'partner' | 'activity' | 'team' | 'automation' | 'sequence';
+type TrashedEntity =
+    | 'deal'
+    | 'organization'
+    | 'contact'
+    | 'partner'
+    | 'activity'
+    | 'team'
+    | 'automation'
+    | 'sequence'
+    | 'object';
 
 interface Trashed {
     entity: TrashedEntity;
@@ -24,6 +33,7 @@ const entityLabels: Record<TrashedEntity, string> = {
     team: 'Team',
     automation: 'Automation',
     sequence: 'Sequence',
+    object: 'Record',
 };
 
 export default function Trash({ trashed, everyone }: { trashed: Trashed[]; everyone: boolean }) {

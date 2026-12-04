@@ -98,17 +98,20 @@ func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		return extras, err
 	}
 
-	extras.Messages, err = model.Query[models.Message]().
-		With("user").
-		WhereEq("workspace_id", tenant.WorkspaceID).
-		WhereEq(entity.Column(), id).
-		Scope(models.LiveMessages).
-		OrderByDesc("sent_at").
-		OrderByDesc("id").
-		Limit(100).
-		Get(ctx)
-	if err != nil {
-		return extras, err
+	extras.Messages = []models.Message{}
+	if entity.Linkable() {
+		extras.Messages, err = model.Query[models.Message]().
+			With("user").
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq(entity.Column(), id).
+			Scope(models.LiveMessages).
+			OrderByDesc("sent_at").
+			OrderByDesc("id").
+			Limit(100).
+			Get(ctx)
+		if err != nil {
+			return extras, err
+		}
 	}
 
 	for kind, into := range map[string]**models.Insight{"summary": &extras.Summary, "health": &extras.Health} {
@@ -332,16 +335,39 @@ func LoadList(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, 
 }
 
 func ActiveFields(ctx context.Context, tenant tenancy.Tenant, entity models.Entity) ([]models.CustomField, error) {
-	return model.Query[models.CustomField]().
+	return activeFields(ctx, tenant, entity, nil)
+}
+
+func ObjectFields(ctx context.Context, tenant tenancy.Tenant, typeID uuid.UUID) ([]models.CustomField, error) {
+	return activeFields(ctx, tenant, models.EntityObject, &typeID)
+}
+
+func activeFields(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, typeID *uuid.UUID) ([]models.CustomField, error) {
+	query := model.Query[models.CustomField]().
 		WithQuery("options", func(q *model.Builder[models.CustomFieldOption]) *model.Builder[models.CustomFieldOption] {
 			return q.Scope(models.ActiveOptions).OrderBy("position").OrderBy("id")
 		}).
 		WhereEq("workspace_id", tenant.WorkspaceID).
-		WhereEq("entity", entity).
-		Scope(models.ActiveFields).
-		OrderBy("position").
-		OrderBy("id").
-		Get(ctx)
+		WhereEq("entity", entity)
+	if typeID != nil {
+		query = query.WhereEq("object_type_id", *typeID)
+	} else {
+		query = query.WhereNull("object_type_id")
+	}
+
+	return query.Scope(models.ActiveFields).OrderBy("position").OrderBy("id").Get(ctx)
+}
+
+func fieldsFor(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) ([]models.CustomField, error) {
+	if entity != models.EntityObject {
+		return ActiveFields(ctx, tenant, entity)
+	}
+	typeID, err := db.SelectOne[uuid.UUID](ctx, "SELECT object_type_id FROM objects WHERE workspace_id = ? AND id = ?", tenant.WorkspaceID, id)
+	if err != nil {
+		return nil, err
+	}
+
+	return ObjectFields(ctx, tenant, typeID)
 }
 
 func ShowFields(r *web.Request) *web.Response {
@@ -386,15 +412,16 @@ func ShowFields(r *web.Request) *web.Response {
 }
 
 type NewField struct {
-	Entity  models.Entity    `json:"entity"`
-	Label   string           `json:"label"`
-	Kind    models.FieldKind `json:"kind"`
-	Options []string         `json:"options"`
+	Entity       models.Entity    `json:"entity"`
+	ObjectTypeID *uuid.UUID       `json:"object_type_id"`
+	Label        string           `json:"label"`
+	Kind         models.FieldKind `json:"kind"`
+	Options      []string         `json:"options"`
 }
 
 func (f *NewField) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Entity, rule.Required, rule.In(models.EntityDeal, models.EntityOrganization, models.EntityContact, models.EntityPartner)),
+		rule.Field(&f.Entity, rule.Required, rule.In(models.EntityDeal, models.EntityOrganization, models.EntityContact, models.EntityPartner, models.EntityObject)),
 		rule.Field(&f.Label, rule.Required, rule.Max(128)),
 		rule.Field(&f.Kind, rule.Required, rule.In(models.FieldKinds...)),
 		rule.Field(&f.Options, rule.Max(100), rule.Each(rule.Max(128))),
@@ -422,7 +449,21 @@ func CreateField(ctx context.Context, tenant tenancy.Tenant, form NewField) erro
 	}
 
 	return tenant.Scope(ctx, func(ctx context.Context) error {
-		key, err := freeKey(ctx, tenant, form.Entity, form.Label)
+		if form.Entity == models.EntityObject {
+			if form.ObjectTypeID == nil {
+				return lookups.Invalid("object_type_id", "Pick which kind of record this field is for.")
+			}
+			exists, err := model.Query[models.ObjectType]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", *form.ObjectTypeID).Exists(ctx)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return lookups.Invalid("object_type_id", "That kind of record is not in this workspace.")
+			}
+		} else {
+			form.ObjectTypeID = nil
+		}
+		key, err := freeKey(ctx, tenant, form.Entity, form.ObjectTypeID, form.Label)
 		if err != nil {
 			return err
 		}
@@ -437,6 +478,7 @@ func CreateField(ctx context.Context, tenant tenancy.Tenant, form NewField) erro
 
 		field := models.CustomField{
 			WorkspaceID: tenant.WorkspaceID,
+			ObjectType:  form.ObjectTypeID,
 			Entity:      form.Entity,
 			Key:         key,
 			Label:       strings.TrimSpace(form.Label),
@@ -605,7 +647,7 @@ func UpdateValues(r *web.Request) *web.Response {
 }
 
 func SaveValues(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, submitted map[string][]string) error {
-	fields, err := ActiveFields(ctx, tenant, entity)
+	fields, err := fieldsFor(ctx, tenant, entity, id)
 	if err != nil {
 		return err
 	}
@@ -882,6 +924,7 @@ func SetTags(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, i
 			OrganizationID: link.OrganizationID,
 			ContactID:      link.ContactID,
 			PartnerID:      link.PartnerID,
+			ObjectID:       link.ObjectID,
 		}
 		if err := model.Create(ctx, &tagging); err != nil {
 			return err
@@ -939,6 +982,7 @@ func StoreAttachment(r *web.Request) *web.Response {
 			OrganizationID: link.OrganizationID,
 			ContactID:      link.ContactID,
 			PartnerID:      link.PartnerID,
+			ObjectID:       link.ObjectID,
 			FileName:       clipName(form.File.Name),
 			ContentType:    form.File.ContentType(),
 			SizeBytes:      form.File.Size,
@@ -1095,11 +1139,16 @@ func Find(ctx context.Context, tenant tenancy.Tenant, text string, limit int) ([
             UNION ALL
             SELECT 'activity', id, subject, kind, word_similarity(?, subject)
             FROM activities WHERE workspace_id = ? AND deleted_at IS NULL AND subject ILIKE ?
+            UNION ALL
+            SELECT 'object', o.id, o.name, t.singular, word_similarity(?, o.name)
+            FROM objects o JOIN object_types t ON t.workspace_id = o.workspace_id AND t.id = o.object_type_id AND t.archived_at IS NULL
+            WHERE o.workspace_id = ? AND o.deleted_at IS NULL AND o.name ILIKE ?
         ) found ORDER BY score DESC, title, id LIMIT ?`,
 		text, tenant.WorkspaceID, pattern,
 		text, tenant.WorkspaceID, pattern,
 		text, tenant.WorkspaceID, pattern,
 		text, tenant.WorkspaceID, tenant.Partners, pattern,
+		text, tenant.WorkspaceID, pattern,
 		text, tenant.WorkspaceID, pattern,
 		text, tenant.WorkspaceID, pattern,
 		limit)
@@ -1514,7 +1563,7 @@ func recordParams(r *web.Request) (models.Entity, uuid.UUID, error) {
 	if err != nil {
 		return entity, uuid.UUID{}, err
 	}
-	if !entity.Linkable() || !tenant.Offers(entity) {
+	if !entity.Attachable() || !tenant.Offers(entity) {
 		return entity, uuid.UUID{}, &web.Error{Status: http.StatusNotFound}
 	}
 
@@ -1524,7 +1573,7 @@ func recordParams(r *web.Request) (models.Entity, uuid.UUID, error) {
 }
 
 func ensureRecord(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) error {
-	if !entity.Linkable() {
+	if !entity.Attachable() {
 		return &web.Error{Status: http.StatusNotFound}
 	}
 
@@ -1542,7 +1591,7 @@ func ensureRecord(ctx context.Context, tenant tenancy.Tenant, entity models.Enti
 }
 
 func fieldEntries(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) ([]FieldEntry, error) {
-	fields, err := ActiveFields(ctx, tenant, entity)
+	fields, err := fieldsFor(ctx, tenant, entity, id)
 	if err != nil || len(fields) == 0 {
 		return []FieldEntry{}, err
 	}
@@ -1632,6 +1681,7 @@ func parseValues(tenant tenancy.Tenant, field models.CustomField, entity models.
 		OrganizationID: link.OrganizationID,
 		ContactID:      link.ContactID,
 		PartnerID:      link.PartnerID,
+		ObjectID:       link.ObjectID,
 	}
 
 	rows := make([]models.CustomFieldValue, 0, len(cleaned))
@@ -1795,7 +1845,7 @@ func cleanOptions(options []string) []string {
 
 var keyCleaner = regexp.MustCompile(`[^a-z0-9]+`)
 
-func freeKey(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, label string) (string, error) {
+func freeKey(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, typeID *uuid.UUID, label string) (string, error) {
 	base := strings.Trim(keyCleaner.ReplaceAllString(strings.ToLower(label), "_"), "_")
 	if base == "" {
 		base = "field"
@@ -1809,11 +1859,16 @@ func freeKey(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, l
 		if attempt > 1 {
 			key = fmt.Sprintf("%s_%d", base, attempt)
 		}
-		taken, err := model.Query[models.CustomField]().
+		query := model.Query[models.CustomField]().
 			WhereEq("workspace_id", tenant.WorkspaceID).
 			WhereEq("entity", entity).
-			WhereEq("key", key).
-			Exists(ctx)
+			WhereEq("key", key)
+		if typeID != nil {
+			query = query.WhereEq("object_type_id", *typeID)
+		} else {
+			query = query.WhereNull("object_type_id")
+		}
+		taken, err := query.Exists(ctx)
 		if err != nil {
 			return "", err
 		}

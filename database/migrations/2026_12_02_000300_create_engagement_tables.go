@@ -5,22 +5,23 @@ import "context"
 const recordParents = `deal_id uuid,
         organization_id uuid,
         contact_id uuid,
-        partner_id uuid`
+        partner_id uuid,
+        object_id uuid`
 
 func recordParentKeys(table, onDelete string) string {
 	keys := ""
-	for _, parent := range []string{"deal", "organization", "contact", "partner"} {
+	for _, parent := range []string{"deal", "organization", "contact", "partner", "object"} {
 		keys += `CONSTRAINT ` + table + `_` + parent + `_id_foreign FOREIGN KEY (workspace_id, ` + parent + `_id)
             REFERENCES ` + parent + `s (workspace_id, id) ON DELETE ` + onDelete + `,
         `
 	}
 
-	return keys + `CONSTRAINT ` + table + `_one_record CHECK (num_nonnulls(deal_id, organization_id, contact_id, partner_id) = 1)`
+	return keys + `CONSTRAINT ` + table + `_one_record CHECK (num_nonnulls(deal_id, organization_id, contact_id, partner_id, object_id) = 1)`
 }
 
 func recordParentIndexes(table string) []string {
 	indexes := make([]string, 0, 4)
-	for _, parent := range []string{"deal", "organization", "contact", "partner"} {
+	for _, parent := range []string{"deal", "organization", "contact", "partner", "object"} {
 		indexes = append(indexes, `CREATE INDEX `+table+`_workspace_id_`+parent+`_id_index ON `+table+` (workspace_id, `+parent+`_id)`)
 	}
 
@@ -60,6 +61,7 @@ func createEngagementTables(ctx context.Context) error {
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
         entity varchar(16) NOT NULL,
+        object_type_id uuid,
         key varchar(64) NOT NULL,
         label varchar(128) NOT NULL,
         kind varchar(16) NOT NULL,
@@ -67,9 +69,12 @@ func createEngagementTables(ctx context.Context) error {
         archived_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
-        CONSTRAINT custom_fields_workspace_id_id_unique UNIQUE (workspace_id, id)
+        CONSTRAINT custom_fields_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT custom_fields_object_type_id_foreign FOREIGN KEY (workspace_id, object_type_id)
+            REFERENCES object_types (workspace_id, id) ON DELETE RESTRICT
     )`,
-		`CREATE UNIQUE INDEX custom_fields_workspace_id_entity_key_unique ON custom_fields (workspace_id, entity, key)`,
+		`CREATE UNIQUE INDEX custom_fields_workspace_id_entity_key_unique ON custom_fields (workspace_id, entity, object_type_id, key) NULLS NOT DISTINCT`,
+		`CREATE INDEX custom_fields_workspace_id_object_type_id_index ON custom_fields (workspace_id, object_type_id)`,
 		`CREATE TABLE custom_field_options (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -415,7 +420,7 @@ func createEngagementTables(ctx context.Context) error {
         ` + recordParentKeys("ai_insights", "CASCADE") + `
     )`,
 		`CREATE UNIQUE INDEX ai_insights_record_kind_unique ON ai_insights
-        (workspace_id, kind, coalesce(deal_id, organization_id, contact_id, partner_id))`,
+        (workspace_id, kind, coalesce(deal_id, organization_id, contact_id, partner_id, object_id))`,
 		`CREATE INDEX ai_insights_workspace_id_requester_id_index ON ai_insights (workspace_id, requester_id)`,
 		`CREATE TABLE agents (
         id uuid PRIMARY KEY DEFAULT uuidv7(),

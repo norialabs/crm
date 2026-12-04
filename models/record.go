@@ -29,6 +29,7 @@ const (
 	EntityTeam         Entity = "team"
 	EntityAutomation   Entity = "automation"
 	EntitySequence     Entity = "sequence"
+	EntityObject       Entity = "object"
 )
 
 var LinkableEntities = []Entity{EntityDeal, EntityOrganization, EntityContact, EntityPartner}
@@ -41,6 +42,10 @@ func (e Entity) Linkable() bool {
 	}
 
 	return false
+}
+
+func (e Entity) Attachable() bool {
+	return e.Linkable() || e == EntityObject
 }
 
 func (e Entity) Column() string {
@@ -63,6 +68,7 @@ type RecordLink struct {
 	OrganizationID *uuid.UUID `json:"organization_id"`
 	ContactID      *uuid.UUID `json:"contact_id"`
 	PartnerID      *uuid.UUID `json:"partner_id"`
+	ObjectID       *uuid.UUID `json:"object_id"`
 }
 
 func LinkTo(entity Entity, id uuid.UUID) RecordLink {
@@ -76,6 +82,8 @@ func LinkTo(entity Entity, id uuid.UUID) RecordLink {
 		link.ContactID = &id
 	case EntityPartner:
 		link.PartnerID = &id
+	case EntityObject:
+		link.ObjectID = &id
 	}
 
 	return link
@@ -133,6 +141,7 @@ type CustomField struct {
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Entity      Entity     `json:"entity"`
+	ObjectType  *uuid.UUID `json:"object_type_id" db:"object_type_id"`
 	Key         string     `json:"key"`
 	Label       string     `json:"label"`
 	Kind        FieldKind  `json:"kind"`
@@ -171,6 +180,7 @@ type CustomFieldValue struct {
 	OrganizationID *uuid.UUID       `json:"organization_id"`
 	ContactID      *uuid.UUID       `json:"contact_id"`
 	PartnerID      *uuid.UUID       `json:"partner_id"`
+	ObjectID       *uuid.UUID       `json:"object_id"`
 	TextValue      *string          `json:"text_value"`
 	NumberValue    *numeric.Decimal `json:"number_value"`
 	MinorValue     *int64           `json:"minor_value"`
@@ -205,6 +215,7 @@ type Tagging struct {
 	OrganizationID *uuid.UUID `json:"organization_id"`
 	ContactID      *uuid.UUID `json:"contact_id"`
 	PartnerID      *uuid.UUID `json:"partner_id"`
+	ObjectID       *uuid.UUID `json:"object_id"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 
@@ -230,6 +241,7 @@ type Attachment struct {
 	OrganizationID *uuid.UUID `json:"organization_id"`
 	ContactID      *uuid.UUID `json:"contact_id"`
 	PartnerID      *uuid.UUID `json:"partner_id"`
+	ObjectID       *uuid.UUID `json:"object_id"`
 	FileName       string     `json:"file_name"`
 	ContentType    string     `json:"content_type"`
 	SizeBytes      int64      `json:"size_bytes"`
@@ -253,6 +265,7 @@ type Insight struct {
 	OrganizationID *uuid.UUID `json:"organization_id"`
 	ContactID      *uuid.UUID `json:"contact_id"`
 	PartnerID      *uuid.UUID `json:"partner_id"`
+	ObjectID       *uuid.UUID `json:"object_id"`
 	Kind           string     `json:"kind"`
 	Content        string     `json:"content"`
 	Model          string     `json:"model"`
@@ -420,4 +433,45 @@ type AgentRun struct {
 	FinishedAt  time.Time  `json:"finished_at"`
 
 	User *User `json:"user,omitzero" model:"belongs_to,foreign_key=user_id"`
+}
+
+type ObjectType struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Key         string     `json:"key"`
+	Singular    string     `json:"singular"`
+	Plural      string     `json:"plural"`
+	Position    int32      `json:"position" db:",default"`
+	ArchivedAt  *time.Time `json:"archived_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+func ActiveObjectTypes(q *model.Builder[ObjectType]) *model.Builder[ObjectType] {
+	return q.WhereNull("archived_at")
+}
+
+type Object struct {
+	ID             uuid.UUID  `json:"id"`
+	WorkspaceID    uuid.UUID  `json:"workspace_id"`
+	ObjectTypeID   uuid.UUID  `json:"object_type_id"`
+	Name           string     `json:"name"`
+	OwnerID        *uuid.UUID `json:"owner_id"`
+	OrganizationID *uuid.UUID `json:"organization_id"`
+	ContactID      *uuid.UUID `json:"contact_id"`
+	DealID         *uuid.UUID `json:"deal_id"`
+	Notes          *string    `json:"notes"`
+	DeletedAt      *time.Time `json:"deleted_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+
+	Type         *ObjectType   `json:"type,omitzero" model:"belongs_to,foreign_key=object_type_id"`
+	Owner        *User         `json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`
+	Organization *Organization `json:"organization,omitzero" model:"belongs_to"`
+	Contact      *Contact      `json:"contact,omitzero" model:"belongs_to"`
+	Deal         *Deal         `json:"deal,omitzero" model:"belongs_to"`
+}
+
+func LiveObjects(q *model.Builder[Object]) *model.Builder[Object] {
+	return q.WhereNull("deleted_at")
 }

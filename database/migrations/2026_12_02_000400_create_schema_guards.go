@@ -31,6 +31,7 @@ var searchIndexes = map[string]string{
 	"products":      `name || ' ' || code`,
 	"activities":    `subject`,
 	"messages":      `coalesce(subject, '') || ' ' || coalesce(snippet, '')`,
+	"objects":       `name`,
 }
 
 func createSchemaGuards(ctx context.Context) error {

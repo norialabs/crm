@@ -1,4 +1,4 @@
-import { Link, router, usePage } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     AlarmClock,
     ArrowLeftRight,
@@ -76,6 +76,8 @@ import type {
     ListExtras,
     Lookups,
     Message,
+    ObjectRecord,
+    ObjectType,
     RecordEvent,
     RecordLink,
     SavedView,
@@ -420,7 +422,10 @@ export function DetailsPanel({ entity, id, fields }: { entity: Entity; id: strin
             <Panel title="Details">
                 <p className="text-sm text-muted-foreground">
                     Track what matters to your business with{' '}
-                    <Link href={'/settings/fields'} className="text-primary hover:underline">
+                    <Link
+                        href={entity === 'object' ? '/settings/objects' : '/settings/fields'}
+                        className="text-primary hover:underline"
+                    >
                         custom fields
                     </Link>
                     .
@@ -1998,4 +2003,84 @@ export function contactActions(contact: Contact, edit?: () => void): MaybeAction
             },
         },
     ];
+}
+
+export function ObjectForm({
+    type,
+    object,
+    lookups,
+    onDone,
+}: {
+    type: ObjectType;
+    object?: ObjectRecord;
+    lookups: Lookups;
+    onDone: () => void;
+}) {
+    const form = useForm({
+        object_type_id: type.id,
+        name: object?.name ?? '',
+        owner_id: object?.owner_id ?? null,
+        organization_id: object?.organization_id ?? null,
+        contact_id: object?.contact_id ?? null,
+        deal_id: object?.deal_id ?? null,
+        notes: object?.notes ?? '',
+    });
+
+    return (
+        <form
+            className="grid gap-3"
+            onSubmit={(event) => {
+                event.preventDefault();
+                const options = { preserveScroll: true, onSuccess: onDone };
+                if (object) form.put(`/objects/${object.id}`, options);
+                else form.post('/objects', options);
+            }}
+        >
+            <Field label="Name" error={form.errors.name}>
+                <Input
+                    value={form.data.name}
+                    placeholder={`Which ${type.singular.toLowerCase()}`}
+                    onChange={(event) => form.setData('name', event.target.value)}
+                />
+            </Field>
+            <Field label="Owner" error={form.errors.owner_id}>
+                <Combobox
+                    choices={lookups.members}
+                    value={form.data.owner_id}
+                    placeholder="You"
+                    onChange={(value) => form.setData('owner_id', value)}
+                />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Organization" error={form.errors.organization_id}>
+                    <Combobox
+                        choices={lookups.organizations}
+                        value={form.data.organization_id}
+                        onChange={(value) => form.setData('organization_id', value)}
+                    />
+                </Field>
+                <Field label="Contact" error={form.errors.contact_id}>
+                    <Combobox
+                        choices={lookups.contacts}
+                        value={form.data.contact_id}
+                        onChange={(value) => form.setData('contact_id', value)}
+                    />
+                </Field>
+            </div>
+            <Field label="Notes" error={form.errors.notes}>
+                <Textarea
+                    rows={4}
+                    value={form.data.notes}
+                    placeholder="Anything worth knowing"
+                    onChange={(event) => form.setData('notes', event.target.value)}
+                />
+            </Field>
+            {form.errors.object_type_id && <p className="text-xs text-destructive">{form.errors.object_type_id}</p>}
+            <div className="flex justify-end">
+                <Button type="submit" tone="primary" loading={form.processing}>
+                    Save
+                </Button>
+            </div>
+        </form>
+    );
 }

@@ -27,6 +27,7 @@ import (
 	"app/handlers/forecast"
 	"app/handlers/lookups"
 	"app/handlers/messages"
+	"app/handlers/objects"
 	"app/handlers/partners"
 	"app/handlers/products"
 	"app/handlers/quotes"
@@ -157,6 +158,19 @@ var all = []Tool{
 		})},
 	{Name: "enrich_organization", Title: "Fill in an organization from its website", Effect: Change, Description: "Read the organization's own website and fill in its empty city, country, phone, email and a short description.",
 		InputSchema: object([]string{"organization_id"}, map[string]any{"organization_id": text("")})},
+	{Name: "list_records", Title: "List custom records", Description: "List the workspace's own kinds of records, or the records of one kind, optionally matching words. Without a kind it lists the kinds there are.",
+		InputSchema: object(nil, map[string]any{"kind": text("A kind of record by its name, such as the plural shown in the CRM"), "query": text("Words to look for in names and notes")})},
+	{Name: "create_record", Title: "Create a custom record", Effect: Change, Description: "Add a record of one of the workspace's own kinds, optionally linked to an organization, contact or deal, with custom field values by field label.",
+		InputSchema: object([]string{"kind", "name"}, map[string]any{
+			"kind": text("The kind of record, from list_records"), "name": text(""), "notes": text(""),
+			"organization_id": text(""), "contact_id": text(""), "deal_id": text(""),
+			"fields": map[string]any{"type": "object", "description": "Custom field values keyed by field label", "additionalProperties": map[string]any{"type": "string"}},
+		})},
+	{Name: "update_record", Title: "Change a custom record", Effect: Change, Description: "Change a custom record's name, notes, links or custom field values; only what you send changes.",
+		InputSchema: object([]string{"record_id"}, map[string]any{
+			"record_id": text(""), "name": text(""), "notes": text(""), "organization_id": text(""), "contact_id": text(""), "deal_id": text(""),
+			"fields": map[string]any{"type": "object", "description": "Custom field values keyed by field label", "additionalProperties": map[string]any{"type": "string"}},
+		})},
 	{Name: "log_activity", Title: "Log an activity", Effect: Change, Description: "Record a note, call, meeting or email on a deal, organization, contact or partner.",
 		InputSchema: object([]string{"kind", "subject", "entity", "id"}, map[string]any{
 			"kind": choice("", "note", "call", "meeting", "email"), "subject": text(""), "body": text(""),
@@ -409,6 +423,17 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		filled, err := assistant.EnrichOrganization(ctx, tenant, input.OrganizationID)
 		return map[string]any{"id": input.OrganizationID, "filled": filled, "path": tenant.Path("/organizations/" + input.OrganizationID.String())}, err
+	case "list_records":
+		var input struct {
+			Kind  string `json:"kind"`
+			Query string `json:"query"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		return listRecords(ctx, tenant, input.Kind, input.Query)
+	case "create_record", "update_record":
+		return saveRecord(ctx, tenant, name == "create_record", arguments)
 	case "log_activity", "create_task":
 		var input struct {
 			Kind    models.ActivityKind `json:"kind"`
@@ -631,6 +656,147 @@ func withoutCommas(arguments json.RawMessage, key string) json.RawMessage {
 	}
 
 	return cleaned
+}
+
+func kindNamed(ctx context.Context, tenant tenancy.Tenant, name string) (models.ObjectType, error) {
+	kinds, err := model.Query[models.ObjectType]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.ActiveObjectTypes).Get(ctx)
+	if err != nil {
+		return models.ObjectType{}, err
+	}
+	var names []string
+	for _, kind := range kinds {
+		for _, candidate := range []string{kind.Key, kind.Singular, kind.Plural} {
+			if strings.EqualFold(strings.TrimSpace(name), candidate) {
+				return kind, nil
+			}
+		}
+		names = append(names, kind.Plural)
+	}
+
+	return models.ObjectType{}, fmt.Errorf("there is no kind of record called %q; the kinds are: %s", name, strings.Join(names, ", "))
+}
+
+func listRecords(ctx context.Context, tenant tenancy.Tenant, kindName, query string) (any, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (any, error) {
+		if strings.TrimSpace(kindName) == "" {
+			kinds, err := model.Query[models.ObjectType]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.ActiveObjectTypes).OrderBy("position").Get(ctx)
+			if err != nil {
+				return nil, err
+			}
+			listed := make([]map[string]any, 0, len(kinds))
+			for _, kind := range kinds {
+				fields, err := records.ObjectFields(ctx, tenant, kind.ID)
+				if err != nil {
+					return nil, err
+				}
+				labels := make([]string, 0, len(fields))
+				for _, field := range fields {
+					labels = append(labels, field.Label)
+				}
+				listed = append(listed, map[string]any{"kind": kind.Plural, "singular": kind.Singular, "fields": labels})
+			}
+			return map[string]any{"kinds": listed}, nil
+		}
+
+		kind, err := kindNamed(ctx, tenant, kindName)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := model.Query[models.Object]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("object_type_id", kind.ID).
+			Scope(models.LiveObjects).
+			When(strings.TrimSpace(query) != "", lookups.MatchingEveryWord[models.Object](query, "objects.name", "objects.notes")).
+			OrderByDesc("updated_at").OrderByDesc("id").Limit(50).Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		listed := make([]map[string]any, 0, len(rows))
+		for _, row := range rows {
+			listed = append(listed, map[string]any{"id": row.ID, "name": row.Name, "kind": kind.Singular, "path": tenant.Path("/objects/" + row.ID.String())})
+		}
+		return listed, nil
+	})
+}
+
+func saveRecord(ctx context.Context, tenant tenancy.Tenant, creating bool, arguments json.RawMessage) (any, error) {
+	var input struct {
+		Kind           string            `json:"kind"`
+		RecordID       *uuid.UUID        `json:"record_id"`
+		Name           *string           `json:"name"`
+		Notes          *string           `json:"notes"`
+		OrganizationID *uuid.UUID        `json:"organization_id"`
+		ContactID      *uuid.UUID        `json:"contact_id"`
+		DealID         *uuid.UUID        `json:"deal_id"`
+		Fields         map[string]string `json:"fields"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(arguments))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		return nil, fmt.Errorf("the arguments don't fit this tool: %w", err)
+	}
+
+	var saved models.Object
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
+		var form objects.ObjectForm
+		if creating {
+			kind, err := kindNamed(ctx, tenant, input.Kind)
+			if err != nil {
+				return err
+			}
+			form = objects.ObjectForm{ObjectTypeID: kind.ID}
+		} else {
+			if input.RecordID == nil {
+				return errors.New("give the record_id")
+			}
+			current, err := objects.Find(ctx, tenant, *input.RecordID)
+			if err != nil {
+				return err
+			}
+			form = objects.ObjectForm{ObjectTypeID: current.ObjectTypeID, Name: current.Name, OwnerID: current.OwnerID,
+				OrganizationID: current.OrganizationID, ContactID: current.ContactID, DealID: current.DealID, Notes: current.Notes}
+		}
+		if input.Name != nil {
+			form.Name = *input.Name
+		}
+		for target, value := range map[**uuid.UUID]*uuid.UUID{&form.OrganizationID: input.OrganizationID, &form.ContactID: input.ContactID, &form.DealID: input.DealID} {
+			if value != nil {
+				*target = value
+			}
+		}
+		if input.Notes != nil {
+			form.Notes = input.Notes
+		}
+		if err := valid(ctx, &form); err != nil {
+			return err
+		}
+
+		var err error
+		if creating {
+			saved, err = objects.Create(ctx, tenant, form)
+		} else {
+			saved, err = objects.Edit(ctx, tenant, *input.RecordID, form)
+		}
+		if err != nil || len(input.Fields) == 0 {
+			return err
+		}
+
+		fields, err := records.ObjectFields(ctx, tenant, saved.ObjectTypeID)
+		if err != nil {
+			return err
+		}
+		submitted := map[string][]string{}
+		for label, value := range input.Fields {
+			index := slices.IndexFunc(fields, func(field models.CustomField) bool {
+				return strings.EqualFold(field.Label, label) || field.Key == label
+			})
+			if index < 0 {
+				return fmt.Errorf("there is no field called %q on this kind of record", label)
+			}
+			submitted[fields[index].ID.String()] = []string{value}
+		}
+		return records.SaveValues(ctx, tenant, models.EntityObject, saved.ID, submitted)
+	})
+
+	return map[string]any{"id": saved.ID, "name": saved.Name, "path": tenant.Path("/objects/" + saved.ID.String())}, err
 }
 
 func overlay(current map[string]any, arguments json.RawMessage, key string, into any) error {
