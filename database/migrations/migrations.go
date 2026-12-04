@@ -14,6 +14,7 @@ var All = []db.Migration{
 	{Name: "2026_12_02_000300_create_engagement_tables", Run: createEngagementTables},
 	{Name: "2026_12_02_000400_create_schema_guards", Run: createSchemaGuards},
 	{Name: "2026_12_04_000100_add_telegram_topics", Run: addTelegramTopics},
+	{Name: "2026_12_04_000200_add_text_alerts", Run: addTextAlerts},
 }
 
 func run(ctx context.Context, statements []string, protected ...string) error {

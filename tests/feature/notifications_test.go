@@ -1005,3 +1005,88 @@ func TestCrashAlertsGoToTheOpsTopic(t *testing.T) {
 		t.Fatalf("the ops message went to %s, want the ops topic 7", got)
 	}
 }
+
+func TestTextAlertsStayOffUntilTheWorkspaceAndThePersonTurnThemOn(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"REACH_KEY": "reach_test_key", "REACH_URL": "https://reach.example.com", "REACH_WHATSAPP_ALERT_TEMPLATE": "crm_alert",
+	}))
+	sent := httpclienttest.New(client).Respond("reach.example.com/v1/messages", httpclienttest.JSON(map[string]any{
+		"id": "rm_1", "status": "queued",
+	}).WithStatus(202))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	silent := tests.MemberOf(t, client, workspace, models.RoleMember)
+	if err := model.Update(client.Context(), &member, db.Values{"phone": "+254729448449"}); err != nil {
+		t.Fatal(err)
+	}
+	stage := tests.Stages(t, client, workspace)[0]
+	handOver := func(to models.User, title string) {
+		client.ActingAs(&owner).Post("/deals", url.Values{
+			"title": {title}, "pipeline_stage_id": {stage.ID.String()}, "owner_id": {to.ID.String()},
+		}).AssertRedirectContains("/deals/")
+	}
+	texted := func(channel, phone string) func(*httpclienttest.Request) bool {
+		return func(req *httpclienttest.Request) bool {
+			var body map[string]any
+			_ = json.Unmarshal(req.Body, &body)
+			return body["channel"] == channel && body["to"] == phone
+		}
+	}
+	choose := func(who models.User, sms, whatsapp string) {
+		client.ActingAs(&who).From("/account").Put("/notification-preferences", url.Values{
+			"kind": {"deal_assigned"}, "in_app": {"1"}, "email": {"1"}, "sms": {sms}, "whatsapp": {whatsapp},
+		}).AssertRedirectBack()
+	}
+
+	handOver(member, "Nothing texted by default")
+	sent.AssertNotSent(texted("sms", "+254729448449"))
+
+	choose(member, "1", "1")
+	choose(silent, "1", "1")
+	handOver(member, "The workspace has not turned texts on")
+	sent.AssertNotSent(texted("sms", "+254729448449"))
+	client.ActingAs(&member).Get("/account").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("text_channels.sms", false).Equals("text_channels.whatsapp", false)
+	})
+
+	client.ActingAs(&member).From("/settings").PutJSON("/text-alerts", map[string]bool{"sms": true}).AssertForbidden()
+	client.ActingAs(&owner).From("/settings").PutJSON("/text-alerts", map[string]bool{"sms": true, "whatsapp": true}).AssertRedirect("/settings")
+	client.AssertDatabaseHas("workspaces", db.Values{"id": workspace.ID, "sms_alerts": true, "whatsapp_alerts": true})
+
+	handOver(member, "Fleet tracking")
+	sent.AssertSent(func(req *httpclienttest.Request) bool {
+		var body map[string]any
+		_ = json.Unmarshal(req.Body, &body)
+		text := fmt.Sprint(body["text"])
+		return body["channel"] == "sms" && body["to"] == "+254729448449" &&
+			strings.HasPrefix(text, "Acme: ") && strings.Contains(text, "Fleet tracking") && strings.Contains(text, "/workspaces/"+workspace.ID.String()+"/open")
+	})
+	sent.AssertSent(func(req *httpclienttest.Request) bool {
+		var body map[string]any
+		_ = json.Unmarshal(req.Body, &body)
+		template, _ := body["template"].(map[string]any)
+		return body["channel"] == "whatsapp" && body["to"] == "+254729448449" && template != nil && template["name"] == "crm_alert"
+	})
+	client.ActingAs(&member).Get("/account").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("text_channels.sms", true).Equals("text_channels.whatsapp", true)
+	})
+
+	handOver(silent, "No phone, no text")
+	client.ActingAs(&silent).Get("/account").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("text_channels.sms", false)
+	})
+
+	client.ActingAs(&owner).From("/settings").PutJSON("/text-alerts", map[string]bool{"sms": false}).AssertRedirect("/settings")
+	client.AssertDatabaseHas("workspaces", db.Values{"id": workspace.ID, "sms_alerts": false, "whatsapp_alerts": true})
+}
+
+func TestWhatsAppAlertsWaitForAnApprovedTemplate(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+
+	client.ActingAs(&owner).From("/settings").PutJSON("/text-alerts", map[string]bool{"whatsapp": true}).AssertInvalid("whatsapp")
+	client.AssertDatabaseHas("workspaces", db.Values{"id": workspace.ID, "whatsapp_alerts": false})
+	client.ActingAs(&owner).Get("/settings").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("messaging.whatsapp_ready", false).Equals("workspace.sms_alerts", false)
+	})
+}

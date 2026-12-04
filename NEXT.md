@@ -80,6 +80,9 @@ SMS, the Telegram ops chat and OpenRouter keys set. `reach:send --user <email> -
   Google's verification submission (a justification per scope and a demo video), so until then
   Gmail shows the unverified-app warning and the 100-user cap applies.
 - A `noria-crm-local` client for `http://localhost:8600` in the same Google project, for local work.
+- WhatsApp alerts: get a template approved in Reach with three body parameters (workspace and title,
+  details, link) and set `REACH_WHATSAPP_ALERT_TEMPLATE`. SMS alerts work now once a workspace turns
+  them on.
 
 - `OPENROUTER_API_KEY`: switch AI on in Settings, then run Summarize, Draft, Notes, Ask and
   Enrich on a demo record. Check that `ai_usage` rows show the answering model.

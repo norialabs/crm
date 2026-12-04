@@ -57,6 +57,19 @@ Telegram goes through `telegram/`. To switch it on:
 --workspace <slug>` to a workspace's group and each of its topics. Without a token, messages are
 written to the log.
 
+### SMS and WhatsApp alerts
+
+Personal notifications can also go by SMS and WhatsApp, to the phone on each person's account. Both
+are off at two levels: an owner or admin turns a channel on for the workspace under Settings, Text
+alerts, and each person then ticks it per kind under Your account, Notifications, where the columns
+only appear once the channel is on and they have a phone. The morning task digest stays email only.
+
+SMS goes through Reach as plain text: the workspace, what happened and a link. WhatsApp needs an
+approved template, because Meta only lets a business write first with one: set its name in
+`REACH_WHATSAPP_ALERT_TEMPLATE` (and `REACH_WHATSAPP_ALERT_LANGUAGE`, `en` by default), with three body
+parameters in this order: the workspace and title, the details, and the link. Until it is set, the
+WhatsApp switch stays off.
+
 ## Checks
 
 Everything runs locally before a push:

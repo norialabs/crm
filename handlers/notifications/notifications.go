@@ -122,9 +122,11 @@ func ReadAll(r *web.Request) *web.Response {
 }
 
 type PreferenceChange struct {
-	Kind  alerts.Kind `json:"kind"`
-	InApp bool        `json:"in_app"`
-	Email bool        `json:"email"`
+	Kind     alerts.Kind `json:"kind"`
+	InApp    bool        `json:"in_app"`
+	Email    bool        `json:"email"`
+	SMS      bool        `json:"sms"`
+	WhatsApp bool        `json:"whatsapp"`
 }
 
 func (f *PreferenceChange) Rules() validation.Rules {
@@ -147,7 +149,60 @@ func UpdatePreference(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := alerts.SavePreference(r, tenant.WorkspaceID, tenant.UserID, form.Kind, form.InApp, form.Email); err != nil {
+	choice := alerts.Choice{InApp: form.InApp, Email: form.Email, SMS: form.SMS, WhatsApp: form.WhatsApp}
+	if err := alerts.SavePreference(r, tenant.WorkspaceID, tenant.UserID, form.Kind, choice); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+
+type TextAlerts struct {
+	SMS      *bool `json:"sms"`
+	WhatsApp *bool `json:"whatsapp"`
+}
+
+func (f *TextAlerts) Rules() validation.Rules {
+	return validation.For(f)
+}
+
+func UpdateTextAlerts(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[TextAlerts]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if form.WhatsApp != nil && *form.WhatsApp && !alerts.WhatsAppReady(r) {
+		return web.Fail(lookups.Invalid("whatsapp", "WhatsApp alerts need an approved template set as REACH_WHATSAPP_ALERT_TEMPLATE first."))
+	}
+
+	change := db.Values{}
+	if form.SMS != nil {
+		change["sms_alerts"] = *form.SMS
+	}
+	if form.WhatsApp != nil {
+		change["whatsapp_alerts"] = *form.WhatsApp
+	}
+	if len(change) == 0 {
+		return web.Back()
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+		if err != nil {
+			return err
+		}
+
+		return model.Update(ctx, &workspace, change)
+	})
+	if err != nil {
 		return web.Fail(err)
 	}
 
