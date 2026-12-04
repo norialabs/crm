@@ -44,7 +44,7 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
         <>
             <Head title="Partners" />
             <PageHeader
-                eyebrow="Resellers"
+                eyebrow="Sales network"
                 title="Partners"
                 actions={
                     <>
@@ -94,7 +94,8 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
                                     : 'No partners yet'
                             }
                         >
-                            Resellers who sell your products. Track what they bring in and what you owe them.
+                            Agents, resellers and referrers who bring you business. Track what they bring in and what
+                            you owe them.
                         </Empty>
                     ) : (
                         <Table>

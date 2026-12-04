@@ -17,6 +17,7 @@ import {
     Td,
     Th,
 } from '@/components/ui';
+import { useTenant } from '@/layouts';
 import { fullName } from '@/lib/format';
 import type { Contact, ListExtras, Lookups, Paginated } from '@/types';
 
@@ -28,6 +29,7 @@ interface Props {
 }
 
 export default function ContactsIndex({ contacts, lookups, filters, extras }: Props) {
+    const tenant = useTenant();
     const selection = useSelection(contacts.data.map((contact) => contact.id));
     const [creating, setCreating] = useState(false);
     const [q, setQ] = useState(filters.q ?? '');
@@ -94,7 +96,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                     : 'No contacts yet'
                             }
                         >
-                            The people you talk to, at customers and at partners.
+                            The people you talk to, and the organizations they work at.
                         </Empty>
                     ) : (
                         <Table>
@@ -139,7 +141,9 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                             <TagChips tags={extras.row_tags[contact.id]} />
                                         </Td>
                                         <Td className="text-muted-foreground">
-                                            {contact.organization?.name ?? contact.partner?.name ?? '-'}
+                                            {contact.organization?.name ??
+                                                (tenant.partners ? contact.partner?.name : null) ??
+                                                '-'}
                                         </Td>
                                         <Td className="figure text-xs">{contact.email ?? '-'}</Td>
                                         <Td className="figure text-xs">{contact.phone ?? '-'}</Td>

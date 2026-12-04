@@ -27,6 +27,7 @@ export interface Tenant {
     timezone: string;
     user_id: Uuid;
     role: Role;
+    partners: boolean;
 }
 
 export interface Seat {

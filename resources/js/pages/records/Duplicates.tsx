@@ -3,6 +3,7 @@ import { ArrowLeftRight, Merge } from 'lucide-react';
 import { useState } from 'react';
 import { Badge, Button, Empty, PageHeader, Segmented, Table, Td, Th } from '@/components/ui';
 import type { Uuid } from '@/types';
+import { useTenant } from '@/layouts';
 
 type Kind = 'contact' | 'organization' | 'partner';
 
@@ -20,6 +21,7 @@ interface Pair {
 const paths: Record<Kind, string> = { contact: '/contacts', organization: '/organizations', partner: '/partners' };
 
 export default function Duplicates({ entity, pairs }: { entity: Kind; pairs: Pair[] }) {
+    const tenant = useTenant();
     const [flipped, setFlipped] = useState<Record<string, boolean>>({});
 
     return (
@@ -32,7 +34,7 @@ export default function Duplicates({ entity, pairs }: { entity: Kind; pairs: Pai
                     options={[
                         { value: 'contact', label: 'Contacts' },
                         { value: 'organization', label: 'Organizations' },
-                        { value: 'partner', label: 'Partners' },
+                        ...(tenant.partners ? [{ value: 'partner' as const, label: 'Partners' }] : []),
                     ]}
                 />
             </PageHeader>

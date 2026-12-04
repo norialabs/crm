@@ -26,6 +26,7 @@ type Tenant struct {
 	UserID      uuid.UUID         `json:"user_id"`
 	Role        models.Role       `json:"role"`
 	Visibility  models.Visibility `json:"visibility"`
+	Partners    bool              `json:"partners"`
 }
 
 func (t Tenant) ViewScope() models.Visibility {
@@ -34,6 +35,19 @@ func (t Tenant) ViewScope() models.Visibility {
 	}
 
 	return t.Visibility
+}
+
+func (t Tenant) Offers(entity models.Entity) bool {
+	return entity != models.EntityPartner || t.Partners
+}
+
+func RequirePartners(r *web.Request, next web.Next) *web.Response {
+	tenant, err := Current(r)
+	if err != nil || !tenant.Partners {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	return next(r)
 }
 
 func With(ctx context.Context, tenant Tenant) context.Context {
@@ -111,6 +125,7 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 		UserID:      user.ID,
 		Role:        membership.Role,
 		Visibility:  workspace.Visibility,
+		Partners:    workspace.PartnersEnabled,
 	}
 
 	inertia.Share(r, "tenant", tenant)
@@ -305,5 +320,6 @@ func System(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, error) 
 		UserID:      userID,
 		Role:        role,
 		Visibility:  models.VisibleToEveryone,
+		Partners:    workspace.PartnersEnabled,
 	}, nil
 }

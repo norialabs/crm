@@ -57,7 +57,7 @@ export default function PipelineSettings({ pipelines }: { pipelines: PipelineRow
                                 hint="Starts with the default stages; rename them as you like"
                             >
                                 <Input
-                                    placeholder="Partner onboarding, Renewals"
+                                    placeholder="Onboarding, Renewals"
                                     value={create.data.name}
                                     onChange={(event) => create.setData('name', event.target.value)}
                                 />

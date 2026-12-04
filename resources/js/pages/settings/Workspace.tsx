@@ -172,11 +172,16 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                         <span className="figure text-foreground">
                             {workspace.currency} ({currencySymbol(workspace.currency)})
                         </span>
-                        . Partner portal at <span className="figure text-foreground">/p/{workspace.slug}</span>.
+                        {tenant.partners && (
+                            <>
+                                . Partner portal at <span className="figure text-foreground">/p/{workspace.slug}</span>
+                            </>
+                        )}
+                        .
                     </p>
                 </Panel>
 
-                <Panel title="Telegram alerts" note="Deals won and lost, new deals, commission and new members">
+                <Panel title="Telegram alerts" note="New deals, deals won and lost, accepted quotes and new members">
                     <form
                         className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-start"
                         onSubmit={(event) => {
@@ -225,22 +230,30 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                     the link of any message in the topic and paste it here. Leave a field empty to post
                                     in General.
                                 </p>
-                                {topicFields.map(([field, label]) => (
-                                    <Field key={field} label={label} error={general.errors[field]}>
-                                        <Input
-                                            placeholder="Topic link or number"
-                                            disabled={!canManage}
-                                            className="figure"
-                                            value={general.data[field]}
-                                            onChange={(event) => general.setData(field, event.target.value)}
-                                        />
-                                    </Field>
-                                ))}
+                                {topicFields
+                                    .filter(
+                                        ([field]) =>
+                                            tenant.partners ||
+                                            (field !== 'telegram_partners_topic' &&
+                                                field !== 'telegram_commissions_topic'),
+                                    )
+                                    .map(([field, label]) => (
+                                        <Field key={field} label={label} error={general.errors[field]}>
+                                            <Input
+                                                placeholder="Topic link or number"
+                                                disabled={!canManage}
+                                                className="figure"
+                                                value={general.data[field]}
+                                                onChange={(event) => general.setData(field, event.target.value)}
+                                            />
+                                        </Field>
+                                    ))}
                             </div>
                         )}
                     </form>
                 </Panel>
 
+                <Features partners={tenant.partners} canManage={canManage} />
                 <TextAlerts workspace={workspace} whatsappReady={messaging.whatsapp_ready} canManage={canManage} />
                 {canManage && <QuoteDefaults workspace={workspace} />}
                 {canManage && <Messaging messaging={messaging} />}
@@ -436,6 +449,31 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                 {tenant.role === 'owner' && <DeleteWorkspace name={tenant.name} />}
             </div>
         </>
+    );
+}
+
+function Features({ partners, canManage }: { partners: boolean; canManage: boolean }) {
+    return (
+        <Panel title="Features" note="Turn on what this workspace uses; turning one off deletes nothing">
+            <label className="flex items-start gap-3 text-sm">
+                <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={partners}
+                    disabled={!canManage}
+                    onChange={(event) =>
+                        router.put('/features', { partners: event.target.checked }, { preserveScroll: true })
+                    }
+                />
+                <span>
+                    <span className="font-medium">Partners and commission</span>
+                    <span className="block text-xs text-muted-foreground">
+                        For businesses that sell through agents, resellers or referrers: partners on deals, commission
+                        on wins, and a partner portal.
+                    </span>
+                </span>
+            </label>
+        </Panel>
     );
 }
 

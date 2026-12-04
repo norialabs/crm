@@ -38,6 +38,7 @@ func createWorkspaceTables(ctx context.Context) error {
         ai_model varchar(64),
         message_retention_days integer,
         outreach_needs_consent boolean NOT NULL DEFAULT false,
+        partners_enabled boolean NOT NULL DEFAULT false,
         sms_alerts boolean NOT NULL DEFAULT false,
         whatsapp_alerts boolean NOT NULL DEFAULT false,
         deletion_requested_at timestamptz,

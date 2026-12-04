@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { Avatar, Button, Combobox, ConfirmButton, Empty, Input, Textarea, cx } from '@/components/ui';
 import { ago, dateTime, fullName } from '@/lib/format';
-import { useTenant } from '@/layouts';
+import { useShared, useTenant } from '@/layouts';
 import type { Activity, ActivityKind, Choice } from '@/types';
 
 const kinds: Array<{ value: ActivityKind; label: string; icon: typeof Phone }> = [
@@ -393,6 +393,7 @@ export function CompleteToggle({ activity }: { activity: Activity }) {
 }
 
 export function TaskRow({ task, overdue }: { task: Activity; overdue?: boolean }) {
+    const partners = useShared().tenant?.partners ?? false;
     const tenant = useTenant();
     const done = task.completed_at !== null;
     const about = task.deal
@@ -401,7 +402,7 @@ export function TaskRow({ task, overdue }: { task: Activity; overdue?: boolean }
           ? { label: task.organization.name, href: `/organizations/${task.organization.id}` }
           : task.contact
             ? { label: fullName(task.contact), href: `/contacts/${task.contact.id}` }
-            : task.partner
+            : task.partner && partners
               ? { label: task.partner.name, href: `/partners/${task.partner.id}` }
               : null;
 

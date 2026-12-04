@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/model"
 
 	"app/models"
+	"app/tenancy"
 )
 
 func MoveToStage(ctx context.Context, deal models.Deal, stage models.PipelineStage, changerID uuid.UUID) (models.Deal, error) {
@@ -119,6 +120,10 @@ func SyncValue(ctx context.Context, deal models.Deal) (models.Deal, error) {
 func AccrueCommission(ctx context.Context, deal models.Deal) (*models.Commission, error) {
 	if deal.PartnerID == nil {
 		return nil, nil
+	}
+	enabled, err := db.SelectOne[bool](tenancy.Without(ctx), "SELECT partners_enabled FROM workspaces WHERE id = ?", deal.WorkspaceID)
+	if err != nil || !enabled {
+		return nil, err
 	}
 
 	hasLive, err := model.Query[models.Commission]().

@@ -73,8 +73,8 @@ export default function ProductsIndex({ products, filters }: Props) {
                 <div className="rounded-lg border bg-card">
                     {products.length === 0 ? (
                         <Empty title={filters.archived ? 'Nothing archived' : 'No products yet'}>
-                            What you sell, with list prices. Deals add them as line items, and partners are authorised
-                            to resell them.
+                            What you sell, with list prices. Deals add them as line items
+                            {tenant.partners && ', and partners are authorised to resell them'}.
                         </Empty>
                     ) : (
                         <Table>

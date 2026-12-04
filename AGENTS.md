@@ -1,8 +1,10 @@
 # Noria CRM
 
 A full-stack Laravel for Go application with an Inertia, React, TypeScript and Tailwind frontend.
-It tracks deals through pipelines, the organizations and people behind them, reseller partners and
-the commission owed to them, the product catalogue, and the follow-ups that keep deals moving.
+It is a general-purpose CRM: deals through pipelines, the organizations and people behind them, one
+inbox for email, WhatsApp and SMS, tasks, quotes, forecasts, products, automations and AI. Partners and
+commission are an optional feature, off unless a workspace turns them on (`workspaces.partners_enabled`,
+carried on `Tenant.Partners`); nothing about them may leak into a workspace that has not.
 
 What to build next is in `NEXT.md`: read it at the start of a session and update it when an item is
 done or changes.

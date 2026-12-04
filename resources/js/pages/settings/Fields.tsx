@@ -14,7 +14,7 @@ import {
     Select,
     Textarea,
 } from '@/components/ui';
-import { SettingsTabs, useShared } from '@/layouts';
+import { SettingsTabs, useShared, useTenant } from '@/layouts';
 import type { CustomField, Entity, FieldKind, Tag } from '@/types';
 
 interface Props {
@@ -47,6 +47,7 @@ const kindLabels: Record<FieldKind, string> = {
 };
 
 export default function FieldsSettings({ fields, tags, kinds, colors, can_manage }: Props) {
+    const tenant = useTenant();
     const [editing, setEditing] = useState<CustomField | 'new' | null>(null);
     const [entity, setEntity] = useState<Entity>('deal');
     const [tagEditing, setTagEditing] = useState<Tag | 'new' | null>(null);
@@ -59,79 +60,81 @@ export default function FieldsSettings({ fields, tags, kinds, colors, can_manage
             </PageHeader>
             <div className="grid gap-4 p-4 sm:p-6 xl:grid-cols-[1fr_22rem]">
                 <div className="space-y-4">
-                    {entities.map((group) => {
-                        const own = fields.filter((field) => field.entity === group.value);
-                        return (
-                            <Panel
-                                key={group.value}
-                                title={group.label}
-                                flush
-                                actions={
-                                    can_manage && (
-                                        <Button
-                                            size="sm"
-                                            icon={<Plus />}
-                                            onClick={() => {
-                                                setEntity(group.value);
-                                                setEditing('new');
-                                            }}
-                                        >
-                                            Add field
-                                        </Button>
-                                    )
-                                }
-                            >
-                                {own.length === 0 ? (
-                                    <p className="px-4 py-3 text-sm text-muted-foreground">No custom fields.</p>
-                                ) : (
-                                    <ul>
-                                        {own.map((field) => (
-                                            <li
-                                                key={field.id}
-                                                className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
+                    {entities
+                        .filter((group) => tenant.partners || group.value !== 'partner')
+                        .map((group) => {
+                            const own = fields.filter((field) => field.entity === group.value);
+                            return (
+                                <Panel
+                                    key={group.value}
+                                    title={group.label}
+                                    flush
+                                    actions={
+                                        can_manage && (
+                                            <Button
+                                                size="sm"
+                                                icon={<Plus />}
+                                                onClick={() => {
+                                                    setEntity(group.value);
+                                                    setEditing('new');
+                                                }}
                                             >
-                                                <div className="min-w-0 flex-1">
-                                                    <p className="text-sm font-medium">{field.label}</p>
-                                                    <p className="text-xs text-muted-foreground">
-                                                        {kindLabels[field.kind]}
-                                                        {field.options &&
-                                                            field.options.length > 0 &&
-                                                            `: ${field.options.map((option) => option.label).join(', ')}`}
-                                                    </p>
-                                                </div>
-                                                <code className="figure text-[11px] text-muted-foreground">
-                                                    {field.key}
-                                                </code>
-                                                {can_manage && (
-                                                    <>
-                                                        <Button
-                                                            size="sm"
-                                                            tone="ghost"
-                                                            icon={<Pencil />}
-                                                            onClick={() => setEditing(field)}
-                                                        >
-                                                            Edit
-                                                        </Button>
-                                                        <ConfirmButton
-                                                            icon={<Archive />}
-                                                            confirmLabel="Archive"
-                                                            onConfirm={() =>
-                                                                router.delete(`/fields/${field.id}`, {
-                                                                    preserveScroll: true,
-                                                                })
-                                                            }
-                                                        >
-                                                            Archive
-                                                        </ConfirmButton>
-                                                    </>
-                                                )}
-                                            </li>
-                                        ))}
-                                    </ul>
-                                )}
-                            </Panel>
-                        );
-                    })}
+                                                Add field
+                                            </Button>
+                                        )
+                                    }
+                                >
+                                    {own.length === 0 ? (
+                                        <p className="px-4 py-3 text-sm text-muted-foreground">No custom fields.</p>
+                                    ) : (
+                                        <ul>
+                                            {own.map((field) => (
+                                                <li
+                                                    key={field.id}
+                                                    className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
+                                                >
+                                                    <div className="min-w-0 flex-1">
+                                                        <p className="text-sm font-medium">{field.label}</p>
+                                                        <p className="text-xs text-muted-foreground">
+                                                            {kindLabels[field.kind]}
+                                                            {field.options &&
+                                                                field.options.length > 0 &&
+                                                                `: ${field.options.map((option) => option.label).join(', ')}`}
+                                                        </p>
+                                                    </div>
+                                                    <code className="figure text-[11px] text-muted-foreground">
+                                                        {field.key}
+                                                    </code>
+                                                    {can_manage && (
+                                                        <>
+                                                            <Button
+                                                                size="sm"
+                                                                tone="ghost"
+                                                                icon={<Pencil />}
+                                                                onClick={() => setEditing(field)}
+                                                            >
+                                                                Edit
+                                                            </Button>
+                                                            <ConfirmButton
+                                                                icon={<Archive />}
+                                                                confirmLabel="Archive"
+                                                                onConfirm={() =>
+                                                                    router.delete(`/fields/${field.id}`, {
+                                                                        preserveScroll: true,
+                                                                    })
+                                                                }
+                                                            >
+                                                                Archive
+                                                            </ConfirmButton>
+                                                        </>
+                                                    )}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </Panel>
+                            );
+                        })}
                 </div>
                 <aside>
                     <Panel

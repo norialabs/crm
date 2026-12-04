@@ -85,7 +85,7 @@ const visibilities: Array<{ value: Visibility; label: string; hint: string }> = 
     {
         value: 'everyone',
         label: 'Everyone sees everything',
-        hint: 'Every member sees every deal, account and partner.',
+        hint: 'Every member sees every deal, organization and contact.',
     },
     {
         value: 'team',

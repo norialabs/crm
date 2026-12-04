@@ -1001,6 +1001,7 @@ const hitLabels: Record<string, string> = {
 };
 
 export function CommandPalette() {
+    const partners = useShared().tenant?.partners ?? false;
     const { tenant } = useShared();
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
@@ -1072,7 +1073,11 @@ export function CommandPalette() {
                                 router.visit(hits[cursor].url);
                             }
                         }}
-                        placeholder="Deals, people, organizations, partners, products"
+                        placeholder={
+                            partners
+                                ? 'Deals, people, organizations, partners, products'
+                                : 'Deals, people, organizations, products'
+                        }
                         className="h-12 w-full bg-transparent text-sm outline-none"
                     />
                 </div>

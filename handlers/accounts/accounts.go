@@ -634,6 +634,10 @@ func UpdateContact(r *web.Request) *web.Response {
 }
 
 func EditContact(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form ContactForm) (models.Contact, error) {
+	if !tenant.Partners {
+		form.PartnerID = nil
+	}
+
 	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Contact, error) {
 		if err := ensureContactReferences(ctx, tenant, form); err != nil {
 			return models.Contact{}, err
@@ -644,7 +648,12 @@ func EditContact(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form 
 			return contact, err
 		}
 
-		return contact, model.Update(ctx, &contact, form.values())
+		change := form.values()
+		if !tenant.Partners {
+			delete(change, "partner_id")
+		}
+
+		return contact, model.Update(ctx, &contact, change)
 	})
 }
 

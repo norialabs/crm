@@ -3,10 +3,12 @@ package routes
 import (
 	"go.laravel.com/config"
 	"go.laravel.com/routing"
+	"go.laravel.com/web"
 
 	"app/events"
 	"app/handlers/api"
 	"app/models"
+	"app/tenancy"
 )
 
 func API(route *routing.Router, cfg *config.Config) {
@@ -39,12 +41,6 @@ func API(route *routing.Router, cfg *config.Config) {
 			route.Patch("/contacts/{contact}", api.UpdateContact)
 			route.Delete("/contacts/{contact}", api.DeleteContact)
 
-			route.Get("/partners", api.ListPartners)
-			route.Post("/partners", api.CreatePartner)
-			route.Get("/partners/{partner}", api.ShowPartner)
-			route.Patch("/partners/{partner}", api.UpdatePartner)
-			route.Delete("/partners/{partner}", api.DeletePartner)
-
 			route.Get("/products", api.ListProducts)
 			route.Post("/products", api.CreateProduct)
 			route.Get("/products/{product}", api.ShowProduct)
@@ -71,17 +67,26 @@ func API(route *routing.Router, cfg *config.Config) {
 			route.Delete("/quotes/{quote}/lines/{line}", api.DeleteQuoteLine)
 			route.Post("/quotes/{quote}/sending", api.SendQuote)
 			route.Post("/quotes/{quote}/revision", api.ReviseQuote)
-			route.Get("/commissions", api.ListCommissions)
-			route.Patch("/commissions/{commission}", api.UpdateCommission)
 			route.Get("/messages", api.ListMessages)
 			route.Get("/tags", api.ListTags)
 			for path, entity := range map[string]models.Entity{
-				"deals": models.EntityDeal, "organizations": models.EntityOrganization,
-				"contacts": models.EntityContact, "partners": models.EntityPartner,
+				"deals": models.EntityDeal, "organizations": models.EntityOrganization, "contacts": models.EntityContact,
 			} {
 				route.Post("/"+path+"/{record}/messages", api.SendMessage(entity))
 				route.Post("/"+path+"/{record}/restoration", api.Restore(entity))
 			}
 			route.Post("/activities/{record}/restoration", api.Restore(models.EntityActivity))
+
+			route.Middleware(web.MiddlewareFunc(tenancy.RequirePartners)).Group(func(route *routing.Router) {
+				route.Get("/partners", api.ListPartners)
+				route.Post("/partners", api.CreatePartner)
+				route.Get("/partners/{partner}", api.ShowPartner)
+				route.Patch("/partners/{partner}", api.UpdatePartner)
+				route.Delete("/partners/{partner}", api.DeletePartner)
+				route.Post("/partners/{record}/messages", api.SendMessage(models.EntityPartner))
+				route.Post("/partners/{record}/restoration", api.Restore(models.EntityPartner))
+				route.Get("/commissions", api.ListCommissions)
+				route.Patch("/commissions/{commission}", api.UpdateCommission)
+			})
 		})
 }

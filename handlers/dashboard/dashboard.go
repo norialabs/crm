@@ -207,31 +207,35 @@ func Show(r *web.Request) *web.Response {
 			return nil, err
 		}
 
-		partners, err := db.Select[PartnerTotal](ctx,
-			`SELECT pa.id AS partner_id, pa.name AS partner,
-			        count(d.id) FILTER (WHERE d.status = 'won' AND d.closed_at >= ?)::bigint
-			            AS won_deals,
-			        coalesce(sum(d.value_minor) FILTER (WHERE d.status = 'won' AND d.closed_at >= ?), 0)
-			            ::bigint AS won_value_minor,
-			        coalesce(sum(d.value_minor) FILTER (WHERE d.status = 'open'), 0)::bigint AS open_value_minor
-			 FROM partners pa
-			 LEFT JOIN deals d ON d.workspace_id = pa.workspace_id AND d.partner_id = pa.id AND d.deleted_at IS NULL
-			 WHERE pa.workspace_id = ? AND pa.deleted_at IS NULL
-			 GROUP BY pa.id, pa.name
-			 HAVING count(d.id) > 0
-			 ORDER BY won_value_minor DESC, open_value_minor DESC, pa.id
-			 LIMIT 6`,
-			quarterStart, quarterStart, workspaceID)
-		if err != nil {
-			return nil, err
-		}
+		partners := []PartnerTotal{}
+		var commissionOwed int64
+		if tenant.Partners {
+			partners, err = db.Select[PartnerTotal](ctx,
+				`SELECT pa.id AS partner_id, pa.name AS partner,
+				        count(d.id) FILTER (WHERE d.status = 'won' AND d.closed_at >= ?)::bigint
+				            AS won_deals,
+				        coalesce(sum(d.value_minor) FILTER (WHERE d.status = 'won' AND d.closed_at >= ?), 0)
+				            ::bigint AS won_value_minor,
+				        coalesce(sum(d.value_minor) FILTER (WHERE d.status = 'open'), 0)::bigint AS open_value_minor
+				 FROM partners pa
+				 LEFT JOIN deals d ON d.workspace_id = pa.workspace_id AND d.partner_id = pa.id AND d.deleted_at IS NULL
+				 WHERE pa.workspace_id = ? AND pa.deleted_at IS NULL
+				 GROUP BY pa.id, pa.name
+				 HAVING count(d.id) > 0
+				 ORDER BY won_value_minor DESC, open_value_minor DESC, pa.id
+				 LIMIT 6`,
+				quarterStart, quarterStart, workspaceID)
+			if err != nil {
+				return nil, err
+			}
 
-		commissionOwed, err := db.SelectOne[int64](ctx,
-			`SELECT coalesce(sum(amount_minor), 0)::bigint FROM commissions
-			 WHERE workspace_id = ? AND status IN ('accrued', 'approved')`,
-			workspaceID)
-		if err != nil {
-			return nil, err
+			commissionOwed, err = db.SelectOne[int64](ctx,
+				`SELECT coalesce(sum(amount_minor), 0)::bigint FROM commissions
+				 WHERE workspace_id = ? AND status IN ('accrued', 'approved')`,
+				workspaceID)
+			if err != nil {
+				return nil, err
+			}
 		}
 
 		myTasks, err := model.Query[models.Activity]().

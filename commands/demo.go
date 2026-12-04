@@ -25,24 +25,12 @@ var demoProducts = []struct {
 	priceMinor    int64
 	billingPeriod models.BillingPeriod
 }{
-	{"NoriaPOS", "POS", 2_500, models.BillingMonthly},
-	{"NoriaBooks", "BOOKS", 3_500, models.BillingMonthly},
-	{"PesaTrack", "PESA", 4_000, models.BillingMonthly},
-	{"SchoolTrack", "SCHOOL", 120_000, models.BillingYearly},
-	{"BillGrid", "BILLGRID", 15_000, models.BillingMonthly},
-	{"Onboarding and data migration", "SETUP", 25_000, models.BillingOneOff},
-}
-
-var demoPartners = []struct {
-	name          string
-	status        models.PartnerStatus
-	commissionBps int32
-	city          string
-}{
-	{"Savannah Systems", models.PartnerActive, 1_500, "Nairobi"},
-	{"Lakeside Tech Resellers", models.PartnerActive, 1_200, "Kisumu"},
-	{"Coastline Digital", models.PartnerOnboarding, 1_000, "Mombasa"},
-	{"Highland IT Partners", models.PartnerProspect, 1_000, "Nyeri"},
+	{"Office printer, A3", "PRN-A3", 185_000, models.BillingOneOff},
+	{"Business laptop", "LAP-B", 95_000, models.BillingOneOff},
+	{"Managed print", "MPS", 12_000, models.BillingMonthly},
+	{"Support plan", "SUPPORT", 60_000, models.BillingYearly},
+	{"Installation and setup", "SETUP", 25_000, models.BillingOneOff},
+	{"Staff training day", "TRAIN", 40_000, models.BillingOneOff},
 }
 
 var demoOrganizations = []struct {
@@ -61,7 +49,6 @@ var demoOrganizations = []struct {
 type dealPlan struct {
 	title        string
 	organization int
-	partner      *int
 	lines        [][2]int
 	stage        int
 	outcome      string
@@ -69,27 +56,27 @@ type dealPlan struct {
 }
 
 var demoDeals = []dealPlan{
-	{title: "POS for 12 branches", organization: 0, partner: new(0), lines: [][2]int{{0, 12}, {5, 1}}, stage: 4, outcome: "won", daysAgo: 150},
-	{title: "Pharmacy books and payments", organization: 1, lines: [][2]int{{1, 4}, {2, 4}}, stage: 3, outcome: "won", daysAgo: 110},
-	{title: "School management, 2027 intake", organization: 2, partner: new(1), lines: [][2]int{{3, 1}, {5, 1}}, stage: 4, outcome: "won", daysAgo: 70},
-	{title: "Agrovet stock and tills", organization: 3, partner: new(1), lines: [][2]int{{0, 3}}, stage: 2, outcome: "lost", daysAgo: 60},
-	{title: "Member billing platform", organization: 4, lines: [][2]int{{4, 1}, {5, 1}}, stage: 4, outcome: "won", daysAgo: 35},
-	{title: "Workshop invoicing", organization: 5, partner: new(0), lines: [][2]int{{1, 2}}, stage: 3, outcome: "won", daysAgo: 12},
-	{title: "Clinic billing pilot", organization: 6, partner: new(1), lines: [][2]int{{4, 1}}, stage: 1, outcome: "lost", daysAgo: 20},
-	{title: "Fresh foods POS rollout", organization: 7, partner: new(2), lines: [][2]int{{0, 6}, {2, 6}}, stage: 3, daysAgo: 26},
-	{title: "Second campus SchoolTrack", organization: 2, partner: new(1), lines: [][2]int{{3, 1}}, stage: 2, daysAgo: 18},
-	{title: "Mwangaza payments reconciliation", organization: 0, lines: [][2]int{{2, 12}}, stage: 2, daysAgo: 9},
-	{title: "Sacco loan tracking", organization: 4, lines: [][2]int{{2, 1}, {5, 1}}, stage: 1, daysAgo: 6},
-	{title: "Pharmacy branch expansion", organization: 1, partner: new(0), lines: [][2]int{{0, 5}}, stage: 0, daysAgo: 3},
-	{title: "Agrovet books", organization: 3, lines: [][2]int{{1, 1}}, stage: 0, daysAgo: 2},
-	{title: "Clinic group BillGrid", organization: 6, partner: new(3), lines: [][2]int{{4, 3}}, stage: 3, daysAgo: 40},
-	{title: "Motors parts POS", organization: 5, lines: [][2]int{{0, 2}}, stage: 4, daysAgo: 15},
+	{title: "Printers for 12 branches", organization: 0, lines: [][2]int{{0, 12}, {4, 1}}, stage: 4, outcome: "won", daysAgo: 150},
+	{title: "Laptops for the pharmacists", organization: 1, lines: [][2]int{{1, 4}, {3, 4}}, stage: 3, outcome: "won", daysAgo: 110},
+	{title: "Computer lab refresh", organization: 2, lines: [][2]int{{1, 30}, {4, 1}, {5, 2}}, stage: 4, outcome: "won", daysAgo: 70},
+	{title: "Head office printers", organization: 3, lines: [][2]int{{0, 3}}, stage: 2, outcome: "lost", daysAgo: 60},
+	{title: "Managed print for all branches", organization: 4, lines: [][2]int{{2, 8}, {4, 1}}, stage: 4, outcome: "won", daysAgo: 35},
+	{title: "Workshop laptops", organization: 5, lines: [][2]int{{1, 2}}, stage: 3, outcome: "won", daysAgo: 12},
+	{title: "Clinic front desk setup", organization: 6, lines: [][2]int{{1, 3}, {4, 1}}, stage: 1, outcome: "lost", daysAgo: 20},
+	{title: "Warehouse printers and support", organization: 7, lines: [][2]int{{0, 6}, {3, 6}}, stage: 3, daysAgo: 26},
+	{title: "Second campus lab", organization: 2, lines: [][2]int{{1, 25}}, stage: 2, daysAgo: 18},
+	{title: "Support plan renewal", organization: 0, lines: [][2]int{{3, 12}}, stage: 2, daysAgo: 9},
+	{title: "Branch laptops", organization: 4, lines: [][2]int{{1, 6}, {5, 1}}, stage: 1, daysAgo: 6},
+	{title: "New branch fit-out", organization: 1, lines: [][2]int{{0, 1}, {1, 2}, {4, 1}}, stage: 0, daysAgo: 3},
+	{title: "Staff training", organization: 3, lines: [][2]int{{5, 1}}, stage: 0, daysAgo: 2},
+	{title: "Managed print, all clinics", organization: 6, lines: [][2]int{{2, 5}}, stage: 3, daysAgo: 40},
+	{title: "Service centre laptops", organization: 5, lines: [][2]int{{1, 2}}, stage: 4, daysAgo: 15},
 }
 
 const (
 	demoEmail         = "demo@noria.co.ke"
 	demoPassword      = "Demo@2026!"
-	demoWorkspaceName = "Noria Technologies Demo"
+	demoWorkspaceName = "Savannah Office Supplies"
 )
 
 type DemoSeed struct{}
@@ -222,39 +209,6 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 		products = append(products, product)
 	}
 
-	partners := make([]models.Partner, 0, len(demoPartners))
-	for index, seed := range demoPartners {
-		partnerOwner := colleague.ID
-		if index%2 == 0 {
-			partnerOwner = owner.ID
-		}
-
-		partner := models.Partner{
-			WorkspaceID:   workspaceID,
-			Name:          seed.name,
-			Status:        seed.status,
-			CommissionBps: seed.commissionBps,
-			City:          new(seed.city),
-			Country:       new("KE"),
-			OwnerID:       &partnerOwner,
-		}
-		if err := model.Create(ctx, &partner); err != nil {
-			return err
-		}
-
-		for _, product := range products[:3+index%3] {
-			authorised := models.PartnerProduct{WorkspaceID: workspaceID, PartnerID: partner.ID, ProductID: product.ID}
-			if product.Code == "SCHOOL" {
-				authorised.CommissionBps = new(int32(2_000))
-			}
-			if err := model.Create(ctx, &authorised); err != nil {
-				return err
-			}
-		}
-
-		partners = append(partners, partner)
-	}
-
 	organizations := make([]models.Organization, 0, len(demoOrganizations))
 	for index, seed := range demoOrganizations {
 		organizationOwner := owner.ID
@@ -308,9 +262,6 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 			ExpectedCloseOn: new(date.Of(daysFromNow(index%5*7 + 3))),
 			StageEnteredAt:  openedAt,
 			CreatedAt:       openedAt,
-		}
-		if plan.partner != nil {
-			deal.PartnerID = &partners[*plan.partner].ID
 		}
 		if err := model.Create(ctx, &deal); err != nil {
 			return err
@@ -390,22 +341,5 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 		}
 	}
 
-	oldest, err := model.Query[models.Commission]().
-		WhereEq("workspace_id", workspaceID).
-		WhereEq("status", models.CommissionAccrued).
-		OrderBy("id").
-		First(ctx)
-	if db.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-
-	return model.Update(ctx, &oldest, db.Values{
-		"status":      models.CommissionPaid,
-		"approved_at": now,
-		"paid_at":     now,
-		"reference":   "MPESA-DEMO01",
-	})
+	return nil
 }

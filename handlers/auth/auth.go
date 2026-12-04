@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -660,6 +661,11 @@ func ShowAccount(r *web.Request) *web.Response {
 	preferences, err := notifications.PreferencesOf(r, tenant.WorkspaceID, user.ID)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if !workspace.PartnersEnabled {
+		preferences = slices.DeleteFunc(preferences, func(preference notifications.Preference) bool {
+			return preference.Kind == notifications.KindCommissionApproval
+		})
 	}
 
 	booking, err := messages.Booking(r, tenant)

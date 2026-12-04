@@ -338,6 +338,7 @@ func TestTasksNeedADueDateAndGetAnAssignee(t *testing.T) {
 func TestExcelAndJSONFilesImportLikeCSV(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	tests.EnablePartners(t, client, workspace)
 
 	workbook, err := transfer.Write(transfer.FormatXLSX, transfer.Table{
 		Headers: []string{"Product", "SKU", "List price", "Billing"},
@@ -495,6 +496,7 @@ func TestAnUndoneWonDealVoidsItsUnpaidCommission(t *testing.T) {
 func TestListsExportAsCSVExcelOrJSONWithTheirFilters(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	tests.EnablePartners(t, client, workspace)
 	tests.Organization(t, client, workspace, "Tumaini Academy")
 	tests.Organization(t, client, workspace, "Globex")
 
