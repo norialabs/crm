@@ -37,7 +37,7 @@ interface LinkedIdentity {
 }
 
 interface Props {
-    account: { name: string; email: string };
+    account: { name: string; email: string; phone: string | null };
     has_password: boolean;
     identities: LinkedIdentity[];
     providers: SignInProvider[];
@@ -62,7 +62,7 @@ export default function Account({
     booking,
 }: Props) {
     const tenant = useTenant();
-    const profile = useForm({ name: account.name });
+    const profile = useForm({ name: account.name, phone: account.phone ?? '' });
     const unlinked = providers.filter(
         (provider) => !identities.some((identity) => identity.provider === provider.name),
     );
@@ -74,7 +74,7 @@ export default function Account({
             <div className="grid max-w-4xl gap-4 p-4 sm:p-6">
                 <Panel title="Profile">
                     <form
-                        className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-start"
+                        className="grid gap-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-start"
                         onSubmit={(event) => {
                             event.preventDefault();
                             profile.put(path, { preserveScroll: true });
@@ -95,6 +95,16 @@ export default function Account({
                                 disabled
                                 readOnly
                                 className="figure"
+                            />
+                        </Field>
+                        <Field label="Phone" error={profile.errors.phone}>
+                            <Input
+                                type="tel"
+                                placeholder="+254 712 345 678"
+                                autoComplete="tel"
+                                className="figure"
+                                value={profile.data.phone}
+                                onChange={(event) => profile.setData('phone', event.target.value)}
                             />
                         </Field>
                         <FieldAction>

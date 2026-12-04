@@ -75,8 +75,8 @@ once in the browser and fix what breaks.
 Production runs at `https://crm.noria.co.ke` (README, Deploying). Its `~/docker/crm/.env` on
 `norialabs-vm1` still needs:
 
-- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` from the `noria-crm-prod` client in the `noria-crm`
-  Google Cloud project. The consent screen declares no scopes yet: saving the Gmail and Calendar
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` are set, from the `noria-crm-prod` client in the
+  `noria-crm` Google Cloud project. The consent screen declares no scopes yet: saving the Gmail and Calendar
   scopes is Google's verification submission (a justification per scope and a demo video), so until
   then Gmail shows the unverified-app warning and the 100-user cap applies.
 - `REACH_KEY` from the production Reach, then `MAIL_MAILER=reach`. Until then mail goes to the log,

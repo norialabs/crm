@@ -85,6 +85,11 @@ built on the host's shared `edge` and `access_log` snippets.
 
 To ship: merge into `main`, wait for Release, then `ssh norialabs-vm1 ~/docker/crm/deploy main-<sha>`.
 
+`platform:owner` gives someone a verified account, the platform owner role that opens `/platform`,
+and ownership of the named workspace, creating either as needed; running it again changes nothing
+else. On the server: `docker compose run --rm --no-deps web-blue platform:owner --name "..." --email
+... --phone "+254 ..." --workspace "..."`.
+
 Every push to `main` runs the Release workflow: it reserves a build number (`build/main/N`), builds
 the image natively on amd64 and arm64 runners, and publishes one multi-arch manifest to
 `ghcr.io/norialabs/crm` as `latest`, `1.0.N`, `main-latest`, `main-1.0.N` and `main-<sha>`. Run it

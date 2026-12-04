@@ -30,6 +30,7 @@ import (
 
 	"app/actions"
 	"app/factors"
+	"app/handlers/lookups"
 	"app/handlers/messages"
 	"app/mailboxes"
 	"app/models"
@@ -144,7 +145,8 @@ type SocialReturn struct {
 }
 
 type Profile struct {
-	Name string `json:"name"`
+	Name  string  `json:"name"`
+	Phone *string `json:"phone"`
 }
 
 func (Profile) Authorize(r *web.Request) error {
@@ -154,6 +156,7 @@ func (Profile) Authorize(r *web.Request) error {
 func (f *Profile) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(128)),
+		rule.Field(&f.Phone, rule.Max(32), rule.Func(lookups.Phone)),
 	)
 }
 
@@ -677,7 +680,7 @@ func ShowAccount(r *web.Request) *web.Response {
 		"mailbox_providers": map[string]bool{
 			mailboxes.Google: mailboxes.Configured(r, mailboxes.Google),
 		},
-		"account":       map[string]string{"name": user.Name, "email": user.Email},
+		"account":       map[string]any{"name": user.Name, "email": user.Email, "phone": current.Phone},
 		"has_password":  user.Password != nil,
 		"identities":    identities,
 		"providers":     signInProviders(r),
@@ -694,8 +697,13 @@ func UpdateAccount(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	values := db.Values{"name": form.Name, "phone": nil}
+	if form.Phone != nil {
+		values["phone"], _ = models.NormalizePhone(*form.Phone)
+	}
+
 	user := models.CurrentUser(r)
-	if err := model.Update(r, user, db.Values{"name": form.Name}); err != nil {
+	if err := model.Update(r, user, values); err != nil {
 		return web.Fail(err)
 	}
 
@@ -1561,6 +1569,13 @@ func DestroyAccount(r *web.Request) *web.Response {
 	}
 	if len(sole) > 0 {
 		return web.Invalid("confirm", "You are the only owner of "+strings.Join(sole, ", ")+". Hand it to someone or delete it first.")
+	}
+	last, err := actions.LastPlatformOwner(r, *user)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if last {
+		return web.Invalid("confirm", "You are the only platform owner. Make someone else a platform owner first.")
 	}
 
 	if err := actions.RetireUser(r, *user); err != nil {

@@ -841,3 +841,21 @@ func TestDeletingYourAccountRemovesYouFromEveryWorkspace(t *testing.T) {
 	client.NewBrowser().From("/login/code").Post("/login/code/verify", url.Values{"email": {seller.Email}, "code": {code}}).
 		AssertRedirectContains("/register").AssertGuest()
 }
+
+func TestAPhoneNumberIsKeptInInternationalFormat(t *testing.T) {
+	client := tests.New(t)
+	owner, _ := tests.OwnerWithWorkspace(t, client, "Acme")
+
+	client.ActingAs(&owner).From("/account").PutJSON("/account", map[string]string{"name": owner.Name, "phone": "0712 345 678"}).
+		AssertInvalid("phone")
+	client.ActingAs(&owner).From("/account").PutJSON("/account", map[string]string{"name": owner.Name, "phone": "+254 (712) 345-678"}).
+		AssertRedirect("/account")
+	client.AssertDatabaseHas("users", db.Values{"id": owner.ID, "phone": "+254712345678"})
+	client.ActingAs(&owner).Get("/account").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("account.phone", "+254712345678")
+	})
+
+	owner = findUser(t, client, owner)
+	client.ActingAs(&owner).From("/account").PutJSON("/account", map[string]any{"name": owner.Name, "phone": nil}).AssertRedirect("/account")
+	client.AssertDatabaseHas("users", db.Values{"id": owner.ID, "phone": nil})
+}

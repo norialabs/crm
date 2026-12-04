@@ -2,6 +2,7 @@ package workspaces
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -103,12 +104,13 @@ func (f *Acceptance) Rules() validation.Rules {
 }
 
 type workspaceChoice struct {
-	ID       uuid.UUID   `json:"id"`
-	Slug     string      `json:"slug"`
-	Name     string      `json:"name"`
-	Currency string      `json:"currency"`
-	Role     models.Role `json:"role"`
-	PurgeOn  *time.Time  `json:"purge_on"`
+	ID        uuid.UUID   `json:"id"`
+	Slug      string      `json:"slug"`
+	Name      string      `json:"name"`
+	Currency  string      `json:"currency"`
+	Role      models.Role `json:"role"`
+	PurgeOn   *time.Time  `json:"purge_on"`
+	Suspended bool        `json:"suspended"`
 }
 
 type member struct {
@@ -116,6 +118,7 @@ type member struct {
 	UserID   uuid.UUID   `json:"user_id"`
 	Name     string      `json:"name"`
 	Email    string      `json:"email"`
+	Phone    *string     `json:"phone"`
 	Role     models.Role `json:"role"`
 	JoinedAt time.Time   `json:"joined_at"`
 }
@@ -146,7 +149,7 @@ func Index(r *web.Request) *web.Response {
 
 	open := memberships[:0:0]
 	for _, membership := range memberships {
-		if !membership.Workspace.Closing() {
+		if membership.Workspace.Available() {
 			open = append(open, membership)
 		}
 	}
@@ -168,12 +171,13 @@ func Index(r *web.Request) *web.Response {
 			continue
 		}
 		workspaces = append(workspaces, workspaceChoice{
-			ID:       membership.WorkspaceID,
-			Slug:     membership.Workspace.Slug,
-			Name:     membership.Workspace.Name,
-			Currency: membership.Workspace.Currency,
-			Role:     membership.Role,
-			PurgeOn:  actions.PurgeOn(*membership.Workspace),
+			ID:        membership.WorkspaceID,
+			Slug:      membership.Workspace.Slug,
+			Name:      membership.Workspace.Name,
+			Currency:  membership.Workspace.Currency,
+			Role:      membership.Role,
+			PurgeOn:   actions.PurgeOn(*membership.Workspace),
+			Suspended: membership.Workspace.Suspended(),
 		})
 	}
 
@@ -210,7 +214,7 @@ func Switch(r *web.Request) *web.Response {
 	}
 
 	if err := tenancy.SwitchTo(r, user.ID, id); err != nil {
-		return web.Fail(err)
+		return web.Fail(unavailable(err))
 	}
 
 	return inertia.Location("/")
@@ -224,10 +228,18 @@ func Open(r *web.Request) *web.Response {
 	}
 
 	if err := tenancy.SwitchTo(r, user.ID, id); err != nil {
-		return web.Fail(err)
+		return web.Fail(unavailable(err))
 	}
 
 	return web.Redirect(localPath(r.URL.Query().Get("to")))
+}
+
+func unavailable(err error) error {
+	if errors.Is(err, tenancy.ErrClosing) || errors.Is(err, tenancy.ErrSuspended) {
+		return &web.Error{Status: http.StatusNotFound, Err: err}
+	}
+
+	return err
 }
 
 func localPath(target string) string {
@@ -287,6 +299,7 @@ func ShowSettings(r *web.Request) *web.Response {
 			UserID:   membership.UserID,
 			Name:     membership.User.Name,
 			Email:    membership.User.Email,
+			Phone:    membership.User.Phone,
 			Role:     membership.Role,
 			JoinedAt: membership.CreatedAt,
 		})
@@ -830,7 +843,7 @@ func Keep(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if err := tenancy.SwitchTo(r, user.ID, workspaceID); err != nil {
-		return web.Fail(err)
+		return web.Fail(unavailable(err))
 	}
 
 	inertia.Flash(r, "toast", "The workspace stays. Nothing was deleted.")

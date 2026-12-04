@@ -1,6 +1,6 @@
 import '../css/app.css';
 import { createInertiaApp, http, router } from '@inertiajs/react';
-import { AppLayout, GuestLayout, PortalGuestLayout, PortalLayout } from '@/layouts';
+import { AppLayout, GuestLayout, PlatformLayout, PortalGuestLayout, PortalLayout } from '@/layouts';
 import { registerCurrencies } from '@/lib/format';
 import { followWorkspace, workspaceHeader } from '@/lib/http';
 import { registerOffline } from '@/lib/offline';
@@ -22,6 +22,7 @@ void createInertiaApp({
         if (name === 'Error' || name === 'quotes/Public') return undefined;
         if (name === 'portal/Login' || name === 'portal/Code') return PortalGuestLayout;
         if (name.startsWith('portal/')) return PortalLayout;
+        if (name.startsWith('platform/')) return PlatformLayout;
         return guestPages.some((prefix) => name.startsWith(prefix)) ? GuestLayout : AppLayout;
     },
 });

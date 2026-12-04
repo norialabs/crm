@@ -21,6 +21,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/models"
 	"app/notifications"
 	"app/services"
@@ -35,6 +36,40 @@ var All = []laravel.Command{
 	&Health{},
 	&ScheduleLoop{},
 	&DemoSeed{},
+	&PlatformOwner{},
+}
+
+type PlatformOwner struct {
+	setup actions.PlatformOwnerSetup
+}
+
+func (*PlatformOwner) Name() string { return "platform:owner" }
+
+func (*PlatformOwner) Description() string {
+	return "Make someone a platform owner with a verified account, owning the named workspace, creating either as needed"
+}
+
+func (p *PlatformOwner) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&p.setup.Name, "name", "", "Their full `name`")
+	flags.StringVar(&p.setup.Email, "email", "", "Their sign-in `email`")
+	flags.StringVar(&p.setup.Phone, "phone", "", "Their `phone` in international format")
+	flags.StringVar(&p.setup.Workspace, "workspace", "", "The `name` of the workspace they own")
+	flags.StringVar(&p.setup.Currency, "currency", "KES", "The workspace's `currency` when it is created")
+}
+
+func (p *PlatformOwner) Run(ctx context.Context, c *console.Console) error {
+	if p.setup.Name == "" || p.setup.Email == "" || p.setup.Workspace == "" {
+		return web.Errorf(http.StatusUnprocessableEntity, "--name, --email and --workspace are required")
+	}
+
+	user, workspace, err := actions.SetUpPlatformOwner(ctx, p.setup)
+	if err != nil {
+		return err
+	}
+
+	c.Successf("%s <%s> is a platform owner and owns %s (%s).", user.Name, user.Email, workspace.Name, workspace.Currency)
+
+	return nil
 }
 
 type PruneInvitations struct{}
@@ -100,7 +135,7 @@ func (d *Digest) Flags(flags *flag.FlagSet) {
 }
 
 func (d *Digest) Run(ctx context.Context, c *console.Console) error {
-	workspaces, err := model.Query[models.Workspace]().WhereNull("deletion_requested_at").Get(ctx)
+	workspaces, err := model.Query[models.Workspace]().WhereNull("deletion_requested_at").WhereNull("suspended_at").Get(ctx)
 	if err != nil {
 		return err
 	}

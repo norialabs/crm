@@ -915,7 +915,7 @@ func runTool(ctx context.Context, tools map[string]Tool, requested toolCall) str
 func ScoreDeals(ctx context.Context) error {
 	ctx = tenancy.Without(ctx)
 
-	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL ORDER BY id")
+	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL AND suspended_at IS NULL ORDER BY id")
 	if err != nil {
 		return err
 	}
@@ -1287,7 +1287,7 @@ type embeddingSource struct {
 
 func EmbedChanged(ctx context.Context) error {
 	ctx = tenancy.Without(ctx)
-	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL AND ai_enabled ORDER BY id")
+	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL AND suspended_at IS NULL AND ai_enabled ORDER BY id")
 	if err != nil || !Configured(ctx) {
 		return err
 	}

@@ -17,6 +17,7 @@ import {
     Package,
     Plus,
     Settings,
+    ShieldCheck,
     Sun,
     Target,
     Trophy,
@@ -27,7 +28,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { BrandMark, Logo } from '@/components/brand';
 import { AskButton, AskDrawer } from '@/components/assistant';
 import { CommandPalette, SearchButton } from '@/components/records';
-import { Avatar, cx } from '@/components/ui';
+import { Avatar, Readout, ReadoutGrid, cx } from '@/components/ui';
 import type { SharedProps } from '@/types';
 
 const navigation = [
@@ -120,6 +121,15 @@ export function AppLayout({ children }: { children: ReactNode }) {
                         <p className="truncate text-xs text-muted-foreground capitalize">{tenant.role}</p>
                     </div>
                 </Link>
+                {auth.user?.platform_role && (
+                    <Link
+                        href="/platform"
+                        title="Platform"
+                        className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                        <ShieldCheck className="size-4" />
+                    </Link>
+                )}
                 <a
                     href="/capture.html"
                     title="Quick capture, works offline"
@@ -482,6 +492,94 @@ export function GuestLayout({ children }: { children: ReactNode }) {
                     &copy; {new Date().getFullYear()} Noria Technologies
                 </p>
             </main>
+        </div>
+    );
+}
+
+interface PlatformTotals {
+    workspaces: number;
+    active: number;
+    suspended: number;
+    closing: number;
+    people: number;
+    seats: number;
+}
+
+export function PlatformLayout({ children }: { children: ReactNode }) {
+    const { url, props } = usePage();
+    const totals = props.totals as PlatformTotals | undefined;
+    const current = url.split('?')[0] ?? '';
+    const tabs = [
+        { label: 'Workspaces', href: '/platform' },
+        { label: 'People', href: '/platform/people' },
+    ];
+
+    return (
+        <div className="min-h-dvh bg-background">
+            <header className="border-b bg-card">
+                <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4 sm:px-6">
+                    <Logo className="h-7" />
+                    <span className="flex items-center gap-1.5 text-sm font-semibold">
+                        <ShieldCheck className="size-4 text-primary" /> Platform
+                    </span>
+                    <nav className="flex gap-1">
+                        {tabs.map((tab) => (
+                            <Link
+                                key={tab.href}
+                                href={tab.href}
+                                className={cx(
+                                    'rounded-md px-3 py-1.5 text-sm',
+                                    current === tab.href
+                                        ? 'bg-secondary font-medium'
+                                        : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                                )}
+                            >
+                                {tab.label}
+                            </Link>
+                        ))}
+                    </nav>
+                    <div className="ml-auto flex items-center gap-1">
+                        <Link
+                            href="/workspaces?all=1"
+                            className="rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                            Your workspaces
+                        </Link>
+                        <ThemeToggle />
+                        <Link
+                            href="/logout"
+                            method="post"
+                            as="button"
+                            title="Sign out"
+                            className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                            <LogOut className="size-4" />
+                        </Link>
+                    </div>
+                </div>
+            </header>
+            <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+                {totals && (
+                    <ReadoutGrid columns={6}>
+                        <Readout label="Workspaces" value={totals.workspaces} />
+                        <Readout label="Active" value={totals.active} tone="success" />
+                        <Readout
+                            label="Suspended"
+                            value={totals.suspended}
+                            tone={totals.suspended ? 'warning' : undefined}
+                        />
+                        <Readout
+                            label="Closing"
+                            value={totals.closing}
+                            tone={totals.closing ? 'destructive' : undefined}
+                        />
+                        <Readout label="People" value={totals.people} />
+                        <Readout label="Seats" value={totals.seats} />
+                    </ReadoutGrid>
+                )}
+                {children}
+            </main>
+            <Toasts />
         </div>
     );
 }

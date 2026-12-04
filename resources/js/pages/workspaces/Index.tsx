@@ -1,6 +1,7 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ArrowRight, Plus, Undo2 } from 'lucide-react';
-import { Button, Field, Input, Select } from '@/components/ui';
+import { ArrowRight, Plus, ShieldCheck, Undo2 } from 'lucide-react';
+import { Badge, Button, ButtonLink, Field, Input, Select } from '@/components/ui';
+import { useShared } from '@/layouts';
 import { currencyCodes, currencySymbol, date } from '@/lib/format';
 import type { Role } from '@/types';
 
@@ -12,11 +13,13 @@ interface Props {
         currency: string;
         role: Role;
         purge_on: string | null;
+        suspended: boolean;
     }>;
 }
 
 export default function Workspaces({ workspaces }: Props) {
     const form = useForm({ name: '', currency: 'KES' });
+    const { auth } = useShared();
 
     return (
         <>
@@ -27,11 +30,28 @@ export default function Workspaces({ workspaces }: Props) {
                     <p className="text-[15px] text-muted-foreground">
                         Each workspace keeps its own pipeline, partners and team.
                     </p>
+                    {auth.user?.platform_role && (
+                        <ButtonLink href="/platform" size="sm" icon={<ShieldCheck />}>
+                            Platform
+                        </ButtonLink>
+                    )}
                 </div>
                 {workspaces.length > 0 && (
                     <ul className="divide-y rounded-lg border bg-card">
                         {workspaces.map((workspace) =>
-                            workspace.purge_on ? (
+                            workspace.suspended && !workspace.purge_on ? (
+                                <li key={workspace.slug} className="flex items-center justify-between gap-3 px-4 py-3">
+                                    <span>
+                                        <span className="block text-sm font-medium text-muted-foreground">
+                                            {workspace.name}
+                                        </span>
+                                        <span className="text-xs text-muted-foreground">
+                                            Suspended. Contact Noria Technologies to restore it.
+                                        </span>
+                                    </span>
+                                    <Badge tone="warning">Suspended</Badge>
+                                </li>
+                            ) : workspace.purge_on ? (
                                 <li key={workspace.slug} className="flex items-center justify-between gap-3 px-4 py-3">
                                     <span>
                                         <span className="block text-sm font-medium text-muted-foreground line-through">
