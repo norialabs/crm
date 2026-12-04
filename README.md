@@ -106,7 +106,10 @@ plays every part, chosen by its command:
 dropped, a writable `storage` volume and capped logs. Put the settings in `.env` next to it (never
 in the image): at least `APP_KEY` (`docker run --rm noria-crm key:generate --show`),
 `APP_URL`, `DATABASE_URL`, `MAIL_MAILER` and its key, `MAIL_FROM_ADDRESS`, and
-`TRUSTED_PROXIES=172.16.0.0/12,127.0.0.1/32` so the app believes the host Caddy.
+`TRUSTED_PROXIES` set to the gateway of the Docker network (`docker network inspect norialabs`;
+`10.44.102.1` on `norialabs-vm1`), which is the address the host Caddy's requests arrive from. Trust
+nothing wider: any container on a trusted range could claim another client's address, and with the
+wrong value the app ignores `X-Forwarded-Proto` and builds `http://` links, which Google refuses.
 
 ```shell
 docker compose up -d
