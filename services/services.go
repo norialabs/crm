@@ -42,6 +42,7 @@ type Reach struct {
 type Telegram struct {
 	BotToken string
 	OpsChat  string
+	OpsTopic int64
 	APIURL   string
 }
 
@@ -71,6 +72,7 @@ func New(env *config.Env, app *laravel.App) Services {
 		Telegram: Telegram{
 			BotToken: env.String("TELEGRAM_BOT_TOKEN", ""),
 			OpsChat:  env.String("TELEGRAM_OPS_CHAT", ""),
+			OpsTopic: int64(env.Int("TELEGRAM_OPS_TOPIC", 0)),
 			APIURL:   env.String("TELEGRAM_API_URL", "https://api.telegram.org"),
 		},
 	}

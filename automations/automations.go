@@ -421,7 +421,7 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 		if err != nil {
 			return err
 		}
-		return notifications.Alert(ctx, workspace, telegram.Titled("⚙️", automation.Name).Headline(text(action.Subject)).Line(text(action.Body)))
+		return notifications.Alert(ctx, workspace, models.AlertAutomations, telegram.Titled("⚙️", automation.Name).Headline(text(action.Subject)).Line(text(action.Body)))
 	case "assign_owner":
 		return assign(ctx, subject, action)
 	case "add_tag":

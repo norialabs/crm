@@ -83,6 +83,14 @@ const providerNames: Record<string, string> = {
     deepseek: 'DeepSeek',
 };
 
+const topicFields = [
+    ['telegram_deals_topic', 'Deals topic'],
+    ['telegram_partners_topic', 'Partners topic'],
+    ['telegram_commissions_topic', 'Commissions topic'],
+    ['telegram_team_topic', 'Team topic'],
+    ['telegram_automations_topic', 'Automations topic'],
+] as const;
+
 function perMillion(price: number) {
     return `${currencySymbol('USD')}${price < 1 ? price.toFixed(3).replace(/0$/, '') : price.toFixed(2)}`;
 }
@@ -98,6 +106,11 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
         name: workspace.name,
         timezone: workspace.timezone,
         telegram_chat: workspace.telegram_chat ?? '',
+        telegram_deals_topic: String(workspace.telegram_deals_topic ?? ''),
+        telegram_partners_topic: String(workspace.telegram_partners_topic ?? ''),
+        telegram_commissions_topic: String(workspace.telegram_commissions_topic ?? ''),
+        telegram_team_topic: String(workspace.telegram_team_topic ?? ''),
+        telegram_automations_topic: String(workspace.telegram_automations_topic ?? ''),
     });
     const invite = useForm({ email: '', role: 'member' as Role });
     const [copied, setCopied] = useState(false);
@@ -204,6 +217,26 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                     Send test
                                 </Button>
                             </FieldAction>
+                        )}
+                        {general.data.telegram_chat && (
+                            <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 lg:grid-cols-3">
+                                <p className="text-sm text-muted-foreground sm:col-span-2 lg:col-span-3">
+                                    If the group uses topics, send each kind of alert to its own one: in Telegram, copy
+                                    the link of any message in the topic and paste it here. Leave a field empty to post
+                                    in General.
+                                </p>
+                                {topicFields.map(([field, label]) => (
+                                    <Field key={field} label={label} error={general.errors[field]}>
+                                        <Input
+                                            placeholder="Topic link or number"
+                                            disabled={!canManage}
+                                            className="figure"
+                                            value={general.data[field]}
+                                            onChange={(event) => general.setData(field, event.target.value)}
+                                        />
+                                    </Field>
+                                ))}
+                            </div>
                         )}
                     </form>
                 </Panel>

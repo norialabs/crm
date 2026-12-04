@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -531,7 +532,7 @@ func TestWorkspaceAlertsGoToReachWithLinkButtons(t *testing.T) {
 	message := telegram.Titled("🏆", "Deal won").
 		Headline("Tills & printers").
 		Button("Open deal", "https://crm.noria.co.ke/deals/1")
-	if err := notifications.Alert(client.Context(), workspace, message); err != nil {
+	if err := notifications.Alert(client.Context(), workspace, models.AlertDeals, message); err != nil {
 		t.Fatal(err)
 	}
 
@@ -557,7 +558,7 @@ func TestWithoutReachWorkspaceAlertsAreLoggedNotLost(t *testing.T) {
 	workspace = connectTelegram(t, client, workspace)
 	http := httpclienttest.New(client)
 
-	if err := notifications.Alert(client.Context(), workspace, telegram.Titled("🏆", "Deal won")); err != nil {
+	if err := notifications.Alert(client.Context(), workspace, models.AlertDeals, telegram.Titled("🏆", "Deal won")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -872,5 +873,135 @@ func TestAMentionHandleDropsPunctuationFromTheName(t *testing.T) {
 
 	if got := inAppNotices(t, client, workspace, brian); len(got) != 1 || got[0].Kind != "mention" {
 		t.Errorf("Brian O'Neill got %+v", got)
+	}
+}
+
+func routeTopics(t *testing.T, client *laraveltest.Client, workspace models.Workspace, topics db.Values) models.Workspace {
+	t.Helper()
+
+	if err := model.Update(client.Context(), &workspace, topics); err != nil {
+		t.Fatal(err)
+	}
+
+	return workspace
+}
+
+func TestWorkspaceAlertsGoToTheTopicForTheirKind(t *testing.T) {
+	client := withReach(t)
+	_, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	workspace = routeTopics(t, client, connectTelegram(t, client, workspace), db.Values{"telegram_deals_topic": int32(4), "telegram_team_topic": int32(7)})
+	http := httpclienttest.New(client).Respond("reach.test/*", accepted())
+
+	won := telegram.Titled("🏆", "Deal won")
+	automation := telegram.Titled("⚙️", "Follow up")
+	for topic, message := range map[models.AlertTopic]telegram.Message{models.AlertDeals: won, models.AlertAutomations: automation} {
+		if err := notifications.Alert(client.Context(), workspace, topic, message); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	http.AssertSent(func(req *httpclienttest.Request) bool {
+		return req.HasHeader("Idempotency-Key", "crm:telegram:"+won.Key) && fmt.Sprint(req.Data()["thread_id"]) == "4"
+	})
+	http.AssertSent(func(req *httpclienttest.Request) bool {
+		_, routed := req.Data()["thread_id"]
+
+		return req.HasHeader("Idempotency-Key", "crm:telegram:"+automation.Key) && !routed
+	})
+}
+
+func TestTopicsAreSavedFromALinkOrANumberAndKeptByOtherForms(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	save := func(values url.Values) *webtest.Response {
+		form := url.Values{"name": {"Acme"}, "timezone": {"Africa/Nairobi"}, "telegram_chat": {"-1001234567890"}}
+		for key, value := range values {
+			form[key] = value
+		}
+
+		return client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).Put(tests.Path(workspace, "/settings"), form)
+	}
+	topics := func() []string {
+		saved, err := model.Find[models.Workspace](client.Context(), workspace.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for _, topic := range models.AlertTopics() {
+			out = append(out, fmt.Sprint(saved.TelegramThread(topic)))
+		}
+
+		return out
+	}
+
+	save(url.Values{
+		"telegram_deals_topic":       {"https://t.me/c/1234567890/4/31"},
+		"telegram_partners_topic":    {"5"},
+		"telegram_commissions_topic": {"1"},
+		"telegram_team_topic":        {""},
+		"telegram_automations_topic": {"t.me/c/1234567890/8"},
+	}).AssertValid()
+	if got := strings.Join(topics(), ","); got != "4,5,0,0,8" {
+		t.Fatalf("saved topics %s", got)
+	}
+
+	save(url.Values{"telegram_deals_topic": {"https://t.me/c/999999999/4/31"}}).AssertInvalid("telegram_deals_topic")
+	save(url.Values{"telegram_partners_topic": {"the sales topic"}}).AssertInvalid("telegram_partners_topic")
+	save(url.Values{"telegram_team_topic": {"0"}}).AssertInvalid("telegram_team_topic")
+	save(url.Values{"tax_percent": {"16"}}).AssertValid()
+	if got := strings.Join(topics(), ","); got != "4,5,0,0,8" {
+		t.Fatalf("a form without the topics changed them: %s", got)
+	}
+
+	save(url.Values{"telegram_chat": {"-1009876543210"}, "telegram_deals_topic": {"https://t.me/c/9876543210/12/1"}}).AssertValid()
+	if got := strings.Join(topics(), ","); got != "12,5,0,0,8" {
+		t.Fatalf("topics after moving to another group %s", got)
+	}
+}
+
+func sentThreads(t *testing.T, http *httpclienttest.Fake) []string {
+	t.Helper()
+
+	threads := []string{}
+	for _, req := range http.Sent() {
+		var body map[string]any
+		_ = json.Unmarshal(req.Body, &body)
+		threads = append(threads, fmt.Sprint(body["chat_id"])+"#"+fmt.Sprint(body["message_thread_id"]))
+	}
+
+	return threads
+}
+
+func TestTheTelegramTestPostsIntoGeneralAndEveryMappedTopic(t *testing.T) {
+	client := withTelegram(t)
+	http := httpclienttest.New(client).Respond("api.telegram.org/*", httpclienttest.NewSequence(
+		httpclienttest.JSON(map[string]any{"ok": true}),
+		httpclienttest.JSON(map[string]any{"ok": true}),
+		httpclienttest.JSON(map[string]any{"ok": true}),
+		httpclienttest.JSON(map[string]any{"ok": false, "description": "Bad Request: message thread not found"}).WithStatus(400),
+	))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	routeTopics(t, client, connectTelegram(t, client, workspace), db.Values{"telegram_deals_topic": int32(4)})
+
+	client.ActingAs(&owner).From("/settings").Post("/telegram-test", nil).AssertRedirectBack().AssertValid()
+	if got := strings.Join(sentThreads(t, http), ","); got != "-1001234567890#<nil>,-1001234567890#4" {
+		t.Fatalf("test messages went to %s, want General then topic 4", got)
+	}
+
+	client.ActingAs(&owner).From("/settings").Post("/telegram-test", nil).AssertInvalid("telegram_deals_topic")
+}
+
+func TestCrashAlertsGoToTheOpsTopic(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"TELEGRAM_BOT_TOKEN": "123:secret-token",
+		"TELEGRAM_API_URL":   "https://api.telegram.org",
+		"TELEGRAM_OPS_CHAT":  "-1004327211663",
+		"TELEGRAM_OPS_TOPIC": "7",
+	}))
+	http := httpclienttest.New(client).Respond("api.telegram.org/*", httpclienttest.JSON(map[string]any{"ok": true}))
+
+	client.Command("telegram:test").AssertSuccessful()
+	if got := strings.Join(sentThreads(t, http), ","); got != "-1004327211663#7" {
+		t.Fatalf("the ops message went to %s, want the ops topic 7", got)
 	}
 }

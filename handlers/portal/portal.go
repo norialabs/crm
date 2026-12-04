@@ -475,7 +475,7 @@ func announce(ctx context.Context, visitor Visitor, registration models.DealRegi
 		message = message.Figure("Estimated", value)
 	}
 
-	return notifications.Alert(ctx, visitor.Workspace, message.Button("Review", url))
+	return notifications.Alert(ctx, visitor.Workspace, models.AlertPartners, message.Button("Review", url))
 }
 
 type Invitation struct {

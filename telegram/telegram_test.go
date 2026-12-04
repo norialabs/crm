@@ -71,3 +71,33 @@ func TestTheSameFailureAlertsOncePerCooldown(t *testing.T) {
 		t.Error("the same failure alerted twice within the cooldown")
 	}
 }
+
+func TestTopicsAreReadFromALinkOrANumber(t *testing.T) {
+	chat := "-1005735427700"
+	for raw, want := range map[string]int64{
+		"":                                       0,
+		"  ":                                     0,
+		"4":                                      4,
+		"1":                                      0,
+		"https://t.me/c/5735427700/4/3":          4,
+		"t.me/c/5735427700/8":                    8,
+		"https://t.me/c/5735427700/1/3":          0,
+		"https://t.me/c/5735427700/12/99?single": 12,
+	} {
+		got, err := TopicFrom(raw, chat)
+		if err != nil || got != want {
+			t.Errorf("TopicFrom(%q) = %d, %v; want %d", raw, got, err, want)
+		}
+	}
+	for _, raw := range []string{"0", "-3", "99999999999", "general", "https://t.me/c/1111111111/4/3", "https://example.com/c/5735427700/4/3", "https://t.me/c/5735427700"} {
+		if got, err := TopicFrom(raw, chat); err == nil {
+			t.Errorf("TopicFrom(%q) = %d, want an error", raw, got)
+		}
+	}
+	if got, err := TopicFrom("https://t.me/noria_sales/6/40", "@noria_sales"); err != nil || got != 6 {
+		t.Errorf("public group link = %d, %v; want 6", got, err)
+	}
+	if _, err := TopicFrom("https://t.me/someone_else/6/40", "@noria_sales"); err == nil {
+		t.Error("a public link from another group was accepted")
+	}
+}

@@ -50,11 +50,26 @@ type HomeQuery struct {
 }
 
 type WorkspaceSettings struct {
-	Name         string                                 `json:"name"`
-	Timezone     string                                 `json:"timezone"`
-	TelegramChat *string                                `json:"telegram_chat"`
-	TaxPercent   validation.Sometimes[*numeric.Decimal] `json:"tax_percent"`
-	QuoteTerms   validation.Sometimes[*string]          `json:"quote_terms"`
+	Name                string                                 `json:"name"`
+	Timezone            string                                 `json:"timezone"`
+	TelegramChat        *string                                `json:"telegram_chat"`
+	TelegramDeals       validation.Sometimes[*string]          `json:"telegram_deals_topic"`
+	TelegramPartners    validation.Sometimes[*string]          `json:"telegram_partners_topic"`
+	TelegramCommissions validation.Sometimes[*string]          `json:"telegram_commissions_topic"`
+	TelegramTeam        validation.Sometimes[*string]          `json:"telegram_team_topic"`
+	TelegramAutomations validation.Sometimes[*string]          `json:"telegram_automations_topic"`
+	TaxPercent          validation.Sometimes[*numeric.Decimal] `json:"tax_percent"`
+	QuoteTerms          validation.Sometimes[*string]          `json:"quote_terms"`
+}
+
+func (f *WorkspaceSettings) topics() map[models.AlertTopic]validation.Sometimes[*string] {
+	return map[models.AlertTopic]validation.Sometimes[*string]{
+		models.AlertDeals:       f.TelegramDeals,
+		models.AlertPartners:    f.TelegramPartners,
+		models.AlertCommissions: f.TelegramCommissions,
+		models.AlertTeam:        f.TelegramTeam,
+		models.AlertAutomations: f.TelegramAutomations,
+	}
 }
 
 func (f *WorkspaceSettings) Rules() validation.Rules {
@@ -62,6 +77,11 @@ func (f *WorkspaceSettings) Rules() validation.Rules {
 		rule.Field(&f.Name, rule.Required, rule.Max(128)),
 		rule.Field(&f.Timezone, rule.Required, rule.Timezone, rule.Max(64)),
 		rule.Field(&f.TelegramChat, rule.Max(64), rule.Regex(`\A(-?[0-9]{5,20}|@[A-Za-z0-9_]{5,32})\z`)).Label("Telegram chat"),
+		rule.Field(&f.TelegramDeals, rule.Max(512)).Label("Deals topic"),
+		rule.Field(&f.TelegramPartners, rule.Max(512)).Label("Partners topic"),
+		rule.Field(&f.TelegramCommissions, rule.Max(512)).Label("Commissions topic"),
+		rule.Field(&f.TelegramTeam, rule.Max(512)).Label("Team topic"),
+		rule.Field(&f.TelegramAutomations, rule.Max(512)).Label("Automations topic"),
 		rule.Field(&f.TaxPercent, rule.Min(0), rule.Max(100)),
 		rule.Field(&f.QuoteTerms, rule.Max(20000)),
 	)
@@ -372,6 +392,30 @@ func UpdateSettings(r *web.Request) *web.Response {
 			"telegram_chat": form.TelegramChat,
 			"quote_terms":   form.QuoteTerms,
 		}
+		chat := ""
+		if form.TelegramChat != nil {
+			chat = strings.TrimSpace(*form.TelegramChat)
+		}
+		for topic, field := range form.topics() {
+			raw, sent := field.Get()
+			switch {
+			case chat == "":
+				change[topic.Column()] = nil
+			case sent:
+				value := ""
+				if raw != nil {
+					value = *raw
+				}
+				thread, err := telegram.TopicFrom(value, chat)
+				if err != nil {
+					return lookups.Invalid(topic.Column(), err.Error())
+				}
+				change[topic.Column()] = nil
+				if thread > 0 {
+					change[topic.Column()] = thread
+				}
+			}
+		}
 		if percent, sent := form.TaxPercent.Get(); sent && percent != nil {
 			bps, ok := money.BpsFromPercent(*percent)
 			if !ok {
@@ -408,20 +452,12 @@ func StoreTelegramTest(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if workspace.TelegramChat == nil {
-		return web.Fail(lookups.Invalid("telegram_chat", "Save a Telegram chat first."))
+	open := telegram.Button{Label: "Open pipeline", URL: urls.To(r, tenancy.Link(tenant.WorkspaceID, "/deals"))}
+	if field, err := notifications.TelegramCheck(r, workspace, open); err != nil {
+		return web.Fail(lookups.Invalid(field, err.Error()))
 	}
 
-	message := telegram.Titled("🔔", "Noria CRM is connected").
-		Headline(workspace.Name).
-		Line("Deals won and lost, new deals, commission and new team members will be posted here.").
-		Button("Open pipeline", urls.To(r, tenancy.Link(tenant.WorkspaceID, "/deals")))
-
-	if err := telegram.SendNow(r, *workspace.TelegramChat, message); err != nil {
-		return web.Fail(lookups.Invalid("telegram_chat", err.Error()))
-	}
-
-	inertia.Flash(r, "toast", "Test message sent to Telegram.")
+	inertia.Flash(r, "toast", "Test messages sent to Telegram.")
 
 	return web.Back()
 }
