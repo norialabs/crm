@@ -18,6 +18,7 @@ import {
     Combobox,
     Dialog,
     Empty,
+    InlineEdit,
     InlineSelect,
     PageHeader,
     Pagination,
@@ -34,7 +35,7 @@ import {
     useColumns,
     useListQuery,
 } from '@/components/ui';
-import { ago, count, date, dateTime, daysSince, money } from '@/lib/format';
+import { ago, count, date, dateTime, daysSince, money, toMajor } from '@/lib/format';
 import { useOpenOnNew, useTenant } from '@/layouts';
 import type { Activity, Deal, DealStatus, ListExtras, Lookups, Paginated } from '@/types';
 
@@ -638,7 +639,23 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                     </Td>
                                 )}
                                 {shows('close') && (
-                                    <Td className="figure text-xs whitespace-nowrap">{date(deal.expected_close_on)}</Td>
+                                    <Td className="figure text-xs whitespace-nowrap">
+                                        <InlineEdit
+                                            label={`Expected close of ${deal.title}`}
+                                            type="date"
+                                            placeholder="Pick a date"
+                                            value={deal.expected_close_on ?? ''}
+                                            onSave={(expected_close_on) =>
+                                                router.patch(
+                                                    `/deals/${deal.id}`,
+                                                    { expected_close_on: expected_close_on || null },
+                                                    { preserveScroll: true },
+                                                )
+                                            }
+                                        >
+                                            {date(deal.expected_close_on)}
+                                        </InlineEdit>
+                                    </Td>
                                 )}
                                 {shows('updated') && (
                                     <Td className="figure text-xs whitespace-nowrap text-muted-foreground">
@@ -647,7 +664,21 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                 )}
                                 {shows('value') && (
                                     <Td align="right" className="figure whitespace-nowrap">
-                                        {money(deal.value_minor, deal.currency)}
+                                        <InlineEdit
+                                            label={`Value of ${deal.title}`}
+                                            numeric
+                                            placeholder="0"
+                                            value={toMajor(deal.value_minor, deal.currency)}
+                                            onSave={(value) =>
+                                                router.patch(
+                                                    `/deals/${deal.id}`,
+                                                    { value: value.replaceAll(',', '') || '0' },
+                                                    { preserveScroll: true },
+                                                )
+                                            }
+                                        >
+                                            {money(deal.value_minor, deal.currency)}
+                                        </InlineEdit>
                                     </Td>
                                 )}
                                 <ActionsTd>

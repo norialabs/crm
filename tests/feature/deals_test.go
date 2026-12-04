@@ -673,3 +673,36 @@ func TestDealsInOtherCurrenciesTotalInTheWorkspaceCurrency(t *testing.T) {
 
 	client.ActingAs(&owner).From("/settings").Delete("/exchange-rates/USD").AssertInvalid("currency")
 }
+
+func TestOneFieldOfADealChangesInPlace(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	otherOwner, other := tests.OwnerWithWorkspace(t, client, "Globex")
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
+	page := tests.Path(workspace, "/deals")
+	path := tests.Path(workspace, "/deals/"+deal.ID.String())
+	reload := func() models.Deal {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+			return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).WhereEq("id", deal.ID).First(ctx)
+		})
+	}
+
+	client.ActingAs(&owner).From(page).PatchJSON(path, map[string]any{"expected_close_on": "2027-03-31"}).AssertRedirect(page)
+	if got := reload(); got.ExpectedCloseOn == nil || got.ExpectedCloseOn.String() != "2027-03-31" || got.ValueMinor != 5_000 {
+		t.Fatalf("after the date = %v / %d", got.ExpectedCloseOn, got.ValueMinor)
+	}
+	client.ActingAs(&owner).From(page).PatchJSON(path, map[string]any{"value": "12500"}).AssertRedirect(page)
+	if got := reload(); got.ValueMinor != 12_500 || got.ExpectedCloseOn == nil || got.Title != "Payroll" {
+		t.Errorf("after the value = %d, %v", got.ValueMinor, got.ExpectedCloseOn)
+	}
+	client.ActingAs(&owner).From(page).PatchJSON(path, map[string]any{"expected_close_on": nil}).AssertRedirect(page)
+	if got := reload(); got.ExpectedCloseOn != nil {
+		t.Errorf("a cleared date stays cleared: %v", got.ExpectedCloseOn)
+	}
+	client.ActingAs(&owner).From(page).PatchJSON(path, map[string]any{"value": "-4"}).AssertInvalid("value")
+	client.ActingAs(&otherOwner).From(tests.Path(other, "/deals")).PatchJSON(tests.Path(other, "/deals/"+deal.ID.String()), map[string]any{"value": "1"}).AssertNotFound()
+
+	product := tests.Product(t, client, workspace, "PAY", 3_000)
+	client.ActingAs(&owner).From(path).PostJSON(path+"/products", map[string]any{"product_id": product.ID, "quantity": 2}).AssertRedirect(path)
+	client.ActingAs(&owner).From(page).PatchJSON(path, map[string]any{"value": "1"}).AssertInvalid("value")
+}

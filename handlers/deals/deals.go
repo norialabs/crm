@@ -608,6 +608,70 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDet
 	return deal, nil
 }
 
+type DealField struct {
+	Value           validation.Sometimes[*numeric.Decimal] `json:"value"`
+	ExpectedCloseOn validation.Sometimes[*date.Date]       `json:"expected_close_on"`
+}
+
+func (f *DealField) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Value, rule.Min(0)).Invalid(typeMismatch),
+		rule.Field(&f.ExpectedCloseOn).Invalid(typeMismatch),
+	)
+}
+
+func Patch(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	id, err := routeID(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[DealField]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		deal, err := find(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+		change := db.Values{}
+		if closeOn, sent := form.ExpectedCloseOn.Get(); sent {
+			change["expected_close_on"] = closeOn
+		}
+		if raw, sent := form.Value.Get(); sent {
+			hasLines, err := model.Query[models.DealProduct]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("deal_id", deal.ID).
+				Scope(models.LiveDealProducts).Exists(ctx)
+			if err != nil {
+				return err
+			}
+			if hasLines {
+				return lookups.Invalid("value", "This deal's value comes from its products.")
+			}
+			value, err := amount(raw, deal.Currency)
+			if err != nil {
+				return err
+			}
+			change["value_minor"] = value.Minor
+		}
+		if len(change) == 0 {
+			return nil
+		}
+		return model.Update(ctx, &deal, change)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Deal saved.")
+
+	return web.Back()
+}
+
 func Destroy(r *web.Request) *web.Response {
 	tenant, err := tenancy.Current(r)
 	if err != nil {

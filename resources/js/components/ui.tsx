@@ -1033,6 +1033,64 @@ export function InlineSelect({
     );
 }
 
+export function InlineEdit({
+    label,
+    value,
+    type = 'text',
+    numeric = false,
+    placeholder,
+    onSave,
+    children,
+}: {
+    label: string;
+    value: string;
+    type?: 'text' | 'date';
+    numeric?: boolean;
+    placeholder: string;
+    onSave: (value: string) => void;
+    children: ReactNode;
+}) {
+    const [editing, setEditing] = useState(false);
+    const [draft, setDraft] = useState(value);
+    const finish = (save: boolean) => {
+        setEditing(false);
+        if (save && draft.trim() !== value) onSave(draft.trim());
+    };
+
+    if (!editing)
+        return (
+            <button
+                type="button"
+                aria-label={label}
+                className="-mx-1 inline-flex items-center gap-1 rounded px-1 whitespace-nowrap hover:bg-accent"
+                onClick={() => {
+                    setDraft(value);
+                    setEditing(true);
+                }}
+            >
+                {children}
+            </button>
+        );
+
+    return (
+        <input
+            autoFocus
+            aria-label={label}
+            type={type}
+            placeholder={placeholder}
+            value={draft}
+            inputMode={numeric ? 'decimal' : undefined}
+            className={cx(control, 'h-7 w-32 px-1.5 text-xs', numeric && 'figure text-right')}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={() => finish(true)}
+            onKeyDown={(event) => {
+                if (event.key === 'Enter') finish(true);
+                if (event.key === 'Escape') finish(false);
+            }}
+        />
+    );
+}
+
 export const pageSizes = [10, 25, 50, 100];
 
 export function Pagination<T>({ page }: { page: Paginated<T> }) {

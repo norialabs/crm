@@ -279,8 +279,10 @@ supported yet.
 
 - Phone and tablet layouts: check every list, record page and the board at narrow widths.
 - Dashboard polish.
-- Tasks are edited in a dialog; deals, contacts and organizations still edit only stage and owner in
-  place. Expected close and value would need a single-field update path.
+- Done: the deals list edits value and expected close in place through a single-field
+  `PATCH /deals/{deal}`; a deal whose value comes from its products refuses a typed value.
+- The screens added in this round (templates, knowledge, reasons, currencies, quote approval,
+  forecast prediction, the connector consent page) were checked at phone width.
 
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.

@@ -134,6 +134,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Put("/deals/{deal}", deals.Update)
 	route.Delete("/deals/{deal}", deals.Destroy)
 	route.Put("/deals/{deal}/stage", deals.UpdateStage)
+	route.Patch("/deals/{deal}", deals.Patch)
 	route.Post("/deals/{deal}/outcome", deals.StoreOutcome)
 	route.Delete("/deals/{deal}/outcome", deals.DestroyOutcome)
 	route.Post("/deals/{deal}/products", deals.StoreLine)
