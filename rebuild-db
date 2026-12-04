@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+tag="${1:?usage: ./rebuild-db <tag>, such as main-1a2b3c4}"
+image="ghcr.io/norialabs/crm:${tag}"
+serving="$(sed -n 's/^CRM_IMAGE=//p' .env)"
+db=crm_core
+stamp="$(date -u +%Y%m%d-%H%M%S)"
+pristine="${db}_pre_${stamp}"
+dump="backups/${db}-${stamp}.data"
+apps=(web-blue web-green worker scheduler)
+
+sql() { docker exec -i postgres sh -c 'psql -U "$POSTGRES_USER" -d "$0" -At -v ON_ERROR_STOP=1' "$1"; }
+counts() {
+  sql "$db" <<'SQL' | sort | tr '\n' ' '
+SELECT format('SELECT %L || ''='' || count(*) FROM %I', c.relname, c.relname)
+FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace
+WHERE s.nspname = 'public' AND c.relkind = 'r' AND c.relname <> 'migrations'
+\gexec
+SQL
+}
+start() {
+  CRM_IMAGE="$1" docker compose up -d --no-deps --no-build "${apps[@]}"
+}
+rollback() {
+  echo "!! $1" >&2
+  echo "!! putting ${pristine} back as ${db} and restarting ${serving}" >&2
+  sql postgres <<SQL
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();
+DROP DATABASE IF EXISTS "${db}";
+ALTER DATABASE "${pristine}" RENAME TO "${db}";
+SQL
+  start "$serving"
+  exit 1
+}
+
+docker pull -q "$image"
+mkdir -p backups
+
+echo "== stopping ${apps[*]}"
+CRM_IMAGE="$serving" docker compose stop "${apps[@]}"
+sql postgres <<<"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();" >/dev/null
+
+echo "== taking ${pristine} as the way back"
+sql postgres <<<"CREATE DATABASE \"${pristine}\" OWNER crm_ops TEMPLATE \"${db}\";" || { start "$serving"; exit 1; }
+
+before="$(counts)"
+echo "== rows before: ${before}"
+
+echo "== dumping the rows to ${dump}"
+docker exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$0" --data-only --format=custom --exclude-table-data=migrations' "$db" > "$dump" \
+  || rollback "the dump failed"
+
+echo "== rebuilding the schema at ${tag}"
+CRM_IMAGE="$image" docker compose run --rm --no-deps migrate migrate:fresh --force || rollback "migrate:fresh failed"
+
+echo "== reloading the rows"
+docker exec -i postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$0" --data-only --disable-triggers --single-transaction --exit-on-error' "$db" < "$dump" \
+  || rollback "the rows did not reload"
+
+after="$(counts)"
+[ "$before" = "$after" ] || rollback "rows changed: before ${before}, after ${after}"
+echo "== every table has the rows it had"
+
+./deploy "$tag"
+echo "== rebuilt ${db} at ${tag}; the way back is ${pristine}, the rows are in ${dump}"

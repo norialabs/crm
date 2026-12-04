@@ -86,9 +86,10 @@ CI runs formatting, vet, the unit tests, the frontend checks and build, and a ch
 
 ## Deploying
 
-Live at `https://crm.noria.co.ke` on `norialabs-vm1`. `~/docker/crm` holds four files:
+Live at `https://crm.noria.co.ke` on `norialabs-vm1`. `~/docker/crm` holds:
 
-- `compose.yaml` and `deploy`, copied unchanged from this repository.
+- `compose.yaml`, `deploy` and `rebuild-db`, copied unchanged from this repository, and `backups/`,
+  where `rebuild-db` keeps each data dump.
 - `.env`: `CRM_IMAGE`, the image that is deployed, then the settings in `.env.example`'s groups.
   `DATABASE_URL` connects as `crm_svc`, the runtime role, which is not a superuser and cannot bypass
   row level security.
@@ -101,6 +102,12 @@ migrations, records the image in `.env`, recreates `web-blue` then `web-green`, 
 healthy, then the worker and scheduler. Because `.env` names the image, a plain `docker compose up -d`
 there starts what was last deployed. `vps.Caddyfile` is `/etc/caddy/sites-available/crm.Caddyfile`,
 built on the host's shared `edge` and `access_log` snippets.
+
+When the schema changes, ship with `./rebuild-db main-<sha>` in place of `./deploy`. Migrations are
+edited in place, never added, so production is rebuilt rather than migrated: it stops the app, copies
+`crm_core` aside as `crm_core_pre_<time>`, counts every table, dumps the rows to `backups/`, runs
+`migrate:fresh` at the new release, reloads the rows and compares every count. Any failure or mismatch
+puts the copy back and restarts the old release; on success it hands over to `./deploy`.
 
 To ship: merge into `main`, wait for Release, then `ssh norialabs-vm1 ~/docker/crm/deploy main-<sha>`.
 

@@ -10,6 +10,7 @@ on:
             - compose.yaml
             - vps.Caddyfile
             - deploy
+            - rebuild-db
     workflow_dispatch:
 
 permissions:
