@@ -67,19 +67,21 @@ CI runs formatting, vet, the unit tests, the frontend checks and build, and a ch
 
 ## Deploying
 
-Live at `https://crm.noria.co.ke` on `norialabs-vm1`, from `~/docker/crm`:
+Live at `https://crm.noria.co.ke` on `norialabs-vm1`. `~/docker/crm` holds four files:
 
-- `compose.yaml` is this repository's, unchanged. `compose.override.yaml` adds `.env.migrate` to the
-  `migrate` service only.
-- `.env` holds the settings and connects as `crm_svc`, the runtime role, which is not a superuser and
-  cannot bypass row level security. `.env.migrate` connects as `crm_ops`, which owns `crm_core` and
-  runs migrations; default privileges give `crm_svc` read and write on every table it creates.
-  Passwords come from `openssl rand -base64 24 | tr '+/' '-_' | tr -d '='`.
-- `./deploy [tag]` pulls `ghcr.io/norialabs/crm:<tag>` (default: the one in `.image_tag`), runs the
-  migrations, recreates `web-blue` then `web-green`, each waiting for healthy, then the worker and
-  scheduler, and records the tag.
-- `/etc/caddy/sites-available/crm.Caddyfile` uses the host's shared `edge` and `access_log`
-  snippets and balances across both web containers.
+- `compose.yaml` and `deploy`, copied unchanged from this repository.
+- `.env`: `CRM_IMAGE`, the image that is deployed, then the settings in `.env.example`'s groups.
+  `DATABASE_URL` connects as `crm_svc`, the runtime role, which is not a superuser and cannot bypass
+  row level security.
+- `.env.migrate`: only `DATABASE_URL`, as `crm_ops`, which owns `crm_core`. Only the `migrate`
+  service reads it; default privileges give `crm_svc` read and write on every table `crm_ops`
+  creates. Passwords come from `openssl rand -base64 24 | tr '+/' '-_' | tr -d '='`.
+
+`./deploy [tag]` pulls `ghcr.io/norialabs/crm:<tag>` (or the `CRM_IMAGE` already in `.env`), runs the
+migrations, records the image in `.env`, recreates `web-blue` then `web-green`, each waiting for
+healthy, then the worker and scheduler. Because `.env` names the image, a plain `docker compose up -d`
+there starts what was last deployed. `vps.Caddyfile` is `/etc/caddy/sites-available/crm.Caddyfile`,
+built on the host's shared `edge` and `access_log` snippets.
 
 To ship: merge into `main`, wait for Release, then `ssh norialabs-vm1 ~/docker/crm/deploy main-<sha>`.
 
@@ -101,16 +103,13 @@ plays every part, chosen by its command:
 | `scheduler` | `schedule:loop` | Runs the schedule every minute (task digests, invitation pruning) |
 
 `compose.yaml` runs them on the shared `norialabs` network, read-only, with every capability
-dropped, a writable `storage` volume and capped logs. Put the settings in `.env.production` next to
-it (never in the image): at least `APP_KEY` (`docker run --rm noria-crm key:generate --show`),
+dropped, a writable `storage` volume and capped logs. Put the settings in `.env` next to it (never
+in the image): at least `APP_KEY` (`docker run --rm noria-crm key:generate --show`),
 `APP_URL`, `DATABASE_URL`, `MAIL_MAILER` and its key, `MAIL_FROM_ADDRESS`, and
-`TRUSTED_PROXIES=172.16.0.0/12,127.0.0.1/32` so the app believes the host Caddy. `vps.Caddyfile`
-serves `{$CRM_DOMAIN}` behind Cloudflare and balances across both web containers.
+`TRUSTED_PROXIES=172.16.0.0/12,127.0.0.1/32` so the app believes the host Caddy.
 
 ```shell
 docker compose up -d
 ```
 
-To ship a new version without downtime, rebuild, then recreate one colour at a time:
-`docker compose run --rm migrate`, `docker compose up -d --no-deps web-blue`, wait for healthy, then
-`web-green`, `worker` and `scheduler`.
+`./deploy` ships a new version without downtime by recreating one color at a time.

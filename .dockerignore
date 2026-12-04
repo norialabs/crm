@@ -16,6 +16,7 @@ resources/brand/source
 *.md
 compose.yaml
 vps.Caddyfile
+deploy
 .dockerignore
 .air.toml
 /app
