@@ -43,13 +43,19 @@ While developing, `/dev/mail` lists a preview of each one (it is a 404 in produc
 Telegram goes through `telegram/`. To switch it on:
 
 1. Create a bot with @BotFather and put its token in `TELEGRAM_BOT_TOKEN`.
-2. For server errors, put your ops chat's ID in `TELEGRAM_OPS_CHAT`. Every 5xx is sent there, at
-   most once per distinct error every five minutes.
+2. For server errors, put your ops chat's ID in `TELEGRAM_OPS_CHAT`, and the topic for them in
+   `TELEGRAM_OPS_TOPIC` if that group uses topics. Every 5xx is sent there, at most once per distinct
+   error every five minutes. These go straight to Telegram, never through Reach, so a Reach outage
+   is still reported.
 3. For a workspace, add the bot to the team's group and paste the group's chat ID under Settings,
-   Telegram alerts. New deals, wins, losses, commission and new members are posted there.
+   Telegram alerts. If the group uses topics, paste a message link from each topic into Deals,
+   Partners, Commissions, Team and Automations; an empty field, or the General topic, posts in
+   General. Send test posts once to General and once into every mapped topic, and names any topic
+   Telegram refuses.
 
 `laravel telegram:test` sends a test message to the ops chat, and `laravel telegram:test
---workspace <slug>` to a workspace's group. Without a token, messages are written to the log.
+--workspace <slug>` to a workspace's group and each of its topics. Without a token, messages are
+written to the log.
 
 ## Checks
 

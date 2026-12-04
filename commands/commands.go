@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -18,12 +19,15 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/httpclient"
+	"go.laravel.com/mail"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/mails"
 	"app/models"
 	"app/notifications"
+	"app/reach"
 	"app/services"
 	"app/telegram"
 	"app/tenancy"
@@ -37,6 +41,76 @@ var All = []laravel.Command{
 	&ScheduleLoop{},
 	&DemoSeed{},
 	&PlatformOwner{},
+	&ReachTest{},
+}
+
+type ReachTest struct {
+	user, email, phone string
+}
+
+func (*ReachTest) Name() string { return "reach:test" }
+
+func (*ReachTest) Description() string {
+	return "Send a test email and SMS through Reach, to an account's address and phone or to the ones given"
+}
+
+func (t *ReachTest) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&t.user, "user", "", "The `email` of the account whose address and phone receive the messages")
+	flags.StringVar(&t.email, "email", "", "The `address` that receives the test email")
+	flags.StringVar(&t.phone, "phone", "", "The `phone`, in international format, that receives the test SMS")
+}
+
+func (t *ReachTest) Run(ctx context.Context, c *console.Console) error {
+	if !reach.Configured(ctx) {
+		return web.Errorf(http.StatusServiceUnavailable, "REACH_KEY is not set")
+	}
+
+	name, email, phone := "there", t.email, t.phone
+	if t.user != "" {
+		user, err := model.Query[models.User]().WhereEq("email", strings.ToLower(t.user)).WhereNull("retired_at").First(ctx)
+		if db.IsNotFound(err) {
+			return web.Errorf(http.StatusNotFound, "No account uses %s", t.user)
+		}
+		if err != nil {
+			return err
+		}
+		name, email = strings.Fields(user.Name)[0], cmp.Or(email, user.Email)
+		if phone == "" && user.Phone != nil {
+			phone = *user.Phone
+		}
+	}
+	if email == "" && phone == "" {
+		return web.Errorf(http.StatusUnprocessableEntity, "Pass --user, --email or --phone")
+	}
+
+	app := config.From(ctx).App
+	if email != "" {
+		err := mail.To(mail.Addr(email, name)).Send(ctx, mails.NoticeEmail{
+			Name:      name,
+			Title:     app.Name + " can send email",
+			Body:      "This test came through Reach from " + app.URL + ". Sign-in codes, invitations and alerts will arrive the same way.",
+			Workspace: app.Name,
+			URL:       app.URL,
+		})
+		if err != nil {
+			return err
+		}
+		c.Successf("Email sent to %s.", email)
+	}
+
+	if phone != "" {
+		normalized, ok := models.NormalizePhone(phone)
+		if !ok {
+			return web.Errorf(http.StatusUnprocessableEntity, "%s is not an international phone number", phone)
+		}
+		accepted, err := reach.Send(ctx, reach.SMS(ctx, normalized, app.Name+" can send SMS. This test came through Reach.", "test:"+date.Now(ctx).Format(time.RFC3339Nano)))
+		if err != nil {
+			return err
+		}
+		c.Successf("SMS to %s accepted by Reach as %s (%s).", normalized, accepted.ID, accepted.Status)
+	}
+
+	return nil
 }
 
 type PlatformOwner struct {
@@ -194,16 +268,18 @@ func (t *TelegramTest) Run(ctx context.Context, c *console.Console) error {
 		}
 
 		chat = *workspace.TelegramChat
-		if err := telegram.SendNow(ctx, chat, message); err != nil {
-			return err
+		open := telegram.Button{Label: "Open Noria CRM", URL: config.From(ctx).App.URL}
+		if field, err := notifications.TelegramCheck(ctx, workspace, open); err != nil {
+			return fmt.Errorf("%s: %w", field, err)
 		}
 	} else {
-		chat = services.From(ctx).Telegram.OpsChat
+		settings := services.From(ctx).Telegram
+		chat = settings.OpsChat
 		if chat == "" {
 			return web.Errorf(http.StatusNotFound, "TELEGRAM_OPS_CHAT is not set")
 		}
 
-		if err := telegram.DeliverDirect(ctx, chat, message); err != nil {
+		if err := telegram.DeliverDirect(ctx, chat, message.InTopic(settings.OpsTopic)); err != nil {
 			return err
 		}
 	}

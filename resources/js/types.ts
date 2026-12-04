@@ -59,6 +59,11 @@ export interface Workspace {
     currency: string;
     timezone: string;
     telegram_chat: string | null;
+    telegram_deals_topic?: number | null;
+    telegram_partners_topic?: number | null;
+    telegram_commissions_topic?: number | null;
+    telegram_team_topic?: number | null;
+    telegram_automations_topic?: number | null;
     tax_bps?: number;
     quote_terms?: string | null;
 }

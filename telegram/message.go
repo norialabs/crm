@@ -1,7 +1,10 @@
 package telegram
 
 import (
+	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 	"uuid"
@@ -22,6 +25,7 @@ type Message struct {
 	Key     string   `json:"key"`
 	Lines   []string `json:"lines"`
 	Buttons []Button `json:"buttons"`
+	Thread  int64    `json:"thread,omitempty"`
 }
 
 func Titled(icon, title string) Message {
@@ -57,6 +61,12 @@ func (m Message) Figure(label, value string) Message {
 
 func (m Message) Preformatted(text string) Message {
 	return m.with("<pre>" + Escape(text) + "</pre>")
+}
+
+func (m Message) InTopic(thread int64) Message {
+	m.Thread = thread
+
+	return m
 }
 
 func (m Message) Button(label, url string) Message {
@@ -140,4 +150,53 @@ func acceptsButton(url string) bool {
 		host != "localhost" &&
 		!strings.HasSuffix(host, ".test") &&
 		strings.Contains(host, ".")
+}
+
+func TopicFrom(raw, chat string) (int64, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return 0, nil
+	}
+	if thread, err := strconv.ParseInt(value, 10, 64); err == nil {
+		return generalOr(thread)
+	}
+
+	link := strings.TrimPrefix(strings.TrimPrefix(value, "https://"), "http://")
+	path, ok := strings.CutPrefix(link, "t.me/")
+	if !ok {
+		return 0, errors.New("Paste a topic link from Telegram, or the topic's number.")
+	}
+	path, _, _ = strings.Cut(path, "?")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+
+	var group, thread string
+	switch {
+	case len(parts) >= 3 && parts[0] == "c":
+		group, thread = "-100"+parts[1], parts[2]
+	case len(parts) == 3:
+		group, thread = "@"+parts[0], parts[1]
+	default:
+		return 0, errors.New("Paste a link to a message inside the topic, or the topic's number.")
+	}
+	if strings.HasPrefix(group, "-100") && strings.TrimSpace(chat) != group || strings.HasPrefix(group, "@") && strings.HasPrefix(chat, "@") && !strings.EqualFold(chat, group) {
+		return 0, errors.New("This link is from a different Telegram group than the one saved above.")
+	}
+
+	number, err := strconv.ParseInt(thread, 10, 64)
+	if err != nil {
+		return 0, errors.New("Paste a link to a message inside the topic, or the topic's number.")
+	}
+
+	return generalOr(number)
+}
+
+func generalOr(thread int64) (int64, error) {
+	switch {
+	case thread == 1:
+		return 0, nil
+	case thread < 1 || thread > math.MaxInt32:
+		return 0, errors.New("That is not a Telegram topic number.")
+	}
+
+	return thread, nil
 }

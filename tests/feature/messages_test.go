@@ -619,3 +619,35 @@ func TestCalcomStaysConnectedWhenItCannotReachThisServer(t *testing.T) {
 		t.Errorf("connection = %s, %v", connection.Status, connection.LastError)
 	}
 }
+
+func TestReachTestSendsAnEmailAndAnSMSToAnAccount(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"REACH_KEY": "reach_test_key", "REACH_URL": "https://reach.example.com", "MAIL_MAILER": "reach",
+	}))
+	sent := httpclienttest.New(client).Respond("reach.example.com/v1/messages", httpclienttest.JSON(map[string]any{
+		"id": "rm_1", "status": "queued",
+	}).WithStatus(202))
+	owner, _ := tests.OwnerWithWorkspace(t, client, "Acme")
+	if err := model.Update(client.Context(), &owner, db.Values{"phone": "+254729448449"}); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Command("reach:test --user " + strings.ToUpper(owner.Email)).AssertSuccessful().
+		AssertErrorOutputContains("Email sent to " + owner.Email).
+		AssertErrorOutputContains("SMS to +254729448449 accepted by Reach as rm_1")
+
+	for _, channel := range []string{"email", "sms"} {
+		sent.AssertSent(func(req *httpclienttest.Request) bool {
+			var body map[string]any
+			_ = json.Unmarshal(req.Body, &body)
+			to := owner.Email
+			if channel == "sms" {
+				to = "+254729448449"
+			}
+			return body["channel"] == channel && body["to"] == to
+		})
+	}
+
+	client.Command("reach:test --user nobody@example.com").AssertFailed().AssertErrorOutputContains("No account uses nobody@example.com")
+	client.Command("reach:test --phone 0729448449").AssertFailed()
+}

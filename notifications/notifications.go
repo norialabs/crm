@@ -3,6 +3,7 @@ package notifications
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -37,12 +38,47 @@ func Settle(ctx context.Context, err error) {
 	}
 }
 
-func Alert(ctx context.Context, workspace models.Workspace, message telegram.Message) error {
+func Alert(ctx context.Context, workspace models.Workspace, topic models.AlertTopic, message telegram.Message) error {
 	if workspace.TelegramChat == nil || strings.TrimSpace(*workspace.TelegramChat) == "" {
 		return nil
 	}
 
-	return notification.Queue(ctx, WorkspaceAlert{Message: message}, &workspace)
+	return notification.Queue(ctx, WorkspaceAlert{Message: message.InTopic(workspace.TelegramThread(topic))}, &workspace)
+}
+
+func TelegramCheck(ctx context.Context, workspace models.Workspace, open telegram.Button) (string, error) {
+	if workspace.TelegramChat == nil || strings.TrimSpace(*workspace.TelegramChat) == "" {
+		return "telegram_chat", errors.New("Save a Telegram chat first.")
+	}
+	chat := *workspace.TelegramChat
+
+	routed := 0
+	for _, topic := range models.AlertTopics() {
+		if workspace.TelegramThread(topic) > 0 {
+			routed++
+		}
+	}
+	line := "Deals won and lost, new deals, commission and new team members will be posted here."
+	if routed > 0 {
+		line = "Each kind of alert is posted in its own topic; anything without one comes here."
+	}
+	connected := telegram.Titled("🔔", "Noria CRM is connected").Headline(workspace.Name).Line(line).Button(open.Label, open.URL)
+	if err := telegram.SendNow(ctx, chat, connected); err != nil {
+		return "telegram_chat", err
+	}
+
+	for _, topic := range models.AlertTopics() {
+		thread := workspace.TelegramThread(topic)
+		if thread == 0 {
+			continue
+		}
+		message := telegram.Titled("📌", "This topic gets Noria CRM alerts").Line(topic.Describe()).InTopic(thread)
+		if err := telegram.SendNow(ctx, chat, message); err != nil {
+			return topic.Column(), err
+		}
+	}
+
+	return "", nil
 }
 
 func Welcome(ctx context.Context, user models.User, workspace models.Workspace) error {
@@ -166,7 +202,7 @@ func MemberJoined(ctx context.Context, workspaceID uuid.UUID, member models.User
 		}
 	}
 
-	return Alert(ctx, workspace, telegram.Titled("👋", "New team member").
+	return Alert(ctx, workspace, models.AlertTeam, telegram.Titled("👋", "New team member").
 		Headline(member.Name).
 		Field("Role", roleName(role)).
 		Field("Email", member.Email).
@@ -207,7 +243,7 @@ func DealCreated(ctx context.Context, workspaceID, dealID, actorID uuid.UUID) er
 		message = message.Field("Sourced by", deal.Partner.Name)
 	}
 
-	return Alert(ctx, workspace, message.Button("Open deal", deal.url))
+	return Alert(ctx, workspace, models.AlertDeals, message.Button("Open deal", deal.url))
 }
 
 func DealReassigned(ctx context.Context, workspaceID, dealID, actorID uuid.UUID) error {
@@ -323,7 +359,7 @@ func DealWon(ctx context.Context, workspaceID, dealID, actorID uuid.UUID) error 
 		message = message.Field("Partner", fmt.Sprintf("%s (commission %s)", deal.Partner.Name, commissionText))
 	}
 
-	if err := Alert(ctx, workspace, message.Button("Open deal", deal.url)); err != nil {
+	if err := Alert(ctx, workspace, models.AlertDeals, message.Button("Open deal", deal.url)); err != nil {
 		return err
 	}
 
@@ -356,7 +392,7 @@ func DealLost(ctx context.Context, workspaceID, dealID uuid.UUID) error {
 		message = message.Field("Reason", *deal.LostReason)
 	}
 
-	return Alert(ctx, workspace, message.Button("Open deal", deal.url))
+	return Alert(ctx, workspace, models.AlertDeals, message.Button("Open deal", deal.url))
 }
 
 func CommissionPaid(ctx context.Context, workspaceID, commissionID uuid.UUID) error {
@@ -417,7 +453,7 @@ func CommissionPaid(ctx context.Context, workspaceID, commissionID uuid.UUID) er
 		message = message.Field("Reference", reference)
 	}
 
-	return Alert(ctx, workspace, message.Button("Open commissions", link(ctx, workspace, "/commissions")))
+	return Alert(ctx, workspace, models.AlertCommissions, message.Button("Open commissions", link(ctx, workspace, "/commissions")))
 }
 
 func TaskDigests(ctx context.Context, workspace models.Workspace) (int, error) {
@@ -573,7 +609,7 @@ func QuoteAccepted(ctx context.Context, workspaceID, quoteID uuid.UUID) error {
 		}
 	}
 
-	return Alert(ctx, workspace, telegram.Titled("✅", "Quote accepted").
+	return Alert(ctx, workspace, models.AlertDeals, telegram.Titled("✅", "Quote accepted").
 		Headline(quote.Reference()+" for "+deal.Title).
 		Figure("Total", total).
 		Field("Signed by", signer).
@@ -667,7 +703,7 @@ func commissionAccrued(ctx context.Context, workspace models.Workspace, deal dea
 		}
 	}
 
-	return Alert(ctx, workspace, telegram.Titled("💰", "Commission accrued").
+	return Alert(ctx, workspace, models.AlertCommissions, telegram.Titled("💰", "Commission accrued").
 		Headline(deal.Partner.Name).
 		Line(deal.Title).
 		Gap().

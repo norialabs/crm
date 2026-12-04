@@ -94,7 +94,7 @@ func SMS(ctx context.Context, to, text, key string) Outgoing {
 	return newOutgoing(ctx, ChannelSMS, key, to).set("text", text)
 }
 
-func Telegram(ctx context.Context, chat, key, html string, buttons []Button) Outgoing {
+func Telegram(ctx context.Context, chat, key, html string, buttons []Button, thread int64) Outgoing {
 	if key == "" {
 		key = uuid.NewV7().String()
 	}
@@ -103,6 +103,9 @@ func Telegram(ctx context.Context, chat, key, html string, buttons []Button) Out
 		set("text", html).
 		set("parse_mode", "HTML").
 		set("disable_link_preview", true)
+	if thread > 0 {
+		outgoing = outgoing.set("thread_id", thread)
+	}
 
 	if len(buttons) == 0 {
 		return outgoing

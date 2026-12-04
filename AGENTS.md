@@ -66,9 +66,10 @@ Composite `(workspace_id, id)` keys make a cross-workspace reference impossible 
 
 Keep the fewest migration files: one per area, each carrying its tables, columns, indexes, policies
 and functions together, and a final `create_schema_guards` that drives money bounds, append-only
-triggers and search indexes from declared lists. While the app is pre-production, change the file
-that owns a table rather than adding an `ALTER` migration, then rebuild with `laravel migrate:fresh`
-and `laravel demo:seed`. Closed sets live in Go, never in a `CHECK (... IN ...)`.
+triggers and search indexes from declared lists. Production at `crm.noria.co.ke` holds real data
+since 4 December 2026, and `./deploy` only runs migrations it has not run before: change the schema
+with a new migration of `ALTER` statements named for its area, never edit one that has run, and never
+`migrate:fresh` production. Closed sets live in Go, never in a `CHECK (... IN ...)`.
 
 ## Conventions
 

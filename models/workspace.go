@@ -16,6 +16,11 @@ type Workspace struct {
 	Currency             string                   `json:"currency"`
 	Timezone             string                   `json:"timezone" db:",default"`
 	TelegramChat         *string                  `json:"telegram_chat"`
+	TelegramDeals        *int32                   `json:"telegram_deals_topic" db:"telegram_deals_topic"`
+	TelegramPartners     *int32                   `json:"telegram_partners_topic" db:"telegram_partners_topic"`
+	TelegramCommissions  *int32                   `json:"telegram_commissions_topic" db:"telegram_commissions_topic"`
+	TelegramTeam         *int32                   `json:"telegram_team_topic" db:"telegram_team_topic"`
+	TelegramAutomations  *int32                   `json:"telegram_automations_topic" db:"telegram_automations_topic"`
 	Visibility           Visibility               `json:"member_visibility" db:"member_visibility,default"`
 	QuoteTerms           *string                  `json:"quote_terms"`
 	TaxBps               int32                    `json:"tax_bps" db:",default"`
@@ -48,6 +53,47 @@ func (w Workspace) TelegramRoute() string {
 	}
 
 	return *w.TelegramChat
+}
+
+type AlertTopic string
+
+const (
+	AlertDeals       AlertTopic = "deals"
+	AlertPartners    AlertTopic = "partners"
+	AlertCommissions AlertTopic = "commissions"
+	AlertTeam        AlertTopic = "team"
+	AlertAutomations AlertTopic = "automations"
+)
+
+func AlertTopics() []AlertTopic {
+	return []AlertTopic{AlertDeals, AlertPartners, AlertCommissions, AlertTeam, AlertAutomations}
+}
+
+func (t AlertTopic) Column() string { return "telegram_" + string(t) + "_topic" }
+
+func (t AlertTopic) Describe() string {
+	return map[AlertTopic]string{
+		AlertDeals:       "New deals, deals won and lost, and accepted quotes",
+		AlertPartners:    "Deal registrations from partners",
+		AlertCommissions: "Commission accrued and paid",
+		AlertTeam:        "New team members",
+		AlertAutomations: "Automation alerts",
+	}[t]
+}
+
+func (w Workspace) TelegramThread(topic AlertTopic) int64 {
+	thread := map[AlertTopic]*int32{
+		AlertDeals:       w.TelegramDeals,
+		AlertPartners:    w.TelegramPartners,
+		AlertCommissions: w.TelegramCommissions,
+		AlertTeam:        w.TelegramTeam,
+		AlertAutomations: w.TelegramAutomations,
+	}[topic]
+	if thread == nil {
+		return 0
+	}
+
+	return int64(*thread)
 }
 
 type Visibility string

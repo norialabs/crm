@@ -71,6 +71,9 @@ func DeliverDirect(ctx context.Context, chat string, message Message) error {
 	if keyboard := message.Keyboard(); keyboard != nil {
 		payload["reply_markup"] = keyboard
 	}
+	if message.Thread > 0 {
+		payload["message_thread_id"] = message.Thread
+	}
 
 	url := strings.TrimRight(settings.APIURL, "/") + "/bot" + settings.BotToken + "/sendMessage"
 
@@ -94,7 +97,8 @@ func DeliverDirect(ctx context.Context, chat string, message Message) error {
 }
 
 func ReportFailure(ctx context.Context, err error) {
-	chat := services.From(ctx).Telegram.OpsChat
+	settings := services.From(ctx).Telegram
+	chat := settings.OpsChat
 	if chat == "" {
 		return
 	}
@@ -110,7 +114,7 @@ func ReportFailure(ctx context.Context, err error) {
 	}
 
 	app := config.From(ctx).App
-	message := Titled("🚨", app.Name+" failed").
+	message := Titled("🚨", app.Name+" failed").InTopic(settings.OpsTopic).
 		Field("Environment", strings.ToLower(string(app.Env))).
 		Field("Status", strconv.Itoa(web.StatusOf(err)))
 
@@ -136,7 +140,7 @@ func outgoing(ctx context.Context, chat string, message Message) reach.Outgoing 
 		buttons = append(buttons, reach.Button{Text: button.Label, URL: button.URL})
 	}
 
-	return reach.Telegram(ctx, chat, message.Key, message.HTML(), buttons)
+	return reach.Telegram(ctx, chat, message.Key, message.HTML(), buttons, message.Thread)
 }
 
 func badGateway(message string) error {
