@@ -37,7 +37,7 @@ import {
     Zap,
 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { BrandMark, Logo } from '@/components/brand';
+import { BrandMark, Logo, PoweredBy, WorkspaceMark, brandStyle, type WorkspaceBrand } from '@/components/brand';
 import { EditActivity, ScheduleNext } from '@/components/activity';
 import { AskButton, AskDrawer } from '@/components/assistant';
 import { CommandPalette, SearchButton } from '@/components/records';
@@ -1428,16 +1428,58 @@ export function PlatformLayout({ children }: { children: ReactNode }) {
 }
 
 export function PortalGuestLayout({ children }: { children: ReactNode }) {
+    const brand = (usePage().props.brand as WorkspaceBrand | undefined) ?? {
+        name: 'Noria CRM',
+        color: null,
+        logo: null,
+    };
+
     return (
-        <main className="flex min-h-dvh flex-col bg-background px-6 py-8">
-            <Logo className="mx-auto h-8" />
-            <div className="flex flex-1 items-center">
-                <div className="mx-auto w-full max-w-sm rounded-lg border bg-card p-6 shadow-sm sm:p-8">{children}</div>
-            </div>
-            <p className="text-center text-xs text-muted-foreground">
-                &copy; {new Date().getFullYear()} Noria Technologies
-            </p>
-        </main>
+        <div
+            style={brandStyle(brand)}
+            className="grid min-h-dvh bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+        >
+            <aside className="relative isolate hidden overflow-hidden bg-[var(--brand)] p-12 text-[var(--brand-ink)] lg:flex lg:flex-col">
+                <div className="absolute -top-40 -right-32 -z-10 size-[34rem] rounded-full bg-white/12 blur-3xl" />
+                <div className="absolute -bottom-48 -left-32 -z-10 size-[30rem] rounded-full bg-black/15 blur-3xl" />
+                <div className="absolute inset-0 -z-10 bg-[linear-gradient(to_right,rgb(255_255_255/0.07)_1px,transparent_1px),linear-gradient(to_bottom,rgb(255_255_255/0.07)_1px,transparent_1px)] [mask-image:radial-gradient(ellipse_at_top_left,black_10%,transparent_70%)] bg-[size:48px_48px]" />
+                {brand.logo ? (
+                    <img
+                        src={brand.logo}
+                        alt={brand.name}
+                        className="h-12 w-auto max-w-56 self-start rounded-lg bg-white/95 object-contain p-2"
+                    />
+                ) : (
+                    <span className="font-display text-xl font-semibold">{brand.name}</span>
+                )}
+                <div className="my-auto max-w-md space-y-4">
+                    <p className="text-xs font-semibold tracking-[0.18em] uppercase opacity-80">Partner portal</p>
+                    <h2 className="font-display text-5xl leading-[1.05] font-semibold tracking-tight text-balance">
+                        Your deals and commission with {brand.name}
+                    </h2>
+                    <p className="text-lg leading-relaxed opacity-85">
+                        Register new deals, follow each one through to won, and see what you have earned.
+                    </p>
+                </div>
+                <p className="text-xs opacity-70">
+                    &copy; {new Date().getFullYear()} {brand.name}
+                </p>
+            </aside>
+            <main className="relative isolate flex flex-col px-6 py-8 sm:px-12">
+                <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden lg:hidden">
+                    <div className="absolute -top-40 -left-32 size-[30rem] rounded-full bg-[color-mix(in_oklab,var(--brand)_20%,transparent)] blur-3xl" />
+                </div>
+                <div className="lg:hidden">
+                    <WorkspaceMark brand={brand} className={brand.logo ? 'h-10' : 'size-10 text-base'} />
+                </div>
+                <div className="flex flex-1 items-center">
+                    <div className="mx-auto w-full max-w-sm py-10">{children}</div>
+                </div>
+                <div className="flex justify-center">
+                    <PoweredBy />
+                </div>
+            </main>
+        </div>
     );
 }
 
@@ -1481,11 +1523,18 @@ export function PortalLayout({ children }: { children: ReactNode }) {
         | { workspace: string; slug: string; partner: string; name: string }
         | undefined;
 
+    const brand = (usePage().props.portal_brand as WorkspaceBrand | undefined) ?? {
+        name: portal?.workspace ?? '',
+        color: null,
+        logo: null,
+    };
+
     return (
-        <div className="min-h-dvh bg-background">
+        <div style={brandStyle(brand)} className="min-h-dvh bg-background">
+            <div className="h-1 bg-[var(--brand)]" />
             <header className="border-b bg-card">
                 <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
-                    <BrandMark className="size-6" />
+                    <WorkspaceMark brand={brand} className={brand.logo ? 'h-8' : 'size-8 rounded-lg text-xs'} />
                     <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold">{portal?.workspace} partner portal</p>
                         <p className="truncate text-xs text-muted-foreground">
@@ -1507,6 +1556,9 @@ export function PortalLayout({ children }: { children: ReactNode }) {
                 </div>
             </header>
             <main className="mx-auto max-w-6xl">{children}</main>
+            <footer className="flex justify-center py-8">
+                <PoweredBy />
+            </footer>
             <Toasts />
         </div>
     );

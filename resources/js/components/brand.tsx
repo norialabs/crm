@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import type { ButtonHTMLAttributes, CSSProperties } from 'react';
 import { cx } from '@/components/ui';
 
 export function BrandMark({ className }: { className?: string }) {
@@ -121,5 +121,26 @@ export function PoweredBy({ className }: { className?: string }) {
             <img src="/brand/icon.svg" alt="" aria-hidden width={512} height={512} className="size-4 shrink-0" />
             <span className="font-medium">Noria CRM</span>
         </a>
+    );
+}
+
+export function BrandButton({
+    children,
+    busy,
+    className,
+    ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { busy?: boolean }) {
+    return (
+        <button
+            {...props}
+            disabled={busy || props.disabled}
+            className={cx(
+                'group inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[var(--brand)] px-6 text-[15px] font-semibold text-[var(--brand-ink)] shadow-lg shadow-[color-mix(in_oklab,var(--brand)_30%,transparent)] transition-[transform,filter] hover:brightness-110 active:scale-[0.99] disabled:opacity-70',
+                className,
+            )}
+        >
+            {busy && <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" />}
+            {children}
+        </button>
     );
 }

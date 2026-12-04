@@ -281,6 +281,10 @@ supported yet.
 - Dashboard polish.
 - Done: the deals list edits value and expected close in place through a single-field
   `PATCH /deals/{deal}`; a deal whose value comes from its products refuses a typed value.
+- Done: every select is a searchable picker (one `PickerMenu` behind `Select`, `Combobox` and
+  `InlineSelect`).
+- Done: workspaces set a brand color and logo; the public web form, the public quote page and the
+  partner portal wear them, with a small Powered by Noria CRM.
 - The screens added in this round (templates, knowledge, reasons, currencies, quote approval,
   forecast prediction, the connector consent page) were checked at phone width.
 

@@ -666,6 +666,7 @@ type document struct {
 	Workspace string       `json:"workspace"`
 	Expired   bool         `json:"expired"`
 	Token     string       `json:"token"`
+	Brand     models.Brand `json:"brand"`
 }
 
 func ShowPublic(r *web.Request) *web.Response {
@@ -692,7 +693,12 @@ func Print(r *web.Request) *web.Response {
 			return document{}, err
 		}
 
-		return document{Quote: quote, Reference: quote.Reference(), Workspace: tenant.Name, Expired: quote.Expired(date.Today(ctx))}, nil
+		workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+		if err != nil {
+			return document{}, err
+		}
+
+		return document{Quote: quote, Reference: quote.Reference(), Workspace: tenant.Name, Expired: quote.Expired(date.Today(ctx)), Brand: workspace.Brand()}, nil
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -815,7 +821,7 @@ func publicDocument(ctx context.Context, token string) (document, error) {
 			return document{}, &web.Error{Status: http.StatusNotFound}
 		}
 
-		return document{Quote: quote, Reference: quote.Reference(), Workspace: workspace.Name, Expired: quote.Expired(date.Today(ctx)), Token: token}, nil
+		return document{Quote: quote, Reference: quote.Reference(), Workspace: workspace.Name, Expired: quote.Expired(date.Today(ctx)), Token: token, Brand: workspace.Brand()}, nil
 	})
 }
 

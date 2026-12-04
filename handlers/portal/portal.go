@@ -104,6 +104,7 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 		"workspace": workspace.Name, "slug": workspace.Slug, "partner": visitor.Partner.Name,
 		"name": visitor.User.Name, "currency": workspace.Currency,
 	})
+	inertia.Share(r, "portal_brand", workspace.Brand())
 
 	ctx := events.As(tenancy.Without(r.Context()), nil, events.SourcePortal)
 
@@ -120,7 +121,7 @@ func ShowLogin(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("portal/Login", inertia.Props{"workspace": workspace.Name, "slug": workspace.Slug})
+	return inertia.Render("portal/Login", inertia.Props{"workspace": workspace.Name, "slug": workspace.Slug, "brand": workspace.Brand()})
 }
 
 type CodeRequest struct {
@@ -190,7 +191,7 @@ func ShowCode(r *web.Request) *web.Response {
 		return web.Redirect(urls.To(r, "/p/"+workspace.Slug+"/login"))
 	}
 
-	return inertia.Render("portal/Code", inertia.Props{"workspace": workspace.Name, "slug": workspace.Slug, "email": email})
+	return inertia.Render("portal/Code", inertia.Props{"workspace": workspace.Name, "slug": workspace.Slug, "email": email, "brand": workspace.Brand()})
 }
 
 type CodeAttempt struct {
