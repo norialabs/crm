@@ -404,7 +404,7 @@ function DealList({ deals, empty, detail }: { deals: Deal[]; empty: string; deta
         <ul>
             {deals.map((deal) => (
                 <li key={deal.id} className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0">
-                    {deal.owner && <Avatar name={deal.owner.name} size="sm" />}
+                    {deal.owner && <Avatar user={deal.owner} size="sm" />}
                     <div className="min-w-0 flex-1">
                         <Link href={`/deals/${deal.id}`} className="block truncate text-sm hover:text-primary">
                             {deal.title}

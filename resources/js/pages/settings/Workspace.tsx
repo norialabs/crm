@@ -3,6 +3,7 @@ import { Check, Copy, Crown, LogOut, Mail, Phone, Send, Trash2, UserMinus, X } f
 import { useState } from 'react';
 import {
     ActionsTd,
+    Avatar,
     ActionsTh,
     Badge,
     Button,
@@ -28,6 +29,7 @@ interface Member {
     name: string;
     email: string;
     phone: string | null;
+    avatar: string | null;
     role: Role;
     joined_at: string;
 }
@@ -281,11 +283,24 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                 return (
                                     <tr key={member.id}>
                                         <Td>
-                                            <span className="font-medium">{member.name}</span>
-                                            {isMe && <span className="ml-2 text-xs text-muted-foreground">you</span>}
-                                            <span className="figure block text-xs text-muted-foreground">
-                                                {member.email}
-                                                {member.phone && <> - {member.phone}</>}
+                                            <span className="flex items-center gap-3">
+                                                <Avatar
+                                                    user={{
+                                                        id: member.user_id,
+                                                        name: member.name,
+                                                        avatar: member.avatar,
+                                                    }}
+                                                />
+                                                <span className="min-w-0">
+                                                    <span className="font-medium">{member.name}</span>
+                                                    {isMe && (
+                                                        <span className="ml-2 text-xs text-muted-foreground">you</span>
+                                                    )}
+                                                    <span className="figure block text-xs text-muted-foreground">
+                                                        {member.email}
+                                                        {member.phone && <> - {member.phone}</>}
+                                                    </span>
+                                                </span>
                                             </span>
                                         </Td>
                                         <Td>

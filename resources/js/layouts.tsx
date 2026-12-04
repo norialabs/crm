@@ -4,15 +4,18 @@ import {
     Bell,
     Building2,
     CalendarClock,
+    ArrowLeftRight,
     ChevronsUpDown,
     Handshake,
     Inbox,
     KanbanSquare,
+    Keyboard,
     LayoutDashboard,
     ListChecks,
     LogOut,
     NotebookPen,
     Menu,
+    Monitor,
     Moon,
     Package,
     Plus,
@@ -21,6 +24,7 @@ import {
     Sun,
     Target,
     Trophy,
+    UserRound,
     Users,
     Zap,
 } from 'lucide-react';
@@ -29,7 +33,7 @@ import { BrandMark, Logo } from '@/components/brand';
 import { EditActivity, ScheduleNext } from '@/components/activity';
 import { AskButton, AskDrawer } from '@/components/assistant';
 import { CommandPalette, SearchButton } from '@/components/records';
-import { Avatar, Readout, ReadoutGrid, cx } from '@/components/ui';
+import { Avatar, Dialog, Readout, ReadoutGrid, cx } from '@/components/ui';
 import type { SharedProps } from '@/types';
 
 const navigation = [
@@ -172,7 +176,7 @@ export function useTenant() {
 }
 
 export function AppLayout({ children }: { children: ReactNode }) {
-    const { tenant, seats, auth, unread } = useShared();
+    const { tenant, seats, unread } = useShared();
     const { url } = usePage();
     const [drawer, setDrawer] = useState(false);
 
@@ -229,44 +233,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
                         </div>
                     ))}
             </nav>
-            <div className="flex items-center gap-2 border-t px-3 py-3">
-                <Link
-                    href="/account"
-                    title="Your account"
-                    className="-m-1 flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 hover:bg-accent"
-                >
-                    {auth.user && <Avatar name={auth.user.name} />}
-                    <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium">{auth.user?.name}</p>
-                        <p className="truncate text-xs text-muted-foreground capitalize">{tenant.role}</p>
-                    </div>
-                </Link>
-                {auth.user?.platform_role && (
-                    <Link
-                        href="/platform"
-                        title="Platform"
-                        className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    >
-                        <ShieldCheck className="size-4" />
-                    </Link>
-                )}
-                <a
-                    href="/capture.html"
-                    title="Quick capture, works offline"
-                    className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                >
-                    <NotebookPen className="size-4" />
-                </a>
-                <ThemeToggle />
-                <Link
-                    href="/logout"
-                    method="post"
-                    as="button"
-                    title="Sign out"
-                    className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                >
-                    <LogOut className="size-4" />
-                </Link>
+            <div className="border-t p-2">
+                <AccountMenu placement="up" />
             </div>
         </aside>
     );
@@ -292,6 +260,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </div>
             <Toasts />
             <CommandPalette />
+            <ShortcutsDialog />
             <AskDrawer />
             <ScheduleNext />
             <EditActivity />
@@ -345,6 +314,249 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
                     >
                         <Plus className="size-4" /> New workspace
                     </Link>
+                </div>
+            )}
+        </div>
+    );
+}
+
+type Theme = 'light' | 'dark' | 'system';
+
+function storedTheme(): Theme {
+    if (typeof window === 'undefined') return 'system';
+    const saved = window.localStorage.getItem('theme');
+    return saved === 'light' || saved === 'dark' ? saved : 'system';
+}
+
+function applyTheme(theme: Theme) {
+    if (theme === 'system') window.localStorage.removeItem('theme');
+    else window.localStorage.setItem('theme', theme);
+    const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.classList.toggle('dark', dark);
+    window.dispatchEvent(new Event('noria:theme'));
+}
+
+function useTheme(): [Theme, (theme: Theme) => void] {
+    const [theme, setTheme] = useState<Theme>(storedTheme);
+
+    useEffect(() => {
+        const sync = () => setTheme(storedTheme());
+        const system = window.matchMedia('(prefers-color-scheme: dark)');
+        const follow = () => storedTheme() === 'system' && applyTheme('system');
+        window.addEventListener('noria:theme', sync);
+        system.addEventListener('change', follow);
+        return () => {
+            window.removeEventListener('noria:theme', sync);
+            system.removeEventListener('change', follow);
+        };
+    }, []);
+
+    return [theme, applyTheme];
+}
+
+const shortcuts: Array<[string[], string]> = [
+    [['Ctrl', 'K'], 'Search records and run commands'],
+    [['N'], 'Quick add'],
+    [['N', 'D'], 'New deal'],
+    [['N', 'P'], 'New person'],
+    [['N', 'O'], 'New organization'],
+    [['N', 'T'], 'New task'],
+    [['/'], 'Search the list you are on'],
+    [['Esc'], 'Close a dialog, menu or search'],
+    [['?'], 'Show these shortcuts'],
+];
+
+export function ShortcutsDialog() {
+    const [open, setOpen] = useState(false);
+    const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+
+    useEffect(() => {
+        const onKey = (event: globalThis.KeyboardEvent) => {
+            if (event.key === '?' && !typing(event.target)) {
+                event.preventDefault();
+                setOpen((current) => !current);
+            }
+        };
+        const opener = () => setOpen(true);
+        document.addEventListener('keydown', onKey);
+        window.addEventListener('noria:shortcuts', opener);
+        return () => {
+            document.removeEventListener('keydown', onKey);
+            window.removeEventListener('noria:shortcuts', opener);
+        };
+    }, []);
+
+    return (
+        <Dialog open={open} onClose={() => setOpen(false)} title="Keyboard shortcuts">
+            <ul className="-my-1 divide-y">
+                {shortcuts.map(([keys, label]) => (
+                    <li key={label} className="flex items-center justify-between gap-4 py-2 text-sm">
+                        <span>{label}</span>
+                        <span className="flex items-center gap-1">
+                            {keys.map((key, index) => (
+                                <kbd
+                                    key={`${key}-${index}`}
+                                    className="figure min-w-6 rounded border bg-secondary px-1.5 py-0.5 text-center text-[11px]"
+                                >
+                                    {key === 'Ctrl' && mac ? 'Cmd' : key}
+                                </kbd>
+                            ))}
+                        </span>
+                    </li>
+                ))}
+            </ul>
+        </Dialog>
+    );
+}
+
+function AccountMenu({ placement, compact }: { placement: 'up' | 'down'; compact?: boolean }) {
+    const { auth, tenant } = useShared();
+    const [open, setOpen] = useState(false);
+    const [theme, setTheme] = useTheme();
+    const root = useRef<HTMLDivElement>(null);
+
+    useEffect(() => router.on('navigate', () => setOpen(false)), []);
+
+    useEffect(() => {
+        if (!open) return;
+        const close = (event: MouseEvent | globalThis.KeyboardEvent) => {
+            if (
+                event instanceof globalThis.KeyboardEvent
+                    ? event.key === 'Escape'
+                    : !root.current?.contains(event.target as Node)
+            )
+                setOpen(false);
+        };
+        document.addEventListener('mousedown', close);
+        document.addEventListener('keydown', close);
+        return () => {
+            document.removeEventListener('mousedown', close);
+            document.removeEventListener('keydown', close);
+        };
+    }, [open]);
+
+    const user = auth.user;
+    if (!user) return null;
+
+    const item =
+        'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm text-foreground/90 transition-colors hover:bg-accent hover:text-foreground';
+    const themes: Array<{ value: Theme; label: string; icon: typeof Sun }> = [
+        { value: 'light', label: 'Light', icon: Sun },
+        { value: 'dark', label: 'Dark', icon: Moon },
+        { value: 'system', label: 'System', icon: Monitor },
+    ];
+
+    return (
+        <div ref={root} className="relative">
+            <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className={cx(
+                    'flex items-center gap-2.5 rounded-md text-left transition-colors hover:bg-accent',
+                    compact ? 'p-1' : 'w-full px-2 py-1.5',
+                    open && 'bg-accent',
+                )}
+            >
+                <Avatar user={user} />
+                {!compact && (
+                    <>
+                        <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium">{user.name}</span>
+                            <span className="block truncate text-xs text-muted-foreground">
+                                {tenant ? <span className="capitalize">{tenant.role}</span> : user.email}
+                            </span>
+                        </span>
+                        <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
+                    </>
+                )}
+            </button>
+            {open && (
+                <div
+                    role="menu"
+                    className={cx(
+                        'absolute z-50 w-64 animate-settle rounded-lg border bg-card p-1.5 shadow-xl shadow-black/10',
+                        placement === 'up' ? 'bottom-full left-0 mb-2' : 'top-full right-0 mt-2',
+                    )}
+                >
+                    <div className="flex items-center gap-3 px-2 pt-1.5 pb-3">
+                        <Avatar user={user} size="lg" />
+                        <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold">{user.name}</p>
+                            <p className="figure truncate text-xs text-muted-foreground">{user.email}</p>
+                            {tenant && (
+                                <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                                    <span className="capitalize">{tenant.role}</span> in {tenant.name}
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                    <div className="border-t pt-1.5">
+                        <Link href="/account" className={item} role="menuitem">
+                            <UserRound className="size-4 text-muted-foreground" /> Your account
+                        </Link>
+                        <Link href="/notifications" className={item} role="menuitem">
+                            <Bell className="size-4 text-muted-foreground" /> Notifications
+                        </Link>
+                        <Link href="/workspaces?all=1" className={item} role="menuitem">
+                            <ArrowLeftRight className="size-4 text-muted-foreground" /> Your workspaces
+                        </Link>
+                        {user.platform_role && (
+                            <Link href="/platform" className={item} role="menuitem">
+                                <ShieldCheck className="size-4 text-muted-foreground" /> Platform
+                            </Link>
+                        )}
+                    </div>
+                    <div className="mt-1.5 border-t pt-1.5">
+                        <a href="/capture.html" className={item} role="menuitem">
+                            <NotebookPen className="size-4 text-muted-foreground" /> Quick capture
+                            <span className="ml-auto text-[11px] text-muted-foreground">Offline</span>
+                        </a>
+                        <button
+                            type="button"
+                            role="menuitem"
+                            className={item}
+                            onClick={() => {
+                                setOpen(false);
+                                window.dispatchEvent(new Event('noria:shortcuts'));
+                            }}
+                        >
+                            <Keyboard className="size-4 text-muted-foreground" /> Keyboard shortcuts
+                            <kbd className="figure ml-auto rounded border px-1 text-[10px] text-muted-foreground">
+                                ?
+                            </kbd>
+                        </button>
+                        <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+                            <span className="text-sm text-foreground/90">Theme</span>
+                            <div className="inline-flex rounded-md border p-0.5" role="radiogroup" aria-label="Theme">
+                                {themes.map(({ value, label, icon: Icon }) => (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={theme === value}
+                                        title={label}
+                                        aria-label={label}
+                                        onClick={() => setTheme(value)}
+                                        className={cx(
+                                            'inline-flex size-7 items-center justify-center rounded transition-colors',
+                                            theme === value
+                                                ? 'bg-secondary text-foreground'
+                                                : 'text-muted-foreground hover:text-foreground',
+                                        )}
+                                    >
+                                        <Icon className="size-3.5" />
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                    <div className="mt-1.5 border-t pt-1.5">
+                        <Link href="/logout" method="post" as="button" className={item} role="menuitem">
+                            <LogOut className="size-4 text-muted-foreground" /> Sign out
+                        </Link>
+                    </div>
                 </div>
             )}
         </div>
@@ -672,16 +884,7 @@ export function PlatformLayout({ children }: { children: ReactNode }) {
                         >
                             Your workspaces
                         </Link>
-                        <ThemeToggle />
-                        <Link
-                            href="/logout"
-                            method="post"
-                            as="button"
-                            title="Sign out"
-                            className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                        >
-                            <LogOut className="size-4" />
-                        </Link>
+                        <AccountMenu placement="down" compact />
                     </div>
                 </div>
             </header>
@@ -707,6 +910,7 @@ export function PlatformLayout({ children }: { children: ReactNode }) {
                 {children}
             </main>
             <Toasts />
+            <ShortcutsDialog />
         </div>
     );
 }

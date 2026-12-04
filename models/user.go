@@ -18,6 +18,7 @@ type User struct {
 	Email           string     `json:"email"`
 	EmailVerifiedAt *time.Time `json:"email_verified_at"`
 	Phone           *string    `json:"phone"`
+	AvatarPath      *string    `json:"avatar"`
 	Password        *string    `json:"-"`
 	RememberToken   *string    `json:"-"`
 

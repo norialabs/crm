@@ -280,7 +280,7 @@ function TaskTable({ page }: { page: Paginated<Activity> }) {
                                         <Td>
                                             {task.assignee ? (
                                                 <span className="inline-flex items-center gap-2">
-                                                    <Avatar name={task.assignee.name} size="sm" />
+                                                    <Avatar user={task.assignee} size="sm" />
                                                     {task.assignee.name}
                                                 </span>
                                             ) : (

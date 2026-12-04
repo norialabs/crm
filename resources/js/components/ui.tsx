@@ -512,16 +512,73 @@ export function Badge({ tone = 'neutral', children }: { tone?: keyof typeof badg
     );
 }
 
-export function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' }) {
+const avatarTones = [
+    'bg-blue-500/15 text-blue-700 dark:text-blue-300',
+    'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300',
+    'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+    'bg-amber-500/18 text-amber-800 dark:text-amber-300',
+    'bg-orange-500/15 text-orange-700 dark:text-orange-300',
+    'bg-rose-500/15 text-rose-700 dark:text-rose-300',
+    'bg-violet-500/15 text-violet-700 dark:text-violet-300',
+    'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300',
+    'bg-teal-500/15 text-teal-700 dark:text-teal-300',
+    'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300',
+];
+
+const avatarSizes = {
+    xs: 'size-5 text-[9px]',
+    sm: 'size-6 text-[10px]',
+    md: 'size-8 text-xs',
+    lg: 'size-10 text-sm',
+    xl: 'size-16 text-xl',
+};
+
+function toneOf(seed: string): string {
+    let hash = 0;
+    for (const character of seed) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
+    return avatarTones[hash % avatarTones.length] ?? avatarTones[0]!;
+}
+
+export function avatarUrl(user: { id: string; avatar?: string | null } | null | undefined): string | null {
+    return user?.avatar ? `/avatars/${user.id}?v=${encodeURIComponent(user.avatar.split('/').pop() ?? '')}` : null;
+}
+
+export function Avatar({
+    name,
+    user,
+    size = 'md',
+    ring,
+}: {
+    name?: string;
+    user?: { id: string; name: string; avatar?: string | null } | null;
+    size?: keyof typeof avatarSizes;
+    ring?: boolean;
+}) {
+    const label = user?.name ?? name ?? '';
+    const src = avatarUrl(user);
+    const [broken, setBroken] = useState<string | null>(null);
+
     return (
         <span
-            title={name}
+            title={label}
             className={cx(
-                'inline-flex shrink-0 items-center justify-center rounded-full bg-secondary font-medium text-muted-foreground',
-                size === 'sm' ? 'size-5 text-[9px]' : 'size-7 text-[11px]',
+                'relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold tracking-tight select-none',
+                avatarSizes[size],
+                toneOf(user?.id ?? label),
+                ring && 'ring-2 ring-card',
             )}
         >
-            {initials(name)}
+            {src && broken !== src ? (
+                <img
+                    src={src}
+                    alt=""
+                    loading="lazy"
+                    onError={() => setBroken(src)}
+                    className="absolute inset-0 size-full object-cover"
+                />
+            ) : (
+                initials(label)
+            )}
         </span>
     );
 }

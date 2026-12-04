@@ -1,6 +1,6 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Check, KeyRound, Link2, Mail, Trash2, Unlink } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Camera, Check, KeyRound, Link2, Mail, Trash2, Unlink } from 'lucide-react';
+import { type ReactNode, useRef } from 'react';
 import { ProviderMark, type SignInProvider } from '@/components/auth';
 import {
     BookingPanel,
@@ -13,6 +13,7 @@ import {
 } from '@/components/security';
 import type { MailboxConnection } from '@/types';
 import {
+    Avatar,
     Badge,
     Button,
     ConfirmButton,
@@ -28,7 +29,7 @@ import {
     Td,
     Th,
 } from '@/components/ui';
-import { useTenant } from '@/layouts';
+import { useShared, useTenant } from '@/layouts';
 
 interface LinkedIdentity {
     id: string;
@@ -76,6 +77,7 @@ export default function Account({
             <PageHeader eyebrow={tenant.name} title="Your account" />
             <div className="grid max-w-4xl gap-4 p-4 sm:p-6">
                 <Panel title="Profile">
+                    <PhotoField path={path} />
                     <form
                         className="grid gap-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-start"
                         onSubmit={(event) => {
@@ -447,5 +449,59 @@ function PasswordPanel({ hasPassword, path }: { hasPassword: boolean; path: stri
                 </FieldAction>
             </form>
         </Panel>
+    );
+}
+
+function PhotoField({ path }: { path: string }) {
+    const user = useShared().auth.user;
+    const picker = useRef<HTMLInputElement>(null);
+    const upload = useForm<{ photo: File | null }>({ photo: null });
+
+    if (!user) return null;
+
+    return (
+        <div className="mb-5 flex items-center gap-4 border-b pb-5">
+            <Avatar user={user} size="xl" />
+            <div className="min-w-0 flex-1 space-y-2">
+                <p className="text-sm text-muted-foreground">
+                    A photo helps your team spot what is yours on the board and in lists. JPG, PNG or WebP, up to 4 MB.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                    <input
+                        ref={picker}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        aria-label="Choose a photo"
+                        onChange={(event) => {
+                            const photo = event.target.files?.[0];
+                            event.target.value = '';
+                            if (!photo) return;
+                            upload.transform(() => ({ photo }));
+                            upload.post(`${path}/avatar`, { preserveScroll: true, forceFormData: true });
+                        }}
+                    />
+                    <Button
+                        size="sm"
+                        icon={<Camera />}
+                        loading={upload.processing}
+                        onClick={() => picker.current?.click()}
+                    >
+                        {user.avatar ? 'Change photo' : 'Upload photo'}
+                    </Button>
+                    {user.avatar && (
+                        <ConfirmButton
+                            size="sm"
+                            icon={<Trash2 />}
+                            confirmLabel="Remove"
+                            onConfirm={() => router.delete(`${path}/avatar`, { preserveScroll: true })}
+                        >
+                            Remove
+                        </ConfirmButton>
+                    )}
+                </div>
+                {upload.errors.photo && <p className="text-xs text-destructive">{upload.errors.photo}</p>}
+            </div>
+        </div>
     );
 }

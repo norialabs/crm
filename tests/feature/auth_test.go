@@ -1,8 +1,11 @@
 package feature_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -858,4 +861,46 @@ func TestAPhoneNumberIsKeptInInternationalFormat(t *testing.T) {
 	owner = findUser(t, client, owner)
 	client.ActingAs(&owner).From("/account").PutJSON("/account", map[string]any{"name": owner.Name, "phone": nil}).AssertRedirect("/account")
 	client.AssertDatabaseHas("users", db.Values{"id": owner.ID, "phone": nil})
+}
+
+func TestAProfilePhotoIsSeenOnlyByTheWorkspaceAndGoesWithTheAccount(t *testing.T) {
+	client := tests.New(t, laraveltest.FakeDisk())
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	colleague := tests.MemberOf(t, client, workspace, models.RoleMember)
+	_, other := tests.OwnerWithWorkspace(t, client, "Globex")
+	stranger := tests.MemberOf(t, client, other, models.RoleOwner)
+
+	var photo bytes.Buffer
+	if err := png.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	client.ActingAs(&owner).From("/account").Upload("/account/avatar", nil, webtest.File{
+		Field: "photo", Name: "me.txt", Content: []byte("not an image"),
+	}).AssertInvalid("photo")
+	client.ActingAs(&owner).From("/account").Upload("/account/avatar", nil, webtest.File{
+		Field: "photo", Name: "me.png", Content: photo.Bytes(),
+	}).AssertRedirectBack()
+
+	saved := findUser(t, client, owner)
+	if saved.AvatarPath == nil {
+		t.Fatal("the photo was not saved")
+	}
+	photoURL := "/avatars/" + owner.ID.String()
+	client.ActingAs(&owner).Get(photoURL).AssertOK()
+	client.ActingAs(&colleague).Get(photoURL).AssertOK()
+	client.ActingAs(&stranger).Get(photoURL).AssertNotFound()
+
+	client.ActingAs(&owner).From("/account").Delete("/account/avatar").AssertRedirectBack()
+	if findUser(t, client, owner).AvatarPath != nil {
+		t.Error("the photo was not removed")
+	}
+	client.ActingAs(&colleague).Get(photoURL).AssertNotFound()
+
+	client.ActingAs(&colleague).From("/account").Upload("/account/avatar", nil, webtest.File{
+		Field: "photo", Name: "me.png", Content: photo.Bytes(),
+	}).AssertRedirectBack()
+	client.ActingAs(&colleague).From("/account").DeleteJSON("/account", map[string]string{"confirm": "DELETE"})
+	if gone := findUser(t, client, colleague); gone.RetiredAt == nil || gone.AvatarPath != nil {
+		t.Errorf("a deleted account kept its photo: %+v", gone)
+	}
 }

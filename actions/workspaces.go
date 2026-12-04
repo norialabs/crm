@@ -431,8 +431,19 @@ func retire(ctx context.Context, user models.User) error {
 		}
 	}
 
+	fresh, err := model.Find[models.User](ctx, user.ID)
+	if err != nil {
+		return err
+	}
+	if fresh.AvatarPath != nil {
+		if err := storage.From(ctx).Delete(ctx, *fresh.AvatarPath); err != nil {
+			return err
+		}
+	}
+
 	return model.Update(ctx, &user, db.Values{
 		"name":                      "Deleted user",
+		"avatar_path":               nil,
 		"email":                     "retired-" + user.ID.String() + "@users.invalid",
 		"password":                  nil,
 		"remember_token":            nil,

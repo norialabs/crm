@@ -277,7 +277,7 @@ function SummaryPanel({ deal, stage }: { deal: Deal; stage?: { name: string; pro
                 <Detail label="Owner">
                     {deal.owner ? (
                         <span className="flex items-center gap-2">
-                            <Avatar name={deal.owner.name} size="sm" />
+                            <Avatar user={deal.owner} size="sm" />
                             <span className="truncate">{deal.owner.name}</span>
                         </span>
                     ) : (

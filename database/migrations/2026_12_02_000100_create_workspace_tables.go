@@ -58,6 +58,7 @@ func createWorkspaceTables(ctx context.Context) error {
         email varchar(256) NOT NULL,
         email_verified_at timestamptz,
         phone varchar(16),
+        avatar_path varchar(256),
         password varchar(256),
         remember_token varchar(128),
         two_factor_secret text,

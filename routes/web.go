@@ -194,6 +194,9 @@ func workspaceRoutes(route *routing.Router) {
 
 	route.Get("/account", authhandlers.ShowAccount)
 	route.Put("/account", authhandlers.UpdateAccount)
+	route.Post("/account/avatar", authhandlers.StoreAvatar)
+	route.Delete("/account/avatar", authhandlers.DestroyAvatar)
+	route.Get("/avatars/{user}", authhandlers.ShowAvatar)
 	route.Delete("/account", authhandlers.DestroyAccount)
 	route.Put("/account/password", authhandlers.SetPassword)
 	route.Delete("/account/password", authhandlers.RemovePassword)

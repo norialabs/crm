@@ -496,7 +496,7 @@ export function TaskRow({ task, overdue }: { task: Activity; overdue?: boolean }
                     </Link>
                 )}
             </div>
-            {task.assignee && <Avatar name={task.assignee.name} size="sm" />}
+            {task.assignee && <Avatar user={task.assignee} size="sm" />}
             <span className={cx('figure shrink-0 text-xs', overdue ? 'text-destructive' : 'text-muted-foreground')}>
                 {dateTime(task.due_at, tenant.timezone)}
             </span>

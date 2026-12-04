@@ -139,6 +139,7 @@ type member struct {
 	Name     string      `json:"name"`
 	Email    string      `json:"email"`
 	Phone    *string     `json:"phone"`
+	Avatar   *string     `json:"avatar"`
 	Role     models.Role `json:"role"`
 	JoinedAt time.Time   `json:"joined_at"`
 }
@@ -320,6 +321,7 @@ func ShowSettings(r *web.Request) *web.Response {
 			Name:     membership.User.Name,
 			Email:    membership.User.Email,
 			Phone:    membership.User.Phone,
+			Avatar:   membership.User.AvatarPath,
 			Role:     membership.Role,
 			JoinedAt: membership.CreatedAt,
 		})

@@ -373,7 +373,7 @@ function Board({
                                                 {tenant.partners && deal.partner && (
                                                     <Badge tone="primary">{deal.partner.name}</Badge>
                                                 )}
-                                                {deal.owner && <Avatar name={deal.owner.name} size="sm" />}
+                                                {deal.owner && <Avatar user={deal.owner} size="sm" />}
                                             </div>
                                         </div>
                                         <div className="mt-2 flex items-center justify-between gap-2 border-t border-rule pt-2 text-[11px]">
