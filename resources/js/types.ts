@@ -86,6 +86,8 @@ export interface PipelineStage {
 export interface Organization {
     id: Uuid;
     name: string;
+    score?: number | null;
+    score_reasons?: string | null;
     website: string | null;
     email: string | null;
     phone: string | null;
@@ -117,6 +119,8 @@ export interface Partner {
 
 export interface Contact {
     id: Uuid;
+    score?: number | null;
+    score_reasons?: string | null;
     organization_id: Uuid | null;
     partner_id: Uuid | null;
     first_name: string;
@@ -382,6 +386,8 @@ export interface Extras {
     health: Insight | null;
     suggestions: AgentAction[];
     links: RecordLink[];
+    score: { score: number; reasons: string } | null;
+    fit: Insight | null;
 }
 
 export interface RecordLink {

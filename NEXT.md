@@ -214,8 +214,11 @@ the contact's timeline. Phones that are not international numbers stay in the no
 
 ### 9. Lead and contact scoring
 
-A rule-based fit and engagement score for contacts and organizations, free like deal health, plus
-an AI score with reasons on demand and nightly for changed records. Lists sort and filter by it.
+Done: contacts and organizations carry a free 0 to 100 score from replies this month, calls and
+meetings, how recently someone was in touch, completeness, open deals and past wins, with the
+reasons (`actions.ScoreRecords`, nightly at 04:00, and live on the record page; it never touches
+history or `updated_at`). Lists show and sort by it and filter to 60 and up. "Judge fit" asks the
+assistant how the record fits the workspace's description of a good customer.
 
 ### 10. Templates and email tracking
 

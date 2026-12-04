@@ -50,6 +50,8 @@ type Extras struct {
 	Health      *models.Insight      `json:"health"`
 	Suggestions []Suggestion         `json:"suggestions"`
 	Links       []Link               `json:"links"`
+	Score       *actions.Score       `json:"score"`
+	Fit         *models.Insight      `json:"fit"`
 }
 
 type Suggestion struct {
@@ -114,7 +116,7 @@ func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		}
 	}
 
-	for kind, into := range map[string]**models.Insight{"summary": &extras.Summary, "health": &extras.Health} {
+	for kind, into := range map[string]**models.Insight{"summary": &extras.Summary, "health": &extras.Health, "qualification": &extras.Fit} {
 		insight, err := model.Query[models.Insight]().
 			WhereEq("workspace_id", tenant.WorkspaceID).
 			WhereEq("kind", kind).
@@ -131,6 +133,9 @@ func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		return extras, err
 	}
 	if extras.Links, err = Strongest(ctx, tenant, entity, id); err != nil {
+		return extras, err
+	}
+	if extras.Score, err = actions.ScoreOf(ctx, tenant.WorkspaceID, entity, id); err != nil {
 		return extras, err
 	}
 

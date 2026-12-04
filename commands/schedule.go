@@ -20,6 +20,7 @@ func Schedule(ctx context.Context, s *schedule.Schedule) {
 	s.Call("sequences:advance", automations.AdvanceSequences).EveryFiveMinutes().WithoutOverlapping()
 	s.Call("records:stalled", automations.DetectStalled).EveryFifteenMinutes().WithoutOverlapping()
 	s.Call("deals:health", ai.ScoreDeals).DailyAt("04:30").WithoutOverlapping()
+	s.Call("records:score", actions.ScoreRecords).DailyAt("04:00").WithoutOverlapping()
 	s.Call("search:embed", ai.EmbedChanged).EveryFiveMinutes().WithoutOverlapping()
 	s.Call("agents:run", agents.RunDue).EveryFiveMinutes().WithoutOverlapping()
 	s.Call("meetings:prep", agents.PrepareMeetings).EveryFiveMinutes().WithoutOverlapping()

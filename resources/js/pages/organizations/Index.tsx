@@ -2,7 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { Copy, ExternalLink, Globe, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { OrganizationForm } from '@/components/forms';
-import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
+import { BulkBar, HotToggle, ListTools, ScoreBadge, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
     ActionsTd,
@@ -33,7 +33,14 @@ import { useOpenOnNew } from '@/layouts';
 interface Props {
     organizations: Paginated<Organization>;
     members: Choice[];
-    filters: { q: string | null; owner: string | null; tag: string | null; field: string | null; value: string | null };
+    filters: {
+        q: string | null;
+        owner: string | null;
+        tag: string | null;
+        field: string | null;
+        value: string | null;
+        hot: boolean;
+    };
     extras: ListExtras;
 }
 
@@ -47,6 +54,7 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
         { key: 'city', label: 'Location' },
         { key: 'contact', label: 'Contact' },
         { key: 'owner', label: 'Owner' },
+        { key: 'score', label: 'Score' },
         { key: 'updated', label: 'Updated' },
     ]);
     const shows = picker.shows;
@@ -88,7 +96,8 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                         />
                     </div>
                     <ListTools entity="organization" extras={extras} filters={filters} onChange={navigate} />
-                    <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value']} />
+                    <HotToggle hot={!!filters.hot} onChange={(hot) => navigate({ hot: hot ?? undefined })} />
+                    <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value', 'hot']} />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">
@@ -124,6 +133,11 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                     {shows('city') && <SortTh column="city">Location</SortTh>}
                                     {shows('contact') && <SortTh column="contact">Contact</SortTh>}
                                     {shows('owner') && <SortTh column="owner">Owner</SortTh>}
+                                    {shows('score') && (
+                                        <SortTh column="score" align="right" first="desc">
+                                            Score
+                                        </SortTh>
+                                    )}
                                     {shows('updated') && (
                                         <SortTh column="updated" align="right" first="desc">
                                             Updated
@@ -183,6 +197,14 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                                 >
                                                     {organization.owner?.name ?? '-'}
                                                 </InlineSelect>
+                                            </Td>
+                                        )}
+                                        {shows('score') && (
+                                            <Td align="right">
+                                                <ScoreBadge
+                                                    score={organization.score}
+                                                    reasons={organization.score_reasons}
+                                                />
                                             </Td>
                                         )}
                                         {shows('updated') && (

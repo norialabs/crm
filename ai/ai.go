@@ -1417,6 +1417,39 @@ type Fit struct {
 	Why string `json:"why" jsonschema:"description=One or two sentences on why\\, from what the lead said"`
 }
 
+var ErrNoIdealCustomer = errors.New("the workspace has not described a good customer")
+
+func JudgeFit(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) (Fit, error) {
+	workspace, err := ready(ctx, tenant.WorkspaceID)
+	if err != nil {
+		return Fit{}, err
+	}
+	if workspace.IdealCustomer == nil || strings.TrimSpace(*workspace.IdealCustomer) == "" {
+		return Fit{}, ErrNoIdealCustomer
+	}
+	about, err := Brief(ctx, tenant, entity, id)
+	if err != nil {
+		return Fit{}, err
+	}
+
+	fit, answeredBy, err := structured[Fit](ctx, Call{
+		WorkspaceID: tenant.WorkspaceID,
+		UserID:      &tenant.UserID,
+		Feature:     "qualify",
+		Tier:        TierQuick,
+		System:      "Judge how well this record fits the business's own description of a good customer. Use only the data given; when it is too thin to tell, say possible.",
+		Prompt:      "A good customer, in the business's words:\n" + *workspace.IdealCustomer + "\n\n" + about,
+	})
+	if err != nil {
+		return fit, err
+	}
+	encoded, _ := json.Marshal(fit)
+
+	return fit, tenancy.Run(ctx, tenant.WorkspaceID, func(ctx context.Context) error {
+		return saveInsight(ctx, tenant, entity, id, "qualification", string(encoded), answeredBy, &tenant.UserID)
+	})
+}
+
 type QualifyJob struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	ContactID   uuid.UUID `json:"contact_id"`

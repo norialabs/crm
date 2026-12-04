@@ -2,7 +2,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import { Copy, ExternalLink, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ContactForm } from '@/components/forms';
-import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
+import { BulkBar, HotToggle, ListTools, ScoreBadge, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
     ActionsTd,
@@ -33,7 +33,14 @@ import type { Contact, ListExtras, Lookups, Paginated } from '@/types';
 interface Props {
     contacts: Paginated<Contact>;
     lookups: Lookups;
-    filters: { q: string | null; owner: string | null; tag: string | null; field: string | null; value: string | null };
+    filters: {
+        q: string | null;
+        owner: string | null;
+        tag: string | null;
+        field: string | null;
+        value: string | null;
+        hot: boolean;
+    };
     extras: ListExtras;
 }
 
@@ -49,6 +56,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
         { key: 'email', label: 'Email' },
         { key: 'phone', label: 'Phone' },
         { key: 'owner', label: 'Owner' },
+        { key: 'score', label: 'Score' },
         { key: 'created', label: 'Added' },
     ]);
     const shows = picker.shows;
@@ -90,7 +98,8 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                         />
                     </div>
                     <ListTools entity="contact" extras={extras} filters={filters} onChange={navigate} />
-                    <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value']} />
+                    <HotToggle hot={!!filters.hot} onChange={(hot) => navigate({ hot: hot ?? undefined })} />
+                    <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value', 'hot']} />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">
@@ -127,6 +136,11 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                     {shows('email') && <SortTh column="email">Email</SortTh>}
                                     {shows('phone') && <SortTh column="phone">Phone</SortTh>}
                                     {shows('owner') && <SortTh column="owner">Owner</SortTh>}
+                                    {shows('score') && (
+                                        <SortTh column="score" align="right" first="desc">
+                                            Score
+                                        </SortTh>
+                                    )}
                                     {shows('created') && (
                                         <SortTh column="created" align="right" first="desc">
                                             Added
@@ -197,6 +211,11 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                                 >
                                                     {contact.owner?.name ?? '-'}
                                                 </InlineSelect>
+                                            </Td>
+                                        )}
+                                        {shows('score') && (
+                                            <Td align="right">
+                                                <ScoreBadge score={contact.score} reasons={contact.score_reasons} />
                                             </Td>
                                         )}
                                         {shows('created') && (

@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
+	"app/actions"
 	"app/ai"
 	"app/models"
 	"app/tests"
@@ -782,4 +784,62 @@ func TestEverySortableColumnSortsBothWays(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestContactsAndOrganizationsAreScoredFromWhatHappened(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	warm := tests.Contact(t, client, workspace, "Wanjiku", new("wanjiku@kilimo.co.ke"))
+	cold := tests.Contact(t, client, workspace, "Baraka", nil)
+	buyer := tests.Organization(t, client, workspace, "Kilimo Traders")
+	client.Freeze()
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		if _, err := db.Exec(ctx, "UPDATE contacts SET organization_id = ? WHERE workspace_id = ? AND id = ?", buyer.ID, workspace.ID, warm.ID); err != nil {
+			return 0, err
+		}
+		now := client.Now()
+		for index := range 3 {
+			message := models.Message{WorkspaceID: workspace.ID, Channel: models.ChannelEmail, Direction: "inbound", Provider: "test",
+				ExternalID: new(fmt.Sprintf("score-%d", index)), SentAt: now.Add(-time.Duration(index+1) * 24 * time.Hour), ContactID: &warm.ID, Status: "received"}
+			if err := model.Create(ctx, &message); err != nil {
+				return 0, err
+			}
+		}
+		meeting := models.Activity{WorkspaceID: workspace.ID, Kind: models.ActivityMeeting, Subject: "Demo", CreatorID: owner.ID, ContactID: &warm.ID, CompletedAt: &now}
+		return 0, model.Create(ctx, &meeting)
+	})
+	deal := tests.Deal(t, client, workspace, owner, "Printers", 50_000, nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
+		return db.Exec(ctx, "UPDATE deals SET contact_id = ?, organization_id = ? WHERE workspace_id = ? AND id = ?", warm.ID, buyer.ID, workspace.ID, deal.ID)
+	})
+
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/contacts/"+warm.ID.String())).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("extras.score.score", float64(65)).Equals("extras.score.reasons", "3 replies this month, 1 call or meeting lately, in touch this week, an open deal")
+	})
+	if err := actions.ScoreRecords(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/contacts?sort=score&dir=desc")).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("contacts.data.0.id", warm.ID.String()).Equals("contacts.data.0.score", float64(65)).Equals("contacts.data.1.score", float64(0))
+	})
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/contacts?hot=1")).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("contacts.data", 1)
+	})
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/organizations?sort=score&dir=desc")).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("organizations.data.0.id", buyer.ID.String()).Equals("organizations.data.0.score", float64(55))
+	})
+	history := tests.Events(t, client, workspace, cold.ID)
+	if len(history) != 1 {
+		t.Errorf("scoring must not write to a record's history: %+v", history)
+	}
+
+	page := tests.Path(workspace, "/contacts/"+warm.ID.String())
+	client.ActingAs(&owner).From(page).Post(tests.Path(workspace, "/records/contact/"+warm.ID.String()+"/ai/fit"), nil).AssertInvalid("ai")
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings/forms")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"ideal_customer": "Traders who buy printers"}).AssertRedirectBack()
+	fake.replies = []any{fake.text(map[string]any{"fit": "strong", "why": "A trader with an open printer deal."})}
+	client.ActingAs(&owner).From(page).Post(tests.Path(workspace, "/records/contact/"+warm.ID.String()+"/ai/fit"), nil).AssertRedirect(page)
+	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("extras.fit.kind", "qualification")
+	})
 }

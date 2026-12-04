@@ -142,7 +142,11 @@ func (*DemoSeed) Run(ctx context.Context, c *console.Console) error {
 			return err
 		}
 
-		return fillDemo(ctx, workspace.ID, owner, colleague)
+		if err := fillDemo(ctx, workspace.ID, owner, colleague); err != nil {
+			return err
+		}
+
+		return actions.ScoreWorkspace(ctx, workspace.ID)
 	})
 	if err != nil {
 		return err

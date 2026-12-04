@@ -18,6 +18,8 @@ type Organization struct {
 	Country     *string    `json:"country"`
 	OwnerID     *uuid.UUID `json:"owner_id"`
 	Notes       *string    `json:"notes"`
+	Score       *int16     `json:"score"`
+	ScoreWhy    *string    `json:"score_reasons" db:"score_reasons"`
 	ImportID    *uuid.UUID `json:"import_id"`
 	DeletedAt   *time.Time `json:"deleted_at"`
 	CreatedAt   time.Time  `json:"created_at"`
@@ -42,6 +44,8 @@ type Contact struct {
 	Phone          *string    `json:"phone"`
 	OwnerID        *uuid.UUID `json:"owner_id"`
 	Notes          *string    `json:"notes"`
+	Score          *int16     `json:"score"`
+	ScoreWhy       *string    `json:"score_reasons" db:"score_reasons"`
 	ImportID       *uuid.UUID `json:"import_id"`
 	DeletedAt      *time.Time `json:"deleted_at"`
 	CreatedAt      time.Time  `json:"created_at"`

@@ -30,6 +30,7 @@ type AccountFilters struct {
 	Tag           *uuid.UUID `json:"tag"`
 	Field         *uuid.UUID `json:"field"`
 	Value         *string    `json:"value"`
+	Hot           bool       `json:"hot"`
 	Page          int        `json:"page"`
 	lookups.Table `json:",inline"`
 }
@@ -41,6 +42,7 @@ var organizationSorting = lookups.Sorting{
 		"city":    "lower(organizations.city)",
 		"contact": "lower(coalesce(organizations.email, organizations.phone))",
 		"owner":   "(SELECT lower(u.name) FROM users u WHERE u.id = organizations.owner_id)",
+		"score":   "coalesce(organizations.score, -1)",
 		"updated": "organizations.updated_at",
 		"created": "organizations.created_at",
 	},
@@ -55,6 +57,7 @@ var contactSorting = lookups.Sorting{
 		"email":        "lower(contacts.email)",
 		"phone":        "contacts.phone",
 		"owner":        "(SELECT lower(u.name) FROM users u WHERE u.id = contacts.owner_id)",
+		"score":        "coalesce(contacts.score, -1)",
 		"updated":      "contacts.updated_at",
 		"created":      "contacts.created_at",
 	},
@@ -776,6 +779,9 @@ func organizationListing(tenant tenancy.Tenant, filters AccountFilters) *model.B
 		When(filters.Owner != nil, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
 			return q.WhereEq("owner_id", *filters.Owner)
 		}).
+		When(filters.Hot, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+			return q.WhereGe("score", 60)
+		}).
 		Scope(records.Narrowed[models.Organization](models.EntityOrganization, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value)).
 		OrderBy("name").
 		OrderBy("id")
@@ -792,6 +798,9 @@ func contactListing(tenant tenancy.Tenant, filters AccountFilters) *model.Builde
 		}).
 		When(filters.Owner != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
 			return q.WhereEq("owner_id", *filters.Owner)
+		}).
+		When(filters.Hot, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
+			return q.WhereGe("score", 60)
 		}).
 		Scope(records.Narrowed[models.Contact](models.EntityContact, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value)).
 		OrderBy("first_name").

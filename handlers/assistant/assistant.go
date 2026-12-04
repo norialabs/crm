@@ -53,6 +53,28 @@ func Summarize(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+func StoreFit(r *web.Request) *web.Response {
+	tenant, entity, id, err := subject(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if entity != models.EntityContact && entity != models.EntityOrganization {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	fit, err := ai.JudgeFit(r, tenant, entity, id)
+	if errors.Is(err, ai.ErrNoIdealCustomer) {
+		return web.Fail(lookups.Invalid("ai", "Describe a good customer under Settings, Forms first."))
+	}
+	if err != nil {
+		return web.Fail(Explain(err))
+	}
+
+	inertia.Flash(r, "toast", "Fit: "+fit.Fit+".")
+
+	return web.Back()
+}
+
 func AssessHealth(r *web.Request) *web.Response {
 	tenant, err := tenancy.Current(r)
 	if err != nil {

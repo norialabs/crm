@@ -163,6 +163,7 @@ export function RecordPage({
         <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] 2xl:grid-cols-[23rem_minmax(0,1fr)]">
             <aside className="min-w-0 space-y-4 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:[scrollbar-width:thin]">
                 {side}
+                <ScorePanel entity={entity} id={id} score={extras.score} fit={extras.fit} />
                 <KnownBy links={extras.links} />
                 <DetailsPanel entity={entity} id={id} fields={extras.fields} />
                 <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />
@@ -211,6 +212,68 @@ function RecordSuggestions({ suggestions }: { suggestions: AgentAction[] }) {
                         }
                     />
                 ))}
+            </div>
+        </Panel>
+    );
+}
+
+function ScorePanel({
+    entity,
+    id,
+    score,
+    fit,
+}: {
+    entity: Entity;
+    id: string;
+    score: Extras['score'];
+    fit: Extras['fit'];
+}) {
+    const [busy, setBusy] = useState(false);
+    if (!score) return null;
+    const judged = fit ? (JSON.parse(fit.content) as { fit: string; why: string }) : null;
+
+    return (
+        <Panel
+            title="Score"
+            actions={
+                <Button
+                    size="sm"
+                    tone="ghost"
+                    icon={<Sparkles />}
+                    loading={busy}
+                    onClick={() =>
+                        router.post(
+                            `/records/${entity}/${id}/ai/fit`,
+                            {},
+                            {
+                                preserveScroll: true,
+                                onStart: () => setBusy(true),
+                                onFinish: () => setBusy(false),
+                            },
+                        )
+                    }
+                >
+                    Judge fit
+                </Button>
+            }
+        >
+            <div className="space-y-2 text-sm">
+                <div className="flex items-center gap-2">
+                    <ScoreBadge score={score.score} />
+                    <span className="text-xs text-muted-foreground">{score.reasons || 'Nothing to go on yet'}</span>
+                </div>
+                {judged && (
+                    <p className="text-xs">
+                        <Badge
+                            tone={
+                                judged.fit === 'strong' ? 'success' : judged.fit === 'poor' ? 'destructive' : 'warning'
+                            }
+                        >
+                            {judged.fit} fit
+                        </Badge>{' '}
+                        <span className="text-muted-foreground">{judged.why}</span>
+                    </p>
+                )}
             </div>
         </Panel>
     );
@@ -2082,5 +2145,22 @@ export function ObjectForm({
                 </Button>
             </div>
         </form>
+    );
+}
+
+export function ScoreBadge({ score, reasons }: { score: number | null | undefined; reasons?: string | null }) {
+    if (score === null || score === undefined) return <span className="text-muted-foreground">-</span>;
+    return (
+        <span title={reasons ?? undefined}>
+            <Badge tone={score >= 60 ? 'success' : score >= 30 ? 'primary' : 'neutral'}>{score}</Badge>
+        </span>
+    );
+}
+
+export function HotToggle({ hot, onChange }: { hot: boolean; onChange: (hot: boolean | null) => void }) {
+    return (
+        <Button tone={hot ? 'primary' : 'secondary'} onClick={() => onChange(hot ? null : true)} aria-pressed={hot}>
+            Score 60 and up
+        </Button>
     );
 }
