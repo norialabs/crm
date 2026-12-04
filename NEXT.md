@@ -5,7 +5,7 @@ update it in the same commit that finishes or changes an item. Rules for how to 
 `AGENTS.md`; this file only says what to build.
 
 Last updated 2026-12-04, after widening the AI model families and setting the AI-native roadmap
-(items 2 to 15). Item 1 needs real keys; everything from 2 on can be built now.
+(items 2 to 16). Item 1 needs real keys; everything from 2 on can be built now.
 
 ## Direction: AI-native
 
@@ -158,35 +158,50 @@ description of a good customer, writes why, and routes it.
 A rule-based fit and engagement score for contacts and organizations, free like deal health, plus
 an AI score with reasons on demand and nightly for changed records. Lists sort and filter by it.
 
-### 8. Templates and email tracking
+### 8. Each workspace sends as itself
+
+Today one `REACH_KEY` and one sender per channel serve every workspace, so a customer's WhatsApp,
+SMS and email would leave from Noria's number, sender ID and domain. Each workspace connects its
+own Reach account instead: created for it through Reach's `/ops` API, or by pasting a key from an
+account it already has. Its WhatsApp numbers, sender IDs and SES domains come with it, Settings
+shows them and their delivery state, and replies come back through that account's webhook.
+Noria's own account stays for the CRM's notifications. Reach keeps owning the providers; the CRM
+never talks to SES, Onfon or Meta for workspace messages.
+
+Sign-in codes get a direct Amazon SES fallback, used only when Reach refuses or cannot be reached,
+so emailed sign-in survives a Reach outage. Nothing else bypasses Reach.
+
+### 9. Templates and email tracking
 
 Message templates and snippets per channel with merge fields, shared or personal, and AI that
 fills the gaps per recipient. Opens and link clicks on email sent from the CRM, shown on the
 timeline and fed to scores, health and the brief.
 
-### 9. A WhatsApp and SMS agent
+### 10. A WhatsApp and SMS agent
 
 An optional first-response agent on inbound WhatsApp and SMS: answers from the workspace's
-knowledge (item 10), qualifies, books a meeting through Cal.com, and hands over to a person with a
-summary. Business hours, a handover keyword, and a full transcript on the contact.
+knowledge (item 11), qualifies, books a meeting through Cal.com, and hands over to a person with a
+summary. Business hours, a handover keyword, and a full transcript on the contact. Built in the
+CRM, not with Reach's AI replies, because it needs the deal, the history and the knowledge; Reach
+only carries the messages.
 
-### 10. Workspace knowledge
+### 11. Workspace knowledge
 
 Upload product sheets, price lists and FAQs, or point at web pages. They are chunked and embedded
 beside records, and drafts, Ask and the agent answer from them with the source named.
 
-### 11. Agentic sequences
+### 12. Agentic sequences
 
 A sequence step can be "AI writes this from the brief", personalized per contact from their history.
 A reply is classified (interested, not now, wrong person, unsubscribe) and the enrollment pauses,
 ends or branches on it.
 
-### 12. Broadcasts
+### 13. Broadcasts
 
 Send one message to a list (saved view or tag) by email, WhatsApp template or SMS, honoring consent
 and quiet hours, with delivery, reply and unsubscribe counts.
 
-### 13. Sales depth
+### 14. Sales depth
 
 - Multi-currency: exchange rates per workspace, so pipeline, forecast and reports total in the
   workspace currency.
@@ -195,17 +210,17 @@ and quiet hours, with delivery, reply and unsubscribe counts.
   deals are won and lost.
 - AI forecast: a predicted close probability per deal from its history, beside the rep's category.
 
-### 14. Data hygiene agent
+### 15. Data hygiene agent
 
 Nightly: duplicate suggestions, missing fields filled from enrichment, bounced addresses and dead
 numbers flagged, records nobody has touched in a long time listed for review.
 
-### 15. Support cases (optional feature)
+### 16. Support cases (optional feature)
 
 Off unless a workspace turns it on, like partners: inbound messages become cases with status,
 owner and an SLA, AI drafts the reply and suggests the answer from workspace knowledge.
 
-### 16. Finish the UI overhaul
+### 17. Finish the UI overhaul
 
 - Phone and tablet layouts: check every list, record page and the board at narrow widths.
 - Dashboard polish.
