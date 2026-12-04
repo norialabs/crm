@@ -793,7 +793,7 @@ func publicDocument(ctx context.Context, token string) (document, error) {
 		if err != nil {
 			return document{}, err
 		}
-		if workspace.Closing() {
+		if !workspace.Available() {
 			return document{}, &web.Error{Status: http.StatusNotFound}
 		}
 

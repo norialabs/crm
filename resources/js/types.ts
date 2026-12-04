@@ -9,10 +9,14 @@ export type CommissionStatus = 'accrued' | 'approved' | 'paid' | 'void';
 export type BillingPeriod = 'one_off' | 'monthly' | 'quarterly' | 'yearly';
 export type ActivityKind = 'note' | 'call' | 'meeting' | 'email' | 'task';
 
+export type PlatformRole = 'owner';
+
 export interface User {
     id: Uuid;
     name: string;
     email: string;
+    phone: string | null;
+    platform_role: PlatformRole | null;
 }
 
 export interface Tenant {

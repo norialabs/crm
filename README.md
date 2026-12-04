@@ -85,6 +85,11 @@ built on the host's shared `edge` and `access_log` snippets.
 
 To ship: merge into `main`, wait for Release, then `ssh norialabs-vm1 ~/docker/crm/deploy main-<sha>`.
 
+`platform:owner` gives someone a verified account, the platform owner role that opens `/platform`,
+and ownership of the named workspace, creating either as needed; running it again changes nothing
+else. On the server: `docker compose run --rm --no-deps web-blue platform:owner --name "..." --email
+... --phone "+254 ..." --workspace "..."`.
+
 Every push to `main` runs the Release workflow: it reserves a build number (`build/main/N`), builds
 the image natively on amd64 and arm64 runners, and publishes one multi-arch manifest to
 `ghcr.io/norialabs/crm` as `latest`, `1.0.N`, `main-latest`, `main-1.0.N` and `main-<sha>`. Run it
@@ -106,7 +111,10 @@ plays every part, chosen by its command:
 dropped, a writable `storage` volume and capped logs. Put the settings in `.env` next to it (never
 in the image): at least `APP_KEY` (`docker run --rm noria-crm key:generate --show`),
 `APP_URL`, `DATABASE_URL`, `MAIL_MAILER` and its key, `MAIL_FROM_ADDRESS`, and
-`TRUSTED_PROXIES=172.16.0.0/12,127.0.0.1/32` so the app believes the host Caddy.
+`TRUSTED_PROXIES` set to the gateway of the Docker network (`docker network inspect norialabs`;
+`10.44.102.1` on `norialabs-vm1`), which is the address the host Caddy's requests arrive from. Trust
+nothing wider: any container on a trusted range could claim another client's address, and with the
+wrong value the app ignores `X-Forwarded-Proto` and builds `http://` links, which Google refuses.
 
 ```shell
 docker compose up -d

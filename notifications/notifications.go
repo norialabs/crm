@@ -942,7 +942,7 @@ func SeatsOf(ctx context.Context, userID uuid.UUID) ([]Seat, error) {
 
 	seats := make([]Seat, 0, len(memberships))
 	for _, membership := range memberships {
-		if membership.Workspace != nil && !membership.Workspace.Closing() {
+		if membership.Workspace != nil && membership.Workspace.Available() {
 			seats = append(seats, Seat{WorkspaceID: membership.WorkspaceID, Name: membership.Workspace.Name})
 		}
 	}

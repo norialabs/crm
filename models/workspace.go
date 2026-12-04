@@ -25,12 +25,21 @@ type Workspace struct {
 	MessageRetentionDays *int32                   `json:"message_retention_days"`
 	OutreachNeedsConsent bool                     `json:"outreach_needs_consent" db:",default"`
 	DeletionRequestedAt  *time.Time               `json:"deletion_requested_at"`
+	SuspendedAt          *time.Time               `json:"suspended_at"`
 	CreatedAt            time.Time                `json:"created_at"`
 	UpdatedAt            time.Time                `json:"updated_at"`
 }
 
 func (w Workspace) Closing() bool {
 	return w.DeletionRequestedAt != nil
+}
+
+func (w Workspace) Suspended() bool {
+	return w.SuspendedAt != nil
+}
+
+func (w Workspace) Available() bool {
+	return !w.Closing() && !w.Suspended()
 }
 
 func (w Workspace) TelegramRoute() string {

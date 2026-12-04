@@ -25,6 +25,7 @@ interface Member {
     user_id: string;
     name: string;
     email: string;
+    phone: string | null;
     role: Role;
     joined_at: string;
 }
@@ -235,6 +236,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                             {isMe && <span className="ml-2 text-xs text-muted-foreground">you</span>}
                                             <span className="figure block text-xs text-muted-foreground">
                                                 {member.email}
+                                                {member.phone && <> - {member.phone}</>}
                                             </span>
                                         </Td>
                                         <Td>

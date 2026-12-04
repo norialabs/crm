@@ -2,6 +2,8 @@ package models
 
 import (
 	"context"
+	"regexp"
+	"strings"
 	"time"
 	"uuid"
 
@@ -15,6 +17,7 @@ type User struct {
 	Name            string     `json:"name"`
 	Email           string     `json:"email"`
 	EmailVerifiedAt *time.Time `json:"email_verified_at"`
+	Phone           *string    `json:"phone"`
 	Password        *string    `json:"-"`
 	RememberToken   *string    `json:"-"`
 
@@ -23,13 +26,37 @@ type User struct {
 	TwoFactorConfirmedAt   *time.Time                 `json:"two_factor_confirmed_at"`
 	TwoFactorLastStep      *int64                     `json:"-"`
 
-	RetiredAt *time.Time `json:"-"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	PlatformRole *PlatformRole `json:"platform_role"`
+	RetiredAt    *time.Time    `json:"-"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
 }
 
 func CurrentUser(ctx context.Context) *User {
 	return auth.User[User](ctx)
+}
+
+func (u User) IsPlatformOwner() bool {
+	return u.PlatformRole != nil && *u.PlatformRole == PlatformOwner && u.RetiredAt == nil
+}
+
+type PlatformRole string
+
+const PlatformOwner PlatformRole = "owner"
+
+var PlatformRoles = []PlatformRole{PlatformOwner}
+
+var phoneSeparators = strings.NewReplacer(" ", "", "-", "", ".", "", "(", "", ")", "")
+
+var e164 = regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`)
+
+func NormalizePhone(raw string) (string, bool) {
+	phone := phoneSeparators.Replace(strings.TrimSpace(raw))
+	if strings.HasPrefix(phone, "00") {
+		phone = "+" + phone[2:]
+	}
+
+	return phone, e164.MatchString(phone)
 }
 
 type UserIdentity struct {

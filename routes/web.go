@@ -27,6 +27,7 @@ import (
 	notificationhandlers "app/handlers/notifications"
 	"app/handlers/partners"
 	"app/handlers/pipelines"
+	"app/handlers/platform"
 	"app/handlers/portal"
 	"app/handlers/privacy"
 	"app/handlers/products"
@@ -92,12 +93,24 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Get("/workspaces/{workspace}/open", workspaces.Open)
 		route.Post("/workspaces/{workspace}/keeping", workspaces.Keep)
 
+		route.Middleware(web.MiddlewareFunc(platform.Gate)).Group(platformRoutes)
 		route.Middleware(web.MiddlewareFunc(tenancy.Resolve)).Group(workspaceRoutes)
 	})
 
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	})
+}
+
+func platformRoutes(route *routing.Router) {
+	route.Get("/platform", platform.Workspaces)
+	route.Get("/platform/people", platform.People)
+	route.Post("/platform/workspaces/{workspace}/suspension", platform.StoreSuspension)
+	route.Delete("/platform/workspaces/{workspace}/suspension", platform.DestroySuspension)
+	route.Post("/platform/workspaces/{workspace}/deletion", platform.StoreDeletion)
+	route.Delete("/platform/workspaces/{workspace}/deletion", platform.DestroyDeletion)
+	route.Post("/platform/workspaces/{workspace}/owners", platform.StoreOwner)
+	route.Put("/platform/people/{user}/role", platform.UpdateRole)
 }
 
 func workspaceRoutes(route *routing.Router) {

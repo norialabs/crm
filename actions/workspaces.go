@@ -440,6 +440,8 @@ func retire(ctx context.Context, user models.User) error {
 		"two_factor_recovery_codes": nil,
 		"two_factor_confirmed_at":   nil,
 		"two_factor_last_step":      nil,
+		"phone":                     nil,
+		"platform_role":             nil,
 		"retired_at":                now,
 	})
 }

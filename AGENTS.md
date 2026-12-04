@@ -22,7 +22,7 @@ done or changes.
 - `mails/`, `notifications/`, `telegram/`, `reach/` - the mailables, the business events that send
   email and Telegram alerts, the Telegram channel and error reporter, and the Reach client.
 - `transfer/` - reading, reviewing, committing and undoing imports, and writing exports.
-- `commands/` - the schedule, `invitations:prune`, `telegram:test` and the local-only `demo:seed`.
+- `commands/` - the schedule, `invitations:prune`, `telegram:test`, `platform:owner` and the local-only `demo:seed`.
 - `database/migrations/` - raw SQL, carried by each migration.
 - `resources/js/` - pages, `components/` by area, `layouts.tsx`, `types.ts`, `lib/format.ts`.
 - `resources/views/` - the Inertia root view and the mail views.
@@ -46,6 +46,9 @@ done or changes.
 - `app.workspace_id` is set transaction-locally by `tenancy.Run` (or `tenant.Scope`) around the
   reads and writes that need it, and restored when the scope ends. Never for a whole request.
 - `app.user_id` is set only by `tenancy.AsUser`, to answer which workspaces a person belongs to.
+- `app.platform_user_id` is set only by `tenancy.AsPlatform`, behind `platform.Gate`, so a platform
+  owner can read every workspace's memberships. The policy checks the user really holds a platform
+  role, so the setting alone opens nothing. Platform actions write a `platform action` log line.
   `app.invitation_token` is set only to open an invitation link.
 - Handlers never load workspace data with `model.FromRoute` or check it with `exists` or `unique`
   rules: both run outside the scope and would see nothing. Load records inside the scope by id and

@@ -16,6 +16,8 @@ func createWorkspaceTables(ctx context.Context) error {
         AS $$ SELECT coalesce(nullif(current_setting('app.viewer_scope', true), ''), 'everyone') $$`,
 		`CREATE FUNCTION app_token_hash() RETURNS text LANGUAGE sql STABLE
         AS $$ SELECT nullif(current_setting('app.token_hash', true), '') $$`,
+		`CREATE FUNCTION app_platform_user_id() RETURNS uuid LANGUAGE sql STABLE
+        AS $$ SELECT nullif(current_setting('app.platform_user_id', true), '')::uuid $$`,
 		`CREATE TABLE workspaces (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         name varchar(128) NOT NULL,
@@ -32,6 +34,7 @@ func createWorkspaceTables(ctx context.Context) error {
         message_retention_days integer,
         outreach_needs_consent boolean NOT NULL DEFAULT false,
         deletion_requested_at timestamptz,
+        suspended_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT workspaces_tax_bps_range CHECK (tax_bps BETWEEN 0 AND 10000),
@@ -43,6 +46,7 @@ func createWorkspaceTables(ctx context.Context) error {
         name varchar(128) NOT NULL,
         email varchar(256) NOT NULL,
         email_verified_at timestamptz,
+        phone varchar(16),
         password varchar(256),
         remember_token varchar(128),
         two_factor_secret text,
@@ -50,6 +54,7 @@ func createWorkspaceTables(ctx context.Context) error {
         two_factor_confirmed_at timestamptz,
         two_factor_last_step bigint,
         current_workspace_id uuid REFERENCES workspaces (id) ON DELETE SET NULL,
+        platform_role varchar(16),
         retired_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL
@@ -104,6 +109,9 @@ func createWorkspaceTables(ctx context.Context) error {
 		`CREATE INDEX memberships_user_id_index ON memberships (user_id)`,
 		`CREATE POLICY memberships_own_seats ON memberships FOR SELECT
         USING (user_id = app_user_id() AND deleted_at IS NULL)`,
+		`CREATE POLICY memberships_platform ON memberships FOR SELECT
+        USING (EXISTS (SELECT 1 FROM users u WHERE u.id = app_platform_user_id()
+            AND u.platform_role IS NOT NULL AND u.retired_at IS NULL))`,
 		`CREATE TABLE invitations (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,

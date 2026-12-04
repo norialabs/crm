@@ -126,6 +126,9 @@ func seats(ctx context.Context, user models.User) ([]seat, error) {
 
 	result := make([]seat, 0, len(memberships))
 	for _, membership := range memberships {
+		if membership.Workspace.Suspended() {
+			continue
+		}
 		result = append(result, seat{ID: membership.WorkspaceID, Slug: membership.Workspace.Slug, Name: membership.Workspace.Name, Role: membership.Role})
 	}
 

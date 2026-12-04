@@ -82,6 +82,17 @@ func Matches(pattern string) rule.Func {
 	}
 }
 
+func Phone(ctx context.Context, field validation.Field) error {
+	if field.String() == "" {
+		return nil
+	}
+	if _, ok := models.NormalizePhone(field.String()); !ok {
+		return field.Fail("Enter the :attribute in international format, such as +254 712 345 678.")
+	}
+
+	return nil
+}
+
 func Load(ctx context.Context, tenant tenancy.Tenant) (Lookups, error) {
 	var lookups Lookups
 	var err error

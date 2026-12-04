@@ -61,7 +61,7 @@ func current(ctx context.Context) Visitor {
 
 func workspaceOf(r *web.Request) (models.Workspace, error) {
 	workspace, err := model.Query[models.Workspace]().WhereEq("slug", r.PathValue("workspace")).First(r)
-	if db.IsNotFound(err) || (err == nil && workspace.Closing()) {
+	if db.IsNotFound(err) || (err == nil && !workspace.Available()) {
 		return workspace, &web.Error{Status: http.StatusNotFound}
 	}
 

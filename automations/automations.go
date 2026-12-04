@@ -589,7 +589,7 @@ func Enroll(ctx context.Context, workspaceID, sequenceID, contactID uuid.UUID, d
 func AdvanceSequences(ctx context.Context) error {
 	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
 
-	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL ORDER BY id")
+	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL AND suspended_at IS NULL ORDER BY id")
 	if err != nil {
 		return err
 	}
@@ -700,7 +700,7 @@ func advance(ctx context.Context, enrollment models.SequenceEnrollment) error {
 func DetectStalled(ctx context.Context) error {
 	ctx = events.As(tenancy.Without(ctx), nil, events.SourceSystem)
 
-	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL ORDER BY id")
+	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL AND suspended_at IS NULL ORDER BY id")
 	if err != nil {
 		return err
 	}
