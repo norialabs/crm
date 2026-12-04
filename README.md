@@ -67,8 +67,21 @@ CI runs formatting, vet, the unit tests, the frontend checks and build, and a ch
 
 ## Deploying
 
-Not deployed yet, and putting it on a server is a decision rather than a step. Everything it
-needs is here.
+Live at `https://crm.noria.co.ke` on `norialabs-vm1`, from `~/docker/crm`:
+
+- `compose.yaml` is this repository's, unchanged. `compose.override.yaml` adds `.env.migrate` to the
+  `migrate` service only.
+- `.env` holds the settings and connects as `crm_svc`, the runtime role, which is not a superuser and
+  cannot bypass row level security. `.env.migrate` connects as `crm_ops`, which owns `crm_core` and
+  runs migrations; default privileges give `crm_svc` read and write on every table it creates.
+  Passwords come from `openssl rand -base64 24 | tr '+/' '-_' | tr -d '='`.
+- `./deploy [tag]` pulls `ghcr.io/norialabs/crm:<tag>` (default: the one in `.image_tag`), runs the
+  migrations, recreates `web-blue` then `web-green`, each waiting for healthy, then the worker and
+  scheduler, and records the tag.
+- `/etc/caddy/sites-available/crm.Caddyfile` uses the host's shared `edge` and `access_log`
+  snippets and balances across both web containers.
+
+To ship: merge into `main`, wait for Release, then `ssh norialabs-vm1 ~/docker/crm/deploy main-<sha>`.
 
 Every push to `main` runs the Release workflow: it reserves a build number (`build/main/N`), builds
 the image natively on amd64 and arm64 runners, and publishes one multi-arch manifest to
