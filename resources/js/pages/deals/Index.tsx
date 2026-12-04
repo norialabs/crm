@@ -77,6 +77,7 @@ export default function DealsIndex(props: Props) {
         <>
             <Head title="Deals" />
             <PageHeader
+                collapsible
                 eyebrow="Pipeline"
                 title="Deals"
                 actions={
@@ -266,7 +267,7 @@ function Board({
 
     return (
         <>
-            <div className="flex min-h-[calc(100dvh-12rem)] gap-3 overflow-x-auto p-4 sm:px-6">
+            <div className="flex min-h-[calc(100dvh-12rem)] snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto p-4 max-lg:min-h-[calc(100dvh-16rem)] sm:px-6 lg:snap-none">
                 {columns.map(({ stage, deals: stageDeals, total }) => (
                     <section
                         key={stage.id}
@@ -282,7 +283,7 @@ function Board({
                             if (dealId) move(dealId, stage.id);
                         }}
                         className={cx(
-                            'flex min-w-56 flex-1 basis-0 flex-col rounded-lg border bg-secondary/40 transition-colors 2xl:max-w-80',
+                            'flex min-w-[82%] flex-1 basis-0 snap-start flex-col rounded-lg border bg-secondary/40 transition-colors sm:min-w-64 lg:min-w-56 2xl:max-w-80',
                             over === stage.id && dragging && 'border-primary/50 bg-primary/5',
                         )}
                     >
@@ -401,7 +402,7 @@ function Board({
                 ))}
             </div>
             {dragging && (
-                <div className="fixed inset-x-0 bottom-0 z-40 flex animate-settle justify-center gap-3 p-4 lg:left-60">
+                <div className="fixed inset-x-0 bottom-[var(--bottom-inset,0px)] z-40 flex animate-settle justify-center gap-3 p-4 lg:left-60">
                     {(
                         [
                             ['won', 'Won', Trophy, 'border-success/40 bg-success/10 text-success'],

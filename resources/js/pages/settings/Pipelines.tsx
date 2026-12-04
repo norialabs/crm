@@ -154,86 +154,92 @@ function PipelineCard({
             }
             flush
         >
-            <div
-                className={cx(
-                    stageGrid,
-                    'h-9 border-b bg-secondary/40 text-[11px] font-medium tracking-wide text-muted-foreground uppercase',
-                )}
-            >
-                <span />
-                <span>Stage</span>
-                <span>Win %</span>
-                <span>Stale after</span>
-                <span className="text-right">Open</span>
-                <span />
-            </div>
-            <ol>
-                {pipeline.stages.map((entry, index) => (
-                    <StageRow
-                        key={entry.id}
-                        stage={entry}
-                        canManage={canManage}
-                        onUp={index > 0 ? () => move(index, -1) : undefined}
-                        onDown={index < pipeline.stages.length - 1 ? () => move(index, 1) : undefined}
-                    />
-                ))}
-            </ol>
-            {canManage && (
-                <form
-                    className={cx(stageGrid, 'py-2')}
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        stage.transform((data) => ({ ...data, rot_days: data.rot_days || null }));
-                        stage.post(`/pipelines/${pipeline.id}/stages`, {
-                            preserveScroll: true,
-                            onSuccess: () => stage.reset(),
-                        });
-                    }}
-                >
-                    <Plus className="size-3.5 text-muted-foreground" />
-                    <Input
-                        dense
-                        placeholder="New stage"
-                        aria-label="New stage name"
-                        value={stage.data.name}
-                        onChange={(event) => stage.setData('name', event.target.value)}
-                    />
-                    <Input
-                        placeholder="50"
-                        dense
-                        className="figure"
-                        inputMode="numeric"
-                        aria-label="Win percentage"
-                        value={stage.data.probability}
-                        onChange={(event) => stage.setData('probability', event.target.value)}
-                    />
-                    <Input
-                        dense
-                        className="figure"
-                        inputMode="numeric"
-                        placeholder="Never"
-                        aria-label="Days before a deal goes stale"
-                        value={stage.data.rot_days}
-                        onChange={(event) => stage.setData('rot_days', event.target.value)}
-                    />
-                    <span />
-                    <div className="flex justify-end">
-                        <Button
-                            size="sm"
-                            type="submit"
-                            tone="primary"
-                            icon={<Plus />}
-                            loading={stage.processing}
-                            disabled={!stage.data.name}
-                        >
-                            Add
-                        </Button>
+            <div className="overflow-x-auto">
+                <div className="min-w-[36rem]">
+                    <div
+                        className={cx(
+                            stageGrid,
+                            'h-9 border-b bg-secondary/40 text-[11px] font-medium tracking-wide text-muted-foreground uppercase',
+                        )}
+                    >
+                        <span />
+                        <span>Stage</span>
+                        <span>Win %</span>
+                        <span>Stale after</span>
+                        <span className="text-right">Open</span>
+                        <span />
                     </div>
-                    {Object.values(stage.errors)[0] && (
-                        <p className="col-span-full text-xs text-destructive">{Object.values(stage.errors)[0]}</p>
+                    <ol>
+                        {pipeline.stages.map((entry, index) => (
+                            <StageRow
+                                key={entry.id}
+                                stage={entry}
+                                canManage={canManage}
+                                onUp={index > 0 ? () => move(index, -1) : undefined}
+                                onDown={index < pipeline.stages.length - 1 ? () => move(index, 1) : undefined}
+                            />
+                        ))}
+                    </ol>
+                    {canManage && (
+                        <form
+                            className={cx(stageGrid, 'py-2')}
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                stage.transform((data) => ({ ...data, rot_days: data.rot_days || null }));
+                                stage.post(`/pipelines/${pipeline.id}/stages`, {
+                                    preserveScroll: true,
+                                    onSuccess: () => stage.reset(),
+                                });
+                            }}
+                        >
+                            <Plus className="size-3.5 text-muted-foreground" />
+                            <Input
+                                dense
+                                placeholder="New stage"
+                                aria-label="New stage name"
+                                value={stage.data.name}
+                                onChange={(event) => stage.setData('name', event.target.value)}
+                            />
+                            <Input
+                                placeholder="50"
+                                dense
+                                className="figure"
+                                inputMode="numeric"
+                                aria-label="Win percentage"
+                                value={stage.data.probability}
+                                onChange={(event) => stage.setData('probability', event.target.value)}
+                            />
+                            <Input
+                                dense
+                                className="figure"
+                                inputMode="numeric"
+                                placeholder="Never"
+                                aria-label="Days before a deal goes stale"
+                                value={stage.data.rot_days}
+                                onChange={(event) => stage.setData('rot_days', event.target.value)}
+                            />
+                            <span />
+                            <div className="flex justify-end">
+                                <Button
+                                    size="sm"
+                                    type="submit"
+                                    tone="primary"
+                                    icon={<Plus />}
+                                    loading={stage.processing}
+                                    disabled={!stage.data.name}
+                                >
+                                    Add
+                                </Button>
+                            </div>
+                            {Object.values(stage.errors)[0] && (
+                                <p className="col-span-full text-xs text-destructive">
+                                    {Object.values(stage.errors)[0]}
+                                </p>
+                            )}
+                        </form>
                     )}
-                </form>
-            )}
+                </div>
+            </div>
         </Panel>
     );
 }

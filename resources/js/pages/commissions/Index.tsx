@@ -22,7 +22,7 @@ export default function CommissionsIndex({ commissions, totals, partners, filter
     return (
         <>
             <Head title="Commissions" />
-            <PageHeader eyebrow="Partners" title="Commissions" actions={<ExportMenu list="commissions" />}>
+            <PageHeader collapsible eyebrow="Partners" title="Commissions" actions={<ExportMenu list="commissions" />}>
                 <div className="flex flex-wrap gap-2">
                     <Segmented<'all' | CommissionStatus>
                         value={filters.status ?? 'all'}

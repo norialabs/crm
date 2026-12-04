@@ -74,6 +74,7 @@ export default function ActivitiesIndex({ agenda, calendar, table, lookups, whos
         <>
             <Head title="Tasks" />
             <PageHeader
+                collapsible
                 eyebrow="Follow-ups"
                 title="Tasks"
                 actions={
@@ -244,7 +245,7 @@ function TaskTable({ page }: { page: Paginated<Activity> }) {
 
                                 return (
                                     <tr key={task.id} className="hover:bg-accent/60">
-                                        <Td className="w-10">
+                                        <Td className="w-10" lead>
                                             <CompleteToggle activity={task} />
                                         </Td>
                                         <Td>
@@ -295,7 +296,10 @@ function TaskTable({ page }: { page: Paginated<Activity> }) {
                                         >
                                             {dateTime(task.due_at, tenant.timezone)}
                                         </Td>
-                                        <Td className="figure text-xs whitespace-nowrap text-muted-foreground">
+                                        <Td
+                                            className="figure text-xs whitespace-nowrap text-muted-foreground"
+                                            empty={!done}
+                                        >
                                             {done ? dateTime(task.completed_at, tenant.timezone) : '-'}
                                         </Td>
                                         <ActionsTd>

@@ -87,7 +87,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                 eyebrow="Sales"
                 title="Forecast"
                 actions={
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <Segmented
                             value={period.span}
                             onChange={(span) => go(period.month, span)}
@@ -99,7 +99,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                         <Button tone="ghost" aria-label="Earlier" onClick={() => go(shift(period.month, -step))}>
                             <ChevronLeft className="size-4" />
                         </Button>
-                        <span className="w-32 text-center text-sm font-medium">{period.label}</span>
+                        <span className="w-28 text-center text-sm font-medium sm:w-32">{period.label}</span>
                         <Button tone="ghost" aria-label="Later" onClick={() => go(shift(period.month, step))}>
                             <ChevronRight className="size-4" />
                         </Button>

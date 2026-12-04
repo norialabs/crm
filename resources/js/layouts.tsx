@@ -8,14 +8,15 @@ import {
     CheckCheck,
     ChevronsUpDown,
     Handshake,
+    House,
     Inbox,
     KanbanSquare,
     Keyboard,
     LayoutDashboard,
+    LayoutGrid,
     ListChecks,
     LogOut,
     NotebookPen,
-    Menu,
     Monitor,
     Moon,
     Package,
@@ -31,7 +32,7 @@ import {
     Users,
     Zap,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { BrandMark, Logo } from '@/components/brand';
 import { EditActivity, ScheduleNext } from '@/components/activity';
 import { AskButton, AskDrawer } from '@/components/assistant';
@@ -182,10 +183,6 @@ export function useTenant() {
 export function AppLayout({ children }: { children: ReactNode }) {
     const { tenant, seats, unread } = useShared();
     const { url } = usePage();
-    const [drawer, setDrawer] = useState(false);
-
-    useEffect(() => router.on('navigate', () => setDrawer(false)), []);
-
     if (!tenant) return <>{children}</>;
 
     const current = url.split('?')[0] ?? '';
@@ -244,19 +241,10 @@ export function AppLayout({ children }: { children: ReactNode }) {
     );
 
     return (
-        <div className="flex min-h-dvh">
+        <div className="flex min-h-dvh [--bottom-inset:calc(3.5rem+env(safe-area-inset-bottom))] lg:[--bottom-inset:0px]">
             <div className="sticky top-0 hidden h-dvh lg:block">{sidebar}</div>
-            {drawer && (
-                <div className="fixed inset-0 z-50 flex lg:hidden">
-                    <div className="animate-slide-in">{sidebar}</div>
-                    <button aria-label="Close menu" className="flex-1 bg-black/30" onClick={() => setDrawer(false)} />
-                </div>
-            )}
             <div className="flex min-w-0 flex-1 flex-col">
                 <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b bg-card/90 px-4 backdrop-blur sm:px-6">
-                    <button aria-label="Open menu" className="lg:hidden" onClick={() => setDrawer(true)}>
-                        <Menu className="size-5" />
-                    </button>
                     <BrandMark className="size-6 lg:hidden" />
                     <span className="truncate text-sm font-semibold lg:hidden">{tenant.name}</span>
                     <button
@@ -293,7 +281,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
                         </div>
                     </div>
                 </header>
-                <main className="flex-1">{children}</main>
+                <main className="flex-1 pb-[var(--bottom-inset)]">{children}</main>
+                <MobileNav current={current} partners={tenant.partners} unread={unread ?? 0} />
             </div>
             <Toasts />
             <CommandPalette />
@@ -354,6 +343,209 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
                 </div>
             )}
         </div>
+    );
+}
+
+const quickCreates = [
+    { label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
+    { label: 'Person', href: '/contacts?new=1', icon: Users },
+    { label: 'Organization', href: '/organizations?new=1', icon: Building2 },
+    { label: 'Task', href: '/activities?view=table', icon: ListChecks },
+];
+
+function BottomSheet({
+    open,
+    onClose,
+    title,
+    children,
+}: {
+    open: boolean;
+    onClose: () => void;
+    title: string;
+    children: ReactNode;
+}) {
+    useEffect(() => {
+        if (!open) return;
+        const onKey = (event: globalThis.KeyboardEvent) => event.key === 'Escape' && onClose();
+        document.addEventListener('keydown', onKey);
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.removeEventListener('keydown', onKey);
+            document.body.style.overflow = '';
+        };
+    }, [open, onClose]);
+
+    if (!open) return null;
+
+    return (
+        <div className="fixed inset-0 z-[60] lg:hidden" role="dialog" aria-modal="true" aria-label={title}>
+            <button
+                type="button"
+                aria-label="Close"
+                className="absolute inset-0 animate-fade-in bg-black/40"
+                onClick={onClose}
+            />
+            <div className="absolute inset-x-0 bottom-0 max-h-[85dvh] animate-sheet-up overflow-y-auto rounded-t-2xl border-t bg-card pb-[calc(env(safe-area-inset-bottom)+1rem)] shadow-2xl">
+                <div className="sticky top-0 bg-card pt-2.5 pb-1">
+                    <span className="mx-auto block h-1 w-10 rounded-full bg-border" />
+                    <p className="px-5 pt-3 text-sm font-semibold">{title}</p>
+                </div>
+                {children}
+            </div>
+        </div>
+    );
+}
+
+function SheetTile({
+    href,
+    label,
+    icon: Icon,
+    badge,
+}: {
+    href: string;
+    label: string;
+    icon: typeof Bell;
+    badge?: number;
+}) {
+    return (
+        <Link
+            href={href}
+            className="relative flex flex-col items-center gap-1.5 rounded-xl px-1 py-3 text-center text-xs font-medium text-foreground/90 active:bg-accent"
+        >
+            <span className="flex size-11 items-center justify-center rounded-xl bg-secondary text-foreground">
+                <Icon className="size-5" strokeWidth={1.9} />
+            </span>
+            <span className="max-w-full truncate">{label}</span>
+            {!!badge && (
+                <span className="figure absolute top-2 right-[calc(50%-1.6rem)] min-w-4 rounded-full bg-primary px-1 text-[10px] leading-4 font-semibold text-primary-foreground ring-2 ring-card">
+                    {badge > 99 ? '99+' : badge}
+                </span>
+            )}
+        </Link>
+    );
+}
+
+function MobileNav({ current, partners, unread }: { current: string; partners: boolean; unread: number }) {
+    const { auth, tenant } = useShared();
+    const [sheet, setSheet] = useState<'more' | 'add' | null>(null);
+    const close = useCallback(() => setSheet(null), []);
+
+    useEffect(() => router.on('navigate', () => setSheet(null)), []);
+
+    const on = (path: string) =>
+        path === '' ? current === '/' || current === '' : current === path || current.startsWith(`${path}/`);
+    const tabs = [
+        { label: 'Home', href: '/', icon: House, active: on('') },
+        { label: 'Deals', href: '/deals', icon: KanbanSquare, active: on('/deals') },
+        null,
+        { label: 'Tasks', href: '/activities', icon: ListChecks, active: on('/activities') },
+    ];
+    const moreActive = !tabs.some((tab) => tab?.active);
+    const more = [
+        { label: 'Contacts', href: '/contacts', icon: Users },
+        { label: 'Organizations', href: '/organizations', icon: Building2 },
+        { label: 'Inbox', href: '/inbox', icon: Inbox },
+        { label: 'Notifications', href: '/notifications', icon: Bell, badge: unread },
+        { label: 'Forecast', href: '/forecast', icon: Target },
+        { label: 'Products', href: '/products', icon: Package },
+        ...(partners
+            ? [
+                  { label: 'Partners', href: '/partners', icon: Handshake },
+                  { label: 'Commissions', href: '/commissions', icon: BadgePercent },
+              ]
+            : []),
+        { label: 'Automations', href: '/automations', icon: Zap },
+        { label: 'Settings', href: '/settings', icon: Settings },
+        { label: 'Account', href: '/account', icon: UserRound },
+        { label: 'Workspaces', href: '/workspaces?all=1', icon: ArrowLeftRight },
+    ];
+    const tab =
+        'flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[11px] leading-[14px] font-medium transition-colors active:opacity-70';
+    const pill = 'flex h-7 w-14 items-center justify-center rounded-full transition-colors duration-200';
+
+    return (
+        <>
+            <nav
+                aria-label="Main"
+                className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
+            >
+                <div className="mx-auto grid h-14 max-w-md grid-cols-5">
+                    {tabs.map((entry, index) =>
+                        entry ? (
+                            <Link
+                                key={entry.href}
+                                href={entry.href}
+                                aria-current={entry.active ? 'page' : undefined}
+                                className={cx(tab, entry.active ? 'text-primary' : 'text-muted-foreground')}
+                            >
+                                <span className={cx(pill, entry.active && 'bg-primary/12')}>
+                                    <entry.icon className="size-[22px]" strokeWidth={entry.active ? 2.3 : 1.9} />
+                                </span>
+                                <span className="max-w-full truncate">{entry.label}</span>
+                            </Link>
+                        ) : (
+                            <button
+                                key={`add-${index}`}
+                                type="button"
+                                aria-label="Add"
+                                onClick={() => setSheet('add')}
+                                className="flex items-center justify-center active:opacity-80"
+                            >
+                                <span className="flex size-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30">
+                                    <Plus className="size-6" strokeWidth={2.3} />
+                                </span>
+                            </button>
+                        ),
+                    )}
+                    <button
+                        type="button"
+                        onClick={() => setSheet('more')}
+                        aria-expanded={sheet === 'more'}
+                        className={cx(tab, moreActive || sheet === 'more' ? 'text-primary' : 'text-muted-foreground')}
+                    >
+                        <span className={cx(pill, 'relative', (moreActive || sheet === 'more') && 'bg-primary/12')}>
+                            <LayoutGrid className="size-[22px]" strokeWidth={moreActive ? 2.3 : 1.9} />
+                            {unread > 0 && (
+                                <span className="absolute top-0.5 right-3 size-2 rounded-full bg-primary ring-2 ring-card" />
+                            )}
+                        </span>
+                        <span>More</span>
+                    </button>
+                </div>
+            </nav>
+            <BottomSheet open={sheet === 'add'} onClose={close} title="Add">
+                <div className="grid grid-cols-4 gap-1 px-3 pt-2">
+                    {quickCreates.map((entry) => (
+                        <SheetTile key={entry.label} {...entry} />
+                    ))}
+                </div>
+            </BottomSheet>
+            <BottomSheet open={sheet === 'more'} onClose={close} title={tenant?.name ?? 'More'}>
+                <div className="grid grid-cols-4 gap-1 px-3 pt-2">
+                    {more.map((entry) => (
+                        <SheetTile key={entry.href} {...entry} />
+                    ))}
+                </div>
+                {auth.user && (
+                    <div className="mx-4 mt-3 flex items-center gap-3 rounded-xl border p-3">
+                        <Avatar user={auth.user} size="lg" />
+                        <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold">{auth.user.name}</p>
+                            <p className="figure truncate text-xs text-muted-foreground">{auth.user.email}</p>
+                        </div>
+                        <Link
+                            href="/logout"
+                            method="post"
+                            as="button"
+                            className="rounded-md px-2.5 py-1.5 text-sm text-muted-foreground active:bg-accent"
+                        >
+                            <LogOut className="size-4" />
+                            <span className="sr-only">Sign out</span>
+                        </Link>
+                    </div>
+                )}
+            </BottomSheet>
+        </>
     );
 }
 
@@ -792,7 +984,7 @@ function Toasts() {
     return (
         <div
             role="status"
-            className="fixed right-4 bottom-4 z-50 flex max-w-sm animate-settle items-center gap-4 rounded-md border bg-foreground px-4 py-3 text-sm text-background shadow-xl"
+            className="fixed right-4 bottom-[calc(var(--bottom-inset,0px)+1rem)] left-4 z-50 flex max-w-sm animate-settle sm:left-auto items-center gap-4 rounded-md border bg-foreground px-4 py-3 text-sm text-background shadow-xl"
         >
             <span>{message}</span>
             {undo && (
@@ -1115,13 +1307,13 @@ export function SettingsTabs({ current }: { current: string }) {
     ];
 
     return (
-        <nav className="flex gap-1 overflow-x-auto">
+        <nav className="-mx-4 flex gap-1 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0">
             {tabs.map((tab) => (
                 <Link
                     key={tab.key}
                     href={tab.href}
                     className={cx(
-                        'rounded-md px-3 py-1.5 text-sm',
+                        'shrink-0 rounded-md px-3 py-1.5 text-sm whitespace-nowrap',
                         tab.key === current
                             ? 'bg-secondary font-medium'
                             : 'text-muted-foreground hover:bg-accent hover:text-foreground',

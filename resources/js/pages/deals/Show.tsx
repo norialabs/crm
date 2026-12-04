@@ -82,7 +82,7 @@ export default function DealShow({
                     </Link>
                 }
                 title={
-                    <span className="flex items-center gap-3">
+                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 whitespace-normal">
                         {deal.title} <StatusBadge status={deal.status} />
                         {deal.status === 'open' && (
                             <HealthBadge score={deal.health_score} reasons={deal.health_reasons} />
@@ -91,7 +91,7 @@ export default function DealShow({
                 }
                 actions={
                     <>
-                        <span className="figure mr-2 text-xl font-medium">
+                        <span className="figure mr-auto text-lg font-medium sm:mr-2 sm:text-xl">
                             {money(deal.value_minor, deal.currency)}
                         </span>
                         {open ? (

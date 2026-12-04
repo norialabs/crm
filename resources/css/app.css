@@ -114,6 +114,8 @@
     --animate-slide-in: slide-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both;
     --animate-float: float 6s ease-in-out infinite;
     --animate-glow: glow 8s ease-in-out infinite;
+    --animate-sheet-up: sheet-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    --animate-fade-in: fade-in 0.18s ease-out both;
 }
 
 @keyframes settle {
@@ -121,6 +123,18 @@
         opacity: 0;
         transform: translateY(3px);
         filter: blur(2px);
+    }
+}
+
+@keyframes sheet-up {
+    from {
+        transform: translateY(100%);
+    }
+}
+
+@keyframes fade-in {
+    from {
+        opacity: 0;
     }
 }
 
@@ -203,5 +217,72 @@
     .animate-float,
     .animate-glow {
         animation: none;
+    }
+}
+
+@media (max-width: 639px) {
+    .table-stack {
+        max-height: none;
+        overflow: visible;
+    }
+
+    .table-stack thead {
+        display: none;
+    }
+
+    .table-stack tbody tr {
+        position: relative;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.25rem 0.75rem;
+        padding: 0.75rem 3rem 0.75rem 1rem;
+        border-bottom: 1px solid var(--color-rule);
+    }
+
+    .table-stack tbody td {
+        height: auto;
+        min-width: 0;
+        padding: 0;
+        border: 0;
+        font-size: 0.75rem;
+        text-align: left;
+        white-space: nowrap;
+        color: var(--color-muted-foreground);
+    }
+
+    .table-stack tbody td:has(> input[type='checkbox']) {
+        display: none;
+    }
+
+    .table-stack tbody td[data-empty] {
+        display: none;
+    }
+
+    .table-stack tbody tr:has(> td[data-lead]) {
+        padding-left: 2.75rem;
+    }
+
+    .table-stack tbody td[data-lead] {
+        position: absolute;
+        top: 0.55rem;
+        left: 0.6rem;
+    }
+
+    .table-stack tbody td:has(> input[type='checkbox']) + td,
+    .table-stack tbody tr > td:first-child:not(:has(> input[type='checkbox'])):not([data-lead]),
+    .table-stack tbody td[data-lead] + td {
+        flex-basis: 100%;
+        font-size: 0.875rem;
+        white-space: normal;
+        color: var(--color-foreground);
+    }
+
+    .table-stack tbody td[data-actions] {
+        position: absolute;
+        top: 0.5rem;
+        right: 0.25rem;
+        width: auto;
+        background: transparent;
     }
 }

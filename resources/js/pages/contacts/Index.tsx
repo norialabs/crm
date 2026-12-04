@@ -58,11 +58,17 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
         <>
             <Head title="Contacts" />
             <PageHeader
+                collapsible
                 eyebrow="Accounts"
                 title="Contacts"
                 actions={
                     <>
-                        <ButtonLink tone="ghost" icon={<Copy />} href={'/duplicates?entity=contact'}>
+                        <ButtonLink
+                            tone="ghost"
+                            icon={<Copy />}
+                            href={'/duplicates?entity=contact'}
+                            className="max-sm:hidden"
+                        >
                             Duplicates
                         </ButtonLink>
                         <ImportButton kind="contacts" />
@@ -160,8 +166,16 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                                     '-'}
                                             </Td>
                                         )}
-                                        {shows('email') && <Td className="figure text-xs">{contact.email ?? '-'}</Td>}
-                                        {shows('phone') && <Td className="figure text-xs">{contact.phone ?? '-'}</Td>}
+                                        {shows('email') && (
+                                            <Td className="figure text-xs" empty={!contact.email}>
+                                                {contact.email ?? '-'}
+                                            </Td>
+                                        )}
+                                        {shows('phone') && (
+                                            <Td className="figure text-xs" empty={!contact.phone}>
+                                                {contact.phone ?? '-'}
+                                            </Td>
+                                        )}
                                         {shows('owner') && (
                                             <Td>
                                                 <InlineSelect

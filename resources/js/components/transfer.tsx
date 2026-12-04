@@ -23,7 +23,7 @@ export const formats = [
 
 export function ImportButton({ kind }: { kind: TransferKind }) {
     return (
-        <ButtonLink href={`/import/${kind}`} icon={<Upload />}>
+        <ButtonLink href={`/import/${kind}`} icon={<Upload />} className="max-sm:hidden">
             Import
         </ButtonLink>
     );
@@ -53,7 +53,7 @@ export function ExportMenu({ list }: { list: string }) {
     };
 
     return (
-        <div ref={menu} className="relative">
+        <div ref={menu} className="relative max-sm:hidden">
             <button
                 type="button"
                 aria-haspopup="menu"

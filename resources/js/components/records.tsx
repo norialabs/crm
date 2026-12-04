@@ -1123,7 +1123,7 @@ export function BulkBar({
         router.post('/bulk', { entity, action, ids: selected, ...extra }, { preserveScroll: true, onSuccess: onDone });
 
     return (
-        <div className="sticky bottom-4 z-30 mx-auto mt-3 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 shadow-xl shadow-black/10">
+        <div className="sticky bottom-[calc(var(--bottom-inset,0px)+1rem)] z-30 mx-auto mt-3 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 shadow-xl shadow-black/10">
             <span className="figure text-xs font-medium">{selected.length} selected</span>
             <div className="w-48">
                 <Combobox

@@ -40,6 +40,7 @@ export default function ProductsIndex({ products, filters }: Props) {
         <>
             <Head title="Products" />
             <PageHeader
+                collapsible
                 eyebrow="Catalog"
                 title="Products"
                 actions={

@@ -32,7 +32,7 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
     return (
         <>
             <Head title="Inbox" />
-            <PageHeader eyebrow="Conversations" title="Inbox">
+            <PageHeader collapsible eyebrow="Conversations" title="Inbox">
                 <div className="flex flex-wrap gap-2">
                     <Segmented
                         value={filters.channel ?? 'all'}

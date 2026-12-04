@@ -442,14 +442,14 @@ export function Panel({
     note?: ReactNode;
 }) {
     return (
-        <section className={cx('rounded-lg border bg-card', className)}>
+        <section className={cx('min-w-0 rounded-lg border bg-card', className)}>
             {(title || actions) && (
-                <header className="flex min-h-11 items-center justify-between gap-3 border-b px-4 py-2">
-                    <div className="flex items-baseline gap-2">
-                        <h2 className="text-sm font-semibold">{title}</h2>
-                        {note && <span className="text-xs text-muted-foreground">{note}</span>}
+                <header className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-4 py-2">
+                    <div className="flex min-w-0 items-baseline gap-2">
+                        <h2 className="shrink-0 text-sm font-semibold">{title}</h2>
+                        {note && <span className="min-w-0 truncate text-xs text-muted-foreground">{note}</span>}
                     </div>
-                    {actions && <div className="flex items-center gap-1.5">{actions}</div>}
+                    {actions && <div className="flex max-w-full flex-wrap items-center gap-1.5">{actions}</div>}
                 </header>
             )}
             <div className={flush ? '' : 'p-4'}>{children}</div>
@@ -469,11 +469,11 @@ export function Readout({
     tone?: 'success' | 'warning' | 'destructive';
 }) {
     return (
-        <div className="flex flex-col gap-1 bg-card px-4 py-3">
-            <span className="eyebrow">{label}</span>
+        <div className="flex min-w-0 flex-col gap-1 bg-card px-3 py-3 sm:px-4">
+            <span className="eyebrow truncate">{label}</span>
             <span
                 className={cx(
-                    'figure animate-settle text-xl font-medium',
+                    'figure animate-settle truncate text-lg font-medium sm:text-xl',
                     tone === 'success' && 'text-success',
                     tone === 'warning' && 'text-warning',
                     tone === 'destructive' && 'text-destructive',
@@ -481,7 +481,7 @@ export function Readout({
             >
                 {value}
             </span>
-            {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
+            {detail && <span className="line-clamp-2 text-xs text-muted-foreground">{detail}</span>}
         </div>
     );
 }
@@ -495,7 +495,16 @@ export function ReadoutGrid({ children, columns = 4 }: { children: ReactNode; co
         6: 'sm:grid-cols-3 lg:grid-cols-6',
     }[columns];
 
-    return <div className={cx('grid gap-px overflow-hidden rounded-lg border bg-border', grid)}>{children}</div>;
+    return (
+        <div
+            className={cx(
+                'grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border max-sm:[&>*:last-child:nth-child(odd)]:col-span-2',
+                grid,
+            )}
+        >
+            {children}
+        </div>
+    );
 }
 
 const badgeTones = {
@@ -590,27 +599,65 @@ export function Avatar({
     );
 }
 
+const listKeys = new Set(['page', 'sort', 'dir', 'per_page', 'view', 'week', 'whose', 'pipeline', 'show']);
+
 export function PageHeader({
     title,
     eyebrow,
     actions,
     children,
+    collapsible,
 }: {
     title: ReactNode;
     eyebrow?: ReactNode;
     actions?: ReactNode;
     children?: ReactNode;
+    collapsible?: boolean;
 }) {
+    const { params } = useListQuery();
+    const [open, setOpen] = useState(false);
+    const active = [...params.entries()].filter(
+        ([key, value]) => value && !listKeys.has(key) && key !== 'value',
+    ).length;
+
     return (
-        <header className="flex flex-col gap-3 border-b bg-card/60 px-4 py-4 sm:px-6">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-                <div className="flex min-w-0 flex-col gap-1">
-                    {eyebrow && <span className="eyebrow">{eyebrow}</span>}
-                    <h1 className="truncate font-display text-2xl font-semibold">{title}</h1>
+        <header className="flex flex-col gap-3 border-b bg-card/60 px-4 py-3 sm:px-6 sm:py-4">
+            <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2.5">
+                <div className="flex max-w-full min-w-0 flex-col gap-1">
+                    {eyebrow && <span className="eyebrow max-sm:hidden">{eyebrow}</span>}
+                    <h1 className="truncate font-display text-xl font-semibold sm:text-2xl">{title}</h1>
                 </div>
-                {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+                {actions && (
+                    <div className="flex max-w-full flex-wrap items-center gap-2 sm:justify-end">{actions}</div>
+                )}
             </div>
-            {children}
+            {collapsible && children && (
+                <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => setOpen(!open)}
+                    className="flex h-10 items-center gap-2 rounded-md border bg-card px-3 text-sm text-muted-foreground sm:hidden"
+                >
+                    <Search className="size-4" />
+                    <span className="flex-1 text-left">Search and filter</span>
+                    {active > 0 && (
+                        <span className="figure rounded-full bg-primary px-1.5 text-[11px] leading-5 font-semibold text-primary-foreground">
+                            {active}
+                        </span>
+                    )}
+                    <ChevronDown className={cx('size-4 transition-transform', open && 'rotate-180')} />
+                </button>
+            )}
+            {children && (
+                <div
+                    className={cx(
+                        collapsible && !open && 'max-sm:hidden',
+                        collapsible && 'max-sm:[&>div]:grid max-sm:[&>div]:grid-cols-1 max-sm:[&>div>*]:w-full',
+                    )}
+                >
+                    {children}
+                </div>
+            )}
         </header>
     );
 }
@@ -1051,7 +1098,7 @@ export function Segmented<T extends string>({
 
 export function Table({ children, nowrap, scroll }: { children: ReactNode; nowrap?: boolean; scroll?: boolean }) {
     return (
-        <div className={cx('overflow-x-auto', scroll && 'max-h-[calc(100dvh-18rem)] overflow-y-auto')}>
+        <div className={cx('overflow-x-auto', scroll && 'table-stack max-h-[calc(100dvh-18rem)] overflow-y-auto')}>
             <table
                 className={cx(
                     'w-full text-sm',
@@ -1082,13 +1129,21 @@ export function Td({
     children,
     align = 'left',
     className,
+    lead,
+    empty,
 }: {
     children?: ReactNode;
     align?: 'left' | 'right';
     className?: string;
+    lead?: boolean;
+    empty?: boolean;
 }) {
     return (
-        <td className={cx('h-11 border-b border-rule px-4', align === 'right' && 'text-right', className)}>
+        <td
+            data-lead={lead || undefined}
+            data-empty={empty || undefined}
+            className={cx('h-11 border-b border-rule px-4', align === 'right' && 'text-right', className)}
+        >
             {children}
         </td>
     );
@@ -1300,5 +1355,9 @@ export function ActionsTh() {
 }
 
 export function ActionsTd({ children }: { children: ReactNode }) {
-    return <td className="sticky right-0 z-10 h-11 w-12 border-b border-rule bg-card px-2 text-right">{children}</td>;
+    return (
+        <td data-actions className="sticky right-0 z-10 h-11 w-12 border-b border-rule bg-card px-2 text-right">
+            {children}
+        </td>
+    );
 }

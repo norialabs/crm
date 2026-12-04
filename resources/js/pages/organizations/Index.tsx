@@ -56,11 +56,17 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
         <>
             <Head title="Organizations" />
             <PageHeader
+                collapsible
                 eyebrow="Accounts"
                 title="Organizations"
                 actions={
                     <>
-                        <ButtonLink tone="ghost" icon={<Copy />} href={'/duplicates?entity=organization'}>
+                        <ButtonLink
+                            tone="ghost"
+                            icon={<Copy />}
+                            href={'/duplicates?entity=organization'}
+                            className="max-sm:hidden"
+                        >
                             Duplicates
                         </ButtonLink>
                         <ImportButton kind="organizations" />

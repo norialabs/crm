@@ -52,6 +52,7 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
         <>
             <Head title="Partners" />
             <PageHeader
+                collapsible
                 eyebrow="Sales network"
                 title="Partners"
                 actions={
