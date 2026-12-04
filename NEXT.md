@@ -110,12 +110,16 @@ Done when every row has worked once against the real service.
 
 ### 2. Agents
 
-Done so far: the tools MCP serves live in `tools/` and Ask uses the same ones, write tools included.
-A write the workspace has not allowed becomes a proposal (`agent_actions`) shown as a card in Ask and
-on Suggestions, to confirm, dismiss or undo; applied changes are recorded with source `ai`. Settings
-has the two approval switches (changes, and messages and quotes) and a model for quick work beside
-the one for writing and reasoning. Cmd-K sends a typed request straight to the assistant. Still to
-build: the agent runtime with schedules and events, the built-in agents, evals and per-agent spend caps.
+Done so far: the tools MCP serves live in `tools/` and Ask uses the same ones, writes included,
+with update, merge and enrich tools added. A write the workspace has not allowed becomes a proposal
+(`agent_actions`) shown as a card in Ask and on Suggestions, to confirm, dismiss or undo (updates
+undo by replaying the old values); applied changes are recorded with source `ai`. Settings has the
+two approval switches, a model for quick work beside the one for reasoning, and a monthly AI budget.
+Agents (`agents/`, Settings, Agents) run on a schedule (`agents:run` every five minutes) as their
+owner, each with a monthly budget and a run history: the morning brief per person, meeting prep
+thirty minutes ahead (`meetings:prep`), the hygiene agent (duplicates, enrichment, quiet deals, each
+suggested once) and custom agents from plain instructions. Cmd-K sends a typed request straight to
+the assistant. Still to build: the follow-up writer inside sequences, and evals.
 
 One agent runtime, used everywhere. An agent has instructions, tools, a trigger (asked, an event,
 a schedule) and an approval mode per kind of action (suggest, ask, do). Its tools are the typed

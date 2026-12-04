@@ -15,10 +15,12 @@ var amountColumns = map[string][]string{
 	"quotas":              {"amount_minor"},
 	"deal_registrations":  {"estimated_value_minor"},
 	"custom_field_values": {"minor_value"},
+	"workspaces":          {"ai_budget_minor"},
+	"agents":              {"budget_minor"},
 }
 
 var appendOnlyTables = []string{
-	"deal_stage_changes", "record_events", "automation_runs", "ai_usage", "contact_consents", "data_requests",
+	"deal_stage_changes", "record_events", "automation_runs", "ai_usage", "agent_runs", "contact_consents", "data_requests",
 }
 
 var searchIndexes = map[string]string{

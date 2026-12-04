@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/numeric"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -24,6 +25,7 @@ import (
 	"app/handlers/deals"
 	"app/handlers/lookups"
 	"app/models"
+	"app/money"
 	"app/tenancy"
 )
 
@@ -200,20 +202,35 @@ func Enrich(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	organization, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Organization, error) {
-		return model.Query[models.Organization]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveOrganizations).First(ctx)
-	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	profile, err := ai.Enrich(r, tenant, organization)
+	filled, err := EnrichOrganization(r, tenant, id)
 	if err != nil {
 		return web.Fail(Explain(err))
 	}
 
+	if filled == 0 {
+		inertia.Flash(r, "toast", "Nothing new found on their website.")
+	} else {
+		inertia.Flash(r, "toast", fmt.Sprintf("Filled in %d details from their website.", filled))
+	}
+
+	return web.Back()
+}
+
+func EnrichOrganization(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (int, error) {
+	organization, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Organization, error) {
+		return model.Query[models.Organization]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveOrganizations).First(ctx)
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	profile, err := ai.Enrich(ctx, tenant, organization)
+	if err != nil {
+		return 0, err
+	}
+
 	filled := 0
-	err = tenancy.Run(events.As(r, &tenant.UserID, events.SourceAI), tenant.WorkspaceID, func(ctx context.Context) error {
+	err = tenancy.Run(events.As(ctx, &tenant.UserID, events.SourceAI), tenant.WorkspaceID, func(ctx context.Context) error {
 		change := db.Values{}
 		fill := func(column string, current *string, value string, limit int) {
 			value = strings.TrimSpace(value)
@@ -248,25 +265,17 @@ func Enrich(r *web.Request) *web.Response {
 
 		return model.Update(ctx, &organization, change)
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
 
-	if filled == 0 {
-		inertia.Flash(r, "toast", "Nothing new found on their website.")
-	} else {
-		inertia.Flash(r, "toast", fmt.Sprintf("Filled in %d details from their website.", filled))
-	}
-
-	return web.Back()
+	return filled, err
 }
 
 type Settings struct {
-	Enabled        *bool   `json:"enabled"`
-	Model          *string `json:"model"`
-	QuickModel     *string `json:"quick_model"`
-	AppliesChanges *bool   `json:"applies_changes"`
-	SendsMessages  *bool   `json:"sends_messages"`
+	Enabled        *bool                         `json:"enabled"`
+	Model          validation.Sometimes[*string] `json:"model"`
+	QuickModel     validation.Sometimes[*string] `json:"quick_model"`
+	AppliesChanges *bool                         `json:"applies_changes"`
+	SendsMessages  *bool                         `json:"sends_messages"`
+	Budget         validation.Sometimes[*string] `json:"budget"`
 }
 
 func (f *Settings) Rules() validation.Rules {
@@ -297,15 +306,14 @@ func UpdateSettings(r *web.Request) *web.Response {
 		if form.Enabled != nil {
 			change["ai_enabled"] = *form.Enabled
 		}
-		for column, picked := range map[string]*string{"ai_model": form.Model, "ai_quick_model": form.QuickModel} {
-			if picked == nil {
-				continue
-			}
-			if *picked == "" {
+		for column, picked := range map[string]validation.Sometimes[*string]{"ai_model": form.Model, "ai_quick_model": form.QuickModel} {
+			switch {
+			case !picked.Present:
+			case picked.Value == nil:
 				change[column] = nil
-			} else if ai.Offers(*picked) {
-				change[column] = *picked
-			} else {
+			case ai.Offers(*picked.Value):
+				change[column] = *picked.Value
+			default:
 				return lookups.Invalid(strings.TrimPrefix(column, "ai_"), "Pick one of the offered models.")
 			}
 		}
@@ -314,6 +322,21 @@ func UpdateSettings(r *web.Request) *web.Response {
 		}
 		if form.SendsMessages != nil {
 			change["ai_sends_messages"] = *form.SendsMessages
+		}
+		if form.Budget.Present {
+			change["ai_budget_minor"] = nil
+			if typed := strings.TrimSpace(valueOr(form.Budget.Value)); typed != "" {
+				invalid := lookups.Invalid("budget", "Enter a monthly budget in dollars, such as 25.")
+				var amount numeric.Decimal
+				if err := amount.UnmarshalText([]byte(strings.ReplaceAll(typed, ",", ""))); err != nil {
+					return invalid
+				}
+				budget, ok := money.FromDecimal(amount, workspace.AIBudgetCurrency)
+				if !ok || budget.Minor < 0 {
+					return invalid
+				}
+				change["ai_budget_minor"] = budget.Minor
+			}
 		}
 		if len(change) == 0 {
 			return nil
@@ -326,8 +349,10 @@ func UpdateSettings(r *web.Request) *web.Response {
 	}
 
 	switch {
-	case form.Model != nil, form.QuickModel != nil:
+	case form.Model.Present, form.QuickModel.Present:
 		inertia.Flash(r, "toast", "AI model saved.")
+	case form.Budget.Present:
+		inertia.Flash(r, "toast", "AI budget saved.")
 	case form.AppliesChanges != nil && *form.AppliesChanges:
 		inertia.Flash(r, "toast", "The assistant now makes changes without asking.")
 	case form.AppliesChanges != nil:
@@ -464,6 +489,14 @@ func subject(r *web.Request) (tenancy.Tenant, models.Entity, uuid.UUID, error) {
 	return tenant, entity, id, err
 }
 
+func valueOr(text *string) string {
+	if text == nil {
+		return ""
+	}
+
+	return *text
+}
+
 func Explain(err error) error {
 	switch {
 	case errors.Is(err, ai.ErrNotConfigured):
@@ -472,6 +505,8 @@ func Explain(err error) error {
 		return lookups.Invalid("ai", "An admin needs to turn on AI features in settings first.")
 	case errors.Is(err, ai.ErrRefused):
 		return lookups.Invalid("ai", "The assistant declined this one.")
+	case errors.Is(err, ai.ErrOverBudget):
+		return lookups.Invalid("ai", "This month's AI budget is spent. A manager can raise it in settings.")
 	}
 	var apiErr *ai.APIError
 	if errors.As(err, &apiErr) {

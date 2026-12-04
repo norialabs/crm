@@ -18,6 +18,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/agents"
 	"app/ai"
 	"app/automations"
 	"app/commands"
@@ -81,7 +82,7 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      slices.Concat(jobs.All, automations.Jobs, ai.Jobs),
+		Jobs:      slices.Concat(jobs.All, automations.Jobs, ai.Jobs, agents.Jobs),
 
 		Services: laravel.BuildServices(services.New),
 	}

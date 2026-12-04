@@ -84,6 +84,7 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 		{"/settings/trash", "settings/Trash"},
 		{"/notifications", "notifications/Index"},
 		{"/suggestions", "suggestions/Index"},
+		{"/settings/agents", "agents/Index"},
 	}
 
 	for _, screen := range screens {

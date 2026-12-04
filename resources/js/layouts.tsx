@@ -1415,6 +1415,7 @@ export function SettingsTabs({ current }: { current: string }) {
         { key: 'pipelines', label: 'Pipelines', href: '/settings/pipelines' },
         { key: 'fields', label: 'Fields and tags', href: '/settings/fields' },
         { key: 'access', label: 'Access and integrations', href: '/settings/access' },
+        { key: 'agents', label: 'Agents', href: '/settings/agents' },
         { key: 'imports', label: 'Imports', href: '/settings/imports' },
         { key: 'trash', label: 'Deleted', href: '/settings/trash' },
     ];

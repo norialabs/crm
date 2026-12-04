@@ -1,4 +1,4 @@
-import { Head, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { Check, Copy, Crown, LogOut, Mail, Phone, Send, Trash2, UserMinus, X } from 'lucide-react';
 import { useState } from 'react';
 import {
@@ -55,6 +55,7 @@ interface Props {
         quick_model: string | null;
         applies_changes: boolean;
         sends_messages: boolean;
+        budget_minor: number | null;
         models: AIModel[];
         usage: Array<{ feature: string; model: string; calls: number; input_tokens: number; output_tokens: number }>;
     };
@@ -835,6 +836,14 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                     label="Let the assistant send messages and quotes without asking"
                     note="Email, WhatsApp, SMS and quotes reach your customers and cannot be taken back. Leave this off to confirm each one."
                 />
+                <Budget budget={ai.budget_minor} disabled={!ai.configured} />
+                <p className="text-xs text-muted-foreground">
+                    Agents that brief people each morning, tidy the data and run your own instructions are set up in{' '}
+                    <Link href="/settings/agents" className="text-primary hover:underline">
+                        Agents
+                    </Link>
+                    .
+                </p>
                 {ai.usage.length > 0 && (
                     <table className="w-full text-xs">
                         <thead>
@@ -905,6 +914,41 @@ function ModelChoice({
                 ))}
             </Select>
         </Field>
+    );
+}
+
+function Budget({ budget, disabled }: { budget: number | null; disabled: boolean }) {
+    const form = useForm({ budget: budget === null ? '' : (budget / 100).toFixed(2) });
+
+    return (
+        <form
+            className="flex items-end gap-2"
+            onSubmit={(event) => {
+                event.preventDefault();
+                form.transform((data) => ({ budget: data.budget || null }));
+                form.put('/ai', { preserveScroll: true });
+            }}
+        >
+            <Field
+                label="Monthly AI budget in dollars"
+                error={form.errors.budget}
+                hint="Every AI feature stops for the month once spending reaches this. Leave empty for no cap."
+                className="flex-1"
+            >
+                <Input
+                    inputMode="decimal"
+                    disabled={disabled}
+                    value={form.data.budget}
+                    placeholder="25.00"
+                    onChange={(event) => form.setData('budget', event.target.value)}
+                />
+            </Field>
+            <FieldAction>
+                <Button type="submit" disabled={disabled} loading={form.processing}>
+                    Save
+                </Button>
+            </FieldAction>
+        </form>
     );
 }
 

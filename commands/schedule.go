@@ -6,6 +6,7 @@ import (
 	"go.laravel.com/schedule"
 
 	"app/actions"
+	"app/agents"
 	"app/ai"
 	"app/automations"
 	"app/jobs"
@@ -20,6 +21,8 @@ func Schedule(ctx context.Context, s *schedule.Schedule) {
 	s.Call("records:stalled", automations.DetectStalled).EveryFifteenMinutes().WithoutOverlapping()
 	s.Call("deals:health", ai.ScoreDeals).DailyAt("04:30").WithoutOverlapping()
 	s.Call("search:embed", ai.EmbedChanged).EveryFiveMinutes().WithoutOverlapping()
+	s.Call("agents:run", agents.RunDue).EveryFiveMinutes().WithoutOverlapping()
+	s.Call("meetings:prep", agents.PrepareMeetings).EveryFiveMinutes().WithoutOverlapping()
 	s.Call("messages:retention", actions.PurgeMessages).DailyAt("03:30").WithoutOverlapping()
 	s.Call("workspaces:purge", actions.PurgeDueWorkspaces).DailyAt("02:30").WithoutOverlapping()
 	s.Call("notifications:prune", notifications.PruneNotifications).DailyAt("02:45").WithoutOverlapping()

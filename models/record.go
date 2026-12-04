@@ -269,6 +269,7 @@ type AIUsage struct {
 	ID           uuid.UUID  `json:"id"`
 	WorkspaceID  uuid.UUID  `json:"workspace_id"`
 	UserID       *uuid.UUID `json:"user_id"`
+	AgentID      *uuid.UUID `json:"agent_id"`
 	Feature      string     `json:"feature"`
 	Model        string     `json:"model"`
 	InputTokens  int32      `json:"input_tokens"`
@@ -294,6 +295,7 @@ type AgentAction struct {
 	ID          uuid.UUID                `json:"id"`
 	WorkspaceID uuid.UUID                `json:"workspace_id"`
 	RequesterID uuid.UUID                `json:"requester_id"`
+	AgentID     *uuid.UUID               `json:"agent_id"`
 	Tool        string                   `json:"tool"`
 	Arguments   db.JSON[json.RawMessage] `json:"-"`
 	Summary     string                   `json:"summary"`
@@ -307,4 +309,110 @@ type AgentAction struct {
 	DecidedAt   *time.Time               `json:"decided_at"`
 	CreatedAt   time.Time                `json:"created_at"`
 	UpdatedAt   time.Time                `json:"updated_at"`
+}
+
+type AgentKind string
+
+const (
+	AgentCustom   AgentKind = "custom"
+	AgentBrief    AgentKind = "brief"
+	AgentHygiene  AgentKind = "hygiene"
+	AgentFollowUp AgentKind = "followup"
+)
+
+var BuiltInAgents = []AgentKind{AgentBrief, AgentHygiene, AgentFollowUp}
+
+type Cadence string
+
+const (
+	CadenceHourly   Cadence = "hourly"
+	CadenceDaily    Cadence = "daily"
+	CadenceWeekdays Cadence = "weekdays"
+	CadenceWeekly   Cadence = "weekly"
+)
+
+var Cadences = []Cadence{CadenceHourly, CadenceDaily, CadenceWeekdays, CadenceWeekly}
+
+type Agent struct {
+	ID             uuid.UUID  `json:"id"`
+	WorkspaceID    uuid.UUID  `json:"workspace_id"`
+	Kind           AgentKind  `json:"kind"`
+	Name           string     `json:"name"`
+	Instructions   string     `json:"instructions" db:",default"`
+	OwnerID        *uuid.UUID `json:"owner_id"`
+	Cadence        Cadence    `json:"cadence"`
+	RunHour        int16      `json:"run_hour" db:",default"`
+	RunWeekday     *int16     `json:"run_weekday"`
+	AppliesChanges bool       `json:"applies_changes" db:",default"`
+	Enabled        bool       `json:"enabled" db:",default"`
+	BudgetMinor    *int64     `json:"budget_minor"`
+	Currency       string     `json:"currency" db:",default"`
+	NextRunAt      *time.Time `json:"next_run_at"`
+	LastRunAt      *time.Time `json:"last_run_at"`
+	DeletedAt      *time.Time `json:"deleted_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+
+	Owner *User `json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`
+}
+
+func LiveAgents(q *model.Builder[Agent]) *model.Builder[Agent] {
+	return q.WhereNull("deleted_at")
+}
+
+func (a Agent) NextRun(after time.Time, timezone string) time.Time {
+	zone, err := time.LoadLocation(timezone)
+	if err != nil {
+		zone = time.UTC
+	}
+	local := after.In(zone)
+	if a.Cadence == CadenceHourly {
+		return local.Truncate(time.Hour).Add(time.Hour)
+	}
+
+	next := time.Date(local.Year(), local.Month(), local.Day(), int(a.RunHour), 0, 0, 0, zone)
+	for !next.After(local) || !a.runsOn(next.Weekday()) {
+		next = next.AddDate(0, 0, 1)
+	}
+
+	return next
+}
+
+func (a Agent) runsOn(day time.Weekday) bool {
+	switch a.Cadence {
+	case CadenceWeekdays:
+		return day != time.Saturday && day != time.Sunday
+	case CadenceWeekly:
+		wanted := time.Monday
+		if a.RunWeekday != nil {
+			wanted = time.Weekday(*a.RunWeekday % 7)
+		}
+		return day == wanted
+	}
+
+	return true
+}
+
+type RunStatus string
+
+const (
+	RunDone    RunStatus = "done"
+	RunFailed  RunStatus = "failed"
+	RunSkipped RunStatus = "skipped"
+)
+
+type AgentRun struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	AgentID     uuid.UUID  `json:"agent_id"`
+	UserID      *uuid.UUID `json:"user_id"`
+	Status      RunStatus  `json:"status"`
+	Summary     *string    `json:"summary"`
+	Error       *string    `json:"error"`
+	Proposed    int32      `json:"proposed" db:",default"`
+	Applied     int32      `json:"applied" db:",default"`
+	StartedAt   time.Time  `json:"started_at"`
+	FinishedAt  time.Time  `json:"finished_at"`
+
+	User *User `json:"user,omitzero" model:"belongs_to,foreign_key=user_id"`
 }

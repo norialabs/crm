@@ -38,6 +38,7 @@ var (
 	ErrNotConfigured = errors.New("AI is not set up on this server")
 	ErrDisabled      = errors.New("AI is turned off for this workspace")
 	ErrRefused       = errors.New("the assistant declined this request")
+	ErrOverBudget    = errors.New("this month's AI budget is spent")
 )
 
 type APIError struct {
@@ -105,7 +106,87 @@ func (m Model) blended() float64 {
 	return (3*m.InputPrice + m.OutputPrice) / 4
 }
 
-const catalogKey = "ai:openrouter-catalog"
+const (
+	catalogKey = "ai:openrouter-catalog"
+	pricesKey  = "ai:openrouter-prices"
+)
+
+func prices(ctx context.Context) map[string]Model {
+	if cached, found, err := cache.Get[map[string]Model](ctx, pricesKey); err == nil && found {
+		return cached
+	}
+	priced, err := fetchPrices(ctx)
+	if err != nil {
+		return map[string]Model{}
+	}
+	_ = cache.Put(ctx, pricesKey, priced, 6*time.Hour)
+
+	return priced
+}
+
+func MonthSpend(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID) (float64, error) {
+	zone, err := time.LoadLocation(workspace.Timezone)
+	if err != nil {
+		zone = time.UTC
+	}
+	now := date.Now(ctx).In(zone)
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, zone)
+
+	type row struct {
+		Model  string `json:"model"`
+		Input  int64  `json:"input"`
+		Output int64  `json:"output"`
+	}
+	sql := `SELECT model, sum(input_tokens)::bigint AS input, sum(output_tokens)::bigint AS output FROM ai_usage
+        WHERE workspace_id = ? AND created_at >= ?`
+	args := []any{workspace.ID, start}
+	if agentID != nil {
+		sql += " AND agent_id = ?"
+		args = append(args, *agentID)
+	}
+	sql += " GROUP BY model"
+
+	rows, err := tenancy.RunValue(tenancy.Without(ctx), workspace.ID, func(ctx context.Context) ([]row, error) {
+		return db.Select[row](ctx, sql, args...)
+	})
+	if err != nil || len(rows) == 0 {
+		return 0, err
+	}
+
+	priced := prices(ctx)
+	spent := 0.0
+	for _, used := range rows {
+		if price, ok := priced[used.Model]; ok && price.Priced {
+			spent += (float64(used.Input)*price.InputPrice + float64(used.Output)*price.OutputPrice) / 1e6
+		}
+	}
+
+	return spent, nil
+}
+
+func overBudget(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID, budgetMinor *int64, currency string) error {
+	if budgetMinor == nil {
+		return nil
+	}
+	spent, err := MonthSpend(ctx, workspace, agentID)
+	if err != nil {
+		return err
+	}
+	if spent*float64(unitOf(currency)) >= float64(*budgetMinor) {
+		return ErrOverBudget
+	}
+
+	return nil
+}
+
+func unitOf(currency string) int64 {
+	value := int64(1)
+	for range money.Exponent(currency) {
+		value *= 10
+	}
+
+	return value
+}
 
 func Catalog(ctx context.Context) []Model {
 	if !Configured(ctx) {
@@ -273,7 +354,16 @@ func ready(ctx context.Context, workspaceID uuid.UUID) (models.Workspace, error)
 		return workspace, ErrDisabled
 	}
 
-	return workspace, nil
+	return workspace, overBudget(ctx, workspace, nil, workspace.AIBudgetMinor, workspace.AIBudgetCurrency)
+}
+
+func admit(ctx context.Context, call Call) (models.Workspace, error) {
+	workspace, err := ready(ctx, call.WorkspaceID)
+	if err != nil || call.AgentID == nil {
+		return workspace, err
+	}
+
+	return workspace, overBudget(ctx, workspace, call.AgentID, call.AgentBudgetMinor, call.AgentBudgetCurrency)
 }
 
 func endpoint(ctx context.Context, path string) string {
@@ -289,6 +379,10 @@ type Call struct {
 	Effort      string
 	MaxTokens   int
 	Tier        Tier
+
+	AgentID             *uuid.UUID
+	AgentBudgetMinor    *int64
+	AgentBudgetCurrency string
 }
 
 type message struct {
@@ -416,7 +510,7 @@ func Structured[T any](ctx context.Context, call Call) (T, error) {
 
 func structured[T any](ctx context.Context, call Call) (T, string, error) {
 	var result T
-	workspace, err := ready(ctx, call.WorkspaceID)
+	workspace, err := admit(ctx, call)
 	if err != nil {
 		return result, "", err
 	}
@@ -480,6 +574,7 @@ func record(ctx context.Context, call Call, answer completion) {
 		row := models.AIUsage{
 			WorkspaceID:  call.WorkspaceID,
 			UserID:       call.UserID,
+			AgentID:      call.AgentID,
 			Feature:      call.Feature,
 			Model:        answer.Model,
 			InputTokens:  int32(answer.Usage.PromptTokens),
@@ -881,7 +976,7 @@ type Reply struct {
 }
 
 func Converse(ctx context.Context, call Call, history []Turn, tools []Tool) (Reply, error) {
-	workspace, err := ready(ctx, call.WorkspaceID)
+	workspace, err := admit(ctx, call)
 	if err != nil {
 		return Reply{}, err
 	}

@@ -820,6 +820,9 @@ const (
 	KindMention            Kind = "mention"
 	KindTaskDigest         Kind = "task_digest"
 	KindBooking            Kind = "booking"
+	KindDailyBrief         Kind = "daily_brief"
+	KindMeetingPrep        Kind = "meeting_prep"
+	KindAgentReport        Kind = "agent_report"
 )
 
 type KindInfo struct {
@@ -843,6 +846,13 @@ var Kinds = []KindInfo{
 	{Kind: KindMention, Label: "Someone mentions you", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
 	{Kind: KindBooking, Label: "Someone books, moves or cancels time with you", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
 	{Kind: KindTaskDigest, Label: "Morning list of your tasks", OffersEmail: true, email: true},
+	{Kind: KindDailyBrief, Label: "The assistant's morning brief", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
+	{Kind: KindMeetingPrep, Label: "A brief before each of your meetings", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
+	{Kind: KindAgentReport, Label: "An agent you run reports back", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
+}
+
+func Deliver(ctx context.Context, workspace models.Workspace, user models.User, kind Kind, notice Notice) error {
+	return notify(ctx, workspace, user, kind, notice, nil)
 }
 
 type Preference struct {

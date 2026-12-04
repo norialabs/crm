@@ -30,6 +30,8 @@ type Workspace struct {
 	AIQuickModel         *string                  `json:"ai_quick_model" db:"ai_quick_model"`
 	AIAppliesChanges     bool                     `json:"ai_applies_changes" db:"ai_applies_changes,default"`
 	AISendsMessages      bool                     `json:"ai_sends_messages" db:"ai_sends_messages,default"`
+	AIBudgetMinor        *int64                   `json:"ai_budget_minor" db:"ai_budget_minor"`
+	AIBudgetCurrency     string                   `json:"ai_budget_currency" db:"ai_budget_currency,default"`
 	MessageRetentionDays *int32                   `json:"message_retention_days"`
 	OutreachNeedsConsent bool                     `json:"outreach_needs_consent" db:",default"`
 	PartnersEnabled      bool                     `json:"partners_enabled" db:"partners_enabled,default"`

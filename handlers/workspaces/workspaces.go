@@ -357,6 +357,7 @@ func ShowSettings(r *web.Request) *web.Response {
 			"quick_model":     workspace.AIQuickModel,
 			"applies_changes": workspace.AIAppliesChanges,
 			"sends_messages":  workspace.AISendsMessages,
+			"budget_minor":    workspace.AIBudgetMinor,
 			"models":          ai.Catalog(r),
 			"usage":           usage,
 		},

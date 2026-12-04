@@ -187,6 +187,24 @@ function describe(method: string, path: string, data: Payload): Confirmation {
                   destructive: true,
               }
             : { title: 'Make the assistant ask before sending anything?', confirmLabel: 'Ask first' };
+    if (/^\/agents\/[^/]+\/runs$/.test(path))
+        return {
+            title: 'Run this agent now?',
+            description: 'It uses your AI allowance. Its report lands in notifications.',
+            confirmLabel: 'Run now',
+        };
+    if (/^\/agents\/[^/]+$/.test(path) && method === 'delete')
+        return {
+            title: 'Remove this agent?',
+            description: 'It stops running. Its past runs and suggestions stay.',
+            confirmLabel: 'Remove',
+            destructive: true,
+        };
+    if (/^\/agents\/[^/]+$/.test(path) && field(data, 'enabled') !== undefined && Object.keys(data ?? {}).length > 0)
+        return {
+            title: field(data, 'enabled') ? 'Save and turn this agent on?' : 'Save and turn this agent off?',
+            confirmLabel: 'Save',
+        };
     if (path.endsWith('telegram-test')) return { title: 'Send a test alert to Telegram?', confirmLabel: 'Send test' };
     if (method === 'delete')
         return {

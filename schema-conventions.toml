@@ -71,6 +71,7 @@ soft_delete = [
     "automations",
     "quotes",
     "portal_users",
+    "agents",
 ]
 append_only = [
     "deal_stage_changes",
@@ -79,6 +80,7 @@ append_only = [
     "ai_usage",
     "contact_consents",
     "data_requests",
+    "agent_runs",
 ]
 retire = [
     "imports",

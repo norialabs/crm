@@ -11,9 +11,11 @@ import (
 	"time"
 	"uuid"
 
+	"go.laravel.com/cache"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/web"
 
 	"app/ai"
@@ -21,7 +23,9 @@ import (
 	"app/handlers/accounts"
 	"app/handlers/activities"
 	"app/handlers/deals"
+	"app/handlers/records"
 	"app/models"
+	"app/notifications"
 	"app/tenancy"
 	"app/tools"
 )
@@ -65,30 +69,18 @@ func Converse(ctx context.Context, tenant tenancy.Tenant, user models.User, ques
 	}
 
 	var taken []models.AgentAction
+	rules := policy{changes: workspace.AIAppliesChanges, sends: workspace.AISendsMessages}
 	answer, err := ai.Converse(ctx, ai.Call{
 		WorkspaceID: tenant.WorkspaceID,
 		UserID:      &tenant.UserID,
 		Feature:     "ask",
 		System:      instructions(ctx, tenant, user),
 		Prompt:      question,
-	}, history, toolbox(tenant, workspace, &taken))
+	}, history, toolbox(tenant, rules, &taken))
 	if err != nil {
 		return Reply{}, err
 	}
-
-	if len(taken) > 0 && answer.Model != "" {
-		ids := make([]uuid.UUID, 0, len(taken))
-		for _, action := range taken {
-			ids = append(ids, action.ID)
-		}
-		_ = tenant.Scope(ctx, func(ctx context.Context) error {
-			_, err := model.Query[models.AgentAction]().
-				WhereEq("workspace_id", tenant.WorkspaceID).
-				WhereIn("id", ids).
-				Update(ctx, db.Values{"model": answer.Model})
-			return err
-		})
-	}
+	stamp(ctx, tenant, taken, answer.Model)
 
 	views := make([]Action, 0, len(taken))
 	for _, action := range taken {
@@ -115,7 +107,41 @@ Keep answers short: a sentence or two, or a short list.`,
 		tenant.Name, user.Name, tenant.Role, now.Format("Monday 2 January 2006, 15:04"), tenant.Timezone, tenant.Currency)
 }
 
-func toolbox(tenant tenancy.Tenant, workspace models.Workspace, taken *[]models.AgentAction) []ai.Tool {
+func stamp(ctx context.Context, tenant tenancy.Tenant, taken []models.AgentAction, answeredBy string) {
+	if len(taken) == 0 || answeredBy == "" {
+		return
+	}
+	ids := make([]uuid.UUID, 0, len(taken))
+	for _, action := range taken {
+		ids = append(ids, action.ID)
+	}
+	_ = tenant.Scope(ctx, func(ctx context.Context) error {
+		_, err := model.Query[models.AgentAction]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereIn("id", ids).
+			Update(ctx, db.Values{"model": answeredBy})
+		return err
+	})
+}
+
+type policy struct {
+	changes bool
+	sends   bool
+	agentID *uuid.UUID
+}
+
+func (p policy) allows(effect tools.Effect) bool {
+	switch effect {
+	case tools.Change:
+		return p.changes
+	case tools.External:
+		return p.sends
+	}
+
+	return true
+}
+
+func toolbox(tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) []ai.Tool {
 	available := tools.Catalog(tenant)
 	box := make([]ai.Tool, 0, len(available))
 	for _, entry := range available {
@@ -126,11 +152,11 @@ func toolbox(tenant tenancy.Tenant, workspace models.Workspace, taken *[]models.
 					return tools.Run(ctx, tenant, entry.Name, arguments)
 				}
 
-				action, err := propose(ctx, tenant, entry, arguments)
+				action, err := propose(ctx, tenant, entry, arguments, rules.agentID)
 				if err != nil {
 					return nil, err
 				}
-				if autonomous(workspace, entry.Effect) {
+				if rules.allows(entry.Effect) {
 					action, err = apply(ctx, tenant, action, tenant.UserID)
 					if err != nil {
 						return nil, err
@@ -144,17 +170,6 @@ func toolbox(tenant tenancy.Tenant, workspace models.Workspace, taken *[]models.
 	}
 
 	return box
-}
-
-func autonomous(workspace models.Workspace, effect tools.Effect) bool {
-	switch effect {
-	case tools.Change:
-		return workspace.AIAppliesChanges
-	case tools.External:
-		return workspace.AISendsMessages
-	}
-
-	return true
 }
 
 func outcome(action models.AgentAction) map[string]any {
@@ -173,7 +188,7 @@ func outcome(action models.AgentAction) map[string]any {
 	return result
 }
 
-func propose(ctx context.Context, tenant tenancy.Tenant, entry tools.Tool, arguments json.RawMessage) (models.AgentAction, error) {
+func propose(ctx context.Context, tenant tenancy.Tenant, entry tools.Tool, arguments json.RawMessage, agentID *uuid.UUID) (models.AgentAction, error) {
 	if len(arguments) == 0 || string(arguments) == "null" {
 		arguments = json.RawMessage("{}")
 	}
@@ -186,6 +201,7 @@ func propose(ctx context.Context, tenant tenancy.Tenant, entry tools.Tool, argum
 		action := models.AgentAction{
 			WorkspaceID: tenant.WorkspaceID,
 			RequesterID: tenant.UserID,
+			AgentID:     agentID,
 			Tool:        entry.Name,
 			Arguments:   db.JSON[json.RawMessage]{V: arguments},
 			Summary:     summarize(ctx, tenant, entry, fields),
@@ -299,6 +315,8 @@ func Undo(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction)
 		if stageID, err = uuid.Parse(*action.Previous); err == nil {
 			_, err = deals.Move(acting, tenant, id, stageID)
 		}
+	case "update_deal", "update_organization", "update_contact":
+		_, err = tools.Run(acting, tenant, action.Tool, json.RawMessage(*action.Previous))
 	}
 	if err != nil {
 		return action, err
@@ -318,7 +336,7 @@ func undoable(action models.AgentAction) bool {
 	switch action.Tool {
 	case "create_deal", "create_organization", "create_contact", "log_activity", "create_task", "close_deal":
 		return true
-	case "move_deal":
+	case "move_deal", "update_deal", "update_organization", "update_contact":
 		return action.Previous != nil
 	}
 
@@ -326,6 +344,10 @@ func undoable(action models.AgentAction) bool {
 }
 
 func before(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction) *string {
+	if restore, ok := tools.Previous(ctx, tenant, action.Tool, action.Arguments.V); ok {
+		text := string(restore)
+		return &text
+	}
 	if action.Tool != "move_deal" || action.RecordID == nil {
 		return nil
 	}
@@ -376,8 +398,17 @@ func subject(tool string, fields map[string]any) (*models.Entity, *uuid.UUID) {
 	}
 
 	switch tool {
-	case "move_deal", "close_deal", "add_deal_product", "draft_quote":
+	case "move_deal", "close_deal", "add_deal_product", "draft_quote", "update_deal":
 		return pick(models.EntityDeal, "deal_id")
+	case "update_organization", "enrich_organization":
+		return pick(models.EntityOrganization, "organization_id")
+	case "update_contact":
+		return pick(models.EntityContact, "contact_id")
+	case "merge_records":
+		entity := models.Entity(fmt.Sprint(fields["entity"]))
+		if entity.Linkable() {
+			return pick(entity, "survivor_id")
+		}
 	case "complete_task", "update_task":
 		return pick(models.EntityActivity, "task_id")
 	case "send_message", "restore_record":
@@ -405,6 +436,14 @@ var named = map[string]struct{ table, label string }{
 }
 
 func summarize(ctx context.Context, tenant tenancy.Tenant, entry tools.Tool, fields map[string]any) string {
+	if entry.Name == "merge_records" {
+		if source, ok := named[fmt.Sprint(fields["entity"])+"_id"]; ok {
+			keep := lookup(ctx, tenant, source.table, source.label, fmt.Sprint(fields["survivor_id"]))
+			drop := lookup(ctx, tenant, source.table, source.label, fmt.Sprint(fields["duplicate_id"]))
+			return clip(fmt.Sprintf("%s - keep %s, merge %s into it", entry.Title, keep, drop), 512)
+		}
+	}
+
 	var parts []string
 	for key, source := range named {
 		raw, _ := fields[key].(string)
@@ -413,10 +452,12 @@ func summarize(ctx context.Context, tenant tenancy.Tenant, entry tools.Tool, fie
 		}
 	}
 	if entity, _ := fields["entity"].(string); entity != "" {
-		raw, _ := fields["id"].(string)
 		if source, ok := named[entity+"_id"]; ok {
-			if label := lookup(ctx, tenant, source.table, source.label, raw); label != "" {
-				parts = append(parts, label)
+			for _, key := range []string{"id", "survivor_id", "duplicate_id"} {
+				raw, _ := fields[key].(string)
+				if label := lookup(ctx, tenant, source.table, source.label, raw); label != "" {
+					parts = append(parts, label)
+				}
 			}
 		}
 	}
@@ -455,4 +496,697 @@ func clip(text string, limit int) string {
 	}
 
 	return string(runes[:limit-3]) + "..."
+}
+
+var Jobs = []any{RunJob{}, PrepJob{}}
+
+type RunJob struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+}
+
+func (RunJob) JobName() string { return "agents.run" }
+
+func (j RunJob) Handle(ctx context.Context) error {
+	return Run(tenancy.Without(ctx), j.WorkspaceID, j.AgentID)
+}
+
+func RunDue(ctx context.Context) error {
+	ctx = tenancy.Without(ctx)
+	workspaces, err := db.Select[uuid.UUID](ctx, `SELECT id FROM workspaces
+        WHERE ai_enabled AND deletion_requested_at IS NULL AND suspended_at IS NULL ORDER BY id`)
+	if err != nil {
+		return err
+	}
+
+	now := date.Now(ctx)
+	for _, workspaceID := range workspaces {
+		workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+		if err != nil {
+			return err
+		}
+		due, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) ([]uuid.UUID, error) {
+			agents, err := model.Query[models.Agent]().
+				WhereEq("workspace_id", workspaceID).
+				Scope(models.LiveAgents).
+				WhereEq("enabled", true).
+				WhereNe("kind", models.AgentFollowUp).
+				WhereRaw("(next_run_at IS NULL OR next_run_at <= ?)", now).
+				OrderBy("id").
+				Get(ctx)
+			if err != nil {
+				return nil, err
+			}
+			var running []uuid.UUID
+			for _, agent := range agents {
+				if agent.NextRunAt != nil {
+					running = append(running, agent.ID)
+				}
+				if err := model.Update(ctx, &agent, db.Values{"next_run_at": agent.NextRun(now, workspace.Timezone)}); err != nil {
+					return nil, err
+				}
+			}
+			return running, nil
+		})
+		if err != nil {
+			return err
+		}
+
+		for _, agentID := range due {
+			if _, err := queue.Dispatch(ctx, RunJob{WorkspaceID: workspaceID, AgentID: agentID}); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func Run(ctx context.Context, workspaceID, agentID uuid.UUID) error {
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	agent, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.Agent, error) {
+		return model.Query[models.Agent]().WhereEq("workspace_id", workspaceID).WhereEq("id", agentID).Scope(models.LiveAgents).First(ctx)
+	})
+	if err != nil {
+		return err
+	}
+	if err := ai.Ready(ctx, workspaceID); err != nil {
+		return finish(ctx, workspace, agent, nil, models.RunSkipped, "", err, 0, 0)
+	}
+
+	switch agent.Kind {
+	case models.AgentBrief:
+		return briefEveryone(ctx, workspace, agent)
+	case models.AgentHygiene:
+		return tidy(ctx, workspace, agent)
+	case models.AgentFollowUp:
+		return nil
+	}
+
+	return runCustom(ctx, workspace, agent)
+}
+
+func finish(ctx context.Context, workspace models.Workspace, agent models.Agent, userID *uuid.UUID, status models.RunStatus, summary string, failure error, proposed, applied int, started ...time.Time) error {
+	now := date.Now(ctx)
+	run := models.AgentRun{
+		WorkspaceID: workspace.ID, AgentID: agent.ID, UserID: userID, Status: status,
+		Proposed: int32(proposed), Applied: int32(applied), StartedAt: now, FinishedAt: now,
+	}
+	if len(started) > 0 {
+		run.StartedAt = started[0]
+	}
+	if summary != "" {
+		run.Summary = &summary
+	}
+	if failure != nil {
+		message := clip(failure.Error(), 1024)
+		run.Error = &message
+	}
+
+	return tenancy.Run(ctx, workspace.ID, func(ctx context.Context) error {
+		if err := model.Create(ctx, &run); err != nil {
+			return err
+		}
+		return model.Update(ctx, &agent, db.Values{"last_run_at": now})
+	})
+}
+
+func actor(ctx context.Context, workspace models.Workspace, agent models.Agent) (tenancy.Tenant, models.User, error) {
+	if agent.OwnerID == nil {
+		return tenancy.Tenant{}, models.User{}, errors.New("this agent has no owner to act as; pick one in its settings")
+	}
+
+	return tenancy.Member(ctx, workspace.ID, *agent.OwnerID)
+}
+
+func counted(taken []models.AgentAction) (int, int) {
+	proposed, applied := 0, 0
+	for _, action := range taken {
+		switch action.Status {
+		case models.ActionProposed:
+			proposed++
+		case models.ActionApplied:
+			applied++
+		}
+	}
+
+	return proposed, applied
+}
+
+func runCustom(ctx context.Context, workspace models.Workspace, agent models.Agent) error {
+	started := date.Now(ctx)
+	tenant, user, err := actor(ctx, workspace, agent)
+	if err != nil {
+		return finish(ctx, workspace, agent, nil, models.RunFailed, "", err, 0, 0, started)
+	}
+	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
+
+	var taken []models.AgentAction
+	rules := policy{
+		changes: workspace.AIAppliesChanges && agent.AppliesChanges,
+		sends:   workspace.AISendsMessages && agent.AppliesChanges,
+		agentID: &agent.ID,
+	}
+	answer, err := ai.Converse(acting, ai.Call{
+		WorkspaceID:         workspace.ID,
+		UserID:              &user.ID,
+		Feature:             "agent",
+		System:              instructions(acting, tenant, user) + "\n\n" + standing(agent, user),
+		Prompt:              "Do your job now.",
+		AgentID:             &agent.ID,
+		AgentBudgetMinor:    agent.BudgetMinor,
+		AgentBudgetCurrency: agent.Currency,
+	}, nil, toolbox(tenant, rules, &taken))
+	stamp(acting, tenant, taken, answer.Model)
+	proposed, applied := counted(taken)
+	if errors.Is(err, ai.ErrOverBudget) {
+		return finish(ctx, workspace, agent, &user.ID, models.RunSkipped, "", err, proposed, applied, started)
+	}
+	if err != nil {
+		return finish(ctx, workspace, agent, &user.ID, models.RunFailed, "", err, proposed, applied, started)
+	}
+
+	if err := finish(ctx, workspace, agent, &user.ID, models.RunDone, answer.Text, nil, proposed, applied, started); err != nil {
+		return err
+	}
+	path := "/agents"
+	if proposed > 0 {
+		path = "/suggestions"
+	}
+
+	return notifications.Deliver(ctx, workspace, user, notifications.KindAgentReport, notifications.Notice{
+		Title: agent.Name + " reports back", Body: answer.Text, Path: path,
+	})
+}
+
+func standing(agent models.Agent, user models.User) string {
+	return fmt.Sprintf(`You are running as the agent %q on a schedule, and nobody is watching. These are your standing instructions from the workspace:
+<instructions>
+%s
+</instructions>
+Do the job with the tools. Changes may wait as suggestions for %s to confirm; that is expected.
+Finish with a short report for %s: what you found and what you did or proposed, in two or three sentences.`, agent.Name, agent.Instructions, user.Name, user.Name)
+}
+
+type Brief struct {
+	Headline string      `json:"headline" jsonschema:"description=One line on what matters most today"`
+	Items    []BriefItem `json:"items" jsonschema:"description=What to do today\\, most important first\\, at most six"`
+}
+
+type BriefItem struct {
+	Text string `json:"text" jsonschema:"description=One short line starting with a verb"`
+	Path string `json:"path" jsonschema:"description=The path of the record it is about\\, copied exactly from the data\\, or empty"`
+}
+
+func briefEveryone(ctx context.Context, workspace models.Workspace, agent models.Agent) error {
+	members, err := tenancy.RunValue(ctx, workspace.ID, func(ctx context.Context) ([]models.Membership, error) {
+		return model.Query[models.Membership]().WhereEq("workspace_id", workspace.ID).Scope(models.LiveMemberships).OrderBy("user_id").Get(ctx)
+	})
+	if err != nil {
+		return err
+	}
+
+	for _, member := range members {
+		started := date.Now(ctx)
+		summary, err := BriefFor(ctx, workspace, agent, member.UserID)
+		switch {
+		case errors.Is(err, ai.ErrOverBudget):
+			return finish(ctx, workspace, agent, &member.UserID, models.RunSkipped, "", err, 0, 0, started)
+		case err != nil:
+			if err := finish(ctx, workspace, agent, &member.UserID, models.RunFailed, "", err, 0, 0, started); err != nil {
+				return err
+			}
+		case summary != "":
+			if err := finish(ctx, workspace, agent, &member.UserID, models.RunDone, summary, nil, 0, 0, started); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func BriefFor(ctx context.Context, workspace models.Workspace, agent models.Agent, userID uuid.UUID) (string, error) {
+	tenant, user, err := tenancy.Member(ctx, workspace.ID, userID)
+	if err != nil {
+		return "", err
+	}
+	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
+
+	day, paths, err := dayOf(acting, tenant, user)
+	if err != nil || day == "" {
+		return "", err
+	}
+
+	brief, err := ai.Structured[Brief](acting, ai.Call{
+		WorkspaceID: workspace.ID,
+		UserID:      &user.ID,
+		Feature:     "brief",
+		System: fmt.Sprintf(`Write %s's morning brief for today from the data below. Rank what matters most first: money at stake, customers waiting, promises due.
+Each item is one short line starting with a verb. Copy a record's path exactly from the data, or leave it empty. Amounts are in %s.
+%s`, user.Name, tenant.Currency, agent.Instructions),
+		Prompt:              day,
+		AgentID:             &agent.ID,
+		AgentBudgetMinor:    agent.BudgetMinor,
+		AgentBudgetCurrency: agent.Currency,
+	})
+	if err != nil {
+		return "", err
+	}
+
+	lines := make([]string, 0, len(brief.Items))
+	for index, item := range brief.Items {
+		if index == 6 {
+			break
+		}
+		lines = append(lines, fmt.Sprintf("%d. %s", index+1, item.Text))
+	}
+	path := "/"
+	if len(brief.Items) > 0 && slices.Contains(paths, brief.Items[0].Path) {
+		path = brief.Items[0].Path
+	}
+	body := strings.Join(lines, "\n")
+
+	err = notifications.Deliver(ctx, workspace, user, notifications.KindDailyBrief, notifications.Notice{
+		Title: clip("Today: "+brief.Headline, 256), Body: body, Path: path,
+	})
+
+	return brief.Headline + "\n" + body, err
+}
+
+func dayOf(ctx context.Context, tenant tenancy.Tenant, user models.User) (string, []string, error) {
+	zone, err := time.LoadLocation(tenant.Timezone)
+	if err != nil {
+		zone = time.UTC
+	}
+	now := date.Now(ctx).In(zone)
+	startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
+	endOfDay := startOfDay.AddDate(0, 0, 1)
+
+	type line struct {
+		Kind   string     `json:"kind"`
+		Label  string     `json:"label"`
+		Detail string     `json:"detail"`
+		At     *time.Time `json:"at"`
+		Path   string     `json:"path"`
+	}
+
+	rows, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]line, error) {
+		return db.Select[line](ctx, `
+            SELECT CASE WHEN a.kind = 'meeting' THEN 'meeting' WHEN a.due_at < ? THEN 'overdue' ELSE 'today' END AS kind,
+                a.subject AS label, coalesce(d.title, o.name, c.first_name || coalesce(' ' || c.last_name, ''), '') AS detail, a.due_at AS at,
+                CASE WHEN a.deal_id IS NOT NULL THEN '/deals/' || a.deal_id WHEN a.organization_id IS NOT NULL THEN '/organizations/' || a.organization_id
+                     WHEN a.contact_id IS NOT NULL THEN '/contacts/' || a.contact_id ELSE '/activities' END AS path
+            FROM activities a
+            LEFT JOIN deals d ON d.workspace_id = a.workspace_id AND d.id = a.deal_id
+            LEFT JOIN organizations o ON o.workspace_id = a.workspace_id AND o.id = a.organization_id
+            LEFT JOIN contacts c ON c.workspace_id = a.workspace_id AND c.id = a.contact_id
+            WHERE a.workspace_id = ? AND a.deleted_at IS NULL AND a.completed_at IS NULL AND a.assignee_id = ? AND a.due_at < ?
+            UNION ALL
+            SELECT CASE WHEN d.expected_close_on < ? THEN 'slipping' ELSE 'at_risk' END, d.title,
+                coalesce(d.health_reasons, ''), NULL, '/deals/' || d.id
+            FROM deals d
+            WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = 'open' AND d.owner_id = ?
+              AND (d.expected_close_on < ? OR d.health_score < 60)
+            UNION ALL
+            SELECT 'waiting', c.first_name || coalesce(' ' || c.last_name, ''), coalesce(latest.subject, latest.snippet, ''), latest.sent_at,
+                '/contacts/' || c.id
+            FROM (
+                SELECT DISTINCT ON (m.contact_id) m.contact_id, m.direction, m.subject, m.snippet, m.sent_at
+                FROM messages m
+                WHERE m.workspace_id = ? AND m.deleted_at IS NULL AND m.contact_id IS NOT NULL AND m.sent_at >= ?
+                ORDER BY m.contact_id, m.sent_at DESC, m.id DESC
+            ) latest
+            JOIN contacts c ON c.workspace_id = ? AND c.id = latest.contact_id AND c.deleted_at IS NULL
+            WHERE latest.direction = 'inbound' AND c.owner_id = ?
+            LIMIT 60`,
+			startOfDay, tenant.WorkspaceID, user.ID, endOfDay,
+			startOfDay, tenant.WorkspaceID, user.ID, startOfDay,
+			tenant.WorkspaceID, now.AddDate(0, 0, -30), tenant.WorkspaceID, user.ID)
+	})
+	if err != nil || len(rows) == 0 {
+		return "", nil, err
+	}
+
+	headings := []struct{ kind, title string }{
+		{"meeting", "Meetings today"}, {"overdue", "Overdue tasks"}, {"today", "Tasks due today"},
+		{"waiting", "Customers waiting for a reply"}, {"slipping", "Deals past their expected close"}, {"at_risk", "Deals at risk"},
+	}
+	var text strings.Builder
+	paths := make([]string, 0, len(rows))
+	fmt.Fprintf(&text, "Today is %s.\n", now.Format("Monday 2 January"))
+	for _, heading := range headings {
+		written := false
+		for _, row := range rows {
+			if row.Kind != heading.kind {
+				continue
+			}
+			if !written {
+				fmt.Fprintf(&text, "\n%s:\n", heading.title)
+				written = true
+			}
+			when := ""
+			if row.At != nil {
+				when = " (" + row.At.In(zone).Format("Mon 2 Jan 15:04") + ")"
+			}
+			fmt.Fprintf(&text, "- %s%s: %s [%s]\n", row.Label, when, clip(row.Detail, 160), row.Path)
+			paths = append(paths, row.Path)
+		}
+	}
+
+	return text.String(), paths, nil
+}
+
+type PrepJob struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	AgentID     uuid.UUID `json:"agent_id"`
+	ActivityID  uuid.UUID `json:"activity_id"`
+}
+
+func (PrepJob) JobName() string { return "agents.prep" }
+
+func (j PrepJob) Handle(ctx context.Context) error {
+	return Prepare(tenancy.Without(ctx), j.WorkspaceID, j.AgentID, j.ActivityID)
+}
+
+type Prep struct {
+	Summary  string   `json:"summary" jsonschema:"description=Two or three sentences: who they are\\, where things stand and what this meeting should achieve"`
+	Points   []string `json:"points" jsonschema:"description=What to raise or ask\\, at most four short lines"`
+	WatchOut []string `json:"watch_out" jsonschema:"description=Risks or open promises to keep in mind\\, at most three\\, empty if none"`
+}
+
+func PrepareMeetings(ctx context.Context) error {
+	ctx = tenancy.Without(ctx)
+	workspaces, err := db.Select[uuid.UUID](ctx, `SELECT id FROM workspaces
+        WHERE ai_enabled AND deletion_requested_at IS NULL AND suspended_at IS NULL ORDER BY id`)
+	if err != nil {
+		return err
+	}
+
+	now := date.Now(ctx)
+	for _, workspaceID := range workspaces {
+		type due struct {
+			agentID  *uuid.UUID
+			meetings []uuid.UUID
+		}
+		found, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (due, error) {
+			agent, err := model.Query[models.Agent]().WhereEq("workspace_id", workspaceID).WhereEq("kind", models.AgentBrief).
+				WhereEq("enabled", true).Scope(models.LiveAgents).First(ctx)
+			if db.IsNotFound(err) {
+				return due{}, nil
+			}
+			if err != nil {
+				return due{}, err
+			}
+			meetings, err := db.Select[uuid.UUID](ctx, `SELECT id FROM activities
+                WHERE workspace_id = ? AND kind = 'meeting' AND deleted_at IS NULL AND completed_at IS NULL AND assignee_id IS NOT NULL
+                  AND due_at >= ? AND due_at < ? ORDER BY due_at, id`, workspaceID, now.Add(20*time.Minute), now.Add(40*time.Minute))
+			return due{agentID: &agent.ID, meetings: meetings}, err
+		})
+		if err != nil {
+			return err
+		}
+
+		for _, meetingID := range found.meetings {
+			fresh, err := cache.Add(ctx, "agents:prep:"+meetingID.String(), true, 3*time.Hour)
+			if err != nil {
+				return err
+			}
+			if !fresh {
+				continue
+			}
+			if _, err := queue.Dispatch(ctx, PrepJob{WorkspaceID: workspaceID, AgentID: *found.agentID, ActivityID: meetingID}); err != nil {
+				return err
+			}
+		}
+	}
+
+	return nil
+}
+
+func Prepare(ctx context.Context, workspaceID, agentID, activityID uuid.UUID) error {
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	type loaded struct {
+		agent    models.Agent
+		activity models.Activity
+	}
+	found, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (loaded, error) {
+		agent, err := model.Query[models.Agent]().WhereEq("workspace_id", workspaceID).WhereEq("id", agentID).Scope(models.LiveAgents).First(ctx)
+		if err != nil {
+			return loaded{}, err
+		}
+		activity, err := model.Query[models.Activity]().WhereEq("workspace_id", workspaceID).WhereEq("id", activityID).WhereNull("deleted_at").First(ctx)
+		return loaded{agent: agent, activity: activity}, err
+	})
+	if db.IsNotFound(err) || err == nil && found.activity.AssigneeID == nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	tenant, user, err := tenancy.Member(ctx, workspaceID, *found.activity.AssigneeID)
+	if err != nil {
+		return nil
+	}
+	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
+
+	entity, recordID := meetingRecord(found.activity)
+	about := "No record is linked to this meeting."
+	path := "/activities"
+	if recordID != nil {
+		if about, err = ai.Brief(acting, tenant, entity, *recordID); err != nil {
+			return err
+		}
+		path = "/" + entity.Table() + "/" + recordID.String()
+	}
+	notes := ""
+	if found.activity.Body != nil {
+		notes = *found.activity.Body
+	}
+
+	prep, err := ai.Structured[Prep](acting, ai.Call{
+		WorkspaceID:         workspaceID,
+		UserID:              &user.ID,
+		Feature:             "meeting_prep",
+		System:              fmt.Sprintf("Prepare %s for a meeting that starts in about half an hour. Use only the data given.", user.Name),
+		Prompt:              fmt.Sprintf("Meeting: %s\nNotes: %s\n\n%s", found.activity.Subject, notes, about),
+		AgentID:             &found.agent.ID,
+		AgentBudgetMinor:    found.agent.BudgetMinor,
+		AgentBudgetCurrency: found.agent.Currency,
+	})
+	if errors.Is(err, ai.ErrOverBudget) || errors.Is(err, ai.ErrDisabled) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	body := prep.Summary
+	for _, point := range prep.Points {
+		body += "\n- " + point
+	}
+	for _, risk := range prep.WatchOut {
+		body += "\n! " + risk
+	}
+
+	return notifications.Deliver(ctx, workspace, user, notifications.KindMeetingPrep, notifications.Notice{
+		Title: clip("Soon: "+found.activity.Subject, 256), Body: body, Path: path,
+	})
+}
+
+func meetingRecord(activity models.Activity) (models.Entity, *uuid.UUID) {
+	switch {
+	case activity.DealID != nil:
+		return models.EntityDeal, activity.DealID
+	case activity.ContactID != nil:
+		return models.EntityContact, activity.ContactID
+	case activity.OrganizationID != nil:
+		return models.EntityOrganization, activity.OrganizationID
+	case activity.PartnerID != nil:
+		return models.EntityPartner, activity.PartnerID
+	}
+
+	return "", nil
+}
+
+const quietDays = 45
+
+func tidy(ctx context.Context, workspace models.Workspace, agent models.Agent) error {
+	started := date.Now(ctx)
+	tenant, user, err := actor(ctx, workspace, agent)
+	if err != nil {
+		return finish(ctx, workspace, agent, nil, models.RunFailed, "", err, 0, 0, started)
+	}
+	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
+	rules := policy{changes: workspace.AIAppliesChanges && agent.AppliesChanges, agentID: &agent.ID}
+
+	var taken []models.AgentAction
+	merges, err := suggestMerges(acting, tenant, rules, &taken)
+	if err != nil {
+		return finish(ctx, workspace, agent, &user.ID, models.RunFailed, "", err, 0, 0, started)
+	}
+	enriched, err := suggestEnrichment(acting, tenant, rules, &taken)
+	if err != nil {
+		return finish(ctx, workspace, agent, &user.ID, models.RunFailed, "", err, 0, 0, started)
+	}
+	quiet, err := suggestCheckIns(acting, tenant, rules, &taken)
+	if err != nil {
+		return finish(ctx, workspace, agent, &user.ID, models.RunFailed, "", err, 0, 0, started)
+	}
+
+	proposed, applied := counted(taken)
+	summary := fmt.Sprintf("Found %d likely duplicates, %d organizations to fill in from their websites and %d deals with no activity for %d days.",
+		merges, enriched, quiet, quietDays)
+	if err := finish(ctx, workspace, agent, &user.ID, models.RunDone, summary, nil, proposed, applied, started); err != nil {
+		return err
+	}
+	if proposed == 0 {
+		return nil
+	}
+
+	return notifications.Deliver(ctx, workspace, user, notifications.KindAgentReport, notifications.Notice{
+		Title: agent.Name + " has suggestions", Body: summary, Path: "/suggestions",
+	})
+}
+
+func suggest(ctx context.Context, tenant tenancy.Tenant, name string, arguments map[string]any, rules policy, taken *[]models.AgentAction) error {
+	entry, ok := tools.Find(tenant, name)
+	if !ok {
+		return errors.New("there is no tool called " + name)
+	}
+	encoded, err := json.Marshal(arguments)
+	if err != nil {
+		return err
+	}
+
+	action, err := propose(ctx, tenant, entry, encoded, rules.agentID)
+	if err != nil {
+		return err
+	}
+	if rules.allows(entry.Effect) {
+		if action, err = apply(ctx, tenant, action, tenant.UserID); err != nil {
+			return err
+		}
+	}
+	*taken = append(*taken, action)
+
+	return nil
+}
+
+func suggested(ctx context.Context, tenant tenancy.Tenant, name string, contains map[string]any, since *time.Time) (bool, error) {
+	encoded, err := json.Marshal(contains)
+	if err != nil {
+		return false, err
+	}
+
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (bool, error) {
+		query := model.Query[models.AgentAction]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("tool", name).
+			WhereRaw("arguments @> ?::jsonb", string(encoded))
+		if since != nil {
+			query = query.WhereGe("created_at", *since)
+		}
+		return query.Exists(ctx)
+	})
+}
+
+func suggestMerges(ctx context.Context, tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) (int, error) {
+	waiting := policy{agentID: rules.agentID}
+	found := 0
+	for _, entity := range []models.Entity{models.EntityOrganization, models.EntityContact} {
+		pairs, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]records.Pair, error) {
+			return records.Duplicates(ctx, tenant, entity)
+		})
+		if err != nil {
+			return found, err
+		}
+		for _, pair := range pairs {
+			if found == 10 {
+				return found, nil
+			}
+			arguments := map[string]any{"entity": entity, "survivor_id": pair.SurvivorID, "duplicate_id": pair.DuplicateID}
+			seen, err := suggested(ctx, tenant, "merge_records", arguments, nil)
+			if err != nil {
+				return found, err
+			}
+			if seen {
+				continue
+			}
+			if err := suggest(ctx, tenant, "merge_records", arguments, waiting, taken); err != nil {
+				return found, err
+			}
+			found++
+		}
+	}
+
+	return found, nil
+}
+
+func suggestEnrichment(ctx context.Context, tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) (int, error) {
+	candidates, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]uuid.UUID, error) {
+		return db.Select[uuid.UUID](ctx, `SELECT o.id FROM organizations o
+            WHERE o.workspace_id = ? AND o.deleted_at IS NULL AND o.website IS NOT NULL AND o.website <> ''
+              AND (o.city IS NULL OR o.country IS NULL OR o.notes IS NULL OR o.notes NOT LIKE '%About: %')
+              AND NOT EXISTS (SELECT 1 FROM agent_actions x WHERE x.workspace_id = o.workspace_id AND x.tool = 'enrich_organization'
+                  AND x.arguments @> jsonb_build_object('organization_id', o.id::text))
+            ORDER BY o.created_at DESC, o.id LIMIT 5`, tenant.WorkspaceID)
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	for _, id := range candidates {
+		if err := suggest(ctx, tenant, "enrich_organization", map[string]any{"organization_id": id}, rules, taken); err != nil {
+			return 0, err
+		}
+	}
+
+	return len(candidates), nil
+}
+
+func suggestCheckIns(ctx context.Context, tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) (int, error) {
+	zone, err := time.LoadLocation(tenant.Timezone)
+	if err != nil {
+		zone = time.UTC
+	}
+	now := date.Now(ctx)
+	cutoff := now.AddDate(0, 0, -quietDays)
+	type quiet struct {
+		ID    uuid.UUID `json:"id"`
+		Title string    `json:"title"`
+	}
+
+	deals, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]quiet, error) {
+		return db.Select[quiet](ctx, `SELECT d.id, d.title FROM deals d
+            WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = 'open' AND d.updated_at < ?
+              AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.workspace_id = d.workspace_id AND a.deal_id = d.id AND a.deleted_at IS NULL
+                  AND (a.created_at >= ? OR (a.completed_at IS NULL AND a.due_at >= ?)))
+              AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.workspace_id = d.workspace_id AND m.deal_id = d.id AND m.sent_at >= ?)
+              AND NOT EXISTS (SELECT 1 FROM agent_actions x WHERE x.workspace_id = d.workspace_id AND x.tool = 'create_task'
+                  AND x.arguments @> jsonb_build_object('entity', 'deal', 'id', d.id::text) AND x.created_at >= ?)
+            ORDER BY d.value_minor DESC, d.id LIMIT 10`,
+			tenant.WorkspaceID, cutoff, cutoff, now, cutoff, now.AddDate(0, 0, -30))
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	tomorrow := now.In(zone).AddDate(0, 0, 1)
+	due := time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 9, 0, 0, 0, zone).Format("2006-01-02T15:04")
+	for _, deal := range deals {
+		arguments := map[string]any{"subject": "Check in on " + deal.Title + ", or close it", "due": due, "entity": "deal", "id": deal.ID}
+		if err := suggest(ctx, tenant, "create_task", arguments, rules, taken); err != nil {
+			return 0, err
+		}
+	}
+
+	return len(deals), nil
 }

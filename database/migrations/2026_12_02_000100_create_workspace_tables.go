@@ -39,6 +39,8 @@ func createWorkspaceTables(ctx context.Context) error {
         ai_quick_model varchar(64),
         ai_applies_changes boolean NOT NULL DEFAULT false,
         ai_sends_messages boolean NOT NULL DEFAULT false,
+        ai_budget_minor bigint,
+        ai_budget_currency varchar(3) NOT NULL DEFAULT 'USD',
         message_retention_days integer,
         outreach_needs_consent boolean NOT NULL DEFAULT false,
         partners_enabled boolean NOT NULL DEFAULT false,

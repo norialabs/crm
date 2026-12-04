@@ -1529,6 +1529,22 @@ function useCommands(): PaletteItem[] {
             run: go('/settings/fields'),
         },
         {
+            id: 'go-agents',
+            group: 'Go to',
+            label: 'Agents',
+            icon: Sparkles,
+            keywords: 'ai assistant automation brief hygiene schedule',
+            run: go('/settings/agents'),
+        },
+        {
+            id: 'go-suggestions',
+            group: 'Go to',
+            label: 'Suggestions waiting for you',
+            icon: Sparkles,
+            keywords: 'ai assistant proposals confirm',
+            run: go('/suggestions'),
+        },
+        {
             id: 'go-imports',
             group: 'Go to',
             label: 'Import a file',

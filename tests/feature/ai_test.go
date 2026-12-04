@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
+	"app/agents"
 	"app/ai"
 	"app/jobs"
 	"app/models"
@@ -635,4 +637,327 @@ func TestOnlyThePersonWhoAskedCanDecideTheirProposals(t *testing.T) {
 	client.ActingAs(&member).PostJSON(action, nil).AssertUnprocessable()
 	client.ActingAs(&member).Get(tests.Path(workspace, "/suggestions")).AssertOK().
 		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("actions", 0) })
+}
+
+func notificationsOf(t *testing.T, client *laraveltest.Client, workspace models.Workspace, user models.User, kind string) []models.Notification {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Notification, error) {
+		return model.Query[models.Notification]().WhereEq("workspace_id", workspace.ID).WhereEq("user_id", user.ID).WhereEq("kind", kind).Get(ctx)
+	})
+}
+
+func agentNamed(t *testing.T, client *laraveltest.Client, workspace models.Workspace, kind models.AgentKind) models.Agent {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Agent, error) {
+		return model.Query[models.Agent]().WhereEq("workspace_id", workspace.ID).WhereEq("kind", kind).First(ctx)
+	})
+}
+
+func agentRuns(t *testing.T, client *laraveltest.Client, workspace models.Workspace, agent models.Agent) []models.AgentRun {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AgentRun, error) {
+		return model.Query[models.AgentRun]().WhereEq("workspace_id", workspace.ID).WhereEq("agent_id", agent.ID).OrderBy("started_at").OrderBy("id").Get(ctx)
+	})
+}
+
+func TestAManagerSetsUpAnAgentThatWorksAsItsOwner(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	enableAI(t, client, workspace)
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
+	page := tests.Path(workspace, "/settings/agents")
+	agentsURL := tests.Path(workspace, "/agents")
+
+	form := map[string]any{
+		"kind": "custom", "name": "Closing watch", "instructions": "Find deals closing this month and plan a call for each.",
+		"owner_id": owner.ID, "cadence": "weekdays", "run_hour": 8, "enabled": true, "budget": "5",
+	}
+	client.ActingAs(&member).From(page).PostJSON(agentsURL, form).AssertForbidden()
+	client.ActingAs(&member).Get(page).AssertForbidden()
+	client.ActingAs(&owner).From(page).PostJSON(agentsURL, map[string]any{"kind": "custom", "name": "Empty", "cadence": "daily"}).
+		AssertInvalid("instructions", "owner_id")
+	client.ActingAs(&owner).From(page).PostJSON(agentsURL, form).AssertRedirect(page)
+
+	created := agentNamed(t, client, workspace, models.AgentCustom)
+	if created.BudgetMinor == nil || *created.BudgetMinor != 500 || created.Cadence != models.CadenceWeekdays || !created.Enabled {
+		t.Fatalf("agent = %+v", created)
+	}
+
+	fake.replies = []any{
+		fake.reply("", fake.call("call_1", "create_task", map[string]any{
+			"subject": "Call about Fleet tracking", "due": "2026-12-11T10:00", "entity": "deal", "id": deal.ID.String(),
+		})),
+		fake.reply("Fleet tracking closes this month; I proposed a call."),
+	}
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/agents/"+created.ID.String()+"/runs"), nil).AssertRedirect(page)
+
+	if system := fmt.Sprint(fake.requests[0]["messages"]); !strings.Contains(system, "Closing watch") || !strings.Contains(system, "Find deals closing this month") {
+		t.Errorf("the run must carry the agent's standing instructions: %s", system)
+	}
+	runs := agentRuns(t, client, workspace, created)
+	if len(runs) != 1 || runs[0].Status != models.RunDone || runs[0].Proposed != 1 || runs[0].Summary == nil || runs[0].UserID == nil || *runs[0].UserID != owner.ID {
+		t.Fatalf("runs = %+v", runs)
+	}
+	waiting := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AgentAction, error) {
+		return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).Get(ctx)
+	})
+	if len(waiting) != 1 || waiting[0].AgentID == nil || *waiting[0].AgentID != created.ID || waiting[0].RequesterID != owner.ID || waiting[0].Status != models.ActionProposed {
+		t.Fatalf("actions = %+v", waiting)
+	}
+	if reports := notificationsOf(t, client, workspace, owner, "agent_report"); len(reports) != 1 || !strings.Contains(reports[0].URL, "suggestions") {
+		t.Errorf("reports = %+v, want one pointing at suggestions", reports)
+	}
+	client.ActingAs(&owner).Get(page).AssertOK().AssertInertia("agents/Index").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("agents", 1).Count("runs", 1).Count("available", 3)
+	})
+
+	client.ActingAs(&owner).From(page).Delete(tests.Path(workspace, "/agents/"+created.ID.String())).AssertRedirect(page)
+	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) { props.Count("agents", 0) })
+}
+
+func TestAnAgentStopsAtItsBudgetAndTheWorkspaceAtItsOwn(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	page := tests.Path(workspace, "/settings/agents")
+	agentsURL := tests.Path(workspace, "/agents")
+
+	client.ActingAs(&owner).From(page).PostJSON(agentsURL, map[string]any{
+		"kind": "custom", "name": "Spender", "instructions": "Look around.", "owner_id": owner.ID, "cadence": "daily", "enabled": true, "budget": "0",
+	}).AssertRedirect(page)
+	spender := agentNamed(t, client, workspace, models.AgentCustom)
+
+	if err := agents.Run(client.Context(), workspace.ID, spender.ID); err != nil {
+		t.Fatal(err)
+	}
+	if runs := agentRuns(t, client, workspace, spender); len(runs) != 1 || runs[0].Status != models.RunSkipped || runs[0].Error == nil || !strings.Contains(*runs[0].Error, "budget") {
+		t.Fatalf("runs = %+v, want a skipped run naming the budget", runs)
+	}
+	if len(fake.requests) != 0 {
+		t.Fatal("nothing may reach the provider once the budget is spent")
+	}
+
+	settings := tests.Path(workspace, "/settings")
+	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "ten"}).AssertInvalid("budget")
+	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "0"}).AssertRedirectBack()
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Anything?"}).AssertInvalid("ai")
+	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": ""}).AssertRedirectBack()
+	fake.replies = []any{fake.reply("All quiet.")}
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Anything?"}).AssertOK()
+}
+
+func TestTheSchedulerRunsAgentsWhenTheyAreDue(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	nairobi, _ := time.LoadLocation(workspace.Timezone)
+	client.TravelTo(time.Date(2026, 12, 7, 6, 58, 0, 0, nairobi))
+	page := tests.Path(workspace, "/settings/agents")
+	agentsURL := tests.Path(workspace, "/agents")
+
+	client.ActingAs(&owner).From(page).PostJSON(agentsURL, map[string]any{
+		"kind": "custom", "name": "Morning sweep", "instructions": "Look around.", "owner_id": owner.ID, "cadence": "daily", "run_hour": 7, "enabled": true,
+	}).AssertRedirect(page)
+	sweep := agentNamed(t, client, workspace, models.AgentCustom)
+
+	if err := agents.RunDue(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	scheduled := agentNamed(t, client, workspace, models.AgentCustom)
+	if scheduled.NextRunAt == nil || !scheduled.NextRunAt.Equal(time.Date(2026, 12, 7, 7, 0, 0, 0, nairobi)) || len(agentRuns(t, client, workspace, sweep)) != 0 {
+		t.Fatalf("a new agent is scheduled for its next hour, not run at once: next %v", scheduled.NextRunAt)
+	}
+
+	client.TravelTo(time.Date(2026, 12, 7, 7, 1, 0, 0, nairobi))
+	fake.replies = []any{fake.reply("Nothing to do.")}
+	if err := agents.RunDue(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if runs := agentRuns(t, client, workspace, sweep); len(runs) != 1 || runs[0].Status != models.RunDone {
+		t.Fatalf("runs = %+v", runs)
+	}
+	if next := agentNamed(t, client, workspace, models.AgentCustom).NextRunAt; next == nil || !next.Equal(time.Date(2026, 12, 8, 7, 0, 0, 0, nairobi)) {
+		t.Errorf("next run = %v, want tomorrow at seven", next)
+	}
+	if err := agents.RunDue(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if runs := agentRuns(t, client, workspace, sweep); len(runs) != 1 {
+		t.Errorf("an agent runs once per slot, ran %d times", len(runs))
+	}
+}
+
+func TestTheMorningBriefRanksEachPersonsDay(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	quiet := tests.MemberOf(t, client, workspace, models.RoleMember)
+	enableAI(t, client, workspace)
+	nairobi, _ := time.LoadLocation(workspace.Timezone)
+	client.TravelTo(time.Date(2026, 12, 7, 7, 0, 0, 0, nairobi))
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
+	overdue := time.Date(2026, 12, 4, 9, 0, 0, 0, nairobi)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		task := models.Activity{WorkspaceID: workspace.ID, Kind: models.ActivityTask, Subject: "Send the revised proposal",
+			DueAt: &overdue, AssigneeID: &owner.ID, CreatorID: owner.ID, DealID: &deal.ID}
+		return task, model.Create(ctx, &task)
+	})
+	page := tests.Path(workspace, "/settings/agents")
+	agentsURL := tests.Path(workspace, "/agents")
+	client.ActingAs(&owner).From(page).PostJSON(agentsURL, map[string]any{
+		"kind": "brief", "name": "Morning brief", "cadence": "weekdays", "run_hour": 7, "enabled": true,
+	}).AssertRedirect(page)
+	brief := agentNamed(t, client, workspace, models.AgentBrief)
+
+	fake.replies = []any{fake.text(map[string]any{
+		"headline": "The Fleet tracking proposal is three days late",
+		"items":    []any{map[string]any{"text": "Send the revised proposal for Fleet tracking", "path": "/deals/" + deal.ID.String()}},
+	})}
+	if err := agents.Run(client.Context(), workspace.ID, brief.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(fake.requests) != 1 {
+		t.Fatalf("made %d requests, want one for the person with something on, none for the quiet one", len(fake.requests))
+	}
+	if prompt := fmt.Sprint(fake.requests[0]["messages"]); !strings.Contains(prompt, "Overdue tasks") || !strings.Contains(prompt, "Send the revised proposal") {
+		t.Errorf("the brief must be written from the person's day: %s", prompt)
+	}
+	sent := notificationsOf(t, client, workspace, owner, "daily_brief")
+	if len(sent) != 1 || !strings.Contains(sent[0].Title, "three days late") || sent[0].Body == nil || !strings.Contains(*sent[0].Body, "1. Send the revised proposal") {
+		t.Fatalf("brief = %+v", sent)
+	}
+	if !strings.Contains(sent[0].URL, deal.ID.String()) {
+		t.Errorf("the brief opens its top item: %s", sent[0].URL)
+	}
+	if len(notificationsOf(t, client, workspace, quiet, "daily_brief")) != 0 {
+		t.Error("someone with nothing on gets no brief")
+	}
+}
+
+func TestAMeetingIsPreparedOnceShortlyBeforeItStarts(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
+	page := tests.Path(workspace, "/settings/agents")
+	agentsURL := tests.Path(workspace, "/agents")
+	client.ActingAs(&owner).From(page).PostJSON(agentsURL, map[string]any{
+		"kind": "brief", "name": "Morning brief", "cadence": "weekdays", "run_hour": 7, "enabled": true,
+	}).AssertRedirect(page)
+	client.Freeze()
+	starts := client.Now().Add(30 * time.Minute)
+	later := client.Now().Add(3 * time.Hour)
+	for _, at := range []time.Time{starts, later} {
+		tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+			meeting := models.Activity{WorkspaceID: workspace.ID, Kind: models.ActivityMeeting, Subject: "Pricing review",
+				DueAt: &at, AssigneeID: &owner.ID, CreatorID: owner.ID, DealID: &deal.ID}
+			return meeting, model.Create(ctx, &meeting)
+		})
+	}
+
+	fake.replies = []any{fake.text(map[string]any{"summary": "They want a lower price.", "points": []string{"Offer annual billing"}, "watch_out": []string{}})}
+	for range 2 {
+		if err := agents.PrepareMeetings(client.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if len(fake.requests) != 1 {
+		t.Fatalf("made %d requests, want one prep for the meeting about to start", len(fake.requests))
+	}
+	if prompt := fmt.Sprint(fake.requests[0]["messages"]); !strings.Contains(prompt, "Fleet tracking") {
+		t.Errorf("the prep must read the deal: %s", prompt)
+	}
+	prepared := notificationsOf(t, client, workspace, owner, "meeting_prep")
+	if len(prepared) != 1 || prepared[0].Body == nil || !strings.Contains(*prepared[0].Body, "Offer annual billing") {
+		t.Fatalf("prep = %+v", prepared)
+	}
+}
+
+func TestTheHygieneAgentSuggestsEachFixOnce(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	first := tests.Organization(t, client, workspace, "Kilimo Traders")
+	second := tests.Organization(t, client, workspace, "Kilimo Traders Ltd")
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
+		return db.Exec(ctx, "UPDATE organizations SET website = 'https://kilimo.co.ke' WHERE workspace_id = ? AND id IN (?, ?)", workspace.ID, first.ID, second.ID)
+	})
+	stale := tests.Deal(t, client, workspace, owner, "Dusty deal", 50_000, nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
+		return db.Exec(ctx, "UPDATE deals SET updated_at = now() - interval '90 days' WHERE workspace_id = ? AND id = ?", workspace.ID, stale.ID)
+	})
+	page := tests.Path(workspace, "/settings/agents")
+	agentsURL := tests.Path(workspace, "/agents")
+	client.ActingAs(&owner).From(page).PostJSON(agentsURL, map[string]any{"kind": "hygiene", "name": "Data hygiene", "cadence": "daily", "enabled": true}).
+		AssertInvalid("owner_id")
+	client.ActingAs(&owner).From(page).PostJSON(agentsURL, map[string]any{
+		"kind": "hygiene", "name": "Data hygiene", "owner_id": owner.ID, "cadence": "daily", "run_hour": 2, "enabled": true,
+	}).AssertRedirect(page)
+	hygiene := agentNamed(t, client, workspace, models.AgentHygiene)
+
+	for range 2 {
+		if err := agents.Run(client.Context(), workspace.ID, hygiene.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if len(fake.requests) != 0 {
+		t.Error("finding the fixes needs no AI; only enrichment, once confirmed, does")
+	}
+	suggested := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AgentAction, error) {
+		return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).OrderBy("tool").Get(ctx)
+	})
+	tools := make([]string, 0, len(suggested))
+	for _, action := range suggested {
+		tools = append(tools, action.Tool)
+	}
+	if fmt.Sprint(tools) != "[create_task enrich_organization enrich_organization merge_records]" {
+		t.Fatalf("suggestions = %v, want one merge, two fill-ins and one check-in, each once", tools)
+	}
+	if runs := agentRuns(t, client, workspace, hygiene); len(runs) != 2 || runs[0].Proposed != 4 || runs[1].Proposed != 0 {
+		t.Errorf("runs = %+v", runs)
+	}
+	if reports := notificationsOf(t, client, workspace, owner, "agent_report"); len(reports) != 1 {
+		t.Errorf("only a run with something new reports back, got %d reports", len(reports))
+	}
+}
+
+func TestTheAssistantChangesARecordAndCanPutItBack(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
+
+	fake.replies = []any{
+		fake.reply("", fake.call("call_1", "update_deal", map[string]any{"deal_id": deal.ID.String(), "value": "1,200,000", "expected_close_on": "2027-01-31"})),
+		fake.reply("Proposed the new value and close date."),
+	}
+	reply := client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Fleet tracking is now 1.2m, closing end of January"}).
+		AssertOK().
+		JSON[struct {
+		Actions []askedAction `json:"actions"`
+	}]()
+	action := tests.Path(workspace, "/agent-actions/"+reply.Actions[0].ID)
+	client.ActingAs(&owner).PostJSON(action, nil).AssertOK().AssertJSONPath("status", "applied").AssertJSONPath("undoable", true)
+
+	findDeal := func() models.Deal {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+			return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).WhereEq("id", deal.ID).First(ctx)
+		})
+	}
+	changed := findDeal()
+	if changed.ValueMinor != 1_200_000 || changed.ExpectedCloseOn == nil || changed.ExpectedCloseOn.String() != "2027-01-31" || changed.Title != "Fleet tracking" {
+		t.Fatalf("deal = %+v", changed)
+	}
+
+	client.ActingAs(&owner).PostJSON(action+"/undo", nil).AssertOK().AssertJSONPath("status", "undone")
+	restored := findDeal()
+	if restored.ValueMinor != deal.ValueMinor || restored.ExpectedCloseOn != nil {
+		t.Errorf("undo must put the old value and close date back: %d %v", restored.ValueMinor, restored.ExpectedCloseOn)
+	}
 }

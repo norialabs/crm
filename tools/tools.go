@@ -22,6 +22,7 @@ import (
 	"app/ai"
 	"app/handlers/accounts"
 	"app/handlers/activities"
+	"app/handlers/assistant"
 	"app/handlers/deals"
 	"app/handlers/forecast"
 	"app/handlers/lookups"
@@ -135,6 +136,27 @@ var all = []Tool{
 		InputSchema: object([]string{"name"}, map[string]any{"name": text(""), "website": text("https://..."), "email": text(""), "phone": text("E.164"), "city": text(""), "country": text("ISO 3166-1 alpha-2")})},
 	{Name: "create_contact", Title: "Create a contact", Effect: Change, Description: "Add a person. Search first to avoid duplicates.",
 		InputSchema: object([]string{"first_name"}, map[string]any{"first_name": text(""), "last_name": text(""), "job_title": text(""), "email": text(""), "phone": text("E.164"), "organization_id": text("")})},
+	{Name: "update_deal", Title: "Change a deal", Effect: Change, Description: "Change a deal's title, value, expected close, description, organization or contact; only what you send changes, and null clears a field.",
+		InputSchema: object([]string{"deal_id"}, map[string]any{
+			"deal_id": text(""), "title": text(""), "value": text("Amount in major units, such as 250000"), "expected_close_on": text("YYYY-MM-DD"),
+			"description": text(""), "organization_id": text("Organization id from search_crm"), "contact_id": text("Contact id from search_crm"),
+		})},
+	{Name: "update_organization", Title: "Change an organization", Effect: Change, Description: "Change an organization's details; only what you send changes, and null clears a field.",
+		InputSchema: object([]string{"organization_id"}, map[string]any{
+			"organization_id": text(""), "name": text(""), "website": text("https://..."), "email": text(""), "phone": text("E.164"),
+			"city": text(""), "country": text("ISO 3166-1 alpha-2"), "notes": text(""),
+		})},
+	{Name: "update_contact", Title: "Change a contact", Effect: Change, Description: "Change a person's details; only what you send changes, and null clears a field.",
+		InputSchema: object([]string{"contact_id"}, map[string]any{
+			"contact_id": text(""), "first_name": text(""), "last_name": text(""), "job_title": text(""), "email": text(""),
+			"phone": text("E.164"), "organization_id": text("Organization id from search_crm"), "notes": text(""),
+		})},
+	{Name: "merge_records", Title: "Merge duplicates", Effect: Change, Description: "Merge a duplicate organization or contact into the one that stays. The duplicate's deals, people, activity and messages move across, and the duplicate is removed.",
+		InputSchema: object([]string{"entity", "survivor_id", "duplicate_id"}, map[string]any{
+			"entity": choice("", "organization", "contact"), "survivor_id": text("The record that stays"), "duplicate_id": text("The record merged into it"),
+		})},
+	{Name: "enrich_organization", Title: "Fill in an organization from its website", Effect: Change, Description: "Read the organization's own website and fill in its empty city, country, phone, email and a short description.",
+		InputSchema: object([]string{"organization_id"}, map[string]any{"organization_id": text("")})},
 	{Name: "log_activity", Title: "Log an activity", Effect: Change, Description: "Record a note, call, meeting or email on a deal, organization, contact or partner.",
 		InputSchema: object([]string{"kind", "subject", "entity", "id"}, map[string]any{
 			"kind": choice("", "note", "call", "meeting", "email"), "subject": text(""), "body": text(""),
@@ -285,6 +307,108 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		contact, err := accounts.CreateContact(ctx, tenant, form)
 		return map[string]any{"id": contact.ID, "name": contact.FullName(), "path": tenant.Path("/contacts/" + contact.ID.String())}, err
+	case "update_deal":
+		var input struct {
+			DealID uuid.UUID `json:"deal_id"`
+		}
+		if err := json.Unmarshal(arguments, &input); err != nil {
+			return nil, fmt.Errorf("the arguments don't fit this tool: %w", err)
+		}
+		deal, err := deals.Find(ctx, tenant, input.DealID)
+		if err != nil {
+			return nil, err
+		}
+		value := money.Major(deal.ValueMinor, deal.Currency)
+		current := map[string]any{
+			"title": deal.Title, "organization_id": deal.OrganizationID, "contact_id": deal.ContactID, "partner_id": deal.PartnerID,
+			"owner_id": deal.OwnerID, "value": value, "expected_close_on": deal.ExpectedCloseOn, "description": deal.Description,
+		}
+		var form deals.DealDetails
+		if err := overlay(current, withoutCommas(arguments, "value"), "deal_id", &form); err != nil {
+			return nil, err
+		}
+		if err := valid(ctx, &form); err != nil {
+			return nil, err
+		}
+		saved, err := deals.Edit(ctx, tenant, input.DealID, form)
+		return dealView(tenant, saved), err
+	case "update_organization":
+		var input struct {
+			OrganizationID uuid.UUID `json:"organization_id"`
+		}
+		if err := json.Unmarshal(arguments, &input); err != nil {
+			return nil, fmt.Errorf("the arguments don't fit this tool: %w", err)
+		}
+		organization, err := accounts.FindOrganization(ctx, tenant, input.OrganizationID)
+		if err != nil {
+			return nil, err
+		}
+		current := map[string]any{
+			"name": organization.Name, "website": organization.Website, "email": organization.Email, "phone": organization.Phone,
+			"city": organization.City, "country": organization.Country, "owner_id": organization.OwnerID, "notes": organization.Notes,
+		}
+		var form accounts.OrganizationForm
+		if err := overlay(current, arguments, "organization_id", &form); err != nil {
+			return nil, err
+		}
+		if err := valid(ctx, &form); err != nil {
+			return nil, err
+		}
+		saved, err := accounts.EditOrganization(ctx, tenant, input.OrganizationID, form)
+		return map[string]any{"id": saved.ID, "name": saved.Name, "path": tenant.Path("/organizations/" + saved.ID.String())}, err
+	case "update_contact":
+		var input struct {
+			ContactID uuid.UUID `json:"contact_id"`
+		}
+		if err := json.Unmarshal(arguments, &input); err != nil {
+			return nil, fmt.Errorf("the arguments don't fit this tool: %w", err)
+		}
+		contact, err := accounts.FindContact(ctx, tenant, input.ContactID)
+		if err != nil {
+			return nil, err
+		}
+		current := map[string]any{
+			"first_name": contact.FirstName, "last_name": contact.LastName, "job_title": contact.JobTitle, "email": contact.Email,
+			"phone": contact.Phone, "organization_id": contact.OrganizationID, "partner_id": contact.PartnerID, "owner_id": contact.OwnerID,
+			"notes": contact.Notes,
+		}
+		var form accounts.ContactForm
+		if err := overlay(current, arguments, "contact_id", &form); err != nil {
+			return nil, err
+		}
+		if err := valid(ctx, &form); err != nil {
+			return nil, err
+		}
+		saved, err := accounts.EditContact(ctx, tenant, input.ContactID, form)
+		return map[string]any{"id": saved.ID, "name": saved.FullName(), "path": tenant.Path("/contacts/" + saved.ID.String())}, err
+	case "merge_records":
+		var input struct {
+			Entity      models.Entity `json:"entity"`
+			SurvivorID  uuid.UUID     `json:"survivor_id"`
+			DuplicateID uuid.UUID     `json:"duplicate_id"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		if input.Entity != models.EntityOrganization && input.Entity != models.EntityContact {
+			return nil, errors.New("only organizations and contacts can be merged")
+		}
+		if input.SurvivorID == input.DuplicateID {
+			return nil, errors.New("pick two different records")
+		}
+		err := tenant.Scope(ctx, func(ctx context.Context) error {
+			return actions.Merge(ctx, tenant.WorkspaceID, input.Entity, input.SurvivorID, input.DuplicateID)
+		})
+		return map[string]any{"id": input.SurvivorID, "merged": err == nil, "path": tenant.Path("/" + input.Entity.Table() + "/" + input.SurvivorID.String())}, err
+	case "enrich_organization":
+		var input struct {
+			OrganizationID uuid.UUID `json:"organization_id"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		filled, err := assistant.EnrichOrganization(ctx, tenant, input.OrganizationID)
+		return map[string]any{"id": input.OrganizationID, "filled": filled, "path": tenant.Path("/organizations/" + input.OrganizationID.String())}, err
 	case "log_activity", "create_task":
 		var input struct {
 			Kind    models.ActivityKind `json:"kind"`
@@ -491,6 +615,107 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 	}
 
 	return nil, errors.New("unknown tool")
+}
+
+func withoutCommas(arguments json.RawMessage, key string) json.RawMessage {
+	var sent map[string]any
+	if json.Unmarshal(arguments, &sent) != nil {
+		return arguments
+	}
+	if text, ok := sent[key].(string); ok {
+		sent[key] = strings.ReplaceAll(text, ",", "")
+	}
+	cleaned, err := json.Marshal(sent)
+	if err != nil {
+		return arguments
+	}
+
+	return cleaned
+}
+
+func overlay(current map[string]any, arguments json.RawMessage, key string, into any) error {
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal(arguments, &sent); err != nil {
+		return fmt.Errorf("the arguments don't fit this tool: %w", err)
+	}
+	merged := map[string]json.RawMessage{}
+	for field, value := range current {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		merged[field] = encoded
+	}
+	for field, value := range sent {
+		if field == key {
+			continue
+		}
+		if _, known := current[field]; !known || field == "owner_id" || field == "partner_id" {
+			return fmt.Errorf("the arguments don't fit this tool: %s is not a field it changes", field)
+		}
+		merged[field] = value
+	}
+
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(encoded, into); err != nil {
+		return fmt.Errorf("the arguments don't fit this tool: %w", err)
+	}
+
+	return nil
+}
+
+func Previous(ctx context.Context, tenant tenancy.Tenant, name string, arguments json.RawMessage) (json.RawMessage, bool) {
+	keys := map[string]string{"update_deal": "deal_id", "update_organization": "organization_id", "update_contact": "contact_id"}
+	key, ok := keys[name]
+	if !ok {
+		return nil, false
+	}
+	var sent map[string]json.RawMessage
+	if json.Unmarshal(arguments, &sent) != nil {
+		return nil, false
+	}
+	var id uuid.UUID
+	if json.Unmarshal(sent[key], &id) != nil {
+		return nil, false
+	}
+
+	var current map[string]any
+	switch name {
+	case "update_deal":
+		deal, err := deals.Find(ctx, tenant, id)
+		if err != nil {
+			return nil, false
+		}
+		current = map[string]any{"title": deal.Title, "value": money.Major(deal.ValueMinor, deal.Currency), "expected_close_on": deal.ExpectedCloseOn,
+			"description": deal.Description, "organization_id": deal.OrganizationID, "contact_id": deal.ContactID}
+	case "update_organization":
+		organization, err := accounts.FindOrganization(ctx, tenant, id)
+		if err != nil {
+			return nil, false
+		}
+		current = map[string]any{"name": organization.Name, "website": organization.Website, "email": organization.Email, "phone": organization.Phone,
+			"city": organization.City, "country": organization.Country, "notes": organization.Notes}
+	case "update_contact":
+		contact, err := accounts.FindContact(ctx, tenant, id)
+		if err != nil {
+			return nil, false
+		}
+		current = map[string]any{"first_name": contact.FirstName, "last_name": contact.LastName, "job_title": contact.JobTitle, "email": contact.Email,
+			"phone": contact.Phone, "organization_id": contact.OrganizationID, "notes": contact.Notes}
+	}
+
+	restore := map[string]any{key: id}
+	for field := range sent {
+		if value, ok := current[field]; ok {
+			restore[field] = value
+		}
+	}
+	encoded, err := json.Marshal(restore)
+
+	return encoded, err == nil
 }
 
 func memberUser(ctx context.Context) (models.User, error) {
@@ -784,7 +1009,7 @@ func ListTasks(ctx context.Context, tenant tenancy.Tenant, input TasksInput) ([]
 
 	out := make([]map[string]any, 0, len(rows))
 	for _, task := range rows {
-		entry := map[string]any{"subject": task.Subject, "due": task.DueAt.In(zone).Format("Mon 2 Jan 15:04"), "assignee": task.Assignee}
+		entry := map[string]any{"id": task.ID, "subject": task.Subject, "due": task.DueAt.In(zone).Format("Mon 2 Jan 15:04"), "assignee": task.Assignee}
 		if task.DealID != nil {
 			entry["deal_path"] = tenant.Path("/deals/" + task.DealID.String())
 		}
