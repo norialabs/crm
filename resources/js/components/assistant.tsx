@@ -287,11 +287,13 @@ export function DraftButton({
     entity,
     id,
     channel,
+    seed,
     onDraft,
 }: {
     entity: Entity;
     id: string;
     channel: Channel;
+    seed?: string;
     onDraft: (draft: { subject: string; body: string }) => void;
 }) {
     const [busy, setBusy] = useState(false);
@@ -324,6 +326,19 @@ export function DraftButton({
             </Button>
             <Dialog open={open} onClose={() => setOpen(false)} title="Draft with AI">
                 <div className="space-y-3">
+                    {seed?.trim() && (
+                        <Button
+                            size="sm"
+                            icon={<Wand2 />}
+                            onClick={() =>
+                                setInstruction(
+                                    `Tailor this message to them from what we know, keeping its meaning and any links:\n\n${seed.slice(0, 1800)}`,
+                                )
+                            }
+                        >
+                            Tailor what is in the box
+                        </Button>
+                    )}
                     <Field
                         label="What should it say?"
                         hint="Leave blank for the most useful follow-up."

@@ -222,10 +222,13 @@ assistant how the record fits the workspace's description of a good customer.
 
 ### 10. Templates and email tracking
 
-Message templates and snippets per channel with merge fields, shared or personal, and AI that
-fills the gaps per recipient. Link clicks and replies on email sent from the CRM, shown on the
-timeline and fed to scores, health and the brief. Opens are recorded but shown as a weak signal:
-mail apps now load tracking images on their own.
+Done: Settings, Templates holds email, WhatsApp and SMS templates, shared or personal; the composer
+inserts them and "Tailor what is in the box" asks the assistant to fit one to the recipient. Merge
+fields (`{{first_name}}`, `{{last_name}}`, `{{full_name}}`, `{{organization}}`, `{{deal}}`,
+`{{my_name}}`, `{{workspace}}`) are filled for every message sent from a record. Email links are
+rewritten to signed `/t/<workspace>/<token>/...` redirects that count clicks; the first click
+lands on the contact's history and adds to the score. Mail the CRM sends itself as HTML carries an
+open pixel (Gmail mail is plain text, so opens count only there); opens show as a weak signal.
 
 ### 11. Workspace knowledge
 

@@ -241,6 +241,11 @@ func createEngagementTables(ctx context.Context) error {
         partner_id uuid,
         mailbox_connection_id uuid,
         user_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        tracking_token varchar(32),
+        opens integer NOT NULL DEFAULT 0,
+        clicks integer NOT NULL DEFAULT 0,
+        opened_at timestamptz,
+        clicked_at timestamptz,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
@@ -259,6 +264,7 @@ func createEngagementTables(ctx context.Context) error {
 		`CREATE UNIQUE INDEX messages_workspace_id_provider_external_id_unique ON messages (workspace_id, provider, external_id)
         WHERE external_id IS NOT NULL`,
 		`CREATE INDEX messages_workspace_id_contact_id_index ON messages (workspace_id, contact_id, sent_at)`,
+		`CREATE UNIQUE INDEX messages_tracking_token_unique ON messages (tracking_token) WHERE tracking_token IS NOT NULL`,
 		`CREATE INDEX messages_workspace_id_organization_id_index ON messages (workspace_id, organization_id, sent_at)`,
 		`CREATE INDEX messages_workspace_id_deal_id_index ON messages (workspace_id, deal_id, sent_at)`,
 		`CREATE INDEX messages_workspace_id_partner_id_index ON messages (workspace_id, partner_id)`,
@@ -478,6 +484,21 @@ func createEngagementTables(ctx context.Context) error {
         CONSTRAINT ai_usage_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id)
     )`,
 		`CREATE INDEX ai_usage_workspace_id_created_at_index ON ai_usage (workspace_id, created_at)`,
+		`CREATE TABLE message_templates (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        name varchar(128) NOT NULL,
+        channel varchar(16) NOT NULL,
+        subject varchar(256),
+        body text NOT NULL,
+        creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        shared boolean NOT NULL DEFAULT true,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT message_templates_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX message_templates_workspace_id_creator_id_index ON message_templates (workspace_id, creator_id)`,
 		`CREATE TABLE forms (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -648,6 +669,6 @@ func createEngagementTables(ctx context.Context) error {
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
 		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
-		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "forms", "form_submissions", "reports", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
+		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "message_templates", "forms", "form_submissions", "reports", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
 	)
 }

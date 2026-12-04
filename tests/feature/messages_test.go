@@ -654,3 +654,77 @@ func TestReachSendDeliversATemplateAndAnSMSToAnAccount(t *testing.T) {
 	client.Command("reach:send --user nobody@example.com --template welcome").AssertFailed().AssertErrorOutputContains("No account uses nobody@example.com")
 	client.Command(`reach:send --phone 0729448449 --sms "hi"`).AssertFailed()
 }
+
+func TestTemplatesFillMergeFieldsAndEmailClicksAreCounted(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	contact := tests.Contact(t, client, workspace, "Wanjiku", new("wanjiku@kilimo.co.ke"))
+	settings := tests.Path(workspace, "/settings/templates")
+
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/message-templates"), map[string]any{
+		"name": "After a demo", "channel": "email", "subject": "Thanks, {{first_name}}", "body": "Hi {{first_name}}, the deck is at https://example.com/deck?x=1. {{my_name}}", "shared": true,
+	}).AssertRedirect(settings)
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/message-templates"), map[string]any{
+		"name": "Mine only", "channel": "sms", "body": "Quick one", "shared": false,
+	}).AssertRedirect(settings)
+	client.ActingAs(&member).WithHeader("Accept", "application/json").Get(settings).AssertOK().AssertJSONPath("templates.0.name", "After a demo").
+		AssertJSONCount("templates", 1)
+	shared := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.MessageTemplate, error) {
+		return model.Query[models.MessageTemplate]().WhereEq("workspace_id", workspace.ID).WhereEq("name", "After a demo").First(ctx)
+	})
+	client.ActingAs(&member).From(settings).PutJSON(tests.Path(workspace, "/message-templates/"+shared.ID.String()), map[string]any{
+		"name": "Hijacked", "channel": "email", "body": "x",
+	}).AssertForbidden()
+
+	page := tests.Path(workspace, "/contacts/"+contact.ID.String())
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/records/contact/"+contact.ID.String()+"/messages"), map[string]any{
+		"channel": "email", "subject": shared.Subject, "body": shared.Body,
+	}).AssertRedirect(page)
+
+	sent := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
+		return model.Query[models.Message]().WhereEq("workspace_id", workspace.ID).WhereEq("contact_id", contact.ID).First(ctx)
+	})
+	if sent.Subject == nil || *sent.Subject != "Thanks, Wanjiku" || sent.BodyText == nil || !strings.HasPrefix(*sent.BodyText, "Hi Wanjiku, the deck is at https://example.com/deck?x=1.") || !strings.HasSuffix(*sent.BodyText, owner.Name) {
+		t.Fatalf("message = %v / %v", sent.Subject, sent.BodyText)
+	}
+	var tracked mails.MessageEmail
+	emails.AssertQueued(func(m mails.MessageEmail, email mail.QueuedEmail) bool {
+		tracked = m
+		return email.HasTo("wanjiku@kilimo.co.ke")
+	})
+	if strings.Contains(tracked.Body, "https://example.com/deck") || !strings.Contains(tracked.Body, "/t/") || !strings.HasSuffix(tracked.Pixel, "/open.gif") {
+		t.Fatalf("the sent email must carry tracked links and a pixel: %q %q", tracked.Body, tracked.Pixel)
+	}
+
+	link := tracked.Body[strings.Index(tracked.Body, "http"):]
+	link = link[:strings.IndexAny(link, " ")]
+	link = strings.TrimSuffix(link, ".")
+	path := link[strings.Index(link, "/t/"):]
+	client.WithoutRedirects().Get(path).AssertRedirect("https://example.com/deck?x=1")
+	client.WithoutRedirects().Get(path).AssertRedirect("https://example.com/deck?x=1")
+	parts := strings.Split(path, "/")
+	client.WithoutRedirects().Get("/t/" + parts[2] + "/" + parts[3] + "/0000000000000000/" + parts[5]).AssertNotFound()
+	pixel := tracked.Pixel[strings.Index(tracked.Pixel, "/t/"):]
+	client.Get(pixel).AssertOK().AssertHeader("Content-Type", "image/gif")
+
+	counted := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
+		return model.Query[models.Message]().WhereEq("workspace_id", workspace.ID).WhereEq("id", sent.ID).First(ctx)
+	})
+	if counted.Clicks != 2 || counted.Opens != 1 || counted.ClickedAt == nil || counted.OpenedAt == nil {
+		t.Errorf("clicks %d opens %d", counted.Clicks, counted.Opens)
+	}
+	clickedEvents := 0
+	for _, event := range tests.Events(t, client, workspace, contact.ID) {
+		if event.Type == "contact.clicked" {
+			clickedEvents++
+		}
+	}
+	if clickedEvents != 1 {
+		t.Errorf("the first click lands on the contact's history once, got %d", clickedEvents)
+	}
+	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("extras.messages.0.clicks", float64(2)).Equals("extras.score.reasons", "clicked an email link, in touch this week")
+	})
+}

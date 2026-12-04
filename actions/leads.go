@@ -238,10 +238,11 @@ const contactScores = `
         least(100, least(s.replies, 4) * 5 + least(s.meetings, 2) * 10
             + CASE WHEN s.last_touch >= ?::timestamptz - interval '7 days' THEN 20 WHEN s.last_touch >= ?::timestamptz - interval '30 days' THEN 10 ELSE 0 END
             + ((c.email IS NOT NULL)::int + (c.phone IS NOT NULL)::int + (c.job_title IS NOT NULL)::int + (c.organization_id IS NOT NULL)::int) * 5
-            + s.open_deal::int * 10 + s.won::int * 10)::smallint AS score,
+            + s.open_deal::int * 10 + s.won::int * 10 + s.clicked::int * 5)::smallint AS score,
         concat_ws(', ',
             CASE WHEN s.replies > 0 THEN s.replies || CASE WHEN s.replies = 1 THEN ' reply' ELSE ' replies' END || ' this month' END,
             CASE WHEN s.meetings > 0 THEN s.meetings || CASE WHEN s.meetings = 1 THEN ' call or meeting' ELSE ' calls or meetings' END || ' lately' END,
+            CASE WHEN s.clicked THEN 'clicked an email link' END,
             CASE WHEN s.last_touch >= ?::timestamptz - interval '7 days' THEN 'in touch this week' WHEN s.last_touch IS NULL THEN 'no contact yet' END,
             CASE WHEN s.open_deal THEN 'an open deal' END,
             CASE WHEN s.won THEN 'bought before' END) AS reasons
@@ -256,7 +257,9 @@ const contactScores = `
             (SELECT max(coalesce(a.completed_at, a.created_at)) FROM activities a WHERE a.workspace_id = c.workspace_id AND a.contact_id = c.id
                 AND a.deleted_at IS NULL AND a.kind <> 'task')) AS last_touch,
         EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = c.workspace_id AND d.contact_id = c.id AND d.deleted_at IS NULL AND d.status = 'open') AS open_deal,
-        EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = c.workspace_id AND d.contact_id = c.id AND d.deleted_at IS NULL AND d.status = 'won') AS won
+        EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = c.workspace_id AND d.contact_id = c.id AND d.deleted_at IS NULL AND d.status = 'won') AS won,
+        EXISTS (SELECT 1 FROM messages m WHERE m.workspace_id = c.workspace_id AND m.contact_id = c.id AND m.deleted_at IS NULL
+            AND m.direction = 'outbound' AND m.clicked_at >= ?::timestamptz - interval '30 days') AS clicked
     ) s
     WHERE c.workspace_id = ? AND c.deleted_at IS NULL`
 
@@ -301,8 +304,11 @@ func scoreQuery(entity models.Entity) (string, bool) {
 	return "", false
 }
 
-func scoreArgs(ctx context.Context, workspaceID uuid.UUID) []any {
+func scoreArgs(ctx context.Context, entity models.Entity, workspaceID uuid.UUID) []any {
 	now := date.Now(ctx)
+	if entity == models.EntityContact {
+		return []any{now, now, now, now, now, now, now, workspaceID}
+	}
 
 	return []any{now, now, now, now, now, now, workspaceID}
 }
@@ -313,7 +319,7 @@ func ScoreOf(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, i
 		return nil, nil
 	}
 	found, err := db.Select[Score](ctx, query+" AND "+map[models.Entity]string{models.EntityContact: "c", models.EntityOrganization: "o"}[entity]+".id = ?",
-		append(scoreArgs(ctx, workspaceID), id)...)
+		append(scoreArgs(ctx, entity, workspaceID), id)...)
 	if err != nil || len(found) == 0 {
 		return nil, err
 	}
@@ -327,7 +333,7 @@ func ScoreWorkspace(ctx context.Context, workspaceID uuid.UUID) error {
 		statement := `UPDATE ` + table + ` t SET score = s.score, score_reasons = nullif(left(s.reasons, 256), '')
             FROM (` + query + `) s WHERE t.workspace_id = ? AND t.id = s.id
               AND (t.score IS DISTINCT FROM s.score OR t.score_reasons IS DISTINCT FROM nullif(left(s.reasons, 256), ''))`
-		if _, err := db.Exec(ctx, statement, append(scoreArgs(ctx, workspaceID), workspaceID)...); err != nil {
+		if _, err := db.Exec(ctx, statement, append(scoreArgs(ctx, entity, workspaceID), workspaceID)...); err != nil {
 			return err
 		}
 	}

@@ -54,6 +54,11 @@ type Message struct {
 	MailboxConnectionID *uuid.UUID    `json:"mailbox_connection_id"`
 	UserID              *uuid.UUID    `json:"user_id"`
 	AIIntent            *string       `json:"ai_intent" db:"ai_intent"`
+	TrackingToken       *string       `json:"-" db:"tracking_token"`
+	Opens               int32         `json:"opens" db:",default"`
+	Clicks              int32         `json:"clicks" db:",default"`
+	OpenedAt            *time.Time    `json:"opened_at"`
+	ClickedAt           *time.Time    `json:"clicked_at"`
 	AISentiment         *string       `json:"ai_sentiment" db:"ai_sentiment"`
 	AISummary           *string       `json:"ai_summary" db:"ai_summary"`
 	DeletedAt           *time.Time    `json:"deleted_at"`
@@ -110,5 +115,25 @@ type BookingConnection struct {
 }
 
 func LiveBookingConnections(q *model.Builder[BookingConnection]) *model.Builder[BookingConnection] {
+	return q.WhereNull("deleted_at")
+}
+
+type MessageTemplate struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Name        string     `json:"name"`
+	Channel     Channel    `json:"channel"`
+	Subject     *string    `json:"subject"`
+	Body        string     `json:"body"`
+	CreatorID   uuid.UUID  `json:"creator_id"`
+	Shared      bool       `json:"shared" db:",default"`
+	DeletedAt   *time.Time `json:"deleted_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+
+	Creator *User `json:"creator,omitzero" model:"belongs_to,foreign_key=creator_id"`
+}
+
+func LiveTemplates(q *model.Builder[MessageTemplate]) *model.Builder[MessageTemplate] {
 	return q.WhereNull("deleted_at")
 }

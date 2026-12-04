@@ -75,6 +75,7 @@ soft_delete = [
     "objects",
     "reports",
     "forms",
+    "message_templates",
 ]
 append_only = [
     "deal_stage_changes",

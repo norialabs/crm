@@ -7,6 +7,7 @@ import {
     Copy,
     ExternalLink,
     Eye,
+    FileText,
     Mail,
     MessageCircle,
     Reply,
@@ -19,6 +20,7 @@ import { DraftButton } from '@/components/assistant';
 import {
     Badge,
     Button,
+    Dialog,
     Field,
     Input,
     MenuHeader,
@@ -31,7 +33,7 @@ import {
 import { ago, dateTime, fullName } from '@/lib/format';
 import { workspaceHeader } from '@/lib/http';
 import { useTenant } from '@/layouts';
-import type { Channel, Entity, Message } from '@/types';
+import type { Channel, Entity, Message, MessageTemplate } from '@/types';
 
 export function channelIcon(channel: Channel) {
     return channel === 'email' ? Mail : channel === 'whatsapp' ? MessageCircle : Smartphone;
@@ -111,10 +113,21 @@ export function MessageComposer({ entity, id }: { entity: Entity; id: string }) 
                         form.setData('body', form.data.body.trim() ? `${form.data.body.trimEnd()}\n\n${link}` : link)
                     }
                 />
+                <TemplatePicker
+                    channel={form.data.channel}
+                    onPick={(template) =>
+                        form.setData({
+                            ...form.data,
+                            subject: template.subject ?? form.data.subject,
+                            body: template.body,
+                        })
+                    }
+                />
                 <DraftButton
                     entity={entity}
                     id={id}
                     channel={form.data.channel}
+                    seed={form.data.body}
                     onDraft={(draft) =>
                         form.setData({
                             ...form.data,
@@ -135,6 +148,63 @@ export function MessageComposer({ entity, id }: { entity: Entity; id: string }) 
                 </Button>
             </div>
         </form>
+    );
+}
+
+function TemplatePicker({ channel, onPick }: { channel: Channel; onPick: (template: MessageTemplate) => void }) {
+    const [open, setOpen] = useState(false);
+    const [templates, setTemplates] = useState<MessageTemplate[] | null>(null);
+
+    const show = async () => {
+        setOpen(true);
+        if (templates) return;
+        const response = await fetch('/settings/templates', {
+            headers: { Accept: 'application/json', ...workspaceHeader() },
+        });
+        const body = response.ok ? ((await response.json()) as { templates: MessageTemplate[] }) : { templates: [] };
+        setTemplates(body.templates);
+    };
+    const usable = (templates ?? []).filter((template) => template.channel === channel);
+
+    return (
+        <>
+            <Button size="sm" tone="ghost" icon={<FileText />} onClick={() => void show()}>
+                Template
+            </Button>
+            <Dialog open={open} onClose={() => setOpen(false)} title="Insert a template">
+                {templates === null ? (
+                    <p className="text-sm text-muted-foreground">Loading...</p>
+                ) : usable.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        No templates for this channel yet. Add them under{' '}
+                        <Link href="/settings/templates" className="text-primary hover:underline">
+                            Settings, Templates
+                        </Link>
+                        .
+                    </p>
+                ) : (
+                    <ul className="divide-y rounded-md border">
+                        {usable.map((template) => (
+                            <li key={template.id}>
+                                <button
+                                    type="button"
+                                    className="w-full px-3 py-2 text-left hover:bg-accent"
+                                    onClick={() => {
+                                        onPick(template);
+                                        setOpen(false);
+                                    }}
+                                >
+                                    <span className="block text-sm font-medium">{template.name}</span>
+                                    <span className="block truncate text-xs text-muted-foreground">
+                                        {template.body}
+                                    </span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </Dialog>
+        </>
     );
 }
 
@@ -170,6 +240,12 @@ export function MessageItem({ message }: { message: Message }) {
                         {message.status !== 'received' && message.status !== 'sent' && (
                             <Badge tone={statusTone(message.status)}>{message.status}</Badge>
                         )}
+                        {(message.clicks ?? 0) > 0 && (
+                            <Badge tone="success">
+                                {message.clicks === 1 ? 'Clicked' : `Clicked ${message.clicks} times`}
+                            </Badge>
+                        )}
+                        {(message.clicks ?? 0) === 0 && (message.opens ?? 0) > 0 && <Badge>Opened</Badge>}
                     </span>
                     {message.subject && <span className="block truncate text-sm">{message.subject}</span>}
                     <span

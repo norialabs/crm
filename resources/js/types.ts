@@ -498,6 +498,8 @@ export interface Message {
     body_text: string | null;
     snippet: string | null;
     status: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'received';
+    opens?: number;
+    clicks?: number;
     error: string | null;
     sent_at: Instant;
     contact_id: Uuid | null;
@@ -540,4 +542,15 @@ export interface ObjectRecord {
     organization?: { id: Uuid; name: string };
     contact?: { id: Uuid; first_name: string; last_name: string | null };
     deal?: { id: Uuid; title: string };
+}
+
+export interface MessageTemplate {
+    id: Uuid;
+    name: string;
+    channel: Channel;
+    subject: string | null;
+    body: string;
+    shared: boolean;
+    creator_id: Uuid;
+    creator?: { name: string };
 }

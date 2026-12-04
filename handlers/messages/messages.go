@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +33,7 @@ import (
 
 	"app/actions"
 	"app/calcom"
+	"app/events"
 	"app/handlers/lookups"
 	"app/jobs"
 	"app/mailboxes"
@@ -222,6 +225,12 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		}
 
 		now := date.Now(ctx)
+		target.values["my_name"], target.values["workspace"] = sender.Name, tenant.Name
+		form.Body = fill(form.Body, target.values)
+		if form.Subject != nil {
+			filled := fill(*form.Subject, target.values)
+			form.Subject = &filled
+		}
 		message := models.Message{
 			WorkspaceID:    tenant.WorkspaceID,
 			Channel:        form.Channel,
@@ -241,6 +250,12 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		}
 
 		if form.Channel == models.ChannelEmail {
+			token := make([]byte, 16)
+			if _, err := rand.Read(token); err != nil {
+				return message, err
+			}
+			tracking := hex.EncodeToString(token)
+			message.TrackingToken = &tracking
 			connections, err := Mailboxes(ctx, tenant)
 			if err != nil {
 				return message, err
@@ -314,17 +329,31 @@ func deliver(ctx context.Context, tenant tenancy.Tenant, sender models.User, mes
 			return "", err
 		}
 
-		return mailboxes.Send(ctx, connection.Provider, token, connection.Email, []string{to}, valueOr(message.Subject), valueOr(message.BodyText))
+		return mailboxes.Send(ctx, connection.Provider, token, connection.Email, []string{to}, valueOr(message.Subject), trackedBody(ctx, message))
+	}
+
+	pixel := ""
+	if message.TrackingToken != nil {
+		pixel = strings.TrimRight(config.From(ctx).App.URL, "/") + "/t/" + message.WorkspaceID.String() + "/" + *message.TrackingToken + "/open.gif"
 	}
 
 	return "", mail.To(mail.Addr(to)).Queue(ctx, mails.MessageEmail{
 		Subject:   valueOr(message.Subject),
-		Body:      valueOr(message.BodyText),
+		Body:      trackedBody(ctx, message),
+		Pixel:     pixel,
 		Sender:    sender.Name,
 		Workspace: tenant.Name,
 		ReplyName: sender.Name,
 		ReplyTo:   sender.Email,
 	})
+}
+
+func trackedBody(ctx context.Context, message models.Message) string {
+	if message.TrackingToken == nil {
+		return valueOr(message.BodyText)
+	}
+
+	return Tracked(ctx, message.WorkspaceID, *message.TrackingToken, valueOr(message.BodyText))
 }
 
 type target struct {
@@ -334,6 +363,7 @@ type target struct {
 	partnerID      *uuid.UUID
 	email          string
 	phone          string
+	values         map[string]string
 }
 
 func (t target) address(channel models.Channel) string {
@@ -345,7 +375,7 @@ func (t target) address(channel models.Channel) string {
 }
 
 func resolve(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) (target, error) {
-	var found target
+	found := target{values: map[string]string{}}
 	var contactID *uuid.UUID
 
 	switch entity {
@@ -357,6 +387,7 @@ func resolve(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, i
 			return found, err
 		}
 		found.dealID, found.organizationID, found.partnerID, contactID = &deal.ID, deal.OrganizationID, deal.PartnerID, deal.ContactID
+		found.values["deal"] = deal.Title
 	case models.EntityOrganization:
 		organization, err := model.Query[models.Organization]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveOrganizations).First(ctx)
 		if err != nil {
@@ -383,9 +414,46 @@ func resolve(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, i
 			found.organizationID = contact.OrganizationID
 		}
 		found.email, found.phone = valueOr(contact.Email), valueOr(contact.Phone)
+		found.values["first_name"], found.values["last_name"], found.values["full_name"] = contact.FirstName, valueOr(contact.LastName), contact.FullName()
+	}
+	if found.organizationID != nil {
+		if organization, err := model.Query[models.Organization]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", *found.organizationID).First(ctx); err == nil {
+			found.values["organization"] = organization.Name
+		}
 	}
 
 	return found, nil
+}
+
+var mergeField = regexp.MustCompile(`\{\{\s*([a-z_]+)\s*\}\}`)
+
+func fill(text string, values map[string]string) string {
+	return mergeField.ReplaceAllStringFunc(text, func(match string) string {
+		return values[mergeField.FindStringSubmatch(match)[1]]
+	})
+}
+
+var linkPattern = regexp.MustCompile(`https?://[^\s<>"')\]]+`)
+
+func Tracked(ctx context.Context, workspaceID uuid.UUID, token, body string) string {
+	base := strings.TrimRight(config.From(ctx).App.URL, "/") + "/t/" + workspaceID.String()
+
+	return linkPattern.ReplaceAllStringFunc(body, func(match string) string {
+		link := strings.TrimRight(match, ".,;:!?")
+		trailing := match[len(link):]
+		if strings.HasPrefix(link, base+"/") {
+			return match
+		}
+		encoded := base64.RawURLEncoding.EncodeToString([]byte(link))
+		return base + "/" + token + "/" + LinkSignature(ctx, token, encoded) + "/" + encoded + trailing
+	})
+}
+
+func LinkSignature(ctx context.Context, token, encoded string) string {
+	mac := hmac.New(sha256.New, []byte(config.From(ctx).App.Key))
+	mac.Write([]byte(token + "/" + encoded))
+
+	return hex.EncodeToString(mac.Sum(nil))[:16]
 }
 
 const mailboxStateKey = "mailbox_state"
@@ -993,4 +1061,205 @@ func cmpOr(values ...string) string {
 	}
 
 	return ""
+}
+
+var transparentGIF = []byte{
+	0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0xff, 0xff, 0xff, 0x21, 0xf9, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00,
+	0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3b,
+}
+
+func TrackOpen(r *web.Request) *web.Response {
+	_ = track(r, r.PathValue("workspace"), r.PathValue("token"), false)
+
+	return web.Text(string(transparentGIF)).WithHeader("Content-Type", "image/gif").WithHeader("Cache-Control", "no-store")
+}
+
+func TrackClick(r *web.Request) *web.Response {
+	token, encoded := r.PathValue("token"), r.PathValue("link")
+	if !hmac.Equal([]byte(LinkSignature(r, token, encoded)), []byte(r.PathValue("signature"))) {
+		return web.Abort(http.StatusNotFound)
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(encoded)
+	link := string(decoded)
+	if err != nil || !strings.HasPrefix(link, "http://") && !strings.HasPrefix(link, "https://") {
+		return web.Abort(http.StatusNotFound)
+	}
+	_ = track(r, r.PathValue("workspace"), token, true)
+
+	return web.Redirect(link)
+}
+
+func track(ctx context.Context, workspace, token string, clicked bool) error {
+	ctx = tenancy.Without(ctx)
+	workspaceID, err := uuid.Parse(workspace)
+	if err != nil {
+		return err
+	}
+	message, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.Message, error) {
+		return model.Query[models.Message]().WhereEq("workspace_id", workspaceID).WhereEq("tracking_token", token).First(ctx)
+	})
+	if err != nil {
+		return err
+	}
+
+	return tenancy.Run(events.As(ctx, nil, events.SourcePublic), message.WorkspaceID, func(ctx context.Context) error {
+		now := date.Now(ctx)
+		column, at, first := "opens", "opened_at", message.OpenedAt == nil
+		if clicked {
+			column, at, first = "clicks", "clicked_at", message.ClickedAt == nil
+		}
+		if _, err := db.Exec(ctx, "UPDATE messages SET "+column+" = "+column+" + 1, "+at+" = coalesce("+at+", ?) WHERE workspace_id = ? AND id = ?",
+			now, message.WorkspaceID, message.ID); err != nil {
+			return err
+		}
+		if !clicked || !first || message.ContactID == nil {
+			return nil
+		}
+		subject := valueOr(message.Subject)
+
+		return events.Record(ctx, message.WorkspaceID, models.EntityContact, *message.ContactID, "clicked", events.Change{Field: "email", After: &subject})
+	})
+}
+
+type TemplateForm struct {
+	Name    string         `json:"name"`
+	Channel models.Channel `json:"channel"`
+	Subject *string        `json:"subject"`
+	Body    string         `json:"body"`
+	Shared  bool           `json:"shared"`
+}
+
+func (f *TemplateForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Name, rule.Required, rule.Max(128)),
+		rule.Field(&f.Channel, rule.Required, rule.In(models.Channels...)),
+		rule.Field(&f.Subject, rule.Max(256)),
+		rule.Field(&f.Body, rule.Required, rule.Max(20000)),
+	)
+}
+
+func usableTemplates(tenant tenancy.Tenant) *model.Builder[models.MessageTemplate] {
+	return model.Query[models.MessageTemplate]().With("creator").WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveTemplates).
+		WhereRaw("(shared OR creator_id = ?)", tenant.UserID).OrderBy("name").OrderBy("id")
+}
+
+func Templates(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	templates, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.MessageTemplate, error) {
+		return usableTemplates(tenant).Get(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	if r.Header.Get("X-Inertia") == "" && strings.Contains(r.Header.Get("Accept"), "application/json") {
+		return web.JSON(map[string]any{"templates": templates})
+	}
+
+	return inertia.Render("settings/Templates", inertia.Props{"templates": templates, "channels": models.Channels})
+}
+
+func StoreTemplate(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[TemplateForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		template := models.MessageTemplate{WorkspaceID: tenant.WorkspaceID, Name: strings.TrimSpace(form.Name), Channel: form.Channel,
+			Subject: form.Subject, Body: form.Body, CreatorID: tenant.UserID, Shared: form.Shared}
+		if form.Channel != models.ChannelEmail {
+			template.Subject = nil
+		}
+		if err := model.Create(ctx, &template); err != nil {
+			return err
+		}
+		return model.Update(ctx, &template, db.Values{"shared": form.Shared})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Template saved.")
+
+	return web.Back()
+}
+
+func UpdateTemplate(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	id, err := lookups.RouteID(r, "template")
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[TemplateForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		template, err := ownTemplate(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+		subject := form.Subject
+		if form.Channel != models.ChannelEmail {
+			subject = nil
+		}
+		return model.Update(ctx, &template, db.Values{"name": strings.TrimSpace(form.Name), "channel": form.Channel, "subject": subject, "body": form.Body, "shared": form.Shared})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Template saved.")
+
+	return web.Back()
+}
+
+func DestroyTemplate(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	id, err := lookups.RouteID(r, "template")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		template, err := ownTemplate(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+		return model.Update(ctx, &template, db.Values{"deleted_at": date.Now(ctx)})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Template removed.")
+
+	return web.Back()
+}
+
+func ownTemplate(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.MessageTemplate, error) {
+	template, err := usableTemplates(tenant).WhereEq("id", id).First(ctx)
+	if db.IsNotFound(err) {
+		return template, &web.Error{Status: http.StatusNotFound}
+	}
+	if err == nil && template.CreatorID != tenant.UserID && !tenant.Role.CanManageWorkspace() {
+		return template, &web.Error{Status: http.StatusForbidden}
+	}
+
+	return template, err
 }

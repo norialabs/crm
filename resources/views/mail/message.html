@@ -5,6 +5,7 @@
 {{define "content"}}
 <p style="white-space:pre-line">{{.Body}}</p>
 <p>{{.Sender}}<br>{{.Workspace}}</p>
+{{if .Pixel}}<img src="{{.Pixel}}" width="1" height="1" alt="" style="display:block;border:0">{{end}}
 {{end -}}
 
 {{define "footer_note"}}Reply to this email to reach {{.Sender}} directly.{{end -}}
