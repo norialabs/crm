@@ -25,7 +25,7 @@ void createInertiaApp({
         );
     },
     layout: (name) => {
-        if (name === 'Error' || name === 'quotes/Public') return undefined;
+        if (name === 'Error' || name === 'quotes/Public' || name === 'forms/Public') return undefined;
         if (name === 'portal/Login' || name === 'portal/Code') return PortalGuestLayout;
         if (name.startsWith('portal/')) return PortalLayout;
         if (name.startsWith('platform/')) return PlatformLayout;

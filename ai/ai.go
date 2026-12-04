@@ -932,7 +932,7 @@ func saveInsight(ctx context.Context, tenant tenancy.Tenant, entity models.Entit
 	link := models.LinkTo(entity, id)
 	insight := models.Insight{
 		WorkspaceID: tenant.WorkspaceID, DealID: link.DealID, OrganizationID: link.OrganizationID,
-		ContactID: link.ContactID, PartnerID: link.PartnerID, Kind: kind, Content: content,
+		ContactID: link.ContactID, PartnerID: link.PartnerID, ObjectID: link.ObjectID, Kind: kind, Content: content,
 		Model: answeredBy, RequesterID: requester,
 	}
 
@@ -1410,7 +1410,58 @@ func ScoreDeal(ctx context.Context, workspaceID, dealID uuid.UUID) (Health, erro
 	})
 }
 
-var Jobs = []any{TriageJob{}}
+var Jobs = []any{TriageJob{}, QualifyJob{}}
+
+type Fit struct {
+	Fit string `json:"fit" jsonschema:"enum=strong,enum=possible,enum=poor"`
+	Why string `json:"why" jsonschema:"description=One or two sentences on why\\, from what the lead said"`
+}
+
+type QualifyJob struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ContactID   uuid.UUID `json:"contact_id"`
+	AssigneeID  uuid.UUID `json:"assignee_id"`
+	Lead        string    `json:"lead"`
+}
+
+func (QualifyJob) JobName() string { return "ai.qualify" }
+
+func (j QualifyJob) Handle(ctx context.Context) error {
+	ctx = tenancy.Without(ctx)
+	workspace, err := ready(ctx, j.WorkspaceID)
+	if err != nil || workspace.IdealCustomer == nil || strings.TrimSpace(*workspace.IdealCustomer) == "" {
+		return nil
+	}
+	tenant := tenancy.Tenant{WorkspaceID: j.WorkspaceID, UserID: j.AssigneeID, Currency: workspace.Currency, Timezone: workspace.Timezone}
+
+	fit, answeredBy, err := structured[Fit](ctx, Call{
+		WorkspaceID: j.WorkspaceID,
+		Feature:     "qualify",
+		Tier:        TierQuick,
+		System:      "Judge how well a new lead fits the business's own description of a good customer. Use only what the lead said; when it is too thin to tell, say possible.",
+		Prompt:      "A good customer, in the business's words:\n" + *workspace.IdealCustomer + "\n\nThe lead:\n" + j.Lead,
+	})
+	if errors.Is(err, ErrRefused) || errors.Is(err, ErrOverBudget) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	encoded, _ := json.Marshal(fit)
+	return tenancy.Run(events.As(ctx, nil, events.SourceAI), j.WorkspaceID, func(ctx context.Context) error {
+		if err := saveInsight(ctx, tenant, models.EntityContact, j.ContactID, "qualification", string(encoded), answeredBy, nil); err != nil {
+			return err
+		}
+		now := date.Now(ctx)
+		body := fit.Why
+		note := models.Activity{
+			WorkspaceID: j.WorkspaceID, Kind: models.ActivityNote, Subject: "Lead fit: " + fit.Fit, Body: &body,
+			CreatorID: j.AssigneeID, ContactID: &j.ContactID, CompletedAt: &now,
+		}
+		return model.Create(ctx, &note)
+	})
+}
 
 type TriageJob struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`

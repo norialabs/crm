@@ -6,6 +6,7 @@ import (
 
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
@@ -21,6 +22,7 @@ import (
 	"app/handlers/dashboard"
 	"app/handlers/deals"
 	"app/handlers/forecast"
+	"app/handlers/forms"
 	"app/handlers/imports"
 	"app/handlers/mailpreviews"
 	"app/handlers/mcp"
@@ -80,6 +82,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/registrations", portal.Register)
 	})
 
+	route.Get("/f/{token}", forms.Show)
+	route.Post("/f/{token}", forms.Submit).Without(middleware.ValidateCSRFToken{})
 	route.Get("/q/{token}", quotes.ShowPublic)
 	route.Get("/q/{token}/pdf", quotes.DownloadPublicDocument)
 	route.Post("/q/{token}", quotes.AnswerPublic)
@@ -250,6 +254,10 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/agent-actions/{action}/undo", agents.StoreUndo)
 	route.Get("/settings/agents", agents.Agents)
 	route.Get("/settings/objects", objects.Types)
+	route.Get("/settings/forms", forms.Index)
+	route.Post("/forms", forms.Store)
+	route.Put("/forms/{form}", forms.Update)
+	route.Delete("/forms/{form}", forms.Destroy)
 	route.Post("/object-types", objects.StoreType)
 	route.Put("/object-types/{type}", objects.UpdateType)
 	route.Delete("/object-types/{type}", objects.DestroyType)

@@ -32,6 +32,7 @@ type Workspace struct {
 	AISendsMessages      bool                     `json:"ai_sends_messages" db:"ai_sends_messages,default"`
 	AIBudgetMinor        *int64                   `json:"ai_budget_minor" db:"ai_budget_minor"`
 	AIBudgetCurrency     string                   `json:"ai_budget_currency" db:"ai_budget_currency,default"`
+	IdealCustomer        *string                  `json:"ideal_customer"`
 	MessageRetentionDays *int32                   `json:"message_retention_days"`
 	OutreachNeedsConsent bool                     `json:"outreach_needs_consent" db:",default"`
 	PartnersEnabled      bool                     `json:"partners_enabled" db:"partners_enabled,default"`

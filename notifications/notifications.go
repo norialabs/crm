@@ -823,6 +823,7 @@ const (
 	KindDailyBrief         Kind = "daily_brief"
 	KindMeetingPrep        Kind = "meeting_prep"
 	KindAgentReport        Kind = "agent_report"
+	KindLeadReceived       Kind = "lead_received"
 )
 
 type KindInfo struct {
@@ -848,6 +849,7 @@ var Kinds = []KindInfo{
 	{Kind: KindTaskDigest, Label: "Morning list of your tasks", OffersEmail: true, email: true},
 	{Kind: KindDailyBrief, Label: "The assistant's morning brief", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
 	{Kind: KindMeetingPrep, Label: "A brief before each of your meetings", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
+	{Kind: KindLeadReceived, Label: "A new lead from a form is yours", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
 	{Kind: KindAgentReport, Label: "An agent you run reports back", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
 }
 

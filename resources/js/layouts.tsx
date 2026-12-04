@@ -1448,6 +1448,7 @@ export function SettingsTabs({ current }: { current: string }) {
         { key: 'fields', label: 'Fields and tags', href: '/settings/fields' },
         { key: 'objects', label: 'Records', href: '/settings/objects' },
         { key: 'access', label: 'Access and integrations', href: '/settings/access' },
+        { key: 'forms', label: 'Forms', href: '/settings/forms' },
         { key: 'agents', label: 'Agents', href: '/settings/agents' },
         { key: 'imports', label: 'Imports', href: '/settings/imports' },
         { key: 'trash', label: 'Deleted', href: '/settings/trash' },

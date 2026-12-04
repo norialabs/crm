@@ -496,3 +496,47 @@ type ReportSpec = map[string]string
 func LiveReports(q *model.Builder[Report]) *model.Builder[Report] {
 	return q.WhereNull("deleted_at")
 }
+
+type Assignment string
+
+const (
+	AssignFixed      Assignment = "fixed"
+	AssignRoundRobin Assignment = "round_robin"
+)
+
+type Form struct {
+	ID              uuid.UUID  `json:"id"`
+	WorkspaceID     uuid.UUID  `json:"workspace_id"`
+	Name            string     `json:"name"`
+	Token           string     `json:"token"`
+	Title           string     `json:"title"`
+	Intro           *string    `json:"intro"`
+	Thanks          *string    `json:"thanks"`
+	AskPhone        bool       `json:"ask_phone" db:",default"`
+	AskCompany      bool       `json:"ask_company" db:",default"`
+	AskMessage      bool       `json:"ask_message" db:",default"`
+	ConsentText     *string    `json:"consent_text"`
+	CreatesDeal     bool       `json:"creates_deal" db:",default"`
+	PipelineStageID *uuid.UUID `json:"pipeline_stage_id"`
+	Assignment      Assignment `json:"assignment" db:",default"`
+	OwnerID         *uuid.UUID `json:"owner_id"`
+	TeamID          *uuid.UUID `json:"team_id"`
+	LastAssigneeID  *uuid.UUID `json:"-" db:"last_assignee_id"`
+	Active          bool       `json:"active" db:",default"`
+	DeletedAt       *time.Time `json:"deleted_at"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+func LiveForms(q *model.Builder[Form]) *model.Builder[Form] {
+	return q.WhereNull("deleted_at")
+}
+
+type FormSubmission struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	FormID      uuid.UUID  `json:"form_id"`
+	ContactID   *uuid.UUID `json:"contact_id"`
+	DealID      *uuid.UUID `json:"deal_id"`
+	CreatedAt   time.Time  `json:"created_at"`
+}

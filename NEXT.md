@@ -204,9 +204,13 @@ the workspace on request, and pin to the person's own dashboard; Ask and agents 
 
 ### 8. Lead capture and routing
 
-Web forms (hosted page and embed snippet) that create or match contacts, with consent. Assignment
-rules: round-robin, by team, by field. AI qualifies each new lead against the workspace's own
-description of a good customer, writes why, and routes it.
+Done: Settings, Forms makes lead forms with a hosted page (`/f/<token>`) and an iframe embed. A
+submission matches or creates the contact (by email, then phone) and the organization, optionally
+opens a deal in a chosen stage, logs the message and page as a note, records email consent when
+ticked, and goes to one person or round-robin across a team or everyone, who is notified. Bots are
+caught by a hidden field and submissions are rate limited per visitor. With AI on, each lead is
+judged against the workspace's own description of a good customer (same page) and the fit lands on
+the contact's timeline. Phones that are not international numbers stay in the note as typed.
 
 ### 9. Lead and contact scoring
 

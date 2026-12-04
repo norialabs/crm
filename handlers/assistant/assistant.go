@@ -564,10 +564,11 @@ type Settings struct {
 	AppliesChanges *bool                         `json:"applies_changes"`
 	SendsMessages  *bool                         `json:"sends_messages"`
 	Budget         validation.Sometimes[*string] `json:"budget"`
+	IdealCustomer  validation.Sometimes[*string] `json:"ideal_customer"`
 }
 
 func (f *Settings) Rules() validation.Rules {
-	return validation.For(f, rule.Field(&f.Model, rule.Max(64)), rule.Field(&f.QuickModel, rule.Max(64)))
+	return validation.For(f, rule.Field(&f.Model, rule.Max(64)), rule.Field(&f.QuickModel, rule.Max(64)), rule.Field(&f.IdealCustomer, rule.Max(2000)))
 }
 
 func UpdateSettings(r *web.Request) *web.Response {
@@ -611,6 +612,9 @@ func UpdateSettings(r *web.Request) *web.Response {
 		if form.SendsMessages != nil {
 			change["ai_sends_messages"] = *form.SendsMessages
 		}
+		if form.IdealCustomer.Present {
+			change["ideal_customer"] = form.IdealCustomer.Value
+		}
 		if form.Budget.Present {
 			change["ai_budget_minor"] = nil
 			if typed := strings.TrimSpace(valueOr(form.Budget.Value)); typed != "" {
@@ -639,6 +643,8 @@ func UpdateSettings(r *web.Request) *web.Response {
 	switch {
 	case form.Model.Present, form.QuickModel.Present:
 		inertia.Flash(r, "toast", "AI model saved.")
+	case form.IdealCustomer.Present:
+		inertia.Flash(r, "toast", "Saved. New leads are judged against it.")
 	case form.Budget.Present:
 		inertia.Flash(r, "toast", "AI budget saved.")
 	case form.AppliesChanges != nil && *form.AppliesChanges:

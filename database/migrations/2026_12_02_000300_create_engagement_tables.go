@@ -478,6 +478,61 @@ func createEngagementTables(ctx context.Context) error {
         CONSTRAINT ai_usage_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id)
     )`,
 		`CREATE INDEX ai_usage_workspace_id_created_at_index ON ai_usage (workspace_id, created_at)`,
+		`CREATE TABLE forms (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        name varchar(128) NOT NULL,
+        token varchar(32) NOT NULL,
+        title varchar(128) NOT NULL,
+        intro varchar(1024),
+        thanks varchar(512),
+        ask_phone boolean NOT NULL DEFAULT true,
+        ask_company boolean NOT NULL DEFAULT true,
+        ask_message boolean NOT NULL DEFAULT true,
+        consent_text varchar(512),
+        creates_deal boolean NOT NULL DEFAULT false,
+        pipeline_stage_id uuid,
+        assignment varchar(16) NOT NULL DEFAULT 'fixed',
+        owner_id uuid,
+        team_id uuid,
+        last_assignee_id uuid,
+        active boolean NOT NULL DEFAULT true,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT forms_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT forms_pipeline_stage_id_foreign FOREIGN KEY (workspace_id, pipeline_stage_id)
+            REFERENCES pipeline_stages (workspace_id, id) ON DELETE SET NULL (pipeline_stage_id),
+        CONSTRAINT forms_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id),
+        CONSTRAINT forms_team_id_foreign FOREIGN KEY (workspace_id, team_id)
+            REFERENCES teams (workspace_id, id) ON DELETE SET NULL (team_id),
+        CONSTRAINT forms_last_assignee_id_foreign FOREIGN KEY (workspace_id, last_assignee_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (last_assignee_id)
+    )`,
+		`CREATE UNIQUE INDEX forms_token_unique ON forms (token)`,
+		`CREATE INDEX forms_workspace_id_pipeline_stage_id_index ON forms (workspace_id, pipeline_stage_id)`,
+		`CREATE INDEX forms_workspace_id_owner_id_index ON forms (workspace_id, owner_id)`,
+		`CREATE INDEX forms_workspace_id_team_id_index ON forms (workspace_id, team_id)`,
+		`CREATE INDEX forms_workspace_id_last_assignee_id_index ON forms (workspace_id, last_assignee_id)`,
+		`CREATE POLICY forms_by_token ON forms FOR SELECT USING (token = app_token_hash())`,
+		`CREATE TABLE form_submissions (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        form_id uuid NOT NULL,
+        contact_id uuid,
+        deal_id uuid,
+        created_at timestamptz NOT NULL,
+        CONSTRAINT form_submissions_form_id_foreign FOREIGN KEY (workspace_id, form_id)
+            REFERENCES forms (workspace_id, id) ON DELETE CASCADE,
+        CONSTRAINT form_submissions_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
+            REFERENCES contacts (workspace_id, id) ON DELETE SET NULL (contact_id),
+        CONSTRAINT form_submissions_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
+            REFERENCES deals (workspace_id, id) ON DELETE SET NULL (deal_id)
+    )`,
+		`CREATE INDEX form_submissions_workspace_id_form_id_index ON form_submissions (workspace_id, form_id, created_at)`,
+		`CREATE INDEX form_submissions_workspace_id_contact_id_index ON form_submissions (workspace_id, contact_id)`,
+		`CREATE INDEX form_submissions_workspace_id_deal_id_index ON form_submissions (workspace_id, deal_id)`,
 		`CREATE TABLE reports (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -593,6 +648,6 @@ func createEngagementTables(ctx context.Context) error {
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
 		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
-		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "reports", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
+		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "forms", "form_submissions", "reports", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
 	)
 }
