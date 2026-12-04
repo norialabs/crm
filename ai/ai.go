@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -100,6 +101,7 @@ type Model struct {
 	InputPrice  float64 `json:"input_price"`
 	OutputPrice float64 `json:"output_price"`
 	Priced      bool    `json:"priced"`
+	Audio       bool    `json:"audio"`
 }
 
 func (m Model) blended() float64 {
@@ -254,6 +256,9 @@ func fetchPrices(ctx context.Context) (map[string]Model, error) {
 				Prompt     string `json:"prompt"`
 				Completion string `json:"completion"`
 			} `json:"pricing"`
+			Architecture struct {
+				InputModalities []string `json:"input_modalities"`
+			} `json:"architecture"`
 		} `json:"data"`
 	}
 
@@ -282,6 +287,7 @@ func fetchPrices(ctx context.Context) (map[string]Model, error) {
 		priced[entry.ID] = Model{
 			ID: entry.ID, Name: name, Provider: provider,
 			InputPrice: input * 1e6, OutputPrice: output * 1e6, Priced: inErr == nil && outErr == nil,
+			Audio: slices.Contains(entry.Architecture.InputModalities, "audio"),
 		}
 	}
 
@@ -584,6 +590,63 @@ func record(ctx context.Context, call Call, answer completion) {
 
 		return model.Create(ctx, &row)
 	})
+}
+
+var ErrNoListener = errors.New("none of the offered models can listen to audio right now")
+
+var AudioFormats = []string{"mp3", "wav", "m4a", "aac", "ogg", "flac", "webm", "mp4"}
+
+func Transcribe(ctx context.Context, workspaceID uuid.UUID, userID *uuid.UUID, audio []byte, format string) (string, error) {
+	if _, err := ready(ctx, workspaceID); err != nil {
+		return "", err
+	}
+
+	var route []string
+	for _, candidate := range Catalog(ctx) {
+		if candidate.Audio && len(route) < 3 {
+			route = append(route, candidate.ID)
+		}
+	}
+	if len(route) == 0 {
+		return "", ErrNoListener
+	}
+
+	body := map[string]any{
+		"models": route,
+		"messages": []map[string]any{
+			{"role": "system", "content": "Transcribe recordings of sales calls and voice notes word for word. Mark speakers as Speaker 1, Speaker 2 when you can tell them apart. Return only the transcript."},
+			{"role": "user", "content": []map[string]any{
+				{"type": "text", "text": "Transcribe this recording."},
+				{"type": "input_audio", "input_audio": map[string]string{"data": base64.StdEncoding.EncodeToString(audio), "format": format}},
+			}},
+		},
+		"max_tokens": 16000,
+		"provider":   map[string]any{"data_collection": "deny"},
+	}
+
+	response, err := httpclient.TotalTimeout(5*time.Minute).
+		Token(services.From(ctx).AI.APIKey).
+		Header("X-Title", "Noria CRM").
+		AcceptJSON().
+		JSON(body).
+		Post(ctx, endpoint(ctx, "/chat/completions"))
+	if err != nil {
+		return "", fmt.Errorf("send the recording: %w", err)
+	}
+	if !response.Successful() {
+		failure, _ := response.JSON[apiFailure]()
+		return "", &APIError{Status: response.Status, Message: cmp.Or(failure.Error.Message, http.StatusText(response.Status))}
+	}
+	answer, err := response.JSON[completion]()
+	if err != nil {
+		return "", fmt.Errorf("read the transcript: %w", err)
+	}
+	record(ctx, Call{WorkspaceID: workspaceID, UserID: userID, Feature: "transcribe"}, answer)
+	if len(answer.Choices) == 0 || contentOf(answer.Choices[0].Message) == "" {
+		return "", &APIError{Status: http.StatusBadGateway, Message: "the model returned no transcript"}
+	}
+
+	return contentOf(answer.Choices[0].Message), nil
 }
 
 type Suggestion struct {

@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"uuid"
 
 	"go.laravel.com/date"
@@ -46,6 +48,28 @@ type Extras struct {
 	Messages    []models.Message     `json:"messages"`
 	Summary     *models.Insight      `json:"summary"`
 	Health      *models.Insight      `json:"health"`
+	Suggestions []Suggestion         `json:"suggestions"`
+	Links       []Link               `json:"links"`
+}
+
+type Suggestion struct {
+	ID        uuid.UUID           `json:"id"`
+	Tool      string              `json:"tool"`
+	Summary   string              `json:"summary"`
+	Status    models.ActionStatus `json:"status"`
+	Path      *string             `json:"path"`
+	Undoable  bool                `json:"undoable"`
+	Error     *string             `json:"error"`
+	CreatedAt time.Time           `json:"created_at"`
+}
+
+type Link struct {
+	UserID   uuid.UUID `json:"user_id"`
+	Name     string    `json:"name"`
+	Touches  int64     `json:"touches"`
+	LastAt   time.Time `json:"last_at"`
+	Score    float64   `json:"score"`
+	Strength string    `json:"strength"`
 }
 
 func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) (Extras, error) {
@@ -100,6 +124,13 @@ func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		}
 	}
 
+	if extras.Suggestions, err = suggestionsFor(ctx, tenant, entity, id); err != nil {
+		return extras, err
+	}
+	if extras.Links, err = Strongest(ctx, tenant, entity, id); err != nil {
+		return extras, err
+	}
+
 	extras.History, err = model.Query[models.RecordEvent]().
 		With("actor", "changes").
 		WhereEq("workspace_id", tenant.WorkspaceID).
@@ -111,6 +142,93 @@ func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		Get(ctx)
 
 	return extras, err
+}
+
+func suggestionsFor(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) ([]Suggestion, error) {
+	about, err := json.Marshal(map[string]string{"id": id.String(), "entity": string(entity)})
+	if err != nil {
+		return nil, err
+	}
+	keyed, err := json.Marshal(map[string]string{entity.Column(): id.String()})
+	if err != nil {
+		return nil, err
+	}
+
+	rows, err := model.Query[models.AgentAction]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("requester_id", tenant.UserID).
+		WhereEq("status", models.ActionProposed).
+		WhereRaw("((entity = ? AND record_id = ?) OR arguments @> ?::jsonb OR arguments @> ?::jsonb)", entity, id, string(about), string(keyed)).
+		OrderByDesc("created_at").
+		OrderByDesc("id").
+		Limit(20).
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	listed := make([]Suggestion, 0, len(rows))
+	for _, row := range rows {
+		listed = append(listed, Suggestion{ID: row.ID, Tool: row.Tool, Summary: row.Summary, Status: row.Status, Error: row.Error, CreatedAt: row.CreatedAt})
+	}
+
+	return listed, nil
+}
+
+func Strongest(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) ([]Link, error) {
+	var touching string
+	switch entity {
+	case models.EntityContact:
+		touching = "contact_id = ?"
+	case models.EntityDeal:
+		touching = "deal_id = ?"
+	case models.EntityOrganization:
+		touching = "(organization_id = ? OR contact_id IN (SELECT c.id FROM contacts c WHERE c.workspace_id = x.workspace_id AND c.organization_id = ?))"
+	default:
+		return []Link{}, nil
+	}
+	args := func() []any {
+		if entity == models.EntityOrganization {
+			return []any{id, id}
+		}
+		return []any{id}
+	}
+
+	since := date.Now(ctx).AddDate(0, 0, -180)
+	query := `SELECT u.id AS user_id, u.name, count(*)::bigint AS touches, max(t.at) AS last_at,
+            sum(exp(-extract(epoch FROM (? - t.at)) / 86400 / 30))::float8 AS score
+        FROM (
+            SELECT x.user_id AS who, x.sent_at AS at FROM messages x
+            WHERE x.workspace_id = ? AND x.deleted_at IS NULL AND x.user_id IS NOT NULL AND x.sent_at >= ? AND ` + touching + `
+            UNION ALL
+            SELECT coalesce(x.assignee_id, x.creator_id), coalesce(x.completed_at, x.due_at, x.created_at) FROM activities x
+            WHERE x.workspace_id = ? AND x.deleted_at IS NULL AND x.kind IN ('call', 'meeting', 'email', 'note')
+              AND coalesce(x.completed_at, x.due_at, x.created_at) BETWEEN ? AND ? AND ` + touching + `
+        ) t JOIN users u ON u.id = t.who
+        GROUP BY u.id, u.name ORDER BY score DESC, u.id LIMIT 3`
+
+	now := date.Now(ctx)
+	values := []any{now, tenant.WorkspaceID, since}
+	values = append(values, args()...)
+	values = append(values, tenant.WorkspaceID, since, now)
+	values = append(values, args()...)
+
+	links, err := db.Select[Link](ctx, query, values...)
+	if err != nil {
+		return nil, err
+	}
+	for index := range links {
+		switch score := links[index].Score; {
+		case score >= 3:
+			links[index].Strength = "strong"
+		case score >= 1:
+			links[index].Strength = "steady"
+		default:
+			links[index].Strength = "faint"
+		}
+	}
+
+	return links, nil
 }
 
 func Tags(ctx context.Context, tenant tenancy.Tenant) ([]models.Tag, error) {

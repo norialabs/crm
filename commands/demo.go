@@ -424,6 +424,7 @@ func demoAutomations(ctx context.Context, workspaceID uuid.UUID, owner models.Us
 	}
 
 	agents := []models.Agent{
+		{Kind: models.AgentCapture, Name: "Capture", Cadence: models.CadenceDaily, Enabled: true, OwnerID: &owner.ID},
 		{Kind: models.AgentBrief, Name: "Morning brief", Cadence: models.CadenceWeekdays, RunHour: 7, Enabled: true},
 		{Kind: models.AgentHygiene, Name: "Data hygiene", Cadence: models.CadenceDaily, RunHour: 2, Enabled: true, OwnerID: &owner.ID},
 	}

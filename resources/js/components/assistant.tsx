@@ -231,18 +231,22 @@ function Suggestions({
     );
 }
 
+const audioTypes = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'webm', 'mp4'];
+
 function NotesForm({ entity, id, onDone }: { entity: Entity; id: string; onDone: () => void }) {
     const { errors } = useShared();
     const [transcript, setTranscript] = useState('');
     const [file, setFile] = useState<File | null>(null);
     const [busy, setBusy] = useState(false);
+    const audio = file ? audioTypes.includes(file.name.split('.').pop()?.toLowerCase() ?? '') : false;
 
     return (
         <form
             className="space-y-3"
             onSubmit={(event) => {
                 event.preventDefault();
-                router.post(`/records/${entity}/${id}/ai/notes`, file ? { file } : { transcript }, {
+                const target = audio ? `/records/${entity}/${id}/ai/recording` : `/records/${entity}/${id}/ai/notes`;
+                router.post(target, file ? { file } : { transcript }, {
                     forceFormData: !!file,
                     preserveScroll: true,
                     onStart: () => setBusy(true),
@@ -254,7 +258,7 @@ function NotesForm({ entity, id, onDone }: { entity: Entity; id: string; onDone:
             <Field
                 label="Transcript"
                 error={errors.transcript ?? errors.ai}
-                hint="Paste a call or meeting transcript, or attach a .txt, .vtt or .srt file."
+                hint="Paste a transcript, or attach a .txt, .vtt or .srt file, or a call recording up to 20 MB to transcribe."
             >
                 <Textarea
                     placeholder="Paste the call or meeting transcript"
@@ -265,14 +269,14 @@ function NotesForm({ entity, id, onDone }: { entity: Entity; id: string; onDone:
             </Field>
             <input
                 type="file"
-                accept=".txt,.vtt,.srt,.md"
+                accept=".txt,.vtt,.srt,.md,.mp3,.wav,.m4a,.aac,.ogg,.flac,.webm,.mp4"
                 onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                 className="text-sm"
             />
             {errors.file && <p className="text-xs text-destructive">{errors.file}</p>}
             <div className="flex justify-end">
                 <Button type="submit" tone="primary" loading={busy} disabled={!transcript.trim() && !file}>
-                    Write notes
+                    {audio ? 'Transcribe and write notes' : 'Write notes'}
                 </Button>
             </div>
         </form>

@@ -44,6 +44,8 @@ var routerModels = []map[string]any{
 	{"id": "anthropic/claude-haiku-5.5", "name": "Anthropic: Claude Haiku 5.5", "pricing": map[string]string{"prompt": "0.0000001", "completion": "0.0000005"}},
 	{"id": "deepseek/deepseek-v3.2", "name": "DeepSeek: DeepSeek V3.2", "pricing": map[string]string{"prompt": "0.00000001", "completion": "0.0000001"}},
 	{"id": "openai/gpt-5-nano", "name": "OpenAI: GPT-5 Nano", "pricing": map[string]string{"prompt": "0.000000005", "completion": "0.00000004"}},
+	{"id": "google/gemini-3.7-flash", "name": "Google: Gemini 3.7 Flash", "pricing": map[string]string{"prompt": "0.00001", "completion": "0.00004"},
+		"architecture": map[string]any{"input_modalities": []string{"text", "audio"}}},
 }
 
 func (f *fakeRouter) reply(content string, calls ...map[string]any) map[string]any {
@@ -381,7 +383,7 @@ func TestTheCheapestOfferedModelLeadsAndAManagerCanPickAnother(t *testing.T) {
 	settings := tests.Path(workspace, "/settings")
 
 	client.ActingAs(&owner).Get(settings).AssertInertiaMatches(func(props *webtest.JSON) {
-		props.Count("ai.models", 4).
+		props.Count("ai.models", 5).
 			Equals("ai.models.0.id", cheapest).
 			Equals("ai.models.1.id", "anthropic/claude-haiku-5.5").
 			Equals("ai.models.3.id", "anthropic/claude-sonnet-5.5").
@@ -716,7 +718,7 @@ func TestAManagerSetsUpAnAgentThatWorksAsItsOwner(t *testing.T) {
 		t.Errorf("reports = %+v, want one pointing at suggestions", reports)
 	}
 	client.ActingAs(&owner).Get(page).AssertOK().AssertInertia("agents/Index").AssertInertiaMatches(func(props *webtest.JSON) {
-		props.Count("agents", 1).Count("runs", 1).Count("available", 3)
+		props.Count("agents", 1).Count("runs", 1).Count("available", 4)
 	})
 
 	client.ActingAs(&owner).From(page).Delete(tests.Path(workspace, "/agents/"+created.ID.String())).AssertRedirect(page)
@@ -1124,5 +1126,168 @@ func TestTheFollowUpWriterReadsRepliesAndActsOnThem(t *testing.T) {
 	}
 	if review := fmt.Sprint(fake.requests[len(fake.requests)-1]["messages"]); !strings.Contains(review, "send me the pricing") {
 		t.Errorf("the review must read the reply: %s", review)
+	}
+}
+
+func wavClip() []byte {
+	samples := make([]byte, 800)
+	header := []byte("RIFF")
+	header = append(header, le32(uint32(36+len(samples)))...)
+	header = append(header, []byte("WAVEfmt ")...)
+	header = append(header, le32(16)...)
+	header = append(header, 1, 0, 1, 0)
+	header = append(header, le32(8000)...)
+	header = append(header, le32(8000)...)
+	header = append(header, 1, 0, 8, 0)
+	header = append(header, []byte("data")...)
+	header = append(header, le32(uint32(len(samples)))...)
+
+	return append(header, samples...)
+}
+
+func le32(value uint32) []byte {
+	return []byte{byte(value), byte(value >> 8), byte(value >> 16), byte(value >> 24)}
+}
+
+func enableCapture(t *testing.T, client *laraveltest.Client, owner models.User, workspace models.Workspace) {
+	t.Helper()
+	page := tests.Path(workspace, "/settings/agents")
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/agents"), map[string]any{
+		"kind": "capture", "name": "Capture", "owner_id": owner.ID, "cadence": "daily", "enabled": true,
+	}).AssertRedirect(page)
+}
+
+func TestCaptureTurnsAMessageIntoSuggestedChanges(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	secret := reachSecret(t, client, workspace)
+	enableCapture(t, client, owner, workspace)
+
+	deliver := func(id, from, text string) {
+		payload, _ := json.Marshal(map[string]any{
+			"id": "evt_" + id, "type": "message.received", "created_at": client.Now(),
+			"data": map[string]any{"id": id, "channel": "whatsapp", "direction": "inbound", "from": from, "text": text},
+		})
+		timestamp := fmt.Sprint(client.Now().Unix())
+		client.WithHeader("Reach-Signature", "t="+timestamp+",v1="+jobs.Sign(secret, timestamp, string(payload))).
+			PostBody("/hooks/reach/"+workspace.ID.String(), "application/json", payload).AssertNoContent()
+	}
+
+	fake.replies = []any{
+		fake.text(map[string]any{"intent": "buying", "sentiment": "positive", "summary": "Wants a quote."}),
+		fake.reply("",
+			fake.call("call_1", "create_deal", map[string]any{"title": "20 receipt printers for Kilimo"}),
+			fake.call("call_2", "create_task", map[string]any{"subject": "Call Wanjiku about the printers", "due": "2026-12-11T10:00"}),
+		),
+		fake.reply("Proposed a deal and a call."),
+	}
+	deliver("cap-1", "+254711000501", "Hi, Wanjiku from Kilimo here. Please send a quote for 20 receipt printers, and call me on Friday.")
+
+	if len(fake.requests) != 3 {
+		t.Fatalf("made %d requests, want triage then a capture conversation", len(fake.requests))
+	}
+	if prompt := fmt.Sprint(fake.requests[1]["messages"]); !strings.Contains(prompt, "20 receipt printers") || !strings.Contains(prompt, "keep the CRM up to date") {
+		t.Errorf("capture must read the message: %s", prompt)
+	}
+	if tools := fmt.Sprint(fake.requests[1]["tools"]); strings.Contains(tools, "send_message") || strings.Contains(tools, "send_quote") {
+		t.Error("capture never offers tools that reach customers")
+	}
+	capture := agentNamed(t, client, workspace, models.AgentCapture)
+	proposed := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AgentAction, error) {
+		return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).OrderBy("tool").Get(ctx)
+	})
+	if len(proposed) != 2 || proposed[0].Tool != "create_deal" || proposed[0].AgentID == nil || *proposed[0].AgentID != capture.ID || proposed[0].Status != models.ActionProposed {
+		t.Fatalf("proposals = %+v", proposed)
+	}
+	if runs := agentRuns(t, client, workspace, capture); len(runs) != 1 || runs[0].Proposed != 2 {
+		t.Errorf("runs = %+v", runs)
+	}
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/suggestions")).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("actions", 2).Equals("suggestions", float64(2))
+	})
+
+	fake.replies = []any{fake.text(map[string]any{"intent": "other", "sentiment": "neutral", "summary": "An automated notice."})}
+	deliver("cap-2", "+254711000502", "ok")
+	if len(fake.requests) != 4 {
+		t.Errorf("a two-letter message is not worth a capture: %d requests", len(fake.requests))
+	}
+}
+
+func TestCaptureReadsNotesPeopleLogAndRecordPagesShowWhatWaits(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	enableCapture(t, client, owner, workspace)
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
+	page := tests.Path(workspace, "/deals/"+deal.ID.String())
+
+	fake.replies = []any{
+		fake.reply("", fake.call("call_1", "update_deal", map[string]any{"deal_id": deal.ID.String(), "expected_close_on": "2027-01-31"})),
+		fake.reply("Proposed moving the close date."),
+	}
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/activities"), map[string]any{
+		"kind": "note", "subject": "Spoke to their CFO", "body": "They will sign at the end of January once the budget is approved.", "deal_id": deal.ID,
+	}).AssertRedirect(page)
+
+	if prompt := fmt.Sprint(fake.requests[0]["messages"]); !strings.Contains(prompt, "sign at the end of January") || !strings.Contains(prompt, "Fleet tracking") {
+		t.Fatalf("capture must read the note with what the CRM knows about the deal: %s", prompt)
+	}
+	client.ActingAs(&owner).Get(page).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("extras.suggestions", 1).Equals("extras.suggestions.0.tool", "update_deal").
+			Count("extras.links", 1).Equals("extras.links.0.name", owner.Name)
+	})
+
+	colleague := tests.MemberOf(t, client, workspace, models.RoleAdmin)
+	client.ActingAs(&colleague).Get(page).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("extras.suggestions", 0)
+	})
+}
+
+func TestARecordingAndAVoiceNoteAreTranscribed(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
+	page := tests.Path(workspace, "/deals/"+deal.ID.String())
+
+	fake.replies = []any{
+		fake.reply("Speaker 1: We can sign once legal reviews it. Speaker 2: I will send the contract on Monday."),
+		fake.text(map[string]any{"summary": "Legal reviews, then they sign.", "action_items": []any{map[string]any{"subject": "Send the contract", "due_in_days": 3, "why": "Promised"}}, "value": "", "close_date": ""}),
+	}
+	client.ActingAs(&owner).From(page).Upload(tests.Path(workspace, "/records/deal/"+deal.ID.String()+"/ai/recording"), nil, webtest.File{
+		Field: "file", Name: "call.txt", Content: []byte("not audio"),
+	}).AssertInvalid("file")
+	client.ActingAs(&owner).From(page).Upload(tests.Path(workspace, "/records/deal/"+deal.ID.String()+"/ai/recording"), nil, webtest.File{
+		Field: "file", Name: "call.wav", Content: wavClip(),
+	}).AssertRedirect(page)
+
+	heard := fake.requests[0]
+	if route := fmt.Sprint(heard["models"]); route != "[google/gemini-3.7-flash]" {
+		t.Errorf("only models that listen may hear a recording: %s", route)
+	}
+	if body := fmt.Sprint(heard["messages"]); !strings.Contains(body, "input_audio") || !strings.Contains(body, "format:wav") {
+		t.Errorf("the recording must go as audio: %.300s", body)
+	}
+	calls := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("kind", models.ActivityCall).Get(ctx)
+	})
+	if len(calls) != 1 || calls[0].Subject != "Call recording" || calls[0].Body == nil || !strings.Contains(*calls[0].Body, "send the contract on Monday") || !strings.Contains(*calls[0].Body, "Legal reviews") {
+		t.Fatalf("calls = %+v", calls)
+	}
+
+	fake.replies = []any{fake.reply("Met Baraka at the expo, they want 40 units, call back Friday.")}
+	voice := "0193f2b0-0000-7000-8000-000000000001"
+	for range 2 {
+		client.ActingAs(&owner).Upload(tests.Path(workspace, "/captures/voice"), url.Values{"id": {voice}}, webtest.File{
+			Field: "file", Name: "note.wav", Content: wavClip(),
+		}).AssertOK().AssertJSONPath("saved.0", voice)
+		fake.replies = []any{fake.reply("Met Baraka at the expo, they want 40 units, call back Friday.")}
+	}
+	notes := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("kind", models.ActivityNote).Get(ctx)
+	})
+	if len(notes) != 1 || notes[0].Subject != "Voice note" || notes[0].Body == nil || !strings.Contains(*notes[0].Body, "40 units") {
+		t.Errorf("a voice note is saved once as a note: %+v", notes)
 	}
 }

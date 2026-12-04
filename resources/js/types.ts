@@ -50,6 +50,7 @@ export interface SharedProps {
     currencies: Record<string, Currency>;
     seats: Seat[];
     unread?: number;
+    suggestions?: number;
     errors: Record<string, string>;
     [key: string]: unknown;
 }
@@ -378,6 +379,16 @@ export interface Extras {
     messages: Message[];
     summary: Insight | null;
     health: Insight | null;
+    suggestions: AgentAction[];
+    links: RecordLink[];
+}
+
+export interface RecordLink {
+    user_id: Uuid;
+    name: string;
+    touches: number;
+    last_at: Instant;
+    strength: 'strong' | 'steady' | 'faint';
 }
 
 export interface Insight {

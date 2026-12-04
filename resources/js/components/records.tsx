@@ -59,12 +59,13 @@ import {
     type MaybeAction,
 } from '@/components/ui';
 import { ActivityItem, Composer, NextUp, type Links } from '@/components/activity';
-import { AssistantPanel } from '@/components/assistant';
+import { ActionCard, AssistantPanel } from '@/components/assistant';
 import { MessageComposer, MessageItem } from '@/components/messages';
 import { ago, currencySymbol, dateTime, fullName, money } from '@/lib/format';
 import { useShared, useTenant } from '@/layouts';
 import type {
     Activity,
+    AgentAction,
     Choice,
     Contact,
     Deal,
@@ -76,6 +77,7 @@ import type {
     Lookups,
     Message,
     RecordEvent,
+    RecordLink,
     SavedView,
     SearchHit,
     Tag,
@@ -159,12 +161,14 @@ export function RecordPage({
         <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] 2xl:grid-cols-[23rem_minmax(0,1fr)]">
             <aside className="min-w-0 space-y-4 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:[scrollbar-width:thin]">
                 {side}
+                <KnownBy links={extras.links} />
                 <DetailsPanel entity={entity} id={id} fields={extras.fields} />
                 <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />
                 <FilesPanel entity={entity} id={id} attachments={extras.attachments} />
             </aside>
             <div className="min-w-0 space-y-4">
                 <RecordComposer entity={entity} id={id} links={links} members={lookups.members} phone={phone} />
+                <RecordSuggestions suggestions={extras.suggestions} />
                 <NextUp activities={activities} />
                 {main}
                 <AssistantPanel entity={entity} id={id} summary={extras.summary} health={extras.health} />
@@ -178,6 +182,61 @@ export function RecordPage({
                 />
             </div>
         </div>
+    );
+}
+
+function RecordSuggestions({ suggestions }: { suggestions: AgentAction[] }) {
+    const [listed, setListed] = useState(suggestions);
+    useEffect(() => setListed(suggestions), [suggestions]);
+    if (listed.length === 0) return null;
+
+    return (
+        <Panel
+            title={
+                <span className="flex items-center gap-1.5">
+                    <Sparkles className="size-3.5 text-primary" /> Suggested from recent activity
+                </span>
+            }
+            note={`${listed.filter((action) => action.status === 'proposed').length} waiting`}
+        >
+            <div className="space-y-2">
+                {listed.map((action) => (
+                    <ActionCard
+                        key={action.id}
+                        action={action}
+                        onChange={(next) =>
+                            setListed((current) => current.map((entry) => (entry.id === next.id ? next : entry)))
+                        }
+                    />
+                ))}
+            </div>
+        </Panel>
+    );
+}
+
+const strengthTones: Record<RecordLink['strength'], 'success' | 'primary' | 'neutral'> = {
+    strong: 'success',
+    steady: 'primary',
+    faint: 'neutral',
+};
+
+function KnownBy({ links }: { links: RecordLink[] }) {
+    if (links.length === 0) return null;
+
+    return (
+        <Panel title="Who knows them" note="Last 6 months">
+            <ul className="space-y-2">
+                {links.map((link) => (
+                    <li key={link.user_id} className="flex items-center gap-2 text-sm">
+                        <span className="min-w-0 flex-1 truncate">{link.name}</span>
+                        <span className="figure text-[11px] text-muted-foreground">
+                            {link.touches} {link.touches === 1 ? 'touch' : 'touches'}, last {ago(link.last_at)}
+                        </span>
+                        <Badge tone={strengthTones[link.strength]}>{link.strength}</Badge>
+                    </li>
+                ))}
+            </ul>
+        </Panel>
     );
 }
 

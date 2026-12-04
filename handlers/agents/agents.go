@@ -119,6 +119,7 @@ var builtIns = map[models.AgentKind]struct {
 	cadence       models.Cadence
 	hour          int16
 }{
+	models.AgentCapture:  {"Capture", "Reads every new email, WhatsApp, SMS, meeting and note, and suggests the contacts, deals, tasks and updates they imply.", models.CadenceDaily, 0},
 	models.AgentBrief:    {"Morning brief", "Each person's ranked list for the day, and a brief before each meeting.", models.CadenceWeekdays, 7},
 	models.AgentHygiene:  {"Data hygiene", "Finds duplicates, organizations to fill in from their websites, and deals nobody has touched.", models.CadenceDaily, 2},
 	models.AgentFollowUp: {"Follow-up writer", "Writes the sequence steps marked for the assistant, per contact, and stops a sequence when someone replies.", models.CadenceDaily, 0},
@@ -362,8 +363,8 @@ func StoreRun(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if found.Kind == models.AgentFollowUp {
-		return web.Fail(lookups.Invalid("agent", "The follow-up writer works as sequences advance; it has nothing to run on its own."))
+	if !found.Kind.Scheduled() {
+		return web.Fail(lookups.Invalid("agent", found.Name+" works as things happen; it has nothing to run on its own."))
 	}
 	if _, err := queue.Dispatch(r, agent.RunJob{WorkspaceID: tenant.WorkspaceID, AgentID: found.ID}); err != nil {
 		return web.Fail(err)
@@ -384,7 +385,7 @@ func agentValues(ctx context.Context, tenant tenancy.Tenant, form AgentForm) (db
 			return nil, err
 		}
 	}
-	if form.Kind == models.AgentHygiene && form.OwnerID == nil {
+	if (form.Kind == models.AgentHygiene || form.Kind == models.AgentCapture) && form.OwnerID == nil {
 		return nil, lookups.Invalid("owner_id", "Pick who the agent works for; its suggestions wait for them.")
 	}
 

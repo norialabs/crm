@@ -22,6 +22,7 @@ import (
 	"app/ai"
 	engine "app/automations"
 	"app/events"
+	"app/handlers/activities"
 	"app/handlers/deals"
 	"app/handlers/lookups"
 	"app/models"
@@ -190,6 +191,105 @@ func Notes(r *web.Request) *web.Response {
 	inertia.Flash(r, "toast", "Notes saved to the timeline.")
 
 	return web.Back()
+}
+
+type Recording struct {
+	File *web.Upload `json:"file"`
+	ID   string      `json:"id"`
+}
+
+func (f *Recording) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.File, rule.Required, rule.Extensions(ai.AudioFormats...), rule.Max(20480)),
+		rule.Field(&f.ID, rule.UUID),
+	)
+}
+
+func StoreRecording(r *web.Request) *web.Response {
+	tenant, entity, id, err := subject(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[Recording]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	transcript, err := listen(r, tenant, form.File)
+	if err != nil {
+		return web.Fail(Explain(err))
+	}
+	notes, err := ai.MeetingNotes(r, tenant, entity, id, transcript)
+	if err != nil {
+		return web.Fail(Explain(err))
+	}
+
+	body := notes.Summary
+	if len(notes.ActionItems) > 0 {
+		body += "\n\nFollow-ups:"
+		for _, item := range notes.ActionItems {
+			body += "\n- " + item.Subject
+		}
+	}
+	body += "\n\nTranscript:\n" + transcript
+
+	err = tenancy.Run(r, tenant.WorkspaceID, func(ctx context.Context) error {
+		link := models.LinkTo(entity, id)
+		now := date.Now(ctx)
+		activity := models.Activity{
+			WorkspaceID: tenant.WorkspaceID, Kind: models.ActivityCall, Subject: "Call recording",
+			Body: &body, CompletedAt: &now, CreatorID: tenant.UserID,
+			DealID: link.DealID, OrganizationID: link.OrganizationID, ContactID: link.ContactID, PartnerID: link.PartnerID,
+		}
+		return model.Create(ctx, &activity)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "ai_notes", noteResult{ActionItems: notes.ActionItems, Value: notes.Value, CloseDate: notes.CloseDate})
+	inertia.Flash(r, "toast", "Recording transcribed and saved to the timeline.")
+
+	return web.Back()
+}
+
+func StoreVoiceNote(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[Recording]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if form.ID == "" {
+		return web.Fail(lookups.Invalid("id", "Send the voice note's id."))
+	}
+
+	transcript, err := listen(r, tenant, form.File)
+	if err != nil {
+		return web.Fail(Explain(err))
+	}
+	if err := activities.SaveCapture(r, tenant, activities.Captured{ID: form.ID, Kind: models.ActivityNote, Text: "Voice note\n" + transcript}); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"saved": []string{form.ID}, "transcript": transcript})
+}
+
+func listen(ctx context.Context, tenant tenancy.Tenant, upload *web.Upload) (string, error) {
+	file, err := upload.Open()
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	audio, err := io.ReadAll(io.LimitReader(file, 21<<20))
+	if err != nil {
+		return "", err
+	}
+	format := upload.Extension()
+
+	return ai.Transcribe(ctx, tenant.WorkspaceID, &tenant.UserID, audio, format)
 }
 
 func Enrich(r *web.Request) *web.Response {
@@ -505,6 +605,8 @@ func Explain(err error) error {
 		return lookups.Invalid("ai", "An admin needs to turn on AI features in settings first.")
 	case errors.Is(err, ai.ErrRefused):
 		return lookups.Invalid("ai", "The assistant declined this one.")
+	case errors.Is(err, ai.ErrNoListener):
+		return lookups.Invalid("ai", "None of the offered models can listen to recordings right now.")
 	case errors.Is(err, ai.ErrOverBudget):
 		return lookups.Invalid("ai", "This month's AI budget is spent. A manager can raise it in settings.")
 	}

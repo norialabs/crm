@@ -147,15 +147,16 @@ tools the REST API and MCP use, run inside `tenancy.Run` as the person it acts f
 
 ### 3. Capture without typing
 
-Every synced email, WhatsApp, SMS, meeting and call note is read once and turned into proposed
-changes: new contacts and organizations from signatures, a deal when someone asks for a price,
-tasks from promises ("I'll send it Thursday"), next step and expected close updated, and fields
-filled. They queue on the record and in a Suggestions list to accept, edit or dismiss, or apply on
-their own where the workspace allows. Voice notes from the phone (quick capture) and uploaded call
-recordings are transcribed and go through the same path.
+Done: the Capture agent (Settings, Agents) reads every new email, WhatsApp, SMS, synced meeting and
+note a person logs, skipping what the AI or automations made, spam, automated senders and anything
+under 20 characters, and proposes the contacts, organizations, deals, tasks and updates it implies
+through the same tools, never ones that reach customers. Proposals wait on Suggestions (with a count
+in the sidebar) and on the record they concern. A call recording attached to a record is transcribed
+by the cheapest offered model that takes audio (Gemini 3.7, 3.8 or 4.x), summarized and saved as a
+call; quick capture records voice notes the same way when online. Record pages show who in the
+workspace knows the person, organization or deal best, from six months of messages and activity.
 
-Relationship strength comes from the same data: who in the workspace talks to each contact and
-organization, how often and how recently, shown as the strongest link on the record.
+Not yet tried against the real service: OpenRouter's audio input with browser `webm` recordings.
 
 ### 4. Setup and imports by AI
 

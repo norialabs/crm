@@ -185,7 +185,8 @@ export function useTenant() {
 }
 
 export function AppLayout({ children }: { children: ReactNode }) {
-    const { tenant, seats, unread } = useShared();
+    const { tenant, seats, unread, suggestions } = useShared();
+    const counts: Record<string, number> = { '/notifications': unread ?? 0, '/suggestions': suggestions ?? 0 };
     const { url } = usePage();
     if (!tenant) return <>{children}</>;
 
@@ -228,9 +229,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
                                 >
                                     <Icon className="size-4" strokeWidth={1.75} />
                                     {label}
-                                    {path === '/notifications' && (unread ?? 0) > 0 && (
+                                    {(counts[path] ?? 0) > 0 && (
                                         <span className="figure ml-auto rounded-sm bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground">
-                                            {unread}
+                                            {counts[path]}
                                         </span>
                                     )}
                                 </Link>
@@ -293,7 +294,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                     </div>
                 </header>
                 <main className="flex-1 pb-[var(--bottom-inset)]">{children}</main>
-                <MobileNav current={current} partners={tenant.partners} unread={unread ?? 0} />
+                <MobileNav current={current} partners={tenant.partners} unread={unread ?? 0} counts={counts} />
             </div>
             <Toasts />
             <CommandPalette />
@@ -485,7 +486,17 @@ function WorkspaceList({ seats, slug, onPick }: { seats: SharedProps['seats']; s
     );
 }
 
-function MobileNav({ current, partners, unread }: { current: string; partners: boolean; unread: number }) {
+function MobileNav({
+    current,
+    partners,
+    unread,
+    counts,
+}: {
+    current: string;
+    partners: boolean;
+    unread: number;
+    counts: Record<string, number>;
+}) {
     const { auth, tenant, seats } = useShared();
     const [open, setOpen] = useState<'menu' | 'add' | 'workspaces' | null>(null);
     const close = useCallback(() => setOpen(null), []);
@@ -609,9 +620,9 @@ function MobileNav({ current, partners, unread }: { current: string; partners: b
                                             >
                                                 <Icon className="size-5 text-muted-foreground" strokeWidth={1.75} />
                                                 <span className="flex-1">{label}</span>
-                                                {path === '/notifications' && unread > 0 && (
+                                                {(counts[path] ?? 0) > 0 && (
                                                     <span className="figure rounded-full bg-primary px-1.5 text-[11px] leading-5 font-semibold text-primary-foreground">
-                                                        {unread}
+                                                        {counts[path]}
                                                     </span>
                                                 )}
                                             </Link>

@@ -133,6 +133,12 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 	inertia.Share(r, "unread", inertia.Lazy(func(ctx context.Context) (int, error) {
 		return Unread(ctx, user.ID)
 	}))
+	inertia.Share(r, "suggestions", inertia.Lazy(func(ctx context.Context) (int, error) {
+		return RunValue(Without(ctx), workspace.ID, func(ctx context.Context) (int, error) {
+			return model.Query[models.AgentAction]().
+				WhereEq("workspace_id", workspace.ID).WhereEq("requester_id", user.ID).WhereEq("status", models.ActionProposed).Count(ctx)
+		})
+	}))
 
 	scoped := events.As(With(r.Context(), tenant), &user.ID, events.SourceWeb)
 

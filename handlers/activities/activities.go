@@ -872,34 +872,37 @@ func Capture(r *web.Request) *web.Response {
 
 	saved := make([]string, 0, len(batch.Items))
 	for _, item := range batch.Items {
-		exists, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (bool, error) {
-			return model.Query[models.Activity]().
-				WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("source", "capture").WhereEq("external_id", item.ID).Exists(ctx)
-		})
-		if err != nil {
+		if err := SaveCapture(r, tenant, item); err != nil {
 			return web.Fail(err)
 		}
-
-		if !exists {
-			subject, body := splitCapture(item.Text)
-			form := ActivityForm{Kind: item.Kind, Subject: subject, Body: body, DueAt: item.DueAt, captureID: &item.ID}
-			if form.Kind == models.ActivityTask && form.DueAt == nil {
-				zone, err := time.LoadLocation(tenant.Timezone)
-				if err != nil {
-					return web.Fail(err)
-				}
-				local := date.Now(r).In(zone)
-				form.DueAt = &LocalDateTime{wall: time.Date(local.Year(), local.Month(), local.Day(), 23, 59, 0, 0, time.UTC)}
-			}
-			if _, err := Create(r, tenant, form); err != nil {
-				return web.Fail(err)
-			}
-		}
-
 		saved = append(saved, item.ID)
 	}
 
 	return web.JSON(map[string]any{"saved": saved})
+}
+
+func SaveCapture(ctx context.Context, tenant tenancy.Tenant, item Captured) error {
+	exists, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (bool, error) {
+		return model.Query[models.Activity]().
+			WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("source", "capture").WhereEq("external_id", item.ID).Exists(ctx)
+	})
+	if err != nil || exists {
+		return err
+	}
+
+	subject, body := splitCapture(item.Text)
+	form := ActivityForm{Kind: item.Kind, Subject: subject, Body: body, DueAt: item.DueAt, captureID: &item.ID}
+	if form.Kind == models.ActivityTask && form.DueAt == nil {
+		zone, err := time.LoadLocation(tenant.Timezone)
+		if err != nil {
+			return err
+		}
+		local := date.Now(ctx).In(zone)
+		form.DueAt = &LocalDateTime{wall: time.Date(local.Year(), local.Month(), local.Day(), 23, 59, 0, 0, time.UTC)}
+	}
+	_, err = Create(ctx, tenant, form)
+
+	return err
 }
 
 func splitCapture(text string) (string, *string) {

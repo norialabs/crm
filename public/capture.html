@@ -198,6 +198,7 @@
                     >Due <input id="due-at" type="datetime-local" placeholder="Pick a date and time"
                 /></label>
                 <button type="submit">Save</button>
+                <button type="button" class="quiet" id="record">Record a voice note</button>
             </form>
             <section class="queue" id="queue" hidden>
                 <h2>Waiting to sync</h2>
@@ -308,6 +309,62 @@
                     : 'Saved on this device. It syncs when the CRM is reachable.';
                 await refresh();
                 await sync();
+            });
+
+            let recorder = null;
+            $('record').addEventListener('click', async () => {
+                if (recorder) {
+                    recorder.stop();
+                    return;
+                }
+                if (!(await check())) {
+                    $('message').textContent = 'Voice notes need the CRM to be reachable. Type it for now.';
+                    return;
+                }
+                if (!workspace) {
+                    $('message').textContent =
+                        'Open the CRM once while online so captures know which workspace to go to.';
+                    return;
+                }
+                let stream;
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                } catch {
+                    $('message').textContent = 'The microphone is blocked for this page.';
+                    return;
+                }
+                const chunks = [];
+                recorder = new MediaRecorder(stream);
+                recorder.addEventListener('dataavailable', (event) => chunks.push(event.data));
+                recorder.addEventListener('stop', async () => {
+                    stream.getTracks().forEach((track) => track.stop());
+                    const type = recorder.mimeType || 'audio/webm';
+                    recorder = null;
+                    $('record').textContent = 'Record a voice note';
+                    $('message').textContent = 'Transcribing...';
+                    const body = new FormData();
+                    body.append('id', crypto.randomUUID());
+                    body.append('file', new Blob(chunks, { type }), type.includes('mp4') ? 'note.mp4' : 'note.webm');
+                    const response = await fetch('/captures/voice', {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: { Accept: 'application/json', 'X-XSRF-TOKEN': token(), 'X-Workspace': workspace },
+                        body,
+                    }).catch(() => null);
+                    if (!response) $('message').textContent = 'The voice note could not be sent. Try again.';
+                    else if (response.status === 401 || response.status === 419)
+                        $('message').textContent = 'Sign in to the CRM to send voice notes.';
+                    else if (!response.ok) {
+                        const failure = await response.json().catch(() => ({}));
+                        $('message').textContent =
+                            Object.values(failure.errors || {})[0]?.[0] ||
+                            failure.message ||
+                            'The voice note could not be saved.';
+                    } else $('message').textContent = 'Voice note saved to your activities.';
+                });
+                recorder.start();
+                $('record').textContent = 'Stop and save';
+                $('message').textContent = 'Recording. Tap again to stop.';
             });
 
             $('sync').addEventListener('click', sync);

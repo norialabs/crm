@@ -318,9 +318,14 @@ const (
 	AgentBrief    AgentKind = "brief"
 	AgentHygiene  AgentKind = "hygiene"
 	AgentFollowUp AgentKind = "followup"
+	AgentCapture  AgentKind = "capture"
 )
 
-var BuiltInAgents = []AgentKind{AgentBrief, AgentHygiene, AgentFollowUp}
+var BuiltInAgents = []AgentKind{AgentCapture, AgentBrief, AgentHygiene, AgentFollowUp}
+
+func (k AgentKind) Scheduled() bool {
+	return k != AgentFollowUp && k != AgentCapture
+}
 
 type Cadence string
 

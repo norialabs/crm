@@ -127,9 +127,10 @@ func stamp(ctx context.Context, tenant tenancy.Tenant, taken []models.AgentActio
 }
 
 type policy struct {
-	changes bool
-	sends   bool
-	agentID *uuid.UUID
+	changes    bool
+	sends      bool
+	agentID    *uuid.UUID
+	noOutreach bool
 }
 
 func (p policy) allows(effect tools.Effect) bool {
@@ -147,6 +148,9 @@ func toolbox(tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) [
 	available := tools.Catalog(tenant)
 	box := make([]ai.Tool, 0, len(available))
 	for _, entry := range available {
+		if rules.noOutreach && entry.Effect == tools.External {
+			continue
+		}
 		box = append(box, ai.Tool{
 			Name: entry.Name, Description: entry.Description, Parameters: entry.InputSchema,
 			Run: func(ctx context.Context, arguments json.RawMessage) (any, error) {
@@ -511,7 +515,7 @@ func clip(text string, limit int) string {
 	return string(runes[:limit-3]) + "..."
 }
 
-var Jobs = []any{RunJob{}, PrepJob{}, ReplyJob{}}
+var Jobs = []any{RunJob{}, PrepJob{}, ReplyJob{}, CaptureJob{}}
 
 type RunJob struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
@@ -543,7 +547,7 @@ func RunDue(ctx context.Context) error {
 				WhereEq("workspace_id", workspaceID).
 				Scope(models.LiveAgents).
 				WhereEq("enabled", true).
-				WhereNe("kind", models.AgentFollowUp).
+				WhereNotIn("kind", []models.AgentKind{models.AgentFollowUp, models.AgentCapture}).
 				WhereRaw("(next_run_at IS NULL OR next_run_at <= ?)", now).
 				OrderBy("id").
 				Get(ctx)
@@ -595,7 +599,7 @@ func Run(ctx context.Context, workspaceID, agentID uuid.UUID) error {
 		return briefEveryone(ctx, workspace, agent)
 	case models.AgentHygiene:
 		return tidy(ctx, workspace, agent)
-	case models.AgentFollowUp:
+	case models.AgentFollowUp, models.AgentCapture:
 		return nil
 	}
 
@@ -1205,11 +1209,15 @@ func suggestCheckIns(ctx context.Context, tenant tenancy.Tenant, rules policy, t
 }
 
 func followUpAgent(ctx context.Context, workspaceID uuid.UUID) (models.Agent, bool, error) {
+	return builtIn(ctx, workspaceID, models.AgentFollowUp)
+}
+
+func builtIn(ctx context.Context, workspaceID uuid.UUID, kind models.AgentKind) (models.Agent, bool, error) {
 	if ai.Ready(ctx, workspaceID) != nil {
 		return models.Agent{}, false, nil
 	}
 	agent, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.Agent, error) {
-		return model.Query[models.Agent]().WhereEq("workspace_id", workspaceID).WhereEq("kind", models.AgentFollowUp).
+		return model.Query[models.Agent]().WhereEq("workspace_id", workspaceID).WhereEq("kind", kind).
 			WhereEq("enabled", true).Scope(models.LiveAgents).First(ctx)
 	})
 	if db.IsNotFound(err) {
@@ -1463,4 +1471,199 @@ func valueOf(text *string) string {
 	}
 
 	return *text
+}
+
+type CaptureJob struct {
+	WorkspaceID uuid.UUID     `json:"workspace_id"`
+	Entity      models.Entity `json:"entity"`
+	ID          uuid.UUID     `json:"id"`
+}
+
+func (CaptureJob) JobName() string { return "agents.capture" }
+
+func (j CaptureJob) Handle(ctx context.Context) error {
+	return Capture(tenancy.Without(ctx), j.WorkspaceID, j.Entity, j.ID)
+}
+
+var captured = map[string]models.Entity{
+	"message.received": models.EntityMessage,
+	"message.sent":     models.EntityMessage,
+	"activity.created": models.EntityActivity,
+}
+
+func QueueCapture(ctx context.Context, e events.Happened) error {
+	entity, ok := captured[e.Type]
+	if !ok || e.Source == events.SourceAI || e.Source == events.SourceAutomation || e.Source == events.SourceImport {
+		return nil
+	}
+	if _, on, err := builtIn(tenancy.Without(ctx), e.WorkspaceID, models.AgentCapture); err != nil || !on {
+		return err
+	}
+	_, err := queue.Dispatch(ctx, CaptureJob{WorkspaceID: e.WorkspaceID, Entity: entity, ID: e.RecordID})
+
+	return err
+}
+
+var automatedSenders = []string{"noreply", "no-reply", "donotreply", "do-not-reply", "mailer-daemon", "postmaster", "notifications@", "bounce"}
+
+type item struct {
+	text      string
+	actorID   *uuid.UUID
+	entity    models.Entity
+	recordID  *uuid.UUID
+	recordFor string
+}
+
+func Capture(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, id uuid.UUID) error {
+	agent, on, err := builtIn(ctx, workspaceID, models.AgentCapture)
+	if err != nil || !on {
+		return err
+	}
+	fresh, err := cache.Add(ctx, "agents:capture:"+id.String(), true, 24*time.Hour)
+	if err != nil || !fresh {
+		return err
+	}
+	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+
+	found, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (*item, error) {
+		return captureItem(ctx, workspaceID, entity, id)
+	})
+	if err != nil || found == nil {
+		return err
+	}
+	actorID := found.actorID
+	if actorID == nil {
+		actorID = agent.OwnerID
+	}
+	if actorID == nil {
+		return nil
+	}
+	started := date.Now(ctx)
+	tenant, user, err := tenancy.Member(ctx, workspaceID, *actorID)
+	if err != nil && agent.OwnerID != nil && *agent.OwnerID != *actorID {
+		tenant, user, err = tenancy.Member(ctx, workspaceID, *agent.OwnerID)
+	}
+	if err != nil {
+		return nil
+	}
+	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
+
+	known := ""
+	if found.recordID != nil {
+		if brief, err := ai.Brief(acting, tenant, found.entity, *found.recordID); err == nil {
+			known = "\n\nWhat the CRM already holds about " + found.recordFor + ":\n" + brief
+		}
+	}
+
+	var taken []models.AgentAction
+	rules := policy{changes: workspace.AIAppliesChanges && agent.AppliesChanges, agentID: &agent.ID, noOutreach: true}
+	answer, err := ai.Converse(acting, ai.Call{
+		WorkspaceID:         workspaceID,
+		UserID:              &user.ID,
+		Feature:             "capture",
+		Tier:                ai.TierQuick,
+		System:              instructions(acting, tenant, user) + "\n\n" + captureRules + "\n" + agent.Instructions,
+		Prompt:              "The new item:\n" + clip(found.text, 12000) + known,
+		AgentID:             &agent.ID,
+		AgentBudgetMinor:    agent.BudgetMinor,
+		AgentBudgetCurrency: agent.Currency,
+	}, nil, toolbox(tenant, rules, &taken))
+	stamp(acting, tenant, taken, answer.Model)
+	proposed, applied := counted(taken)
+	switch {
+	case errors.Is(err, ai.ErrOverBudget):
+		return finish(ctx, workspace, agent, &user.ID, models.RunSkipped, "", err, proposed, applied, started)
+	case err != nil:
+		return finish(ctx, workspace, agent, &user.ID, models.RunFailed, "", err, proposed, applied, started)
+	case len(taken) == 0:
+		return nil
+	}
+
+	return finish(ctx, workspace, agent, &user.ID, models.RunDone, clip(answer.Text, 2000), nil, proposed, applied, started)
+}
+
+const captureRules = `You keep the CRM up to date from what people write and say, so nobody has to type it in.
+Read the new item and make the changes it clearly implies, with the tools:
+- a person or company that is not in the CRM yet: search first, then create them with what the text or signature says
+- someone asking for a price, a quote or a proposal with no open deal for it: create a deal
+- a promise or next step with a time, such as "I'll send it Thursday" or "call me next week": create a task on the right record
+- a new expected close date, value or decision: update the deal
+- a new job title, phone or email: update the contact
+Act only on what the item says plainly, and never invent details. Do not repeat what the CRM already holds.
+Finish with one line on what you changed or proposed. When nothing needs changing, reply exactly: nothing.`
+
+func captureItem(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, id uuid.UUID) (*item, error) {
+	if entity == models.EntityMessage {
+		message, err := model.Query[models.Message]().WhereEq("workspace_id", workspaceID).WhereEq("id", id).First(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if message.AIIntent != nil && *message.AIIntent == "spam" {
+			return nil, nil
+		}
+		from := strings.ToLower(valueOf(message.FromAddress))
+		for _, automated := range automatedSenders {
+			if strings.Contains(from, automated) {
+				return nil, nil
+			}
+		}
+
+		direction := "They wrote"
+		if message.Direction == "outbound" {
+			direction = "We wrote"
+		}
+		text := fmt.Sprintf("%s, by %s on %s", direction, message.Channel, message.SentAt.Format("2 Jan 2006 15:04"))
+		if message.FromName != nil || message.FromAddress != nil {
+			text += fmt.Sprintf(", from %s <%s>", valueOf(message.FromName), valueOf(message.FromAddress))
+		}
+		if message.Subject != nil {
+			text += "\nSubject: " + *message.Subject
+		}
+		written := strings.TrimSpace(valueOf(message.Subject) + " " + cmp.Or(valueOf(message.BodyText), valueOf(message.Snippet)))
+		if len([]rune(written)) < 20 {
+			return nil, nil
+		}
+		text += "\n\n" + cmp.Or(valueOf(message.BodyText), valueOf(message.Snippet))
+
+		found := &item{text: text, actorID: message.UserID}
+		switch {
+		case message.DealID != nil:
+			found.entity, found.recordID, found.recordFor = models.EntityDeal, message.DealID, "the deal"
+		case message.ContactID != nil:
+			found.entity, found.recordID, found.recordFor = models.EntityContact, message.ContactID, "the contact"
+		}
+		if found.actorID == nil && message.ContactID != nil {
+			contact, err := model.Query[models.Contact]().WhereEq("workspace_id", workspaceID).WhereEq("id", *message.ContactID).First(ctx)
+			if err == nil {
+				found.actorID = contact.OwnerID
+			}
+		}
+		return found, nil
+	}
+
+	activity, err := model.Query[models.Activity]().WhereEq("workspace_id", workspaceID).WhereEq("id", id).WhereNull("deleted_at").First(ctx)
+	if db.IsNotFound(err) || err == nil && activity.Kind == models.ActivityTask {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if len([]rune(strings.TrimSpace(activity.Subject+" "+valueOf(activity.Body)))) < 20 {
+		return nil, nil
+	}
+	creator := activity.CreatorID
+	text := fmt.Sprintf("A %s logged in the CRM: %s", activity.Kind, activity.Subject)
+	if activity.Body != nil {
+		text += "\n\n" + *activity.Body
+	}
+	found := &item{text: text, actorID: &creator}
+	if record, recordID := meetingRecord(activity); recordID != nil {
+		found.entity, found.recordID, found.recordFor = record, recordID, "the "+string(record)
+	}
+
+	return found, nil
 }
