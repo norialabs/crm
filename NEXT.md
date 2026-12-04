@@ -195,9 +195,12 @@ record parents. Still to add: tasks and notes logged on a custom record, imports
 
 ### 7. Reports you ask for, and a report builder
 
-A report is a typed spec (object, filters, group by, measure, period, chart), never raw SQL, run
-inside the workspace scope. People build one by hand or by asking ("win rate by owner this
-quarter"), save it, and pin it to dashboards of their own. Ask answers with the same charts.
+Done: Reports (sidebar, Sales) builds a report from a typed spec (`reports/`): deals, contacts,
+organizations, activities or messages; counted, totalled, averaged, weighted or as a win rate; split
+by stage, pipeline, person, status, month, week, organization and more; over a period and date, as
+bars, columns, one figure or a table. Queries come only from whitelisted pieces and run as the
+viewer, so visibility rules hold. With AI on, a question becomes the spec. Reports save, share with
+the workspace on request, and pin to the person's own dashboard; Ask and agents use `run_report`.
 
 ### 8. Lead capture and routing
 

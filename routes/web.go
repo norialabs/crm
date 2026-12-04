@@ -35,6 +35,7 @@ import (
 	"app/handlers/products"
 	"app/handlers/quotes"
 	"app/handlers/records"
+	"app/handlers/reports"
 	"app/handlers/workspaces"
 	"app/models"
 	"app/tenancy"
@@ -252,6 +253,13 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/object-types", objects.StoreType)
 	route.Put("/object-types/{type}", objects.UpdateType)
 	route.Delete("/object-types/{type}", objects.DestroyType)
+	route.Get("/reports", reports.Index)
+	route.Post("/reports", reports.Store)
+	route.Post("/reports/preview", reports.Preview)
+	route.Post("/reports/plan", reports.Plan).Timeout(2 * time.Minute)
+	route.Get("/reports/{report}", reports.Show)
+	route.Put("/reports/{report}", reports.Update)
+	route.Delete("/reports/{report}", reports.Destroy)
 	route.Get("/objects", objects.Index)
 	route.Post("/objects", objects.Store)
 	route.Get("/objects/{object}", objects.Show)

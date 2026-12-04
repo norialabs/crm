@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/forecast"
+	"app/handlers/reports"
 	"app/models"
 	"app/tenancy"
 )
@@ -350,6 +351,9 @@ func Show(r *web.Request) *web.Response {
 		}, nil
 	})
 	if err != nil {
+		return web.Fail(err)
+	}
+	if props["reports"], err = reports.PinnedFor(r, tenant); err != nil {
 		return web.Fail(err)
 	}
 

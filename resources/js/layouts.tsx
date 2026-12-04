@@ -5,6 +5,7 @@ import {
     Boxes,
     Building2,
     CalendarClock,
+    ChartColumn,
     ArrowLeftRight,
     Check,
     CheckCheck,
@@ -60,6 +61,7 @@ const navigation = [
         items: [
             { label: 'Deals', path: '/deals', icon: KanbanSquare },
             { label: 'Forecast', path: '/forecast', icon: Target },
+            { label: 'Reports', path: '/reports', icon: ChartColumn },
             { label: 'Products', path: '/products', icon: Package },
         ],
     },

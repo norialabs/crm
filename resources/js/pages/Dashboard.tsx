@@ -3,13 +3,21 @@ import { Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { TaskRow } from '@/components/activity';
 import { HealthBadge } from '@/components/assistant';
-import { MonthBars, type MonthPoint, StageBars, type StagePoint } from '@/components/charts';
+import {
+    MonthBars,
+    type MonthPoint,
+    ReportChart,
+    type ReportResult,
+    StageBars,
+    type StagePoint,
+} from '@/components/charts';
 import { Avatar, Badge, Empty, PageHeader, Panel, Readout, ReadoutGrid, Select } from '@/components/ui';
 import { ago, count, daysSince, date, money, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import type { Activity, Deal } from '@/types';
 
 interface Props {
+    reports: Array<{ id: string; name: string; result: ReportResult }>;
     forecast: {
         label: string;
         quota_minor: number;
@@ -115,6 +123,23 @@ export default function Dashboard(props: Props) {
                         />
                     )}
                 </ReadoutGrid>
+                {props.reports.length > 0 && (
+                    <div className="grid gap-4 lg:grid-cols-2">
+                        {props.reports.map((report) => (
+                            <Panel
+                                key={report.id}
+                                title={
+                                    <Link href={`/reports/${report.id}`} className="hover:underline">
+                                        {report.name}
+                                    </Link>
+                                }
+                                note={report.result.title}
+                            >
+                                <ReportChart result={report.result} />
+                            </Panel>
+                        ))}
+                    </div>
+                )}
 
                 <ForecastPanel forecast={props.forecast} currency={currency} />
 

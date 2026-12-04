@@ -478,6 +478,20 @@ func createEngagementTables(ctx context.Context) error {
         CONSTRAINT ai_usage_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id)
     )`,
 		`CREATE INDEX ai_usage_workspace_id_created_at_index ON ai_usage (workspace_id, created_at)`,
+		`CREATE TABLE reports (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        name varchar(128) NOT NULL,
+        spec jsonb NOT NULL,
+        creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        shared boolean NOT NULL DEFAULT false,
+        pinned boolean NOT NULL DEFAULT false,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT reports_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX reports_workspace_id_creator_id_index ON reports (workspace_id, creator_id)`,
 		`CREATE TABLE agent_actions (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -579,6 +593,6 @@ func createEngagementTables(ctx context.Context) error {
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
 		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
-		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
+		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "reports", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
 	)
 }

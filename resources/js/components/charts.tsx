@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { cx } from '@/components/ui';
+import { Field, Select, cx } from '@/components/ui';
 import { count, money } from '@/lib/format';
 
 export interface MonthPoint {
@@ -119,4 +119,302 @@ function monthLabel(month: string, long = false): string {
     return new Intl.DateTimeFormat('en-GB', { month: long ? 'long' : 'short', timeZone: 'UTC' }).format(
         new Date(`${month}T00:00:00Z`),
     );
+}
+
+export interface ReportSpec {
+    object: string;
+    measure: string;
+    group_by: string;
+    date_field: string;
+    period: string;
+    status: string;
+    chart: string;
+    owner_id: string;
+    pipeline_id: string;
+}
+
+export interface ReportResult {
+    spec: ReportSpec;
+    rows: Array<{ key: string; label: string; value: number }>;
+    total: number;
+    unit: 'count' | 'money' | 'percent';
+    currency: string;
+    title: string;
+}
+
+export const blankSpec: ReportSpec = {
+    object: 'deals',
+    measure: 'value',
+    group_by: 'stage',
+    date_field: 'created',
+    period: 'all',
+    status: 'open',
+    chart: 'bar',
+    owner_id: '',
+    pipeline_id: '',
+};
+
+const objects: Record<string, { label: string; measures: string[]; groups: string[]; dates: string[]; owner: string }> =
+    {
+        deals: {
+            label: 'Deals',
+            measures: ['count', 'value', 'average_value', 'weighted_value', 'win_rate'],
+            groups: ['none', 'stage', 'pipeline', 'owner', 'status', 'month', 'week', 'organization', 'forecast'],
+            dates: ['created', 'closed', 'expected_close'],
+            owner: 'Owner',
+        },
+        contacts: {
+            label: 'Contacts',
+            measures: ['count'],
+            groups: ['none', 'owner', 'organization', 'month', 'week'],
+            dates: ['created'],
+            owner: 'Owner',
+        },
+        organizations: {
+            label: 'Organizations',
+            measures: ['count'],
+            groups: ['none', 'owner', 'city', 'country', 'month', 'week'],
+            dates: ['created'],
+            owner: 'Owner',
+        },
+        activities: {
+            label: 'Activities and tasks',
+            measures: ['count'],
+            groups: ['none', 'owner', 'kind', 'month', 'week'],
+            dates: ['created', 'due', 'completed'],
+            owner: 'Assigned to',
+        },
+        messages: {
+            label: 'Messages',
+            measures: ['count'],
+            groups: ['none', 'owner', 'channel', 'direction', 'month', 'week'],
+            dates: ['sent'],
+            owner: 'Sent by',
+        },
+    };
+
+const words: Record<string, string> = {
+    count: 'How many',
+    value: 'Total value',
+    average_value: 'Average value',
+    weighted_value: 'Weighted value',
+    win_rate: 'Win rate',
+    none: 'Nothing, one figure',
+    stage: 'Stage',
+    pipeline: 'Pipeline',
+    owner: 'Person',
+    status: 'Status',
+    month: 'Month',
+    week: 'Week',
+    organization: 'Organization',
+    forecast: 'Forecast category',
+    kind: 'Kind',
+    channel: 'Channel',
+    direction: 'Direction',
+    city: 'City',
+    country: 'Country',
+    created: 'Created',
+    closed: 'Closed',
+    expected_close: 'Expected close',
+    due: 'Due',
+    completed: 'Completed',
+    sent: 'Sent',
+    all: 'All time',
+    this_month: 'This month',
+    last_month: 'Last month',
+    this_quarter: 'This quarter',
+    last_quarter: 'Last quarter',
+    this_year: 'This year',
+    last_year: 'Last year',
+    last_30_days: 'Last 30 days',
+    last_90_days: 'Last 90 days',
+    last_12_months: 'Last 12 months',
+    any: 'Any status',
+    open: 'Open',
+    won: 'Won',
+    lost: 'Lost',
+    bar: 'Bars',
+    column: 'Columns over time',
+    number: 'One figure',
+    table: 'Table',
+};
+
+export function ReportBuilder({
+    spec,
+    onChange,
+    members,
+    pipelines,
+}: {
+    spec: ReportSpec;
+    onChange: (spec: ReportSpec) => void;
+    members: Array<{ id: string; label: string }>;
+    pipelines: Array<{ id: string; name: string }>;
+}) {
+    const shape = objects[spec.object] ?? objects.deals!;
+    const set = (key: keyof ReportSpec, value: string) => {
+        const next = { ...spec, [key]: value };
+        if (key === 'object') {
+            const fresh = objects[value]!;
+            next.measure = fresh.measures.includes(next.measure) ? next.measure : 'count';
+            next.group_by = fresh.groups.includes(next.group_by) ? next.group_by : 'none';
+            next.date_field = fresh.dates[0]!;
+            next.status = value === 'deals' ? next.status : 'any';
+            next.pipeline_id = value === 'deals' ? next.pipeline_id : '';
+        }
+        if (key === 'group_by')
+            next.chart = value === 'none' ? 'number' : value === 'month' || value === 'week' ? 'column' : 'bar';
+        onChange(next);
+    };
+    const choose = (key: keyof ReportSpec, label: string, options: string[]) => (
+        <Field label={label}>
+            <Select value={spec[key]} onChange={(event) => set(key, event.target.value)}>
+                {options.map((option) => (
+                    <option key={option} value={option}>
+                        {words[option] ?? option}
+                    </option>
+                ))}
+            </Select>
+        </Field>
+    );
+
+    return (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Field label="Report on">
+                <Select value={spec.object} onChange={(event) => set('object', event.target.value)}>
+                    {Object.entries(objects).map(([value, entry]) => (
+                        <option key={value} value={value}>
+                            {entry.label}
+                        </option>
+                    ))}
+                </Select>
+            </Field>
+            {choose('measure', 'Measure', shape.measures)}
+            {choose('group_by', 'Split by', shape.groups)}
+            {choose('chart', 'Show as', ['bar', 'column', 'number', 'table'])}
+            {choose(
+                'period',
+                'Period',
+                Object.keys(words).filter((key) => key === 'all' || key.startsWith('this_') || key.startsWith('last_')),
+            )}
+            {choose('date_field', 'By date', shape.dates)}
+            {spec.object === 'deals' && choose('status', 'Status', ['any', 'open', 'won', 'lost'])}
+            <Field label={shape.owner}>
+                <Select value={spec.owner_id} onChange={(event) => set('owner_id', event.target.value)}>
+                    <option value="">Everyone</option>
+                    {members.map((member) => (
+                        <option key={member.id} value={member.id}>
+                            {member.label}
+                        </option>
+                    ))}
+                </Select>
+            </Field>
+            {spec.object === 'deals' && pipelines.length > 1 && (
+                <Field label="Pipeline">
+                    <Select value={spec.pipeline_id} onChange={(event) => set('pipeline_id', event.target.value)}>
+                        <option value="">Every pipeline</option>
+                        {pipelines.map((pipeline) => (
+                            <option key={pipeline.id} value={pipeline.id}>
+                                {pipeline.name}
+                            </option>
+                        ))}
+                    </Select>
+                </Field>
+            )}
+        </div>
+    );
+}
+
+export function reportValue(result: Pick<ReportResult, 'unit' | 'currency'>, value: number, compact = false): string {
+    if (result.unit === 'money') return money(Math.round(value), result.currency, { compact });
+    if (result.unit === 'percent') return `${value.toFixed(1)}%`;
+    return count(Math.round(value * 10) / 10);
+}
+
+export function ReportChart({ result }: { result: ReportResult }) {
+    const rows = result.rows;
+    if (rows.length === 0)
+        return <p className="py-6 text-center text-sm text-muted-foreground">Nothing matches this report yet.</p>;
+    const peak = Math.max(1, ...rows.map((row) => row.value));
+
+    if (result.spec.chart === 'number' || result.spec.group_by === 'none') {
+        const figure = result.spec.group_by === 'none' ? (rows[0]?.value ?? 0) : result.total;
+        return <p className="figure py-4 text-3xl font-medium">{reportValue(result, figure)}</p>;
+    }
+    if (result.spec.chart === 'table') {
+        return (
+            <table className="w-full text-sm">
+                <tbody>
+                    {rows.map((row) => (
+                        <tr key={row.key} className="border-t border-rule first:border-t-0">
+                            <td className="py-1.5">{timeLabel(result, row.label)}</td>
+                            <td className="figure py-1.5 text-right">{reportValue(result, row.value)}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        );
+    }
+    if (result.spec.chart === 'column') {
+        return (
+            <div className="flex h-44 items-end gap-1.5">
+                {rows.map((row) => (
+                    <div
+                        key={row.key}
+                        className="flex h-full min-w-0 flex-1 flex-col justify-end gap-1"
+                        title={`${timeLabel(result, row.label)}: ${reportValue(result, row.value)}`}
+                    >
+                        <span className="figure truncate text-center text-[10px] text-muted-foreground">
+                            {reportValue(result, row.value, true)}
+                        </span>
+                        <div className="relative flex-1">
+                            <div
+                                className="absolute inset-x-0 bottom-0 rounded-t-sm"
+                                style={{
+                                    height: `${Math.max(row.value > 0 ? 3 : 1, (row.value / peak) * 100)}%`,
+                                    background: row.value > 0 ? 'var(--chart-1)' : 'var(--chart-grid)',
+                                }}
+                            />
+                        </div>
+                        <span className="truncate text-center text-[10px] text-muted-foreground">
+                            {timeLabel(result, row.label)}
+                        </span>
+                    </div>
+                ))}
+            </div>
+        );
+    }
+
+    return (
+        <ul className="space-y-2">
+            {rows.map((row) => (
+                <li key={row.key} className="grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-3 text-sm">
+                    <span className="truncate text-muted-foreground" title={row.label}>
+                        {timeLabel(result, row.label)}
+                    </span>
+                    <div className="h-5 rounded-sm bg-[var(--chart-grid)]/60">
+                        <div
+                            className="h-full rounded-sm"
+                            style={{
+                                width: `${row.value > 0 ? Math.max(2, (row.value / peak) * 100) : 0}%`,
+                                background: 'var(--chart-1)',
+                            }}
+                        />
+                    </div>
+                    <span className="figure w-28 text-right text-xs">{reportValue(result, row.value, true)}</span>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
+function timeLabel(result: ReportResult, label: string): string {
+    if (result.spec.group_by !== 'month' && result.spec.group_by !== 'week') return label;
+    const date = new Date(`${label}T00:00:00Z`);
+    if (Number.isNaN(date.getTime())) return label;
+    return new Intl.DateTimeFormat(
+        'en-GB',
+        result.spec.group_by === 'month'
+            ? { month: 'short', year: '2-digit', timeZone: 'UTC' }
+            : { day: 'numeric', month: 'short', timeZone: 'UTC' },
+    ).format(date);
 }

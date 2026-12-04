@@ -47,7 +47,7 @@ token_hash = { width = 64, standard = "hex-encoded SHA-256" }
 content_hash = { width = 64, standard = "hex-encoded SHA-256" }
 
 [columns.json]
-allowed = ["agent_actions.arguments"]
+allowed = ["agent_actions.arguments", "reports.spec"]
 
 [lifecycle]
 soft_delete = [
@@ -73,6 +73,7 @@ soft_delete = [
     "portal_users",
     "agents",
     "objects",
+    "reports",
 ]
 append_only = [
     "deal_stage_changes",

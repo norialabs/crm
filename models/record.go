@@ -475,3 +475,24 @@ type Object struct {
 func LiveObjects(q *model.Builder[Object]) *model.Builder[Object] {
 	return q.WhereNull("deleted_at")
 }
+
+type Report struct {
+	ID          uuid.UUID           `json:"id"`
+	WorkspaceID uuid.UUID           `json:"workspace_id"`
+	Name        string              `json:"name"`
+	Spec        db.JSON[ReportSpec] `json:"spec"`
+	CreatorID   uuid.UUID           `json:"creator_id"`
+	Shared      bool                `json:"shared" db:",default"`
+	Pinned      bool                `json:"pinned" db:",default"`
+	DeletedAt   *time.Time          `json:"deleted_at"`
+	CreatedAt   time.Time           `json:"created_at"`
+	UpdatedAt   time.Time           `json:"updated_at"`
+
+	Creator *User `json:"creator,omitzero" model:"belongs_to,foreign_key=creator_id"`
+}
+
+type ReportSpec = map[string]string
+
+func LiveReports(q *model.Builder[Report]) *model.Builder[Report] {
+	return q.WhereNull("deleted_at")
+}

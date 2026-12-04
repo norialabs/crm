@@ -34,6 +34,7 @@ import (
 	"app/handlers/records"
 	"app/models"
 	"app/money"
+	"app/reports"
 	"app/tenancy"
 )
 
@@ -158,6 +159,17 @@ var all = []Tool{
 		})},
 	{Name: "enrich_organization", Title: "Fill in an organization from its website", Effect: Change, Description: "Read the organization's own website and fill in its empty city, country, phone, email and a short description.",
 		InputSchema: object([]string{"organization_id"}, map[string]any{"organization_id": text("")})},
+	{Name: "run_report", Title: "Run a report", Description: "Count or total deals, contacts, organizations, activities or messages, grouped and over a period. Use it for questions like win rate by owner this quarter, or deals won by month.",
+		InputSchema: object([]string{"object"}, map[string]any{
+			"object":      choice("", "deals", "contacts", "organizations", "activities", "messages"),
+			"measure":     choice("value and the ones after it are for deals only", "count", "value", "average_value", "weighted_value", "win_rate"),
+			"group_by":    choice("", "none", "stage", "pipeline", "owner", "status", "month", "week", "organization", "forecast", "kind", "channel", "direction", "city", "country"),
+			"date_field":  choice("Which date the period and month or week grouping use", "created", "closed", "expected_close", "due", "completed", "sent"),
+			"period":      choice("", "all", "this_month", "last_month", "this_quarter", "last_quarter", "this_year", "last_year", "last_30_days", "last_90_days", "last_12_months"),
+			"status":      choice("Deals only", "any", "open", "won", "lost"),
+			"owner_id":    text("A member's id, from list_deals or search, to narrow to"),
+			"pipeline_id": text(""),
+		})},
 	{Name: "list_records", Title: "List custom records", Description: "List the workspace's own kinds of records, or the records of one kind, optionally matching words. Without a kind it lists the kinds there are.",
 		InputSchema: object(nil, map[string]any{"kind": text("A kind of record by its name, such as the plural shown in the CRM"), "query": text("Words to look for in names and notes")})},
 	{Name: "create_record", Title: "Create a custom record", Effect: Change, Description: "Add a record of one of the workspace's own kinds, optionally linked to an organization, contact or deal, with custom field values by field label.",
@@ -423,6 +435,27 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		filled, err := assistant.EnrichOrganization(ctx, tenant, input.OrganizationID)
 		return map[string]any{"id": input.OrganizationID, "filled": filled, "path": tenant.Path("/organizations/" + input.OrganizationID.String())}, err
+	case "run_report":
+		var spec reports.Spec
+		if err := decode(&spec); err != nil {
+			return nil, err
+		}
+		result, err := reports.Run(ctx, tenant, spec)
+		if err != nil {
+			return nil, err
+		}
+		rows := make([]map[string]any, 0, len(result.Rows))
+		for _, row := range result.Rows {
+			value := any(row.Value)
+			switch result.Unit {
+			case "money":
+				value = money.Display(int64(row.Value), tenant.Currency)
+			case "percent":
+				value = fmt.Sprintf("%.1f%%", row.Value)
+			}
+			rows = append(rows, map[string]any{"group": row.Label, "value": value})
+		}
+		return map[string]any{"report": result.Title, "rows": rows, "link": tenant.Path("/reports")}, nil
 	case "list_records":
 		var input struct {
 			Kind  string `json:"kind"`
