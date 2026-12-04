@@ -33,6 +33,7 @@ interface Row {
     best_case_minor: number;
     pipeline_minor: number;
     weighted_minor: number;
+    predicted_minor: number;
 }
 
 interface Line {
@@ -46,6 +47,8 @@ interface Line {
     probability: number;
     category: ForecastCategory;
     chosen: boolean;
+    predicted: number;
+    predicted_why: string;
 }
 
 interface Props {
@@ -108,7 +111,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                 }
             />
             <div className="space-y-4 p-4 sm:p-6">
-                <ReadoutGrid columns={5}>
+                <ReadoutGrid columns={6}>
                     <Readout label="Quota" value={money(quota, currency, { compact: true })} />
                     <Readout
                         label="Won"
@@ -128,6 +131,12 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                     <Readout
                         label="Weighted open"
                         value={money(total('weighted_minor'), currency, { compact: true })}
+                        detail="By stage probability"
+                    />
+                    <Readout
+                        label="Predicted open"
+                        value={money(total('predicted_minor'), currency, { compact: true })}
+                        detail="From past results"
                     />
                 </ReadoutGrid>
 
@@ -236,6 +245,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                     <Th>Stage</Th>
                                     <Th>Expected close</Th>
                                     <Th align="right">Value</Th>
+                                    <Th align="right">Predicted</Th>
                                     <Th>Category</Th>
                                     <ActionsTh />
                                 </tr>
@@ -255,6 +265,17 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                         <Td className="figure text-xs">{date(deal.expected_close_on)}</Td>
                                         <Td align="right" className="figure">
                                             {money(deal.value_minor, deal.currency)}
+                                        </Td>
+                                        <Td align="right" className="figure">
+                                            <span
+                                                title={deal.predicted_why}
+                                                className={cx(
+                                                    deal.predicted < deal.probability - 15 && 'text-destructive',
+                                                    deal.predicted > deal.probability + 15 && 'text-success',
+                                                )}
+                                            >
+                                                {deal.predicted}%
+                                            </span>
                                         </Td>
                                         <Td>
                                             <div className="w-44">

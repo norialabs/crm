@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/handlers/lookups"
 	"app/models"
 	"app/money"
@@ -33,15 +34,16 @@ func (f *Query) Rules() validation.Rules {
 }
 
 type Row struct {
-	UserID        uuid.UUID `json:"user_id"`
-	Name          string    `json:"name"`
-	QuotaMinor    int64     `json:"quota_minor"`
-	WonMinor      int64     `json:"won_minor"`
-	CommitMinor   int64     `json:"commit_minor"`
-	BestCaseMinor int64     `json:"best_case_minor"`
-	PipelineMinor int64     `json:"pipeline_minor"`
-	WeightedMinor int64     `json:"weighted_minor"`
-	MonthQuota    int64     `json:"month_quota_minor"`
+	UserID         uuid.UUID `json:"user_id"`
+	Name           string    `json:"name"`
+	QuotaMinor     int64     `json:"quota_minor"`
+	WonMinor       int64     `json:"won_minor"`
+	CommitMinor    int64     `json:"commit_minor"`
+	BestCaseMinor  int64     `json:"best_case_minor"`
+	PipelineMinor  int64     `json:"pipeline_minor"`
+	WeightedMinor  int64     `json:"weighted_minor"`
+	PredictedMinor int64     `json:"predicted_minor"`
+	MonthQuota     int64     `json:"month_quota_minor"`
 }
 
 type Line struct {
@@ -55,6 +57,8 @@ type Line struct {
 	Probability     int16                   `json:"probability"`
 	Category        models.ForecastCategory `json:"category"`
 	Chosen          bool                    `json:"chosen"`
+	Predicted       int16                   `json:"predicted"`
+	PredictedWhy    string                  `json:"predicted_why"`
 }
 
 type Period struct {
@@ -160,6 +164,12 @@ func Build(ctx context.Context, tenant tenancy.Tenant, period Period) ([]Row, []
 		return nil, nil, err
 	}
 
+	records, err := actions.StageRecords(ctx, tenant.WorkspaceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	today := date.Today(ctx)
+
 	lines := make([]Line, 0, len(deals))
 	for _, deal := range deals {
 		probability := int16(0)
@@ -168,7 +178,13 @@ func Build(ctx context.Context, tenant tenancy.Tenant, period Period) ([]Row, []
 			probability, stage = deal.PipelineStage.Probability, deal.PipelineStage.Name
 		}
 		category := models.CategoryFor(deal, probability)
+		var predicted int16
+		var why string
+		if deal.PipelineStage != nil {
+			predicted, why = actions.Predict(deal, *deal.PipelineStage, records[deal.PipelineStageID], today)
+		}
 		lines = append(lines, Line{
+			Predicted: predicted, PredictedWhy: why,
 			ID: deal.ID, Title: deal.Title, OwnerID: deal.OwnerID, ValueMinor: deal.ValueMinor, Currency: deal.Currency,
 			ExpectedCloseOn: deal.ExpectedCloseOn, Stage: stage, Probability: probability,
 			Category: category, Chosen: deal.ForecastCategory != nil,
@@ -187,6 +203,7 @@ func Build(ctx context.Context, tenant tenancy.Tenant, period Period) ([]Row, []
 			rows[position].PipelineMinor += deal.BaseValueMinor
 		}
 		rows[position].WeightedMinor += models.Share(deal.BaseValueMinor, int32(probability)*100)
+		rows[position].PredictedMinor += models.Share(deal.BaseValueMinor, int32(predicted)*100)
 	}
 
 	return rows, lines, nil

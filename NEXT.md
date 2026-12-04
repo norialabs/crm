@@ -256,7 +256,11 @@ Later: PDF and Word files, and refreshing web pages on a schedule.
 - Done, win and loss: each workspace keeps its own win and loss reasons (Settings, Pipelines), offered
   when a deal closes on its page or the board; the assistant reviews a closed deal's history into a
   "Why it was won/lost" panel; reports group deals by reason.
-- AI forecast: a predicted close probability per deal from its history, beside the rep's category.
+- Done, predicted forecast: each open deal on the forecast gets a predicted chance of closing, from
+  how deals that reached its stage have closed in this workspace (smoothed toward the stage's own
+  probability), lowered for poor health or a passed close date, with the reasons on hover. A
+  "Predicted open" figure sits beside the weighted one. It is plain arithmetic, so it costs nothing
+  and needs no assistant.
 
 ### 13. MCP sign-in for Claude and ChatGPT
 

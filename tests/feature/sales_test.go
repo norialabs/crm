@@ -3,6 +3,7 @@ package feature_test
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"testing"
@@ -328,4 +329,41 @@ func TestBigDiscountsWaitForAManagersApproval(t *testing.T) {
 	if sent.Status != models.QuoteSent || sent.ApproverID == nil || *sent.ApproverID != owner.ID || sent.ApprovedDiscountBps == nil || *sent.ApprovedDiscountBps != 4000 {
 		t.Errorf("a manager sending a big discount approves it: %+v", sent)
 	}
+}
+
+func TestTheForecastPredictsFromHowDealsInEachStageHaveClosed(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	stage := tests.Stages(t, client, workspace)[0]
+	month := date.Today(client.Context())
+	for index, outcome := range []string{"won", "won", "won", "won", "lost"} {
+		closed := tests.Deal(t, client, workspace, owner, fmt.Sprintf("Closed %d", index), 1_000, nil)
+		page := tests.Path(workspace, "/deals/"+closed.ID.String())
+		client.ActingAs(&owner).From(page).Post(page+"/outcome", url.Values{"outcome": {outcome}}).AssertRedirectBack()
+	}
+	healthy := tests.Deal(t, client, workspace, owner, "Healthy", 10_000, nil)
+	sick := tests.Deal(t, client, workspace, owner, "Sick", 10_000, nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+		if err := model.Update(ctx, &healthy, db.Values{"expected_close_on": month}); err != nil {
+			return healthy, err
+		}
+		return sick, model.Update(ctx, &sick, db.Values{"expected_close_on": month, "health_score": 30})
+	})
+
+	rate := (4 + 5*float64(stage.Probability)/100) / 10
+	want := map[string]float64{"Healthy": math.Round(rate * 100), "Sick": math.Round(rate * 0.55 * 100)}
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/forecast?month="+month.Format("2006-01"))).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Where("deals", func(deals []map[string]any) bool {
+			for _, deal := range deals {
+				title := deal["title"].(string)
+				if deal["predicted"] != want[title] || !strings.Contains(deal["predicted_why"].(string), "closed won 4 of 5") {
+					t.Errorf("%s predicted %v (%v), want %v", title, deal["predicted"], deal["predicted_why"], want[title])
+				}
+			}
+			return len(deals) == 2
+		})
+		props.Where("rows", func(rows []map[string]any) bool {
+			return rows[0]["predicted_minor"] == float64(int64(want["Healthy"])*100+int64(want["Sick"])*100)
+		})
+	})
 }

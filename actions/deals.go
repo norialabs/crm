@@ -2,7 +2,10 @@ package actions
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"math/big"
+	"strings"
 	"time"
 	"uuid"
 
@@ -252,4 +255,54 @@ func saturate(n *big.Int) int64 {
 	}
 
 	return n.Int64()
+}
+
+type StageRecord struct {
+	StageID uuid.UUID `json:"stage_id"`
+	Won     int64     `json:"won"`
+	Closed  int64     `json:"closed"`
+}
+
+func StageRecords(ctx context.Context, workspaceID uuid.UUID) (map[uuid.UUID]StageRecord, error) {
+	rows, err := db.Select[StageRecord](ctx, `SELECT c.to_stage_id AS stage_id,
+            count(DISTINCT d.id) FILTER (WHERE d.status = 'won') AS won, count(DISTINCT d.id) AS closed
+        FROM deal_stage_changes c JOIN deals d ON d.workspace_id = c.workspace_id AND d.id = c.deal_id
+        WHERE c.workspace_id = ? AND d.deleted_at IS NULL AND d.status IN ('won', 'lost')
+        GROUP BY c.to_stage_id`, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	records := make(map[uuid.UUID]StageRecord, len(rows))
+	for _, row := range rows {
+		records[row.StageID] = row
+	}
+
+	return records, nil
+}
+
+const priorWeight = 5
+
+func Predict(deal models.Deal, stage models.PipelineStage, record StageRecord, today date.Date) (int16, string) {
+	rate := (float64(record.Won) + priorWeight*float64(stage.Probability)/100) / (float64(record.Closed) + priorWeight)
+	reasons := []string{fmt.Sprintf("deals that reached %s here closed won %d of %d", stage.Name, record.Won, record.Closed)}
+	if record.Closed == 0 {
+		reasons = []string{fmt.Sprintf("no closed deals have reached %s yet, so the stage's %d%% stands", stage.Name, stage.Probability)}
+	}
+
+	if deal.HealthScore != nil {
+		switch score := *deal.HealthScore; {
+		case score < 40:
+			rate *= 0.55
+			reasons = append(reasons, fmt.Sprintf("health %d", score))
+		case score < 70:
+			rate *= 0.8
+			reasons = append(reasons, fmt.Sprintf("health %d", score))
+		}
+	}
+	if deal.ExpectedCloseOn != nil && deal.ExpectedCloseOn.Before(today) {
+		rate *= 0.75
+		reasons = append(reasons, "its close date has passed")
+	}
+
+	return int16(min(99, max(1, math.Round(rate*100)))), strings.Join(reasons, "; ")
 }
