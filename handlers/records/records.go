@@ -448,13 +448,14 @@ func (f *FieldChange) Rules() validation.Rules {
 	)
 }
 
-func CreateField(ctx context.Context, tenant tenancy.Tenant, form NewField) error {
+func CreateField(ctx context.Context, tenant tenancy.Tenant, form NewField) (models.CustomField, error) {
 	options := cleanOptions(form.Options)
 	if form.Kind.HasOptions() && len(options) == 0 {
-		return lookups.Invalid("options", "List at least one choice.")
+		return models.CustomField{}, lookups.Invalid("options", "List at least one choice.")
 	}
 
-	return tenant.Scope(ctx, func(ctx context.Context) error {
+	var field models.CustomField
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
 		if form.Entity == models.EntityObject {
 			if form.ObjectTypeID == nil {
 				return lookups.Invalid("object_type_id", "Pick which kind of record this field is for.")
@@ -482,7 +483,7 @@ func CreateField(ctx context.Context, tenant tenancy.Tenant, form NewField) erro
 			return err
 		}
 
-		field := models.CustomField{
+		field = models.CustomField{
 			WorkspaceID: tenant.WorkspaceID,
 			ObjectType:  form.ObjectTypeID,
 			Entity:      form.Entity,
@@ -501,6 +502,8 @@ func CreateField(ctx context.Context, tenant tenancy.Tenant, form NewField) erro
 
 		return syncOptions(ctx, tenant, field, options)
 	})
+
+	return field, err
 }
 
 func StoreField(r *web.Request) *web.Response {
@@ -517,7 +520,7 @@ func StoreField(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := CreateField(r, tenant, form); err != nil {
+	if _, err := CreateField(r, tenant, form); err != nil {
 		return web.Fail(err)
 	}
 

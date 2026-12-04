@@ -436,7 +436,7 @@ func subject(tool string, fields map[string]any) (*models.Entity, *uuid.UUID) {
 }
 
 var shown = []string{
-	"title", "name", "first_name", "last_name", "subject", "stage", "outcome", "status", "value", "quantity",
+	"title", "name", "description", "first_name", "last_name", "subject", "stage", "outcome", "status", "value", "quantity",
 	"due", "expected_close_on", "channel", "email", "phone", "job_title", "website", "city", "lost_reason", "body", "message", "archived",
 }
 

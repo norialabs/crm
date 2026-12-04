@@ -276,6 +276,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Put("/message-templates/{template}", messages.UpdateTemplate)
 	route.Delete("/message-templates/{template}", messages.DestroyTemplate)
 	route.Post("/forms", forms.Store)
+	route.Post("/forms/plan", forms.Plan).Timeout(2 * time.Minute)
 	route.Put("/forms/{form}", forms.Update)
 	route.Delete("/forms/{form}", forms.Destroy)
 	route.Post("/object-types", objects.StoreType)

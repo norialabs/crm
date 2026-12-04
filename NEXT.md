@@ -286,6 +286,10 @@ supported yet.
 - Done: each form is a list of questions the workspace controls: labels, hints, required, order, the
   button text, and its own questions on contact, organization or deal custom fields, whose answers
   are filed onto those records and listed in the lead's note. Name and email are always asked.
+- Done: the assistant drafts or reworks a form from a plain description (Settings, Forms, in the
+  editor), reusing the workspace's fields and proposing at most three new ones, which are created
+  only when the form is saved. A `create_form` tool lets Ask and MCP clients build one, saved
+  switched off for review. An eval case covers live drafts (`go test -tags evals`).
 - Done: workspaces set a brand color and logo; the public web form, the public quote page and the
   partner portal wear them, with a small Powered by Noria CRM.
 - The screens added in this round (templates, knowledge, reasons, currencies, quote approval,

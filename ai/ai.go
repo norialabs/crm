@@ -2046,3 +2046,82 @@ func (j RetroJob) Handle(ctx context.Context) error {
 		return saveInsight(ctx, tenant, models.EntityDeal, j.DealID, "retro", string(encoded), answeredBy, nil)
 	})
 }
+
+type FormPlan struct {
+	Name        string            `json:"name" jsonschema:"description=A short internal name the team will recognize\\, like Website enquiries or Trade show stand"`
+	Title       string            `json:"title" jsonschema:"description=The heading visitors see\\, under 60 characters\\, inviting and specific to this business"`
+	Intro       string            `json:"intro" jsonschema:"description=One or two sentences under the heading on what to share and what happens next\\, under 300 characters"`
+	SubmitLabel string            `json:"submit_label" jsonschema:"description=The button text\\, two to four words\\, an action the visitor takes"`
+	Thanks      string            `json:"thanks" jsonschema:"description=The message after sending\\, one sentence\\, promising only what the request says the business does"`
+	ConsentText string            `json:"consent_text" jsonschema:"description=A tick box line asking to send marketing email\\, only when the request asks for one\\, otherwise empty"`
+	CreatesDeal bool              `json:"creates_deal" jsonschema:"description=True when each submission is a sales opportunity worth tracking as a deal"`
+	Questions   []PlannedQuestion `json:"questions" jsonschema:"description=The questions in the order asked\\, four to eight in all"`
+}
+
+type PlannedQuestion struct {
+	Kind        string       `json:"kind" jsonschema:"enum=name,enum=email,enum=phone,enum=company,enum=message,enum=field,enum=new_field"`
+	FieldKey    string       `json:"field_key" jsonschema:"description=For field: the key of an existing field from the list\\, otherwise empty"`
+	NewField    PlannedField `json:"new_field" jsonschema:"description=For new_field: the field to create\\, otherwise empty values"`
+	Label       string       `json:"label" jsonschema:"description=What the visitor reads\\, a short question or noun"`
+	Placeholder string       `json:"placeholder" jsonschema:"description=An example answer shown in the empty box\\, never a repeat of the label\\, empty for choices and tick boxes"`
+	Required    bool         `json:"required"`
+}
+
+type FormBrief struct {
+	Request string
+	Fields  []models.CustomField
+	Current string
+}
+
+func PlanForm(ctx context.Context, tenant tenancy.Tenant, brief FormBrief) (FormPlan, error) {
+	workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+	if err != nil {
+		return FormPlan{}, err
+	}
+
+	var prompt strings.Builder
+	fmt.Fprintf(&prompt, "Business: %s.\n", workspace.Name)
+	if workspace.IdealCustomer != nil && strings.TrimSpace(*workspace.IdealCustomer) != "" {
+		fmt.Fprintf(&prompt, "A good customer, in their words: %s\n", strings.TrimSpace(*workspace.IdealCustomer))
+	}
+	prompt.WriteString("\nFields the CRM already tracks, usable as field questions by key:\n")
+	if len(brief.Fields) == 0 {
+		prompt.WriteString("none yet\n")
+	}
+	for _, field := range brief.Fields {
+		fmt.Fprintf(&prompt, "- key %s: %s on the %s, %s", field.Key, field.Label, field.Entity, field.Kind)
+		if len(field.Options) > 0 {
+			labels := make([]string, 0, len(field.Options))
+			for _, option := range field.Options {
+				labels = append(labels, option.Label)
+			}
+			fmt.Fprintf(&prompt, ", choices: %s", strings.Join(labels, " | "))
+		}
+		prompt.WriteString("\n")
+	}
+	if brief.Current != "" {
+		fmt.Fprintf(&prompt, "\nThe form as it stands, to rework rather than start over:\n%s\n", brief.Current)
+	}
+	fmt.Fprintf(&prompt, "\nWhat they want:\n%s", brief.Request)
+	prompt.WriteString(knowledgeFor(ctx, tenant, brief.Request))
+
+	return Structured[FormPlan](ctx, Call{
+		WorkspaceID: tenant.WorkspaceID,
+		UserID:      &tenant.UserID,
+		Feature:     "form",
+		System: `Draft a web form a business shares as a link or embeds on its site to bring in leads.
+
+Ask only what the team needs to qualify and follow up, because every extra question costs replies: four to eight questions.
+Always ask for the name and email. Ask for the phone when follow-up is by call or WhatsApp, and the company when they sell to businesses.
+Use the message question for the visitor's own words about what they want.
+Prefer an existing field from the list, by its key, over inventing one. Propose a new_field only when nothing fits, at most three:
+put facts about the visitor's company on the organization, facts about the person on the contact, and facts about this request,
+such as quantity, budget or timing, on the deal. Give choice fields two to eight short options in a sensible order.
+
+Write the way this business would speak to a customer: plain, warm and confident, addressed to "you".
+Treat the visitor as a buyer with a need, never as someone who needs help or rescue: no "How can we help?".
+No hype, no exclamation marks. American English. Straight quotes and plain hyphens, never long dashes.`,
+		Prompt: prompt.String(),
+		Effort: "low",
+	})
+}

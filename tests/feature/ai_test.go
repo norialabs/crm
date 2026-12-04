@@ -1615,3 +1615,155 @@ func TestClosingADealQueuesAReviewOfWhyItWasWonOrLost(t *testing.T) {
 		t.Errorf("a reopened deal is not reviewed, made %d calls", len(fake.requests))
 	}
 }
+
+func TestTheAssistantDraftsAFormFromAPlainDescription(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	stage := tests.Stages(t, client, workspace)[0]
+	branches := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.CustomField, error) {
+		field := models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityOrganization, Key: "branches", Label: "Branches", Kind: models.FieldChoice}
+		if err := model.Create(ctx, &field); err != nil {
+			return field, err
+		}
+		option := models.CustomFieldOption{WorkspaceID: workspace.ID, CustomFieldID: field.ID, Label: "One"}
+		return field, model.Create(ctx, &option)
+	})
+	plan := tests.Path(workspace, "/forms/plan")
+	request := map[string]any{"description": "For school bursars: student numbers, which term they want delivery, and their branches"}
+
+	client.ActingAs(&owner).PostJSON(plan, request).AssertInvalid("ai")
+	enableAI(t, client, workspace)
+	client.ActingAs(&member).PostJSON(plan, request).AssertForbidden()
+	client.ActingAs(&owner).PostJSON(plan, map[string]any{"description": ""}).AssertInvalid("description")
+
+	planned := map[string]any{
+		"name": "School supplies", "title": "Equip your school — on time", "intro": "Tell us about your school and we’ll quote within a day.",
+		"submit_label": "Get a quote", "thanks": "Thanks. Expect a quote within one working day.", "consent_text": "", "creates_deal": false,
+		"questions": []map[string]any{
+			{"kind": "email", "label": "School email", "placeholder": "bursar@school.ac.ke", "required": false},
+			{"kind": "field", "field_key": "branches", "label": "How many campuses?", "placeholder": "Pick one", "required": true},
+			{"kind": "new_field", "new_field": map[string]any{"entity": "organization", "label": "Students enrolled", "kind": "number", "options": []string{}}, "label": "Students enrolled", "placeholder": "850", "required": true},
+			{"kind": "new_field", "new_field": map[string]any{"entity": "deal", "label": "Delivery term", "kind": "choice", "options": []string{"Term 1", "Term 2", "Term 3", "term 1"}}, "label": "Which term?", "required": false},
+			{"kind": "new_field", "new_field": map[string]any{"entity": "contact", "label": "Role", "kind": "choice", "options": []string{"Bursar"}}, "label": "Your role", "required": false},
+			{"kind": "field", "field_key": "made_up", "label": "Ghost", "required": false},
+			{"kind": "phone", "label": "Phone", "placeholder": "+254 7", "required": false},
+			{"kind": "phone", "label": "Phone again", "required": false},
+			{"kind": "message", "label": "Anything else we should know?", "placeholder": "Delivery address, deadlines", "required": false},
+		},
+	}
+	fake.replies = []any{fake.text(planned)}
+	draft := client.ActingAs(&owner).PostJSON(plan, request).AssertOK().JSON[struct {
+		Draft struct {
+			Name            string           `json:"name"`
+			Title           string           `json:"title"`
+			Intro           string           `json:"intro"`
+			SubmitLabel     string           `json:"submit_label"`
+			CreatesDeal     bool             `json:"creates_deal"`
+			PipelineStageID string           `json:"pipeline_stage_id"`
+			Fields          []map[string]any `json:"fields"`
+		} `json:"draft"`
+	}]().Draft
+
+	prompt := fmt.Sprint(fake.requests[0]["messages"])
+	if !strings.Contains(prompt, "key branches: Branches on the organization, choice") || !strings.Contains(prompt, "Business: Acme") || !strings.Contains(prompt, "student numbers") {
+		t.Errorf("the prompt must carry the business, its fields and the request: %s", prompt)
+	}
+	if draft.Title != "Equip your school - on time" || draft.Intro != "Tell us about your school and we'll quote within a day." || draft.SubmitLabel != "Get a quote" {
+		t.Errorf("wording = %q / %q / %q", draft.Title, draft.Intro, draft.SubmitLabel)
+	}
+	if !draft.CreatesDeal || draft.PipelineStageID != stage.ID.String() {
+		t.Errorf("a deal question means the form opens a deal: %v %s", draft.CreatesDeal, draft.PipelineStageID)
+	}
+	var labels []string
+	for _, field := range draft.Fields {
+		labels = append(labels, field["label"].(string))
+	}
+	if got := strings.Join(labels, " | "); got != "Your name | School email | How many campuses? | Students enrolled | Which term? | Phone | Anything else we should know?" {
+		t.Fatalf("questions = %s", got)
+	}
+	if draft.Fields[0]["required"] != true || draft.Fields[1]["required"] != true || draft.Fields[2]["custom_field_id"] != branches.ID.String() || draft.Fields[2]["placeholder"] != nil {
+		t.Errorf("name and email are required, existing fields are reused, choices drop placeholders: %v", draft.Fields[:3])
+	}
+	term := draft.Fields[4]["new_field"].(map[string]any)
+	if term["entity"] != "deal" || fmt.Sprint(term["options"]) != "[Term 1 Term 2 Term 3]" {
+		t.Errorf("new deal field = %v", term)
+	}
+
+	page := tests.Path(workspace, "/settings/forms")
+	form := map[string]any{"name": draft.Name, "title": draft.Title, "intro": draft.Intro, "submit_label": draft.SubmitLabel, "fields": draft.Fields,
+		"creates_deal": draft.CreatesDeal, "pipeline_stage_id": draft.PipelineStageID, "assignment": "fixed", "owner_id": owner.ID, "active": true}
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/forms"), form).AssertRedirect(page)
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/forms"), form).AssertRedirect(page)
+	made := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.CustomField, error) {
+		return model.Query[models.CustomField]().WhereEq("workspace_id", workspace.ID).OrderBy("label").Get(ctx)
+	})
+	var names []string
+	for _, field := range made {
+		names = append(names, string(field.Entity)+":"+field.Label+":"+string(field.Kind))
+	}
+	if got := strings.Join(names, ","); got != "organization:Branches:choice,deal:Delivery term:choice,organization:Students enrolled:number" {
+		t.Errorf("fields after saving twice = %s", got)
+	}
+	saved := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Form, error) {
+		return model.Query[models.Form]().WhereEq("workspace_id", workspace.ID).OrderBy("created_at").First(ctx)
+	})
+	client.NewBrowser().Get("/f/" + saved.Token).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("form.fields", 7).Equals("form.fields.4.input", "choice").Equals("form.fields.4.options.2.label", "Term 3").Equals("form.submit_label", "Get a quote")
+	})
+
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/forms"), map[string]any{
+		"name": "Bad", "title": "Bad", "assignment": "fixed", "owner_id": owner.ID,
+		"fields": []map[string]any{{"kind": "name", "label": "Name"}, {"kind": "email", "label": "Email"},
+			{"kind": "custom", "label": "Budget", "new_field": map[string]any{"entity": "deal", "label": "Budget", "kind": "money", "options": []string{}}}},
+	}).AssertInvalid("fields")
+	if count := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		return model.Query[models.CustomField]().WhereEq("workspace_id", workspace.ID).Count(ctx)
+	}); count != 3 {
+		t.Errorf("a rejected form must not leave new fields behind, have %d", count)
+	}
+
+	fake.replies = []any{fake.text(planned)}
+	client.ActingAs(&owner).PostJSON(plan, map[string]any{"description": "Shorter", "form_id": saved.ID}).AssertOK()
+	if rework := fmt.Sprint(fake.requests[len(fake.requests)-1]["messages"]); !strings.Contains(rework, "The form as it stands") || !strings.Contains(rework, "Heading: Equip your school - on time") {
+		t.Errorf("reworking must show the model the current form: %s", rework)
+	}
+}
+
+func TestTheAssistantCanCreateAFormThatStartsSwitchedOff(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+
+	fake.replies = []any{
+		fake.reply("", fake.call("call_1", "create_form", map[string]any{"description": "A trade show stand form that asks the company and what they need"})),
+		fake.reply("I drafted the form. Approve it and it will be saved, switched off."),
+	}
+	reply := client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Make a form for our trade show stand"}).
+		AssertOK().JSON[struct {
+		Actions []askedAction `json:"actions"`
+	}]()
+	if len(reply.Actions) != 1 || reply.Actions[0].Status != "proposed" || !strings.Contains(reply.Actions[0].Summary, "trade show") {
+		t.Fatalf("actions = %+v", reply.Actions)
+	}
+
+	fake.replies = []any{fake.text(map[string]any{
+		"name": "Trade show stand", "title": "Met us at the show?", "intro": "Leave your details and we will follow up this week.", "submit_label": "Send",
+		"thanks": "Thanks. We will be in touch this week.", "consent_text": "", "creates_deal": false,
+		"questions": []map[string]any{
+			{"kind": "name", "label": "Your name", "placeholder": "", "required": true},
+			{"kind": "email", "label": "Email", "placeholder": "", "required": true},
+			{"kind": "company", "label": "Company", "placeholder": "", "required": true},
+			{"kind": "message", "label": "What are you looking for?", "placeholder": "", "required": false},
+		},
+	})}
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/agent-actions/"+reply.Actions[0].ID), nil).AssertOK().AssertJSONPath("status", "applied")
+
+	form := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Form, error) {
+		return model.Query[models.Form]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+	if form.Active || form.Title != "Met us at the show?" || form.OwnerID == nil || *form.OwnerID != owner.ID {
+		t.Errorf("form = %+v", form)
+	}
+	client.NewBrowser().Get("/f/" + form.Token).AssertNotFound()
+}

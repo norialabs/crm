@@ -1,5 +1,6 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ArrowDown, ArrowUp, Copy, ExternalLink, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, ExternalLink, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { RequestError, postJSON } from '@/lib/http';
 import { useState } from 'react';
 import { Badge, Button, Dialog, Empty, Field, Input, PageHeader, Panel, Select, Textarea, cx } from '@/components/ui';
 import { fieldKindLabels } from '@/lib/format';
@@ -8,12 +9,32 @@ import type { Choice, CustomField } from '@/types';
 
 type QuestionKind = 'name' | 'email' | 'phone' | 'company' | 'message' | 'custom';
 
+interface NewField {
+    entity: 'contact' | 'organization' | 'deal';
+    label: string;
+    kind: CustomField['kind'];
+    options: string[];
+}
+
 interface Question {
     kind: QuestionKind;
     custom_field_id: string | null;
+    new_field: NewField | null;
     label: string;
     placeholder: string | null;
     required: boolean;
+}
+
+interface Draft {
+    name: string;
+    title: string;
+    intro: string;
+    thanks: string;
+    submit_label: string;
+    consent_text: string;
+    creates_deal: boolean;
+    pipeline_stage_id: string | null;
+    fields: Question[];
 }
 
 interface Standard {
@@ -216,10 +237,16 @@ function FormEditor({ form, props, onDone }: { form: LeadForm | null; props: Pro
             form?.fields.map((field) => ({
                 kind: field.kind,
                 custom_field_id: field.custom_field_id,
+                new_field: null as NewField | null,
                 label: field.label,
                 placeholder: field.placeholder,
                 required: field.required,
-            })) ?? props.standard.map((field) => ({ ...field, custom_field_id: null as string | null })),
+            })) ??
+            props.standard.map((field) => ({
+                ...field,
+                custom_field_id: null as string | null,
+                new_field: null as NewField | null,
+            })),
         consent_text: form?.consent_text ?? '',
         creates_deal: form?.creates_deal ?? false,
         pipeline_stage_id: form?.pipeline_stage_id ?? '',
@@ -238,6 +265,53 @@ function FormEditor({ form, props, onDone }: { form: LeadForm | null; props: Pro
             {label}
         </label>
     );
+
+    const [idea, setIdea] = useState('');
+    const [drafting, setDrafting] = useState(false);
+    const [drafted, setDrafted] = useState<string | null>(null);
+    const [draftError, setDraftError] = useState<string | null>(null);
+    const draft = async () => {
+        setDrafting(true);
+        setDraftError(null);
+        setDrafted(null);
+        try {
+            const { draft } = await postJSON<{ draft: Draft }>('/forms/plan', {
+                description: idea,
+                form_id: form?.id ?? null,
+            });
+            editor.setData({
+                ...editor.data,
+                name: form ? editor.data.name : draft.name,
+                title: draft.title,
+                intro: draft.intro,
+                thanks: draft.thanks,
+                submit_label: draft.submit_label,
+                consent_text: draft.consent_text,
+                creates_deal: draft.creates_deal,
+                pipeline_stage_id: draft.pipeline_stage_id ?? editor.data.pipeline_stage_id,
+                fields: draft.fields.map((field) => ({
+                    kind: field.kind,
+                    custom_field_id: field.custom_field_id,
+                    new_field: field.new_field ?? null,
+                    label: field.label,
+                    placeholder: field.placeholder,
+                    required: field.required,
+                })),
+            });
+            const fresh = draft.fields.filter((field) => field.new_field).length;
+            setDrafted(
+                `${draft.fields.length} questions drafted${fresh ? `, with ${fresh} new ${fresh === 1 ? 'field' : 'fields'} added when you save` : ''}. Review the wording, then save.`,
+            );
+        } catch (failure) {
+            setDraftError(
+                failure instanceof RequestError
+                    ? (failure.errors.ai?.[0] ?? failure.errors.description?.[0] ?? failure.message)
+                    : 'The draft did not come through. Try again.',
+            );
+        } finally {
+            setDrafting(false);
+        }
+    };
 
     return (
         <form
@@ -260,6 +334,40 @@ function FormEditor({ form, props, onDone }: { form: LeadForm | null; props: Pro
                 else editor.post('/forms', options);
             }}
         >
+            {props.ai_ready && (
+                <div className="space-y-2 rounded-lg border border-primary/25 bg-primary/5 p-3 sm:col-span-2">
+                    <p className="flex items-center gap-1.5 text-xs font-medium text-primary">
+                        <Sparkles className="size-3.5" />{' '}
+                        {form ? 'Rework this form with the assistant' : 'Describe the form and the assistant drafts it'}
+                    </p>
+                    <Textarea
+                        rows={2}
+                        value={idea}
+                        placeholder={
+                            form
+                                ? 'Shorter, and aimed at hospital procurement teams'
+                                : 'For school bursars: how many students, which term they want delivery, and a rough budget'
+                        }
+                        onChange={(event) => setIdea(event.target.value)}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className={cx('text-xs', draftError ? 'text-destructive' : 'text-muted-foreground')}>
+                            {draftError ??
+                                drafted ??
+                                'It reuses your fields and only proposes new ones when nothing fits.'}
+                        </p>
+                        <Button
+                            size="sm"
+                            icon={<Sparkles />}
+                            loading={drafting}
+                            disabled={!idea.trim()}
+                            onClick={() => void draft()}
+                        >
+                            {form ? 'Rework' : 'Draft'}
+                        </Button>
+                    </div>
+                </div>
+            )}
             <Field label="Name, for you" error={editor.errors.name}>
                 <Input
                     value={editor.data.name}
@@ -414,14 +522,21 @@ function QuestionsEditor({
     const add = (value: string) => {
         const standard = props.standard.find((field) => field.kind === value);
         if (standard) {
-            onChange([...fields, { ...standard, custom_field_id: null }]);
+            onChange([...fields, { ...standard, custom_field_id: null, new_field: null }]);
             return;
         }
         const field = custom.get(value);
         if (field)
             onChange([
                 ...fields,
-                { kind: 'custom', custom_field_id: field.id, label: field.label, placeholder: null, required: false },
+                {
+                    kind: 'custom',
+                    custom_field_id: field.id,
+                    new_field: null,
+                    label: field.label,
+                    placeholder: null,
+                    required: false,
+                },
             ]);
     };
 
@@ -436,12 +551,14 @@ function QuestionsEditor({
             <ul className="divide-y rounded-lg border">
                 {fields.map((field, index) => {
                     const definition = field.custom_field_id ? custom.get(field.custom_field_id) : undefined;
+                    const fresh = field.new_field ?? null;
                     const fixed = field.kind === 'name' || field.kind === 'email';
-                    const orphan = field.kind === 'custom' && !definition;
-                    const dealOnly = definition?.entity === 'deal' && !createsDeal;
+                    const orphan = field.kind === 'custom' && !definition && !fresh;
+                    const dealOnly = (definition?.entity ?? fresh?.entity) === 'deal' && !createsDeal;
+                    const shape = definition?.kind ?? fresh?.kind;
                     return (
                         <li
-                            key={`${field.kind}:${field.custom_field_id ?? ''}`}
+                            key={`${field.kind}:${field.custom_field_id ?? fresh?.label ?? ''}`}
                             className="grid gap-2 p-3 sm:grid-cols-[auto_1fr_1fr_auto] sm:items-center"
                         >
                             <div className="flex gap-0.5 sm:flex-col">
@@ -478,9 +595,11 @@ function QuestionsEditor({
                                 >
                                     {orphan
                                         ? 'Its field is no longer in use. Remove it.'
-                                        : definition
-                                          ? `${entityNames[definition.entity]}: ${definition.label}, ${fieldKindLabels[definition.kind].toLowerCase()}${dealOnly ? '. Only asked when the form opens a deal.' : ''}`
-                                          : standardNames[field.kind]}
+                                        : fresh
+                                          ? `New ${entityNames[fresh.entity]?.toLowerCase()} field: ${fresh.label}, ${fieldKindLabels[fresh.kind].toLowerCase()}${fresh.options.length ? ` (${fresh.options.join(', ')})` : ''}. Added when you save.`
+                                          : definition
+                                            ? `${entityNames[definition.entity]}: ${definition.label}, ${fieldKindLabels[definition.kind].toLowerCase()}${dealOnly ? '. Only asked when the form opens a deal.' : ''}`
+                                            : standardNames[field.kind]}
                                 </p>
                             </div>
                             <Input
@@ -488,11 +607,7 @@ function QuestionsEditor({
                                 value={field.placeholder ?? ''}
                                 placeholder="Hint inside the box"
                                 aria-label="Hint inside the box"
-                                disabled={
-                                    definition?.kind === 'boolean' ||
-                                    definition?.kind === 'choice' ||
-                                    definition?.kind === 'multi_choice'
-                                }
+                                disabled={shape === 'boolean' || shape === 'choice' || shape === 'multi_choice'}
                                 onChange={(event) => update(index, { placeholder: event.target.value })}
                             />
                             <div className="flex items-center gap-2">

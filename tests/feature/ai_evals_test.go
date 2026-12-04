@@ -59,6 +59,7 @@ func TestEvalAskPicksTheRightTool(t *testing.T) {
 		{"Fleet tracking is now worth 1.2 million", "update_deal"},
 		{"We lost Fleet tracking to a cheaper supplier", "close_deal"},
 		{"Log a note on Kilimo Traders that they want quarterly billing", "log_activity"},
+		{"Make a web form for our trade show stand that asks the company and what they need", "create_form"},
 	}
 
 	passed := 0
@@ -177,4 +178,43 @@ func TestEvalTheFollowUpWriterReadsReplies(t *testing.T) {
 
 func containsKind(summary, kind string) bool {
 	return strings.Contains(summary, "("+strings.ReplaceAll(kind, "_", " ")+")")
+}
+
+func TestEvalFormDraftsReadLikeTheBusiness(t *testing.T) {
+	client := liveRouter(t)
+	owner, workspace := evalWorkspace(t, client)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.CustomField, error) {
+		field := models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityOrganization, Key: "branches", Label: "Branches", Kind: models.FieldNumber}
+		return field, model.Create(ctx, &field)
+	})
+
+	cases := []string{
+		"For school bursars: how many students, which term they want delivery, and a rough budget",
+		"A contact form for our website. We install solar for homes and small farms around Nakuru",
+		"Trade show stand: capture who stopped by, their company and how many branches they run",
+	}
+	for _, description := range cases {
+		response := client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/forms/plan"), map[string]any{"description": description}).AssertOK()
+		draft := response.JSON[struct {
+			Draft struct {
+				Title  string           `json:"title"`
+				Intro  string           `json:"intro"`
+				Fields []map[string]any `json:"fields"`
+			} `json:"draft"`
+		}]().Draft
+		text, _ := json.Marshal(draft)
+		lowered := strings.ToLower(string(text))
+		switch {
+		case len(draft.Fields) < 3 || len(draft.Fields) > 10:
+			t.Errorf("%q drafted %d questions", description, len(draft.Fields))
+		case strings.Contains(lowered, "help"):
+			t.Errorf("%q leaned on help: %s", description, text)
+		case strings.ContainsAny(string(text), "\u2014\u2013"):
+			t.Errorf("%q used long dashes: %s", description, text)
+		}
+		if strings.Contains(description, "branches") && !strings.Contains(string(text), "custom_field_id") {
+			t.Errorf("%q should reuse the Branches field: %s", description, text)
+		}
+		t.Logf("%s\n%s", description, fmt.Sprintf("%s: %s", draft.Title, draft.Intro))
+	}
 }

@@ -487,7 +487,7 @@ func applyFields(ctx context.Context, tenant tenancy.Tenant, planned []ai.Planne
 		} else if len(options) == 0 {
 			continue
 		}
-		if err := records.CreateField(ctx, tenant, records.NewField{Entity: entity, Label: label, Kind: kind, Options: options}); err != nil {
+		if _, err := records.CreateField(ctx, tenant, records.NewField{Entity: entity, Label: label, Kind: kind, Options: options}); err != nil {
 			return made, err
 		}
 		made++

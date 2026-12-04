@@ -553,14 +553,14 @@ type FormField struct {
 	UpdatedAt     time.Time     `json:"updated_at"`
 }
 
-type standardField struct {
+type StandardField struct {
 	Kind        FormFieldKind `json:"kind"`
 	Label       string        `json:"label"`
 	Placeholder string        `json:"placeholder"`
 	Required    bool          `json:"required"`
 }
 
-var StandardFormFields = []standardField{
+var StandardFormFields = []StandardField{
 	{FormName, "Your name", "Full name", true},
 	{FormEmail, "Email", "you@company.com", true},
 	{FormPhone, "Phone", "Best number to reach you", false},

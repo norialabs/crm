@@ -1,9 +1,11 @@
 package forms
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -23,6 +25,7 @@ import (
 	"app/actions"
 	"app/ai"
 	"app/events"
+	"app/handlers/assistant"
 	"app/handlers/lookups"
 	"app/handlers/records"
 	"app/models"
@@ -130,7 +133,30 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	if _, err := CreateForm(r, tenant, form); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", form.Name+" is ready. Share its link or paste the embed code into your site.")
+
+	return web.Back()
+}
+
+func CreateForm(ctx context.Context, tenant tenancy.Tenant, form FormInput) (models.Form, error) {
+	if err := checkFields(form); err != nil {
+		return models.Form{}, err
+	}
+	if _, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (db.Values, error) {
+		return formValues(ctx, tenant, form)
+	}); err != nil {
+		return models.Form{}, err
+	}
+	if err := prepareFields(ctx, tenant, &form); err != nil {
+		return models.Form{}, err
+	}
+
+	var created models.Form
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
 		values, err := formValues(ctx, tenant, form)
 		if err != nil {
 			return err
@@ -139,7 +165,7 @@ func Store(r *web.Request) *web.Response {
 		if _, err := rand.Read(token); err != nil {
 			return err
 		}
-		created := models.Form{WorkspaceID: tenant.WorkspaceID, Name: form.Name, Title: form.Title, Token: hex.EncodeToString(token)}
+		created = models.Form{WorkspaceID: tenant.WorkspaceID, Name: form.Name, Title: form.Title, Token: hex.EncodeToString(token)}
 		if err := model.Create(ctx, &created); err != nil {
 			return err
 		}
@@ -148,13 +174,8 @@ func Store(r *web.Request) *web.Response {
 		}
 		return saveFields(ctx, tenant, created, form)
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
 
-	inertia.Flash(r, "toast", form.Name+" is ready. Share its link or paste the embed code into your site.")
-
-	return web.Back()
+	return created, err
 }
 
 func Update(r *web.Request) *web.Response {
@@ -164,6 +185,17 @@ func Update(r *web.Request) *web.Response {
 	}
 	id, err := lookups.RouteID(r, "form")
 	if err != nil {
+		return web.Fail(err)
+	}
+	if err := checkFields(form); err != nil {
+		return web.Fail(err)
+	}
+	if _, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (db.Values, error) {
+		return formValues(ctx, tenant, form)
+	}); err != nil {
+		return web.Fail(err)
+	}
+	if err := prepareFields(r, tenant, &form); err != nil {
 		return web.Fail(err)
 	}
 
@@ -604,6 +636,7 @@ func managed(r *web.Request) (tenancy.Tenant, FormInput, error) {
 type FieldInput struct {
 	Kind          models.FormFieldKind `json:"kind"`
 	CustomFieldID *uuid.UUID           `json:"custom_field_id"`
+	NewField      *NewFieldInput       `json:"new_field,omitempty"`
 	Label         string               `json:"label"`
 	Placeholder   *string              `json:"placeholder"`
 	Required      bool                 `json:"required"`
@@ -689,4 +722,443 @@ func saveFields(ctx context.Context, tenant tenancy.Tenant, form models.Form, in
 	}
 
 	return model.InsertMany(ctx, rows)
+}
+
+type NewFieldInput struct {
+	Entity  models.Entity    `json:"entity"`
+	Label   string           `json:"label"`
+	Kind    models.FieldKind `json:"kind"`
+	Options []string         `json:"options"`
+}
+
+type Draft struct {
+	Name            string       `json:"name"`
+	Title           string       `json:"title"`
+	Intro           string       `json:"intro"`
+	Thanks          string       `json:"thanks"`
+	SubmitLabel     string       `json:"submit_label"`
+	ConsentText     string       `json:"consent_text"`
+	CreatesDeal     bool         `json:"creates_deal"`
+	PipelineStageID *uuid.UUID   `json:"pipeline_stage_id"`
+	Fields          []FieldInput `json:"fields"`
+}
+
+const (
+	draftQuestions = 12
+	draftNewFields = 3
+)
+
+var plainText = strings.NewReplacer("—", " - ", "–", "-", "‘", "'", "’", "'", "“", "\"", "”", "\"", "…", "...")
+
+func tidy(text string, limit int) string {
+	text = strings.Join(strings.Fields(plainText.Replace(text)), " ")
+	if runes := []rune(text); len(runes) > limit {
+		text = strings.TrimSpace(string(runes[:limit]))
+	}
+
+	return text
+}
+
+func DraftFrom(plan ai.FormPlan, fields []models.CustomField, stage *uuid.UUID) Draft {
+	draft := Draft{
+		Name: tidy(plan.Name, 128), Title: tidy(plan.Title, 128), Intro: tidy(plan.Intro, 1024), Thanks: tidy(plan.Thanks, 512),
+		SubmitLabel: tidy(plan.SubmitLabel, 64), ConsentText: tidy(plan.ConsentText, 512), CreatesDeal: plan.CreatesDeal,
+	}
+	if draft.Name == "" {
+		draft.Name = cmp.Or(draft.Title, "Web form")
+	}
+	if draft.Title == "" {
+		draft.Title = "Get in touch"
+	}
+
+	byKey := map[string]models.CustomField{}
+	for _, field := range fields {
+		byKey[field.Key] = field
+	}
+	sameLabel := func(entity models.Entity, label string) (models.CustomField, bool) {
+		for _, field := range fields {
+			if field.Entity == entity && strings.EqualFold(strings.TrimSpace(field.Label), label) {
+				return field, true
+			}
+		}
+		return models.CustomField{}, false
+	}
+
+	seen := map[string]bool{}
+	created := 0
+	for _, planned := range plan.Questions {
+		label := tidy(planned.Label, 128)
+		placeholder := tidy(planned.Placeholder, 256)
+		question := FieldInput{Label: label, Required: planned.Required}
+		if placeholder != "" {
+			question.Placeholder = &placeholder
+		}
+		key := ""
+		switch planned.Kind {
+		case "name", "email", "phone", "company", "message":
+			question.Kind = models.FormFieldKind(planned.Kind)
+			key = planned.Kind
+		case "field":
+			field, ok := byKey[strings.TrimSpace(planned.FieldKey)]
+			if !ok {
+				continue
+			}
+			question.Kind, question.CustomFieldID, key = models.FormCustom, &field.ID, field.ID.String()
+		case "new_field":
+			entity := models.Entity(planned.NewField.Entity)
+			kind := models.FieldKind(planned.NewField.Kind)
+			name := tidy(planned.NewField.Label, 128)
+			if !slices.Contains(questionEntities, entity) || !slices.Contains(models.FieldKinds, kind) || name == "" {
+				continue
+			}
+			if existing, ok := sameLabel(entity, name); ok {
+				question.Kind, question.CustomFieldID, key = models.FormCustom, &existing.ID, existing.ID.String()
+				break
+			}
+			options := cleanChoices(planned.NewField.Options)
+			if kind.HasOptions() && len(options) < 2 {
+				continue
+			}
+			if !kind.HasOptions() {
+				options = nil
+			}
+			if created == draftNewFields {
+				continue
+			}
+			created++
+			question.Kind = models.FormCustom
+			question.NewField = &NewFieldInput{Entity: entity, Label: name, Kind: kind, Options: options}
+			key = "new:" + string(entity) + ":" + strings.ToLower(name)
+		default:
+			continue
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if question.Label == "" {
+			question.Label = cmp.Or(defaultLabel(question), "Question")
+		}
+		if question.Kind == models.FormCustom && question.Placeholder != nil && choiceLike(question, fields) {
+			question.Placeholder = nil
+		}
+		draft.Fields = append(draft.Fields, question)
+	}
+
+	for index, kind := range []models.FormFieldKind{models.FormName, models.FormEmail} {
+		if !seen[string(kind)] {
+			standard := models.StandardFormFields[slices.IndexFunc(models.StandardFormFields, func(field models.StandardField) bool { return field.Kind == kind })]
+			placeholder := standard.Placeholder
+			draft.Fields = slices.Insert(draft.Fields, min(index, len(draft.Fields)), FieldInput{Kind: kind, Label: standard.Label, Placeholder: &placeholder, Required: true})
+		}
+	}
+	for index := range draft.Fields {
+		if draft.Fields[index].Kind == models.FormName || draft.Fields[index].Kind == models.FormEmail {
+			draft.Fields[index].Required = true
+		}
+	}
+	if len(draft.Fields) > draftQuestions {
+		draft.Fields = draft.Fields[:draftQuestions]
+	}
+
+	if !draft.CreatesDeal && slices.ContainsFunc(draft.Fields, func(field FieldInput) bool { return entityOf(field, fields) == models.EntityDeal }) {
+		draft.CreatesDeal = true
+	}
+	if draft.CreatesDeal {
+		draft.PipelineStageID = stage
+	}
+
+	return draft
+}
+
+func defaultLabel(field FieldInput) string {
+	if field.NewField != nil {
+		return field.NewField.Label
+	}
+	for _, standard := range models.StandardFormFields {
+		if standard.Kind == field.Kind {
+			return standard.Label
+		}
+	}
+
+	return ""
+}
+
+func entityOf(field FieldInput, fields []models.CustomField) models.Entity {
+	if field.NewField != nil {
+		return field.NewField.Entity
+	}
+	if field.CustomFieldID != nil {
+		for _, known := range fields {
+			if known.ID == *field.CustomFieldID {
+				return known.Entity
+			}
+		}
+	}
+
+	return ""
+}
+
+func choiceLike(field FieldInput, fields []models.CustomField) bool {
+	kind := models.FieldKind("")
+	if field.NewField != nil {
+		kind = field.NewField.Kind
+	} else if field.CustomFieldID != nil {
+		for _, known := range fields {
+			if known.ID == *field.CustomFieldID {
+				kind = known.Kind
+			}
+		}
+	}
+
+	return kind.HasOptions() || kind == models.FieldBoolean
+}
+
+func cleanChoices(options []string) []string {
+	cleaned := make([]string, 0, len(options))
+	for _, option := range options {
+		option = tidy(option, 64)
+		if option == "" || slices.ContainsFunc(cleaned, func(seen string) bool { return strings.EqualFold(seen, option) }) {
+			continue
+		}
+		cleaned = append(cleaned, option)
+	}
+
+	return cleaned[:min(len(cleaned), 12)]
+}
+
+func askableFields(ctx context.Context, tenant tenancy.Tenant) ([]models.CustomField, error) {
+	var all []models.CustomField
+	for _, entity := range questionEntities {
+		found, err := records.ActiveFields(ctx, tenant, entity)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, found...)
+	}
+
+	return all, nil
+}
+
+func firstStage(ctx context.Context, tenant tenancy.Tenant) (*uuid.UUID, error) {
+	pipelines, err := lookups.Pipelines(ctx, tenant)
+	if err != nil || len(pipelines) == 0 || len(pipelines[0].Stages) == 0 {
+		return nil, err
+	}
+
+	return &pipelines[0].Stages[0].ID, nil
+}
+
+func describeForm(form models.Form, fields []models.FormField, known []models.CustomField) string {
+	var text strings.Builder
+	fmt.Fprintf(&text, "Heading: %s\n", form.Title)
+	if form.Intro != nil {
+		fmt.Fprintf(&text, "Intro: %s\n", *form.Intro)
+	}
+	fmt.Fprintf(&text, "Button: %s\n", submitLabel(form))
+	if form.Thanks != nil {
+		fmt.Fprintf(&text, "After sending: %s\n", *form.Thanks)
+	}
+	fmt.Fprintf(&text, "Opens a deal: %t\nQuestions:\n", form.CreatesDeal)
+	for _, field := range fields {
+		kind := string(field.Kind)
+		if field.CustomFieldID != nil {
+			for _, custom := range known {
+				if custom.ID == *field.CustomFieldID {
+					kind = "field " + custom.Key
+				}
+			}
+		}
+		fmt.Fprintf(&text, "- %s (%s, required %t)\n", field.Label, kind, field.Required)
+	}
+
+	return text.String()
+}
+
+type PlanRequest struct {
+	Description string     `json:"description"`
+	FormID      *uuid.UUID `json:"form_id"`
+}
+
+func (f *PlanRequest) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Description, rule.Required.Message("Describe the form you want."), rule.Max(2000)))
+}
+
+func PlanDraft(ctx context.Context, tenant tenancy.Tenant, description string, formID *uuid.UUID) (Draft, error) {
+	type surroundings struct {
+		fields  []models.CustomField
+		current string
+		stage   *uuid.UUID
+	}
+	known, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (surroundings, error) {
+		var found surroundings
+		var err error
+		if found.fields, err = askableFields(ctx, tenant); err != nil {
+			return found, err
+		}
+		if found.stage, err = firstStage(ctx, tenant); err != nil {
+			return found, err
+		}
+		if formID != nil {
+			form, err := find(ctx, tenant, *formID)
+			if err != nil {
+				return found, err
+			}
+			questions, err := fieldsOf(ctx, tenant.WorkspaceID, form.ID)
+			if err != nil {
+				return found, err
+			}
+			found.current = describeForm(form, questions, found.fields)
+			if form.PipelineStageID != nil {
+				found.stage = form.PipelineStageID
+			}
+		}
+		return found, nil
+	})
+	if err != nil {
+		return Draft{}, err
+	}
+
+	plan, err := ai.PlanForm(ctx, tenant, ai.FormBrief{Request: description, Fields: known.fields, Current: known.current})
+	if err != nil {
+		return Draft{}, assistant.Explain(err)
+	}
+
+	return DraftFrom(plan, known.fields, known.stage), nil
+}
+
+func Plan(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	request, err := r.Validate[PlanRequest]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	draft, err := PlanDraft(r, tenant, request.Description, request.FormID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"draft": draft})
+}
+
+func prepareFields(ctx context.Context, tenant tenancy.Tenant, input *FormInput) error {
+	fresh := 0
+	for _, field := range input.Fields {
+		if field.Kind != models.FormCustom || field.NewField == nil {
+			continue
+		}
+		fresh++
+		definition := field.NewField
+		label := strings.TrimSpace(definition.Label)
+		switch {
+		case fresh > 10:
+			return lookups.Invalid("fields", "Add at most ten new fields at a time.")
+		case !slices.Contains(questionEntities, definition.Entity):
+			return lookups.Invalid("fields", "New fields belong on a contact, organization or deal.")
+		case !slices.Contains(models.FieldKinds, definition.Kind):
+			return lookups.Invalid("fields", "That kind of field is not offered.")
+		case label == "" || len([]rune(label)) > 128:
+			return lookups.Invalid("fields", "Every new field needs a name of up to 128 characters.")
+		case definition.Kind.HasOptions() && len(cleanChoices(definition.Options)) == 0:
+			return lookups.Invalid("fields", "\""+label+"\" needs its choices.")
+		case definition.Entity == models.EntityDeal && !input.CreatesDeal:
+			return lookups.Invalid("fields", "\""+label+"\" fills a deal field, so the form has to create a deal.")
+		}
+	}
+	if fresh == 0 {
+		return nil
+	}
+
+	known, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]models.CustomField, error) {
+		return askableFields(ctx, tenant)
+	})
+	if err != nil {
+		return err
+	}
+	for index, field := range input.Fields {
+		if field.Kind != models.FormCustom || field.NewField == nil {
+			continue
+		}
+		definition := field.NewField
+		label := strings.TrimSpace(definition.Label)
+		match := slices.IndexFunc(known, func(existing models.CustomField) bool {
+			return existing.Entity == definition.Entity && strings.EqualFold(strings.TrimSpace(existing.Label), label)
+		})
+		if match >= 0 {
+			input.Fields[index].CustomFieldID, input.Fields[index].NewField = &known[match].ID, nil
+			continue
+		}
+		options := cleanChoices(definition.Options)
+		if !definition.Kind.HasOptions() {
+			options = nil
+		}
+		created, err := records.CreateField(ctx, tenant, records.NewField{Entity: definition.Entity, Label: label, Kind: definition.Kind, Options: options})
+		if err != nil {
+			return err
+		}
+		known = append(known, created)
+		input.Fields[index].CustomFieldID, input.Fields[index].NewField = &created.ID, nil
+	}
+
+	return nil
+}
+
+func checkFields(form FormInput) error {
+	if len(form.Fields) == 0 {
+		return nil
+	}
+	has := map[models.FormFieldKind]bool{}
+	for _, field := range form.Fields {
+		if !slices.Contains(models.FormFieldKinds, field.Kind) {
+			return lookups.Invalid("fields", "That kind of question is not offered.")
+		}
+		label := strings.TrimSpace(field.Label)
+		if label == "" || len([]rune(label)) > 128 {
+			return lookups.Invalid("fields", "Every question needs a label of up to 128 characters.")
+		}
+		if field.Placeholder != nil && len([]rune(*field.Placeholder)) > 256 {
+			return lookups.Invalid("fields", "Keep placeholders under 256 characters.")
+		}
+		if field.Kind != models.FormCustom && has[field.Kind] {
+			return lookups.Invalid("fields", "\""+label+"\" is on the form twice.")
+		}
+		if field.Kind == models.FormCustom && field.CustomFieldID == nil && field.NewField == nil {
+			return lookups.Invalid("fields", "Pick the field each question fills.")
+		}
+		has[field.Kind] = true
+	}
+	if !has[models.FormName] || !has[models.FormEmail] {
+		return lookups.Invalid("fields", "Every form asks for a name and an email, so leads can be reached.")
+	}
+	if len(form.Fields) > 30 {
+		return lookups.Invalid("fields", "A form can ask at most 30 questions.")
+	}
+
+	return nil
+}
+
+func FormFromDraft(draft Draft, ownerID uuid.UUID) FormInput {
+	optional := func(text string) *string {
+		if text == "" {
+			return nil
+		}
+		return &text
+	}
+
+	return FormInput{
+		Name: draft.Name, Title: draft.Title, Intro: optional(draft.Intro), Thanks: optional(draft.Thanks), SubmitLabel: optional(draft.SubmitLabel),
+		ConsentText: optional(draft.ConsentText), CreatesDeal: draft.CreatesDeal && draft.PipelineStageID != nil, PipelineStageID: draft.PipelineStageID,
+		Assignment: models.AssignFixed, OwnerID: &ownerID, Fields: draft.Fields,
+	}
+}
+
+func PublicLink(ctx context.Context, form models.Form) string {
+	return strings.TrimRight(config.From(ctx).App.URL, "/") + "/f/" + form.Token
 }

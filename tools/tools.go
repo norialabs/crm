@@ -25,6 +25,7 @@ import (
 	"app/handlers/assistant"
 	"app/handlers/deals"
 	"app/handlers/forecast"
+	"app/handlers/forms"
 	"app/handlers/lookups"
 	"app/handlers/messages"
 	"app/handlers/objects"
@@ -136,6 +137,8 @@ var all = []Tool{
 		InputSchema: object([]string{"deal_id", "outcome"}, map[string]any{"deal_id": text(""), "outcome": choice("", "won", "lost"), "lost_reason": text("")})},
 	{Name: "create_organization", Title: "Create an organization", Effect: Change, Description: "Add an organization. Search first to avoid duplicates.",
 		InputSchema: object([]string{"name"}, map[string]any{"name": text(""), "website": text("https://..."), "email": text(""), "phone": text("E.164"), "city": text(""), "country": text("ISO 3166-1 alpha-2")})},
+	{Name: "create_form", Title: "Create a web form", Effect: Change, Description: "Draft and save a lead capture form from a plain description of who it is for and what to ask. It reuses the workspace's fields and adds new ones only when needed. The form starts switched off so a person can review it before sharing.",
+		InputSchema: object([]string{"description"}, map[string]any{"description": text("Who the form is for, where it will be used and what to ask")})},
 	{Name: "create_contact", Title: "Create a contact", Effect: Change, Description: "Add a person. Search first to avoid duplicates.",
 		InputSchema: object([]string{"first_name"}, map[string]any{"first_name": text(""), "last_name": text(""), "job_title": text(""), "email": text(""), "phone": text("E.164"), "organization_id": text("")})},
 	{Name: "update_deal", Title: "Change a deal", Effect: Change, Description: "Change a deal's title, value, expected close, description, organization or contact; only what you send changes, and null clears a field.",
@@ -325,6 +328,36 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		organization, err := accounts.CreateOrganization(ctx, tenant, form)
 		return map[string]any{"id": organization.ID, "name": organization.Name, "path": tenant.Path("/organizations/" + organization.ID.String())}, err
+	case "create_form":
+		var input struct {
+			Description string `json:"description"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		if err := tenant.RequireManager(); err != nil {
+			return nil, errors.New("only workspace owners and admins can create forms")
+		}
+		if strings.TrimSpace(input.Description) == "" {
+			return nil, errors.New("say who the form is for and what it should ask")
+		}
+		draft, err := forms.PlanDraft(ctx, tenant, string([]rune(input.Description)[:min(len([]rune(input.Description)), 2000)]), nil)
+		if err != nil {
+			return nil, err
+		}
+		created, err := forms.CreateForm(ctx, tenant, forms.FormFromDraft(draft, tenant.UserID))
+		if err != nil {
+			return nil, err
+		}
+		questions := make([]string, 0, len(draft.Fields))
+		for _, field := range draft.Fields {
+			questions = append(questions, field.Label)
+		}
+		return map[string]any{
+			"id": created.ID, "name": created.Name, "title": created.Title, "questions": questions, "live": false,
+			"link": forms.PublicLink(ctx, created), "path": tenant.Path("/settings/forms"),
+			"note": "It is switched off. Review it and turn it on under Settings, Forms.",
+		}, nil
 	case "create_contact":
 		var form accounts.ContactForm
 		if err := decode(&form); err != nil {
