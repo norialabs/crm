@@ -70,6 +70,11 @@ CI runs formatting, vet, the unit tests, the frontend checks and build, and a ch
 Not deployed yet, and putting it on a server is a decision rather than a step. Everything it
 needs is here.
 
+Every push to `main` runs the Release workflow: it reserves a build number (`build/main/N`), builds
+the image natively on amd64 and arm64 runners, and publishes one multi-arch manifest to
+`ghcr.io/norialabs/crm` as `latest`, `1.0.N`, `main-latest`, `main-1.0.N` and `main-<sha>`. Run it
+by hand from the Actions tab to rebuild without a commit.
+
 `docker build -t noria-crm .` produces one image, about 41 MB: the static binary, with its views,
 migrations and time zone data built in, the built assets, CA certificates and the MIME types table, on
 an empty base, running as a non-root user with nothing else inside, not even a shell. The same image
