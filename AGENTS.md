@@ -87,6 +87,8 @@ default. Closed sets live in Go, never in a `CHECK (... IN ...)`.
   belongs in workspace data.
 - Read the time with `date.Now(ctx)`, so tests can move it.
 - Tests are HTTP feature tests through the real stack. Cross-workspace access is a 404.
+- A test sits beside its package only when it covers code no route reaches, such as font parsing in
+  `pdf` and rounding in `money`. Everything else goes in the feature file for its area.
 - Plain typed punctuation in everything a person reads: hyphens, straight quotes.
 
 ## Skills

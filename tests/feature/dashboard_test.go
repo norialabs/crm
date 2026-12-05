@@ -31,7 +31,7 @@ func TestTheDashboardAddsUpThePipeline(t *testing.T) {
 	client.ActingAs(&owner).
 		Get(tests.Path(workspace, "")).
 		AssertOK().
-		AssertInertia("Home").
+		AssertInertia("Dashboard").
 		AssertProp("pipeline.open_deals", 1).
 		AssertProp("pipeline.open_value_minor", 10_000).
 		AssertProp("pipeline.weighted_value_minor", 1_000).
@@ -55,7 +55,7 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 	quote := draftQuote(t, client, owner, workspace, sold)
 
 	screens := []struct{ rest, component string }{
-		{"", "Home"},
+		{"", "Dashboard"},
 		{"/deals", "deals/Index"},
 		{"/deals?view=list", "deals/Index"},
 		{"/deals/" + sold.ID.String(), "deals/Show"},

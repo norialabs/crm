@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -337,6 +339,79 @@ func TestTelegramMessagesAreSentAsHTMLWithLinkButtons(t *testing.T) {
 	})
 }
 
+func sentTelegram(t *testing.T, messages ...telegram.Message) []map[string]any {
+	t.Helper()
+
+	client := withTelegram(t)
+	http := httpclienttest.New(client).Respond("api.telegram.org/*", httpclienttest.JSON(map[string]any{"ok": true}))
+	for _, message := range messages {
+		if err := telegram.DeliverDirect(client.Context(), "-1001234567890", message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	http.AssertSentCount(len(messages))
+
+	bodies := []map[string]any{}
+	for _, request := range http.Sent() {
+		bodies = append(bodies, request.Data())
+	}
+
+	return bodies
+}
+
+func TestTelegramTextIsEscapedAndKeepsItsStructure(t *testing.T) {
+	body := sentTelegram(t, telegram.Titled("🏆", "Deal won").
+		Headline("Tills <& printers>").
+		Figure("Value", "Ksh 54,000").
+		Field("Partner", `Savannah "Systems"`))[0]
+
+	want := "🏆 <b>Deal won</b>\n\n<b>Tills &lt;&amp; printers&gt;</b>\nValue: <code>Ksh 54,000</code>\nPartner: Savannah &quot;Systems&quot;"
+	if body["text"] != want {
+		t.Errorf("text = %q, want %q", body["text"], want)
+	}
+}
+
+func TestLocalLinksBecomeTextBecauseTelegramRefusesThemAsButtons(t *testing.T) {
+	sent := sentTelegram(t,
+		telegram.Titled("🏆", "Deal won").Button("Open deal", "http://localhost:8600/deals/1"),
+		telegram.Titled("🏆", "Deal won").Button("Open deal", "https://crm.noria.co.ke/deals/1"),
+	)
+	local, public := sent[0], sent[1]
+
+	if _, has := local["reply_markup"]; has {
+		t.Errorf("local keyboard = %v, want none", local["reply_markup"])
+	}
+	if text, _ := local["text"].(string); !strings.HasSuffix(text, `<a href="http://localhost:8600/deals/1">Open deal</a>`) {
+		t.Errorf("local text = %q, want it to end with the link", text)
+	}
+
+	if at(public, "reply_markup", "inline_keyboard", 0, 0, "url") != "https://crm.noria.co.ke/deals/1" {
+		t.Errorf("public keyboard = %v", public["reply_markup"])
+	}
+	if text, _ := public["text"].(string); strings.Contains(text, "<a href") {
+		t.Errorf("public text = %q, want no inline link", text)
+	}
+}
+
+func TestOnlyTheButtonsTelegramAcceptsStayButtons(t *testing.T) {
+	message := telegram.Titled("🔔", "Many links").Button(strings.Repeat("x", 65), "https://crm.noria.co.ke/a")
+	for index := range 11 {
+		message = message.Button("Link "+strconv.Itoa(index), "https://crm.noria.co.ke/b")
+	}
+
+	body := sentTelegram(t, message)[0]
+	text, _ := body["text"].(string)
+	if keyboard, _ := at(body, "reply_markup", "inline_keyboard").([]any); len(keyboard) != 10 {
+		t.Errorf("%d buttons, want 10", len(keyboard))
+	}
+	if !strings.Contains(text, strings.Repeat("x", 65)) {
+		t.Error("the long label is missing from the text")
+	}
+	if !strings.Contains(text, ">Link 10</a>") {
+		t.Error("the eleventh link is missing from the text")
+	}
+}
+
 func TestARefusalNamesTelegramsReasonAndNeverTheToken(t *testing.T) {
 	client := withTelegram(t)
 	httpclienttest.New(client).Respond("api.telegram.org/*", httpclienttest.NewSequence(
@@ -404,6 +479,33 @@ func TestEmailGoesToReachWithAKeyThatSurvivesRetries(t *testing.T) {
 		!hasText,
 		sensitive:
 		t.Errorf("the body is %v", body)
+	}
+}
+
+func TestEmailToReachCarriesOnlyHeadersThatCannotAddRecipients(t *testing.T) {
+	client := withReach(t)
+	http := httpclienttest.New(client).Respond("reach.test/*", accepted())
+
+	message := mail.Message{
+		Subject: "Your weekly digest",
+		Text:    "Three tasks are due today.",
+		Headers: map[string]string{
+			"List-Unsubscribe":            "<https://crm.noria.co.ke/unsubscribe>",
+			"list-unsubscribe-post":       "List-Unsubscribe=One-Click",
+			"X-Workspace":                 "acme",
+			"Resent-Bcc":                  "someone@example.com",
+			"Disposition-Notification-To": "someone@example.com",
+		},
+	}
+	if err := mail.Use("reach").To(mail.Addr("amina@example.com", "Amina")).Send(client.Context(), message); err != nil {
+		t.Fatal(err)
+	}
+
+	http.AssertSentCount(1)
+	headers, _ := http.Sent()[0].Data()["headers"].(map[string]any)
+	names := slices.Sorted(maps.Keys(headers))
+	if want := []string{"List-Unsubscribe", "X-Workspace", "list-unsubscribe-post"}; !slices.Equal(names, want) {
+		t.Errorf("the headers sent are %q, want %q", names, want)
 	}
 }
 
@@ -972,6 +1074,44 @@ func TestTopicsAreSavedFromALinkOrANumberAndKeptByOtherForms(t *testing.T) {
 	}
 }
 
+func TestTopicLinksMustPointIntoTheSavedGroup(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	save := func(chat, topic string) *webtest.Response {
+		form := url.Values{"name": {"Acme"}, "timezone": {"Africa/Nairobi"}, "telegram_chat": {chat}, "telegram_deals_topic": {topic}}
+
+		return client.ActingAs(&owner).From(tests.Path(workspace, "/settings/workspace")).Put(tests.Path(workspace, "/settings/workspace"), form)
+	}
+	dealsTopic := func() int64 {
+		saved, err := model.Find[models.Workspace](client.Context(), workspace.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return saved.TelegramThread(models.AlertDeals)
+	}
+
+	for topic, want := range map[string]int64{
+		"  ":                                     0,
+		"https://t.me/c/5735427700/1/3":          0,
+		"https://t.me/c/5735427700/12/99?single": 12,
+	} {
+		save("-1005735427700", topic).AssertValid()
+		if got := dealsTopic(); got != want {
+			t.Errorf("topic %q saved as %d, want %d", topic, got, want)
+		}
+	}
+	for _, topic := range []string{"-3", "99999999999", "https://example.com/c/5735427700/4/3", "https://t.me/c/5735427700"} {
+		save("-1005735427700", topic).AssertInvalid("telegram_deals_topic")
+	}
+
+	save("@noria_sales", "https://t.me/noria_sales/6/40").AssertValid()
+	if got := dealsTopic(); got != 6 {
+		t.Errorf("public group topic = %d, want 6", got)
+	}
+	save("@noria_sales", "https://t.me/someone_else/6/40").AssertInvalid("telegram_deals_topic")
+}
+
 func sentThreads(t *testing.T, http *httpclienttest.Fake) []string {
 	t.Helper()
 
@@ -1017,6 +1157,22 @@ func TestCrashAlertsGoToTheOpsTopic(t *testing.T) {
 	if got := strings.Join(sentThreads(t, http), ","); got != "-1004327211663#7" {
 		t.Fatalf("the ops message went to %s, want the ops topic 7", got)
 	}
+}
+
+func TestTheSameFailureAlertsOpsOncePerCooldown(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"TELEGRAM_BOT_TOKEN": "123:secret-token",
+		"TELEGRAM_API_URL":   "https://api.telegram.org",
+		"TELEGRAM_OPS_CHAT":  "-1004327211663",
+	}))
+	http := httpclienttest.New(client).Respond("api.telegram.org/*", httpclienttest.JSON(map[string]any{"ok": true}))
+
+	failure := errors.New("the ledger is unbalanced: " + t.Name())
+	telegram.ReportFailure(client.Context(), failure)
+	telegram.ReportFailure(client.Context(), failure)
+	client.Get("/up").AssertOK()
+
+	http.AssertSentCount(1)
 }
 
 func TestTextAlertsStayOffUntilTheWorkspaceAndThePersonTurnThemOn(t *testing.T) {
