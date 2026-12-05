@@ -302,8 +302,8 @@ func reload(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Ag
 
 func apply(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction, deciderID uuid.UUID) (models.AgentAction, error) {
 	switch action.Tool {
-	case "create_deal", "create_organization", "create_contact", "log_activity", "create_task",
-		"close_deal", "move_deal", "update_deal", "update_organization", "update_contact":
+	case "create_deal", "create_company", "create_contact", "log_activity", "create_task",
+		"close_deal", "move_deal", "update_deal", "update_company", "update_contact":
 		return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.AgentAction, error) {
 			if action.RecordID != nil {
 				if _, err := fingerprint(ctx, tenant, action.Entity, action.RecordID, true); err != nil {
@@ -443,8 +443,8 @@ func undo(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction)
 	switch action.Tool {
 	case "create_deal":
 		err = deals.Remove(acting, tenant, id)
-	case "create_organization":
-		err = accounts.RemoveOrganization(acting, tenant, id)
+	case "create_company":
+		err = accounts.RemoveCompany(acting, tenant, id)
 	case "create_contact":
 		err = accounts.RemoveContact(acting, tenant, id)
 	case "log_activity", "create_task":
@@ -456,7 +456,7 @@ func undo(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction)
 		if stageID, err = uuid.Parse(*action.Previous); err == nil {
 			_, err = deals.Move(acting, tenant, id, stageID)
 		}
-	case "update_deal", "update_organization", "update_contact":
+	case "update_deal", "update_company", "update_contact":
 		_, err = tools.Run(acting, tenant, action.Tool, json.RawMessage(*action.Previous))
 	}
 	if err != nil {
@@ -471,11 +471,11 @@ func undo(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction)
 }
 
 var watched = map[models.Entity]string{
-	models.EntityDeal: "pipeline_stage_id, title, organization_id, contact_id, partner_id, owner_id, value_minor, currency, expected_close_on, " +
+	models.EntityDeal: "pipeline_stage_id, title, company_id, contact_id, partner_id, owner_id, value_minor, currency, expected_close_on, " +
 		"status, closed_at, lost_reason, won_reason, description, deleted_at",
-	models.EntityOrganization: "name, website, email, phone, city, country, owner_id, notes, deleted_at",
-	models.EntityContact:      "organization_id, partner_id, first_name, last_name, job_title, email, phone, owner_id, notes, deleted_at",
-	models.EntityActivity:     "kind, subject, body, due_at, ends_at, completed_at, assignee_id, deal_id, organization_id, contact_id, partner_id, deleted_at",
+	models.EntityCompany:  "name, website, email, phone, city, country, owner_id, notes, deleted_at",
+	models.EntityContact:  "company_id, partner_id, first_name, last_name, job_title, email, phone, owner_id, notes, deleted_at",
+	models.EntityActivity: "kind, subject, body, due_at, ends_at, completed_at, assignee_id, deal_id, company_id, contact_id, partner_id, deleted_at",
 }
 
 func fingerprint(ctx context.Context, tenant tenancy.Tenant, entity *models.Entity, id *uuid.UUID, lock bool) (string, error) {
@@ -499,9 +499,9 @@ func undoable(action models.AgentAction) bool {
 		return false
 	}
 	switch action.Tool {
-	case "create_deal", "create_organization", "create_contact", "log_activity", "create_task", "close_deal":
+	case "create_deal", "create_company", "create_contact", "log_activity", "create_task", "close_deal":
 		return true
-	case "move_deal", "update_deal", "update_organization", "update_contact":
+	case "move_deal", "update_deal", "update_company", "update_contact":
 		return action.Previous != nil
 	}
 
@@ -526,12 +526,12 @@ func before(ctx context.Context, tenant tenancy.Tenant, action models.AgentActio
 }
 
 var creates = map[string]models.Entity{
-	"create_deal":         models.EntityDeal,
-	"create_organization": models.EntityOrganization,
-	"create_contact":      models.EntityContact,
-	"log_activity":        models.EntityActivity,
-	"create_task":         models.EntityActivity,
-	"create_record":       models.EntityObject,
+	"create_deal":    models.EntityDeal,
+	"create_company": models.EntityCompany,
+	"create_contact": models.EntityContact,
+	"log_activity":   models.EntityActivity,
+	"create_task":    models.EntityActivity,
+	"create_record":  models.EntityObject,
 }
 
 func created(tool string, result any) (*models.Entity, *uuid.UUID) {
@@ -566,8 +566,8 @@ func subject(tool string, fields map[string]any) (*models.Entity, *uuid.UUID) {
 	switch tool {
 	case "move_deal", "close_deal", "add_deal_product", "draft_quote", "update_deal":
 		return pick(models.EntityDeal, "deal_id")
-	case "update_organization", "enrich_organization":
-		return pick(models.EntityOrganization, "organization_id")
+	case "update_company", "enrich_company":
+		return pick(models.EntityCompany, "company_id")
 	case "update_contact":
 		return pick(models.EntityContact, "contact_id")
 	case "update_record":
@@ -595,12 +595,12 @@ var shown = []string{
 }
 
 var named = map[string]struct{ table, label string }{
-	"deal_id":         {"deals", "title"},
-	"organization_id": {"organizations", "name"},
-	"contact_id":      {"contacts", "trim(first_name || ' ' || coalesce(last_name, ''))"},
-	"partner_id":      {"partners", "name"},
-	"product_id":      {"products", "name"},
-	"task_id":         {"activities", "subject"},
+	"deal_id":    {"deals", "title"},
+	"company_id": {"companies", "name"},
+	"contact_id": {"contacts", "trim(first_name || ' ' || coalesce(last_name, ''))"},
+	"partner_id": {"partners", "name"},
+	"product_id": {"products", "name"},
+	"task_id":    {"activities", "subject"},
 }
 
 func summarize(ctx context.Context, tenant tenancy.Tenant, entry tools.Tool, fields map[string]any) string {
@@ -977,11 +977,11 @@ func dayOf(ctx context.Context, tenant tenancy.Tenant, user models.User) (string
 		return db.Select[line](ctx, `
             SELECT CASE WHEN a.kind = 'meeting' THEN 'meeting' WHEN a.due_at < ? THEN 'overdue' ELSE 'today' END AS kind,
                 a.subject AS label, coalesce(d.title, o.name, c.first_name || coalesce(' ' || c.last_name, ''), '') AS detail, a.due_at AS at,
-                CASE WHEN a.deal_id IS NOT NULL THEN '/deals/' || a.deal_id WHEN a.organization_id IS NOT NULL THEN '/organizations/' || a.organization_id
+                CASE WHEN a.deal_id IS NOT NULL THEN '/deals/' || a.deal_id WHEN a.company_id IS NOT NULL THEN '/companies/' || a.company_id
                      WHEN a.contact_id IS NOT NULL THEN '/contacts/' || a.contact_id ELSE '/activities' END AS path
             FROM activities a
             LEFT JOIN deals d ON d.workspace_id = a.workspace_id AND d.id = a.deal_id
-            LEFT JOIN organizations o ON o.workspace_id = a.workspace_id AND o.id = a.organization_id
+            LEFT JOIN companies o ON o.workspace_id = a.workspace_id AND o.id = a.company_id
             LEFT JOIN contacts c ON c.workspace_id = a.workspace_id AND c.id = a.contact_id
             WHERE a.workspace_id = ? AND a.deleted_at IS NULL AND a.completed_at IS NULL AND a.assignee_id = ? AND a.due_at < ?
             UNION ALL
@@ -1186,8 +1186,8 @@ func meetingRecord(activity models.Activity) (models.Entity, *uuid.UUID) {
 		return models.EntityDeal, activity.DealID
 	case activity.ContactID != nil:
 		return models.EntityContact, activity.ContactID
-	case activity.OrganizationID != nil:
-		return models.EntityOrganization, activity.OrganizationID
+	case activity.CompanyID != nil:
+		return models.EntityCompany, activity.CompanyID
 	case activity.PartnerID != nil:
 		return models.EntityPartner, activity.PartnerID
 	}
@@ -1221,7 +1221,7 @@ func tidy(ctx context.Context, workspace models.Workspace, agent models.Agent) e
 	}
 
 	proposed, applied := counted(taken)
-	summary := fmt.Sprintf("Found %d likely duplicates, %d organizations to fill in from their websites and %d deals with no activity for %d days.",
+	summary := fmt.Sprintf("Found %d likely duplicates, %d companies to fill in from their websites and %d deals with no activity for %d days.",
 		merges, enriched, quiet, quietDays)
 	if err := finish(ctx, workspace, agent, &user.ID, models.RunDone, summary, nil, proposed, applied, started); err != nil {
 		return err
@@ -1280,7 +1280,7 @@ func suggested(ctx context.Context, tenant tenancy.Tenant, name string, contains
 func suggestMerges(ctx context.Context, tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) (int, error) {
 	waiting := policy{agentID: rules.agentID}
 	found := 0
-	for _, entity := range []models.Entity{models.EntityOrganization, models.EntityContact} {
+	for _, entity := range []models.Entity{models.EntityCompany, models.EntityContact} {
 		pairs, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]records.Pair, error) {
 			return records.Duplicates(ctx, tenant, entity)
 		})
@@ -1311,11 +1311,11 @@ func suggestMerges(ctx context.Context, tenant tenancy.Tenant, rules policy, tak
 
 func suggestEnrichment(ctx context.Context, tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) (int, error) {
 	candidates, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]uuid.UUID, error) {
-		return db.Select[uuid.UUID](ctx, `SELECT o.id FROM organizations o
+		return db.Select[uuid.UUID](ctx, `SELECT o.id FROM companies o
             WHERE o.workspace_id = ? AND o.deleted_at IS NULL AND o.website IS NOT NULL AND o.website <> ''
               AND (o.city IS NULL OR o.country IS NULL OR o.notes IS NULL OR o.notes NOT LIKE '%About: %')
-              AND NOT EXISTS (SELECT 1 FROM agent_actions x WHERE x.workspace_id = o.workspace_id AND x.tool = 'enrich_organization'
-                  AND x.arguments @> jsonb_build_object('organization_id', o.id::text))
+              AND NOT EXISTS (SELECT 1 FROM agent_actions x WHERE x.workspace_id = o.workspace_id AND x.tool = 'enrich_company'
+                  AND x.arguments @> jsonb_build_object('company_id', o.id::text))
             ORDER BY o.created_at DESC, o.id LIMIT 5`, tenant.WorkspaceID)
 	})
 	if err != nil {
@@ -1323,7 +1323,7 @@ func suggestEnrichment(ctx context.Context, tenant tenancy.Tenant, rules policy,
 	}
 
 	for _, id := range candidates {
-		if err := suggest(ctx, tenant, "enrich_organization", map[string]any{"organization_id": id}, rules, taken); err != nil {
+		if err := suggest(ctx, tenant, "enrich_company", map[string]any{"company_id": id}, rules, taken); err != nil {
 			return 0, err
 		}
 	}

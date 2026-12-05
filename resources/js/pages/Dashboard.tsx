@@ -29,7 +29,7 @@ interface Props {
     at_risk: Array<{
         id: string;
         title: string;
-        organization: string | null;
+        company: string | null;
         owner: string;
         value_minor: number;
         health_score: number;
@@ -176,7 +176,7 @@ export default function Dashboard(props: Props) {
                                                 {deal.title}
                                             </Link>
                                             <span className="block truncate text-xs text-muted-foreground">
-                                                {deal.reasons ?? deal.organization ?? deal.owner}
+                                                {deal.reasons ?? deal.company ?? deal.owner}
                                             </span>
                                         </div>
                                         <div className="text-right">
@@ -435,7 +435,7 @@ function DealList({ deals, empty, detail }: { deals: Deal[]; empty: string; deta
                             {deal.title}
                         </Link>
                         <span className="truncate text-xs text-muted-foreground">
-                            {deal.organization?.name ?? 'No organization'}
+                            {deal.company?.name ?? 'No company'}
                         </span>
                     </div>
                     <div className="text-right">

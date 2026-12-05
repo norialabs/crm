@@ -78,7 +78,7 @@ func TestDatesReadDayFirstUnlessTheYearLeads(t *testing.T) {
 }
 
 func TestHeadersMapToFieldsByLabelKeyOrAlias(t *testing.T) {
-	mapping := SuggestMapping(models.TransferOrganizations, []string{"Company", "E-mail", "Town", "Misc"})
+	mapping := SuggestMapping(models.TransferCompanies, []string{"Company", "E-mail", "Town", "Misc"})
 
 	for key, want := range map[string]int{"name": 0, "email": 1, "city": 2} {
 		if got := mapping[key]; got == nil || *got != want {

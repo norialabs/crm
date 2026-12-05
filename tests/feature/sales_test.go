@@ -303,10 +303,10 @@ func TestAQuoteDownloadsAsAPDFAndTravelsWithItsEmail(t *testing.T) {
 	client := tests.New(t, laraveltest.Env(map[string]string{"APP_URL": "https://crm.example.com"}))
 	emails := mailtest.New(client)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	organization := tests.Organization(t, client, workspace, "Café Kilimo")
+	company := tests.Company(t, client, workspace, "Café Kilimo")
 	deal := tests.Deal(t, client, workspace, owner, "Payroll", 0, nil)
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
-		return deal, model.Update(ctx, &deal, db.Values{"organization_id": organization.ID})
+		return deal, model.Update(ctx, &deal, db.Values{"company_id": company.ID})
 	})
 	quote := draftQuote(t, client, owner, workspace, deal)
 	editor := "/quotes/" + quote.ID.String()

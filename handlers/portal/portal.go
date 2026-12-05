@@ -265,7 +265,7 @@ func Logout(r *web.Request) *web.Response {
 type dealRow struct {
 	ID              uuid.UUID  `json:"id"`
 	Title           string     `json:"title"`
-	Organization    *string    `json:"organization"`
+	Company         *string    `json:"company"`
 	Stage           string     `json:"stage"`
 	Status          string     `json:"status"`
 	ValueMinor      int64      `json:"value_minor"`
@@ -325,10 +325,10 @@ func Home(r *web.Request) *web.Response {
 }
 
 func partnerDeals(ctx context.Context, visitor Visitor) ([]dealRow, error) {
-	return db.Select[dealRow](ctx, `SELECT d.id, d.title, o.name AS organization, s.name AS stage, d.status, d.value_minor, d.currency, d.base_value_minor,
+	return db.Select[dealRow](ctx, `SELECT d.id, d.title, o.name AS company, s.name AS stage, d.status, d.value_minor, d.currency, d.base_value_minor,
             d.expected_close_on, d.closed_at
         FROM deals d JOIN pipeline_stages s ON s.workspace_id = d.workspace_id AND s.id = d.pipeline_stage_id
-        LEFT JOIN organizations o ON o.workspace_id = d.workspace_id AND o.id = d.organization_id
+        LEFT JOIN companies o ON o.workspace_id = d.workspace_id AND o.id = d.company_id
         WHERE d.workspace_id = ? AND d.partner_id = ? AND d.deleted_at IS NULL
         ORDER BY d.status = 'open' DESC, d.updated_at DESC LIMIT 200`, visitor.Workspace.ID, visitor.Partner.ID)
 }
@@ -663,11 +663,11 @@ func approve(ctx context.Context, tenant tenancy.Tenant, registration models.Dea
 		return uuid.UUID{}, lookups.Invalid("stage_id", "Pick a stage for the new deal.")
 	}
 
-	organization, err := model.Query[models.Organization]().
-		WhereEq("workspace_id", tenant.WorkspaceID).WhereRaw("lower(name) = lower(?)", registration.CompanyName).Scope(models.LiveOrganizations).First(ctx)
+	company, err := model.Query[models.Company]().
+		WhereEq("workspace_id", tenant.WorkspaceID).WhereRaw("lower(name) = lower(?)", registration.CompanyName).Scope(models.LiveCompanies).First(ctx)
 	if db.IsNotFound(err) {
-		organization = models.Organization{WorkspaceID: tenant.WorkspaceID, Name: registration.CompanyName, OwnerID: partner.OwnerID}
-		err = model.Create(ctx, &organization)
+		company = models.Company{WorkspaceID: tenant.WorkspaceID, Name: registration.CompanyName, OwnerID: partner.OwnerID}
+		err = model.Create(ctx, &company)
 	}
 	if err != nil {
 		return uuid.UUID{}, err
@@ -675,7 +675,7 @@ func approve(ctx context.Context, tenant tenancy.Tenant, registration models.Dea
 
 	first, last, _ := strings.Cut(registration.ContactName, " ")
 	contact := models.Contact{
-		WorkspaceID: tenant.WorkspaceID, OrganizationID: &organization.ID, FirstName: first,
+		WorkspaceID: tenant.WorkspaceID, CompanyID: &company.ID, FirstName: first,
 		Email: registration.ContactEmail, Phone: registration.ContactPhone,
 	}
 	if last != "" {
@@ -691,7 +691,7 @@ func approve(ctx context.Context, tenant tenancy.Tenant, registration models.Dea
 	}
 	deal := models.Deal{
 		WorkspaceID: tenant.WorkspaceID, PipelineID: stage.PipelineID, PipelineStageID: stage.ID,
-		Title: registration.CompanyName, OrganizationID: &organization.ID, ContactID: &contact.ID, PartnerID: &partner.ID,
+		Title: registration.CompanyName, CompanyID: &company.ID, ContactID: &contact.ID, PartnerID: &partner.ID,
 		OwnerID: owner, ValueMinor: registration.EstimatedValueMinor, Currency: registration.Currency,
 		ExpectedCloseOn: registration.ExpectedCloseOn, StageEnteredAt: date.Now(ctx), Description: registration.Notes,
 	}

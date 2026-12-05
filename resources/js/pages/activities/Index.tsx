@@ -231,10 +231,10 @@ function TaskTable({ page }: { page: Paginated<Activity> }) {
                                 const overdue = !done && (task.due_at ?? '') < now;
                                 const about = task.deal
                                     ? { label: task.deal.title, href: `/deals/${task.deal.id}` }
-                                    : task.organization
+                                    : task.company
                                       ? {
-                                            label: task.organization.name,
-                                            href: `/organizations/${task.organization.id}`,
+                                            label: task.company.name,
+                                            href: `/companies/${task.company.id}`,
                                         }
                                       : task.contact
                                         ? { label: fullName(task.contact), href: `/contacts/${task.contact.id}` }
@@ -397,10 +397,10 @@ function WeekView({
                                                 label: fullName(activity.contact),
                                                 href: `/contacts/${activity.contact.id}`,
                                             }
-                                          : activity.organization
+                                          : activity.company
                                             ? {
-                                                  label: activity.organization.name,
-                                                  href: `/organizations/${activity.organization.id}`,
+                                                  label: activity.company.name,
+                                                  href: `/companies/${activity.company.id}`,
                                               }
                                             : null;
                                     const body = (

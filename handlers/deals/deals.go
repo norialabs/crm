@@ -62,15 +62,15 @@ type DealFilters struct {
 var dealSorting = lookups.Sorting{
 	Table: "deals",
 	Columns: map[string]string{
-		"title":        "lower(deals.title)",
-		"organization": "(SELECT lower(o.name) FROM organizations o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.organization_id)",
-		"stage":        "(SELECT s.position FROM pipeline_stages s WHERE s.workspace_id = deals.workspace_id AND s.id = deals.pipeline_stage_id)",
-		"status":       "deals.status",
-		"owner":        "(SELECT lower(u.name) FROM users u WHERE u.id = deals.owner_id)",
-		"close":        "deals.expected_close_on",
-		"value":        "deals.base_value_minor",
-		"updated":      "deals.updated_at",
-		"created":      "deals.created_at",
+		"title":   "lower(deals.title)",
+		"company": "(SELECT lower(o.name) FROM companies o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.company_id)",
+		"stage":   "(SELECT s.position FROM pipeline_stages s WHERE s.workspace_id = deals.workspace_id AND s.id = deals.pipeline_stage_id)",
+		"status":  "deals.status",
+		"owner":   "(SELECT lower(u.name) FROM users u WHERE u.id = deals.owner_id)",
+		"close":   "deals.expected_close_on",
+		"value":   "deals.base_value_minor",
+		"updated": "deals.updated_at",
+		"created": "deals.created_at",
 	},
 	Fallback: "updated",
 	Desc:     true,
@@ -89,7 +89,7 @@ func (f *DealFilters) Rules() validation.Rules {
 type NewDeal struct {
 	Title           string           `json:"title"`
 	PipelineStageID uuid.UUID        `json:"pipeline_stage_id"`
-	OrganizationID  *uuid.UUID       `json:"organization_id"`
+	CompanyID       *uuid.UUID       `json:"company_id"`
 	ContactID       *uuid.UUID       `json:"contact_id"`
 	PartnerID       *uuid.UUID       `json:"partner_id"`
 	OwnerID         *uuid.UUID       `json:"owner_id"`
@@ -112,7 +112,7 @@ func (f *NewDeal) Rules() validation.Rules {
 
 type DealDetails struct {
 	Title           string           `json:"title"`
-	OrganizationID  *uuid.UUID       `json:"organization_id"`
+	CompanyID       *uuid.UUID       `json:"company_id"`
 	ContactID       *uuid.UUID       `json:"contact_id"`
 	PartnerID       *uuid.UUID       `json:"partner_id"`
 	OwnerID         uuid.UUID        `json:"owner_id"`
@@ -193,7 +193,7 @@ func Export(r *web.Request) *web.Response {
 
 	records, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.Deal, error) {
 		return listing(tenant, filters).
-			With("pipeline", "pipeline_stage", "organization", "contact", "partner", "owner").
+			With("pipeline", "pipeline_stage", "company", "contact", "partner", "owner").
 			When(filters.Status != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 				return q.WhereEq("status", *filters.Status)
 			}).
@@ -241,7 +241,7 @@ func Index(r *web.Request) *web.Response {
 		pipelineID := chosenPipeline(filters.Pipeline, choices.Pipelines)
 
 		base := func() *model.Builder[models.Deal] {
-			return listing(tenant, filters).With("organization", "owner", "partner", "pipeline_stage", "contact")
+			return listing(tenant, filters).With("company", "owner", "partner", "pipeline_stage", "contact")
 		}
 
 		if view == Board {
@@ -333,7 +333,7 @@ func Show(r *web.Request) *web.Response {
 			return nil, err
 		}
 
-		err = model.Load(ctx, &deal, "organization", "contact", "partner", "owner", "pipeline", "pipeline_stage")
+		err = model.Load(ctx, &deal, "company", "contact", "partner", "owner", "pipeline", "pipeline_stage")
 		if err != nil {
 			return nil, err
 		}
@@ -495,7 +495,7 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form NewDeal) (models.De
 			ownerID = *form.OwnerID
 		}
 
-		err = ensureReferences(ctx, tenant, ownerID, form.OrganizationID, form.ContactID, form.PartnerID)
+		err = ensureReferences(ctx, tenant, ownerID, form.CompanyID, form.ContactID, form.PartnerID)
 		if err != nil {
 			return models.Deal{}, err
 		}
@@ -505,7 +505,7 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form NewDeal) (models.De
 			PipelineID:      stage.PipelineID,
 			PipelineStageID: stage.ID,
 			Title:           form.Title,
-			OrganizationID:  form.OrganizationID,
+			CompanyID:       form.CompanyID,
 			ContactID:       form.ContactID,
 			PartnerID:       form.PartnerID,
 			OwnerID:         ownerID,
@@ -562,7 +562,7 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDet
 		if !tenant.Partners {
 			partnerID = nil
 		}
-		err := ensureReferences(ctx, tenant, form.OwnerID, form.OrganizationID, form.ContactID, partnerID)
+		err := ensureReferences(ctx, tenant, form.OwnerID, form.CompanyID, form.ContactID, partnerID)
 		if err != nil {
 			return models.Deal{}, err
 		}
@@ -594,7 +594,7 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDet
 
 		change := db.Values{
 			"title":             form.Title,
-			"organization_id":   form.OrganizationID,
+			"company_id":        form.CompanyID,
 			"contact_id":        form.ContactID,
 			"partner_id":        form.PartnerID,
 			"owner_id":          form.OwnerID,
@@ -868,7 +868,7 @@ func Find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Deal
 		if err != nil {
 			return deal, err
 		}
-		if err := model.Load(ctx, &deal, "organization", "contact", "partner", "owner", "pipeline", "pipeline_stage"); err != nil {
+		if err := model.Load(ctx, &deal, "company", "contact", "partner", "owner", "pipeline", "pipeline_stage"); err != nil {
 			return deal, err
 		}
 		if !tenant.Partners {
@@ -1105,7 +1105,7 @@ func listing(tenant tenancy.Tenant, filters DealFilters) *model.Builder[models.D
 		When(filters.Q != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 			return lookups.MatchingEveryWord[models.Deal](*filters.Q,
 				"deals.title",
-				"(SELECT o.name FROM organizations o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.organization_id)",
+				"(SELECT o.name FROM companies o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.company_id)",
 				"(SELECT c.first_name || ' ' || coalesce(c.last_name, '') FROM contacts c WHERE c.workspace_id = deals.workspace_id AND c.id = deals.contact_id)")(q)
 		}).
 		Scope(records.Narrowed[models.Deal](models.EntityDeal, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value))
@@ -1183,11 +1183,11 @@ func nextTasks(ctx context.Context, tenant tenancy.Tenant, dealIDs []any) (map[s
 	return next, nil
 }
 
-func ensureReferences(ctx context.Context, tenant tenancy.Tenant, ownerID uuid.UUID, organizationID, contactID, partnerID *uuid.UUID) error {
+func ensureReferences(ctx context.Context, tenant tenancy.Tenant, ownerID uuid.UUID, companyID, contactID, partnerID *uuid.UUID) error {
 	if err := lookups.EnsureOwner(ctx, tenant, &ownerID, "owner_id"); err != nil {
 		return err
 	}
-	if err := lookups.EnsureOrganization(ctx, tenant, organizationID); err != nil {
+	if err := lookups.EnsureCompany(ctx, tenant, companyID); err != nil {
 		return err
 	}
 	if err := lookups.EnsurePartner(ctx, tenant, partnerID); err != nil {

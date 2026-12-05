@@ -143,7 +143,7 @@ func ExportContact(ctx context.Context, workspaceID, contactID, handlerID uuid.U
 		var err error
 		export.ExportedAt = date.Now(ctx)
 
-		if export.Contact, err = model.Query[models.Contact]().With("organization").WhereEq("workspace_id", workspaceID).WhereEq("id", contactID).Scope(models.LiveContacts).First(ctx); err != nil {
+		if export.Contact, err = model.Query[models.Contact]().With("company").WhereEq("workspace_id", workspaceID).WhereEq("id", contactID).Scope(models.LiveContacts).First(ctx); err != nil {
 			return export, err
 		}
 

@@ -1,6 +1,6 @@
 # Noria CRM
 
-A general-purpose CRM: deals and pipelines, organizations and contacts, one inbox for email,
+A general-purpose CRM: deals and pipelines, companies and contacts, one inbox for email,
 WhatsApp and SMS, tasks and calendar, quotes, forecasts, products, automations and AI. Businesses that
 sell through agents or resellers turn on Partners and commission under Settings, Features; it is off
 by default. Built on Laravel for Go with Inertia and React, in workspaces so a team shares one and a

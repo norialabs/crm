@@ -146,21 +146,21 @@ func (t *LocalDateTime) UnmarshalText(text []byte) error {
 }
 
 type ActivityForm struct {
-	Kind           models.ActivityKind   `json:"kind"`
-	Subject        string                `json:"subject"`
-	Body           *string               `json:"body"`
-	DueAt          *LocalDateTime        `json:"due_at"`
-	EndsAt         *LocalDateTime        `json:"ends_at"`
-	InviteContact  bool                  `json:"invite_contact"`
-	CallDirection  *models.CallDirection `json:"call_direction"`
-	CallOutcome    *models.CallOutcome   `json:"call_outcome"`
-	CallMinutes    *int32                `json:"call_minutes"`
-	AssigneeID     *uuid.UUID            `json:"assignee_id"`
-	DealID         *uuid.UUID            `json:"deal_id"`
-	OrganizationID *uuid.UUID            `json:"organization_id"`
-	ContactID      *uuid.UUID            `json:"contact_id"`
-	PartnerID      *uuid.UUID            `json:"partner_id"`
-	Done           bool                  `json:"done"`
+	Kind          models.ActivityKind   `json:"kind"`
+	Subject       string                `json:"subject"`
+	Body          *string               `json:"body"`
+	DueAt         *LocalDateTime        `json:"due_at"`
+	EndsAt        *LocalDateTime        `json:"ends_at"`
+	InviteContact bool                  `json:"invite_contact"`
+	CallDirection *models.CallDirection `json:"call_direction"`
+	CallOutcome   *models.CallOutcome   `json:"call_outcome"`
+	CallMinutes   *int32                `json:"call_minutes"`
+	AssigneeID    *uuid.UUID            `json:"assignee_id"`
+	DealID        *uuid.UUID            `json:"deal_id"`
+	CompanyID     *uuid.UUID            `json:"company_id"`
+	ContactID     *uuid.UUID            `json:"contact_id"`
+	PartnerID     *uuid.UUID            `json:"partner_id"`
+	Done          bool                  `json:"done"`
 
 	captureID *string
 }
@@ -233,7 +233,7 @@ func Index(r *web.Request) *web.Response {
 
 		all := func() *model.Builder[models.Activity] {
 			return model.Query[models.Activity]().
-				With("deal", "organization", "contact", "partner", "assignee").
+				With("deal", "company", "contact", "partner", "assignee").
 				WhereEq("workspace_id", tenant.WorkspaceID).
 				Scope(models.LiveActivities).
 				When(assignee != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
@@ -246,7 +246,7 @@ func Index(r *web.Request) *web.Response {
 					return lookups.MatchingEveryWord[models.Activity](*filters.Q,
 						"activities.subject", "activities.body",
 						"(SELECT d.title FROM deals d WHERE d.workspace_id = activities.workspace_id AND d.id = activities.deal_id)",
-						"(SELECT o.name FROM organizations o WHERE o.workspace_id = activities.workspace_id AND o.id = activities.organization_id)",
+						"(SELECT o.name FROM companies o WHERE o.workspace_id = activities.workspace_id AND o.id = activities.company_id)",
 						"(SELECT c.first_name || ' ' || coalesce(c.last_name, '') FROM contacts c WHERE c.workspace_id = activities.workspace_id AND c.id = activities.contact_id)")(q)
 				})
 		}
@@ -340,7 +340,7 @@ func Export(r *web.Request) *web.Response {
 
 	records, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.Activity, error) {
 		return model.Query[models.Activity]().
-			With("deal", "organization", "contact", "partner", "assignee").
+			With("deal", "company", "contact", "partner", "assignee").
 			WhereEq("workspace_id", tenant.WorkspaceID).
 			Scope(models.LiveActivities).
 			When(assignee != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
@@ -436,7 +436,7 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 			AssigneeID:      assigneeID,
 			CreatorID:       tenant.UserID,
 			DealID:          form.DealID,
-			OrganizationID:  form.OrganizationID,
+			CompanyID:       form.CompanyID,
 			ContactID:       form.ContactID,
 			PartnerID:       form.PartnerID,
 		}
@@ -511,7 +511,7 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 			"invite_contact":   form.InviteContact && form.Kind == models.ActivityMeeting,
 			"assignee_id":      form.AssigneeID,
 			"deal_id":          form.DealID,
-			"organization_id":  form.OrganizationID,
+			"company_id":       form.CompanyID,
 			"contact_id":       form.ContactID,
 			"partner_id":       form.PartnerID,
 		})
@@ -718,7 +718,7 @@ func ensureLinks(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) 
 	if err := lookups.EnsureMember(ctx, tenant, form.AssigneeID, "assignee_id"); err != nil {
 		return err
 	}
-	if err := lookups.EnsureOrganization(ctx, tenant, form.OrganizationID); err != nil {
+	if err := lookups.EnsureCompany(ctx, tenant, form.CompanyID); err != nil {
 		return err
 	}
 	if err := lookups.EnsurePartner(ctx, tenant, form.PartnerID); err != nil {

@@ -70,7 +70,7 @@ func TestAnUploadedCSVOpensAReviewWithItsColumnsMatched(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 
-	review := upload(t, client, owner, workspace, "organizations", "accounts.csv",
+	review := upload(t, client, owner, workspace, "companies", "accounts.csv",
 		[]byte("Company,E-mail,Town,Favourite colour\nTumaini Academy,office@tumaini.ac.ke,Nairobi,Blue\n"))
 
 	client.ActingAs(&owner).Get(review).
@@ -90,11 +90,11 @@ func TestFilesThatCannotBeReadAreRefusedAtUpload(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 
 	client.WithoutRedirects().ActingAs(&owner).
-		Upload(tests.Path(workspace, "/import/organizations"), nil, webtest.File{Field: "file", Name: "empty.csv", Content: []byte("Name\n")}).
+		Upload(tests.Path(workspace, "/import/companies"), nil, webtest.File{Field: "file", Name: "empty.csv", Content: []byte("Name\n")}).
 		AssertInvalid("file")
 
 	client.WithoutRedirects().ActingAs(&owner).
-		Upload(tests.Path(workspace, "/import/organizations"), nil, webtest.File{Field: "file", Name: "accounts.pdf", Content: []byte("%PDF-1.4")}).
+		Upload(tests.Path(workspace, "/import/companies"), nil, webtest.File{Field: "file", Name: "accounts.pdf", Content: []byte("%PDF-1.4")}).
 		AssertInvalid("file")
 
 	client.ActingAs(&owner).Get(tests.Path(workspace, "/import/commissions")).AssertNotFound()
@@ -103,8 +103,8 @@ func TestFilesThatCannotBeReadAreRefusedAtUpload(t *testing.T) {
 func TestTheCheckFlagsBadCellsAndSaysWhatEachRowWillDo(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	tests.Organization(t, client, workspace, "Tumaini Academy")
-	review := upload(t, client, owner, workspace, "organizations", "a.csv", []byte("Name\nx\ny\nz\nw\n"))
+	tests.Company(t, client, workspace, "Tumaini Academy")
+	review := upload(t, client, owner, workspace, "companies", "a.csv", []byte("Name\nx\ny\nz\nw\n"))
 
 	client.ActingAs(&owner).
 		PostJSON(review+"/check", map[string]any{
@@ -134,26 +134,26 @@ func TestTheCheckFlagsBadCellsAndSaysWhatEachRowWillDo(t *testing.T) {
 func TestImportingCreatesNewRecordsAndUpdatesOrSkipsMatches(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	existing := tests.Organization(t, client, workspace, "Tumaini Academy")
-	review := upload(t, client, owner, workspace, "organizations", "a.csv", []byte("Name\nx\ny\n"))
+	existing := tests.Company(t, client, workspace, "Tumaini Academy")
+	review := upload(t, client, owner, workspace, "companies", "a.csv", []byte("Name\nx\ny\n"))
 
 	client.WithoutRedirects().ActingAs(&owner).
 		PostJSON(review, map[string]any{"mode": "skip", "rows": rows(
 			cells{"name": "tumaini academy", "city": "Nakuru", "website": "tumaini.ac.ke"},
 			cells{"name": "Globex", "phone": "+254 (712) 345-678", "owner": owner.Name},
 		)}).
-		AssertRedirect(tests.Path(workspace, "/organizations"))
+		AssertRedirect(tests.Path(workspace, "/companies"))
 
-	skipped := first(t, client, workspace, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+	skipped := first(t, client, workspace, func(q *model.Builder[models.Company]) *model.Builder[models.Company] {
 		return q.WhereEq("id", existing.ID)
 	})
-	globex := first(t, client, workspace, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+	globex := first(t, client, workspace, func(q *model.Builder[models.Company]) *model.Builder[models.Company] {
 		return q.WhereEq("name", "Globex")
 	})
 	imported := first(t, client, workspace, all[models.Import])
 
 	if skipped.City != nil {
-		t.Errorf("the skipped organization's city = %q, want none", *skipped.City)
+		t.Errorf("the skipped company's city = %q, want none", *skipped.City)
 	}
 	if globex.Phone == nil || *globex.Phone != "+254 712 345678" {
 		t.Errorf("phone = %v, want +254 712 345678", globex.Phone)
@@ -168,14 +168,14 @@ func TestImportingCreatesNewRecordsAndUpdatesOrSkipsMatches(t *testing.T) {
 		t.Errorf("counts = (%d, %d, %d), want (1, 0, 1)", imported.CreatedCount, imported.UpdatedCount, imported.SkippedCount)
 	}
 
-	review = upload(t, client, owner, workspace, "organizations", "b.csv", []byte("Name\nx\n"))
+	review = upload(t, client, owner, workspace, "companies", "b.csv", []byte("Name\nx\n"))
 	response := client.WithoutRedirects().ActingAs(&owner).
 		PostJSON(review, map[string]any{"mode": "update", "rows": rows(
 			cells{"name": "TUMAINI ACADEMY", "city": "Nakuru", "website": "tumaini.ac.ke"},
 		)})
 	assertRedirected(t, response)
 
-	updated := first(t, client, workspace, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+	updated := first(t, client, workspace, func(q *model.Builder[models.Company]) *model.Builder[models.Company] {
 		return q.WhereEq("id", existing.ID)
 	})
 	if updated.Name != "Tumaini Academy" {
@@ -195,14 +195,14 @@ func TestImportingCreatesNewRecordsAndUpdatesOrSkipsMatches(t *testing.T) {
 func TestAnImportWithFlaggedRowsSavesNothing(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	review := upload(t, client, owner, workspace, "organizations", "a.csv", []byte("Name\nx\ny\n"))
+	review := upload(t, client, owner, workspace, "companies", "a.csv", []byte("Name\nx\ny\n"))
 
 	client.WithoutRedirects().ActingAs(&owner).
 		PostJSON(review, map[string]any{"rows": rows(cells{"name": "Globex"}, cells{"name": ""})}).
 		AssertInvalid("rows")
 
-	if organizations := count(t, client, workspace, all[models.Organization]); organizations != 0 {
-		t.Errorf("organizations = %d, want 0", organizations)
+	if companies := count(t, client, workspace, all[models.Company]); companies != 0 {
+		t.Errorf("companies = %d, want 0", companies)
 	}
 	if imports := count(t, client, workspace, all[models.Import]); imports != 0 {
 		t.Errorf("imports = %d, want 0", imports)
@@ -225,13 +225,13 @@ func TestTheSameRecordTwiceInOneFileIsFlagged(t *testing.T) {
 func TestContactsAndDealsLinkToExistingRecordsByName(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	school := tests.Organization(t, client, workspace, "Tumaini Academy")
+	school := tests.Company(t, client, workspace, "Tumaini Academy")
 	reseller := tests.Partner(t, client, workspace, "Lakeside Tech", 1_000)
 
 	review := upload(t, client, owner, workspace, "contacts", "c.csv", []byte("First\nx\ny\n"))
 	assertRedirected(t, client.WithoutRedirects().ActingAs(&owner).
 		PostJSON(review, map[string]any{"rows": rows(
-			cells{"first_name": "Amina", "last_name": "Wekesa", "email": "Amina@Tumaini.ac.ke", "organization": "tumaini academy"},
+			cells{"first_name": "Amina", "last_name": "Wekesa", "email": "Amina@Tumaini.ac.ke", "company": "tumaini academy"},
 			cells{"first_name": "Otieno", "partner": "Lakeside Tech"},
 		)}))
 
@@ -241,14 +241,14 @@ func TestContactsAndDealsLinkToExistingRecordsByName(t *testing.T) {
 	if amina.Email == nil || *amina.Email != "amina@tumaini.ac.ke" {
 		t.Errorf("email = %v, want amina@tumaini.ac.ke", amina.Email)
 	}
-	if amina.OrganizationID == nil || *amina.OrganizationID != school.ID {
-		t.Errorf("organization = %v, want %v", amina.OrganizationID, school.ID)
+	if amina.CompanyID == nil || *amina.CompanyID != school.ID {
+		t.Errorf("company = %v, want %v", amina.CompanyID, school.ID)
 	}
 
 	review = upload(t, client, owner, workspace, "deals", "d.csv", []byte("Title\nx\ny\n"))
 	client.WithoutRedirects().ActingAs(&owner).
 		PostJSON(review, map[string]any{"rows": rows(
-			cells{"title": "Second campus", "stage": "Proposal", "value": "Ksh 120,000", "organization": "Tumaini Academy",
+			cells{"title": "Second campus", "stage": "Proposal", "value": "Ksh 120,000", "company": "Tumaini Academy",
 				"contact": "amina@tumaini.ac.ke", "expected_close_on": "30/06/2026"},
 			cells{"title": "Old licence", "status": "Won", "closed_on": "2026-01-15", "value": "50000", "partner": "Lakeside Tech"},
 		)}).
@@ -367,19 +367,19 @@ func TestADraftBelongsToItsWorkspace(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	stranger, elsewhere := tests.OwnerWithWorkspace(t, client, "Globex")
-	review := upload(t, client, owner, workspace, "organizations", "a.csv", []byte("Name\nx\n"))
+	review := upload(t, client, owner, workspace, "companies", "a.csv", []byte("Name\nx\n"))
 	draft := review[strings.LastIndexByte(review, '/')+1:]
 
-	client.ActingAs(&stranger).Get(tests.Path(elsewhere, "/import/organizations/"+draft)).AssertNotFound()
+	client.ActingAs(&stranger).Get(tests.Path(elsewhere, "/import/companies/"+draft)).AssertNotFound()
 	client.ActingAs(&owner).Get(tests.Path(workspace, "/import/contacts/"+draft)).AssertNotFound()
 }
 
 func TestUndoRemovesWhatAnImportCreatedButKeepsRecordsNowInUse(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	existing := tests.Organization(t, client, workspace, "Tumaini Academy")
+	existing := tests.Company(t, client, workspace, "Tumaini Academy")
 
-	review := upload(t, client, owner, workspace, "organizations", "a.csv", []byte("Name\nx\ny\nz\n"))
+	review := upload(t, client, owner, workspace, "companies", "a.csv", []byte("Name\nx\ny\nz\n"))
 	assertRedirected(t, client.WithoutRedirects().ActingAs(&owner).
 		PostJSON(review, map[string]any{"rows": rows(
 			cells{"name": "Globex"},
@@ -391,10 +391,10 @@ func TestUndoRemovesWhatAnImportCreatedButKeepsRecordsNowInUse(t *testing.T) {
 	assertRedirected(t, client.WithoutRedirects().ActingAs(&owner).
 		PostJSON(review, map[string]any{"rows": rows(cells{"name": "Tills", "code": "TILL", "price": "2500"})}))
 
-	initech := first(t, client, workspace, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+	initech := first(t, client, workspace, func(q *model.Builder[models.Company]) *model.Builder[models.Company] {
 		return q.WhereEq("name", "Initech")
 	})
-	organizationsImport := first(t, client, workspace, func(q *model.Builder[models.Import]) *model.Builder[models.Import] {
+	companiesImport := first(t, client, workspace, func(q *model.Builder[models.Import]) *model.Builder[models.Import] {
 		return q.WhereEq("file_name", "a.csv")
 	})
 	productsImport := first(t, client, workspace, func(q *model.Builder[models.Import]) *model.Builder[models.Import] {
@@ -402,7 +402,7 @@ func TestUndoRemovesWhatAnImportCreatedButKeepsRecordsNowInUse(t *testing.T) {
 	})
 	inUse := tests.Deal(t, client, workspace, owner, "Initech rollout", 1_000, nil)
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (struct{}, error) {
-		return struct{}{}, model.Update(ctx, &inUse, db.Values{"organization_id": initech.ID})
+		return struct{}{}, model.Update(ctx, &inUse, db.Values{"company_id": initech.ID})
 	})
 
 	client.ActingAs(&owner).Get(tests.Path(workspace, "/settings/imports")).
@@ -411,37 +411,37 @@ func TestUndoRemovesWhatAnImportCreatedButKeepsRecordsNowInUse(t *testing.T) {
 		AssertProp("imports.1.can_undo", true)
 
 	assertRedirected(t, client.WithoutRedirects().ActingAs(&owner).
-		Delete(tests.Path(workspace, fmt.Sprintf("/imports/%s", organizationsImport.ID))))
+		Delete(tests.Path(workspace, fmt.Sprintf("/imports/%s", companiesImport.ID))))
 	assertRedirected(t, client.WithoutRedirects().ActingAs(&owner).
 		Delete(tests.Path(workspace, fmt.Sprintf("/imports/%s", productsImport.ID))))
 
-	live := count(t, client, workspace, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
-		return q.Scope(models.LiveOrganizations)
+	live := count(t, client, workspace, func(q *model.Builder[models.Company]) *model.Builder[models.Company] {
+		return q.Scope(models.LiveCompanies)
 	})
-	kept := first(t, client, workspace, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+	kept := first(t, client, workspace, func(q *model.Builder[models.Company]) *model.Builder[models.Company] {
 		return q.WhereEq("id", initech.ID)
 	})
-	untouched := first(t, client, workspace, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+	untouched := first(t, client, workspace, func(q *model.Builder[models.Company]) *model.Builder[models.Company] {
 		return q.WhereEq("id", existing.ID)
 	})
 	tills := first(t, client, workspace, func(q *model.Builder[models.Product]) *model.Builder[models.Product] {
 		return q.WhereEq("code", "TILL")
 	})
 	undone := first(t, client, workspace, func(q *model.Builder[models.Import]) *model.Builder[models.Import] {
-		return q.WhereEq("id", organizationsImport.ID)
+		return q.WhereEq("id", companiesImport.ID)
 	})
 
 	if live != 2 {
-		t.Errorf("live organizations = %d, want 2", live)
+		t.Errorf("live companies = %d, want 2", live)
 	}
 	if kept.DeletedAt != nil {
-		t.Error("the organization in use was removed")
+		t.Error("the company in use was removed")
 	}
 	if untouched.City == nil || *untouched.City != "Nakuru" {
 		t.Errorf("city = %v, want Nakuru", untouched.City)
 	}
 	if untouched.DeletedAt != nil {
-		t.Error("the updated organization was removed")
+		t.Error("the updated company was removed")
 	}
 	if tills.ArchivedAt == nil {
 		t.Error("the imported product is still active")
@@ -457,7 +457,7 @@ func TestOnlyTheImporterOrAManagerCanUndo(t *testing.T) {
 	seller := tests.MemberOf(t, client, workspace, models.RoleMember)
 	colleague := tests.MemberOf(t, client, workspace, models.RoleMember)
 
-	review := upload(t, client, seller, workspace, "organizations", "a.csv", []byte("Name\nx\n"))
+	review := upload(t, client, seller, workspace, "companies", "a.csv", []byte("Name\nx\n"))
 	assertRedirected(t, client.WithoutRedirects().ActingAs(&seller).
 		PostJSON(review, map[string]any{"rows": rows(cells{"name": "Globex"})}))
 	imported := first(t, client, workspace, all[models.Import])
@@ -497,12 +497,12 @@ func TestListsExportAsCSVExcelOrJSONWithTheirFilters(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	tests.EnablePartners(t, client, workspace)
-	tests.Organization(t, client, workspace, "Tumaini Academy")
-	tests.Organization(t, client, workspace, "Globex")
+	tests.Company(t, client, workspace, "Tumaini Academy")
+	tests.Company(t, client, workspace, "Globex")
 
-	csv := client.ActingAs(&owner).Get(tests.Path(workspace, "/organizations/export?format=csv&q=tumaini")).
+	csv := client.ActingAs(&owner).Get(tests.Path(workspace, "/companies/export?format=csv&q=tumaini")).
 		AssertOK().
-		AssertHeaderContains("Content-Disposition", "acme-organizations-")
+		AssertHeaderContains("Content-Disposition", "acme-companies-")
 	if !strings.HasPrefix(csv.Body, "ID,Name,Website,Email,Phone,City,Country,Owner,Notes,Created") {
 		t.Errorf("the CSV starts %q", csv.Body)
 	}
@@ -510,7 +510,7 @@ func TestListsExportAsCSVExcelOrJSONWithTheirFilters(t *testing.T) {
 		t.Errorf("the filtered CSV is %q", csv.Body)
 	}
 
-	json := client.ActingAs(&owner).Get(tests.Path(workspace, "/organizations/export?format=json")).AssertOK()
+	json := client.ActingAs(&owner).Get(tests.Path(workspace, "/companies/export?format=json")).AssertOK()
 	records := json.JSON[[]map[string]any]()
 	if len(records) != 2 {
 		t.Fatalf("records = %d, want 2", len(records))
@@ -589,7 +589,7 @@ func TestAFileAtTheRowLimitChecksAndImportsInOneRequest(t *testing.T) {
 		fmt.Fprintf(&file, "Company %d,Nairobi\n", index)
 		records[index] = cells{"name": fmt.Sprintf("Company %d", index), "city": "Nairobi"}
 	}
-	review := upload(t, client, owner, workspace, "organizations", "big.csv", []byte(file.String()))
+	review := upload(t, client, owner, workspace, "companies", "big.csv", []byte(file.String()))
 
 	client.ActingAs(&owner).
 		PostJSON(review+"/check", map[string]any{"rows": records}).
@@ -598,7 +598,7 @@ func TestAFileAtTheRowLimitChecksAndImportsInOneRequest(t *testing.T) {
 
 	assertRedirected(t, client.WithoutRedirects().ActingAs(&owner).PostJSON(review, map[string]any{"rows": records}))
 
-	if imported := count(t, client, workspace, all[models.Organization]); imported != transfer.MaxRows {
-		t.Errorf("organizations = %d, want %d", imported, transfer.MaxRows)
+	if imported := count(t, client, workspace, all[models.Company]); imported != transfer.MaxRows {
+		t.Errorf("companies = %d, want %d", imported, transfer.MaxRows)
 	}
 }

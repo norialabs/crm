@@ -136,13 +136,13 @@ func Product(t testing.TB, client *laraveltest.Client, workspace models.Workspac
 	})
 }
 
-func Organization(t testing.TB, client *laraveltest.Client, workspace models.Workspace, name string) models.Organization {
+func Company(t testing.TB, client *laraveltest.Client, workspace models.Workspace, name string) models.Company {
 	t.Helper()
 
-	return Scoped(t, client, workspace, func(ctx context.Context) (models.Organization, error) {
-		organization := models.Organization{WorkspaceID: workspace.ID, Name: name}
+	return Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
+		company := models.Company{WorkspaceID: workspace.ID, Name: name}
 
-		return organization, model.Create(ctx, &organization)
+		return company, model.Create(ctx, &company)
 	})
 }
 

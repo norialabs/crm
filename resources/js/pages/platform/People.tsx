@@ -1,9 +1,10 @@
 import { Head, router } from '@inertiajs/react';
-import { Mail, Phone, ShieldCheck, ShieldOff } from 'lucide-react';
+import { Mail, ShieldCheck, ShieldOff } from 'lucide-react';
 import { ActionsTd, ActionsTh, Badge, Empty, Panel, RowActions, Table, Td, Th } from '@/components/ui';
 import { date } from '@/lib/format';
 import { useShared } from '@/layouts';
 import type { PlatformRole } from '@/types';
+import { phoneActions } from '@/components/messages';
 
 interface PersonRow {
     id: string;
@@ -88,12 +89,7 @@ export default function PlatformPeople({ people, totals }: Props) {
                                                     href: `mailto:${person.email}`,
                                                     external: true,
                                                 },
-                                                person.phone && {
-                                                    label: 'Call',
-                                                    icon: Phone,
-                                                    href: `tel:${person.phone}`,
-                                                    external: true,
-                                                },
+                                                ...phoneActions(person.phone),
                                                 person.platform_role
                                                     ? {
                                                           label: 'Remove platform owner',

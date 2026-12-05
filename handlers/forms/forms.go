@@ -277,7 +277,7 @@ var standardInputs = map[models.FormFieldKind]models.FieldKind{
 	models.FormCompany: models.FieldText, models.FormMessage: models.FieldLongText,
 }
 
-var questionEntities = []models.Entity{models.EntityContact, models.EntityOrganization, models.EntityDeal}
+var questionEntities = []models.Entity{models.EntityContact, models.EntityCompany, models.EntityDeal}
 
 type question struct {
 	field  models.FormField
@@ -485,7 +485,7 @@ func Submit(r *web.Request) *web.Response {
 		}
 		owner := tenant
 		owner.UserID = intake.AssigneeID
-		targets := map[models.Entity]*uuid.UUID{models.EntityContact: &intake.Contact.ID, models.EntityOrganization: intake.Contact.OrganizationID}
+		targets := map[models.Entity]*uuid.UUID{models.EntityContact: &intake.Contact.ID, models.EntityCompany: intake.Contact.CompanyID}
 		if intake.Deal != nil {
 			targets[models.EntityDeal] = &intake.Deal.ID
 		}
@@ -1061,7 +1061,7 @@ func prepareFields(ctx context.Context, tenant tenancy.Tenant, input *FormInput)
 		case fresh > 10:
 			return lookups.Invalid("fields", "Add at most ten new fields at a time.")
 		case !slices.Contains(questionEntities, definition.Entity):
-			return lookups.Invalid("fields", "New fields belong on a contact, organization or deal.")
+			return lookups.Invalid("fields", "New fields belong on a contact, company or deal.")
 		case !slices.Contains(models.FieldKinds, definition.Kind):
 			return lookups.Invalid("fields", "That kind of field is not offered.")
 		case label == "" || len([]rune(label)) > 128:

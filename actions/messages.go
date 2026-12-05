@@ -29,22 +29,22 @@ func PhoneKey(phone string) string {
 }
 
 type link struct {
-	contactID      *uuid.UUID
-	organizationID *uuid.UUID
-	dealID         *uuid.UUID
-	partnerID      *uuid.UUID
+	contactID *uuid.UUID
+	companyID *uuid.UUID
+	dealID    *uuid.UUID
+	partnerID *uuid.UUID
 }
 
 func linkContact(ctx context.Context, workspaceID uuid.UUID, contact models.Contact) (link, error) {
-	linked := link{contactID: &contact.ID, organizationID: contact.OrganizationID, partnerID: contact.PartnerID}
+	linked := link{contactID: &contact.ID, companyID: contact.CompanyID, partnerID: contact.PartnerID}
 
 	deal, err := model.Query[models.Deal]().
 		WhereEq("workspace_id", workspaceID).
 		Scope(models.OpenDeals).
 		WhereGroup(func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 			q = q.WhereEq("contact_id", contact.ID)
-			if contact.OrganizationID != nil {
-				q = q.OrWhereEq("organization_id", *contact.OrganizationID)
+			if contact.CompanyID != nil {
+				q = q.OrWhereEq("company_id", *contact.CompanyID)
 			}
 			return q
 		}).
@@ -124,7 +124,7 @@ func RecordEmail(ctx context.Context, connection models.MailboxConnection, messa
 		Status:              status,
 		SentAt:              message.SentAt,
 		ContactID:           linked.contactID,
-		OrganizationID:      linked.organizationID,
+		CompanyID:           linked.companyID,
 		DealID:              linked.dealID,
 		PartnerID:           linked.partnerID,
 		MailboxConnectionID: &connection.ID,
@@ -195,20 +195,20 @@ func RecordMeeting(ctx context.Context, connection models.MailboxConnection, eve
 	}
 
 	activity := models.Activity{
-		WorkspaceID:    connection.WorkspaceID,
-		Kind:           models.ActivityMeeting,
-		Subject:        subject,
-		Body:           optional(clipText(event.Description, 10000)),
-		DueAt:          &start,
-		EndsAt:         ends,
-		CompletedAt:    completed,
-		AssigneeID:     &connection.UserID,
-		CreatorID:      connection.UserID,
-		DealID:         linked.dealID,
-		OrganizationID: linked.organizationID,
-		ContactID:      linked.contactID,
-		Source:         &source,
-		ExternalID:     &event.ExternalID,
+		WorkspaceID: connection.WorkspaceID,
+		Kind:        models.ActivityMeeting,
+		Subject:     subject,
+		Body:        optional(clipText(event.Description, 10000)),
+		DueAt:       &start,
+		EndsAt:      ends,
+		CompletedAt: completed,
+		AssigneeID:  &connection.UserID,
+		CreatorID:   connection.UserID,
+		DealID:      linked.dealID,
+		CompanyID:   linked.companyID,
+		ContactID:   linked.contactID,
+		Source:      &source,
+		ExternalID:  &event.ExternalID,
 	}
 
 	return true, model.Create(ctx, &activity)
@@ -253,22 +253,22 @@ func RecordInbound(ctx context.Context, workspaceID uuid.UUID, inbound Inbound) 
 	}
 
 	message := models.Message{
-		WorkspaceID:    workspaceID,
-		Channel:        inbound.Channel,
-		Direction:      "inbound",
-		Provider:       "reach",
-		ExternalID:     optional(inbound.ExternalID),
-		ThreadKey:      optional(inbound.ThreadKey),
-		FromAddress:    optional(inbound.From),
-		FromName:       optional(inbound.FromName),
-		BodyText:       optional(clipText(inbound.Text, 200_000)),
-		Snippet:        optional(clipText(inbound.Text, 512)),
-		Status:         models.MessageReceived,
-		SentAt:         inbound.SentAt,
-		ContactID:      linked.contactID,
-		OrganizationID: linked.organizationID,
-		DealID:         linked.dealID,
-		PartnerID:      linked.partnerID,
+		WorkspaceID: workspaceID,
+		Channel:     inbound.Channel,
+		Direction:   "inbound",
+		Provider:    "reach",
+		ExternalID:  optional(inbound.ExternalID),
+		ThreadKey:   optional(inbound.ThreadKey),
+		FromAddress: optional(inbound.From),
+		FromName:    optional(inbound.FromName),
+		BodyText:    optional(clipText(inbound.Text, 200_000)),
+		Snippet:     optional(clipText(inbound.Text, 512)),
+		Status:      models.MessageReceived,
+		SentAt:      inbound.SentAt,
+		ContactID:   linked.contactID,
+		CompanyID:   linked.companyID,
+		DealID:      linked.dealID,
+		PartnerID:   linked.partnerID,
 	}
 	inserted, err := insertMessage(ctx, message)
 	if err != nil || !inserted {
@@ -512,21 +512,21 @@ func RecordBooking(ctx context.Context, connection models.BookingConnection, eve
 	uid := booking.UID
 	source := BookingSource
 	activity := models.Activity{
-		WorkspaceID:    connection.WorkspaceID,
-		Kind:           models.ActivityMeeting,
-		Subject:        subject,
-		Body:           body,
-		DueAt:          &start,
-		EndsAt:         ends,
-		CompletedAt:    completed,
-		AssigneeID:     &connection.UserID,
-		CreatorID:      connection.UserID,
-		DealID:         linked.dealID,
-		OrganizationID: linked.organizationID,
-		ContactID:      linked.contactID,
-		PartnerID:      linked.partnerID,
-		Source:         &source,
-		ExternalID:     &uid,
+		WorkspaceID: connection.WorkspaceID,
+		Kind:        models.ActivityMeeting,
+		Subject:     subject,
+		Body:        body,
+		DueAt:       &start,
+		EndsAt:      ends,
+		CompletedAt: completed,
+		AssigneeID:  &connection.UserID,
+		CreatorID:   connection.UserID,
+		DealID:      linked.dealID,
+		CompanyID:   linked.companyID,
+		ContactID:   linked.contactID,
+		PartnerID:   linked.partnerID,
+		Source:      &source,
+		ExternalID:  &uid,
 	}
 	if err := model.Create(ctx, &activity); err != nil {
 		return nil, err

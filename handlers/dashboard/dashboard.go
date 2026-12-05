@@ -70,13 +70,13 @@ type ForecastTotal struct {
 }
 
 type AtRisk struct {
-	ID           uuid.UUID `json:"id"`
-	Title        string    `json:"title"`
-	Organization *string   `json:"organization"`
-	Owner        string    `json:"owner"`
-	ValueMinor   int64     `json:"value_minor"`
-	HealthScore  int16     `json:"health_score"`
-	Reasons      *string   `json:"reasons"`
+	ID          uuid.UUID `json:"id"`
+	Title       string    `json:"title"`
+	Company     *string   `json:"company"`
+	Owner       string    `json:"owner"`
+	ValueMinor  int64     `json:"value_minor"`
+	HealthScore int16     `json:"health_score"`
+	Reasons     *string   `json:"reasons"`
 }
 
 type Waiting struct {
@@ -240,7 +240,7 @@ func Show(r *web.Request) *web.Response {
 		}
 
 		myTasks, err := model.Query[models.Activity]().
-			With("deal", "organization", "contact", "partner").
+			With("deal", "company", "contact", "partner").
 			WhereEq("workspace_id", workspaceID).
 			Scope(models.OpenTasks).
 			WhereEq("assignee_id", tenant.UserID).
@@ -271,7 +271,7 @@ func Show(r *web.Request) *web.Response {
 		}
 
 		stale, err := model.Query[models.Deal]().
-			With("pipeline_stage", "organization", "owner").
+			With("pipeline_stage", "company", "owner").
 			WhereEq("workspace_id", workspaceID).
 			WhereIn("id", staleIDs).
 			OrderBy("stage_entered_at").
@@ -282,7 +282,7 @@ func Show(r *web.Request) *web.Response {
 		}
 
 		closing, err := model.Query[models.Deal]().
-			With("pipeline_stage", "organization", "owner").
+			With("pipeline_stage", "company", "owner").
 			WhereEq("workspace_id", workspaceID).
 			Scope(models.OpenDeals).
 			WhereLe("expected_close_on", fortnight).
@@ -308,10 +308,10 @@ func Show(r *web.Request) *web.Response {
 		}
 
 		atRisk, err := db.Select[AtRisk](ctx,
-			`SELECT d.id, d.title, o.name AS organization, u.name AS owner, d.base_value_minor AS value_minor, d.health_score, d.health_reasons AS reasons
+			`SELECT d.id, d.title, o.name AS company, u.name AS owner, d.base_value_minor AS value_minor, d.health_score, d.health_reasons AS reasons
 			 FROM deals d
 			 JOIN users u ON u.id = d.owner_id
-			 LEFT JOIN organizations o ON o.workspace_id = d.workspace_id AND o.id = d.organization_id
+			 LEFT JOIN companies o ON o.workspace_id = d.workspace_id AND o.id = d.company_id
 			 WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = 'open' AND d.health_score IS NOT NULL AND d.health_score < 60
 			 ORDER BY d.health_score, d.base_value_minor DESC, d.id
 			 LIMIT 6`,

@@ -148,9 +148,9 @@ func TestReportTotalsCoverEveryGroupAndTimelinesKeepTheLatestPeriods(t *testing.
 		if _, err := db.Exec(ctx, "UPDATE deals SET status = 'lost', closed_at = now() WHERE workspace_id = ? AND id = ?", workspace.ID, lost.ID); err != nil {
 			return nil, err
 		}
-		if _, err := db.Exec(ctx, `WITH made AS (INSERT INTO organizations (id, workspace_id, name, created_at, updated_at)
+		if _, err := db.Exec(ctx, `WITH made AS (INSERT INTO companies (id, workspace_id, name, created_at, updated_at)
             SELECT uuidv7(), ?, 'Account ' || g, now(), now() FROM generate_series(1, 30) g RETURNING id)
-            INSERT INTO contacts (id, workspace_id, first_name, organization_id, created_at, updated_at) SELECT uuidv7(), ?, 'Buyer', id, now(), now() FROM made`,
+            INSERT INTO contacts (id, workspace_id, first_name, company_id, created_at, updated_at) SELECT uuidv7(), ?, 'Buyer', id, now(), now() FROM made`,
 			workspace.ID, workspace.ID); err != nil {
 			return nil, err
 		}
@@ -163,9 +163,9 @@ func TestReportTotalsCoverEveryGroupAndTimelinesKeepTheLatestPeriods(t *testing.
 		return client.ActingAs(&owner).PostJSON(preview, map[string]any{"spec": spec}).AssertOK().JSON[reportResult]()
 	}
 
-	byOrganization := run(map[string]any{"object": "contacts", "group_by": "organization"})
-	if len(byOrganization.Rows) != 25 || !byOrganization.Truncated || byOrganization.Total != 100 {
-		t.Errorf("contacts by organization = %d rows, truncated %v, total %v", len(byOrganization.Rows), byOrganization.Truncated, byOrganization.Total)
+	byCompany := run(map[string]any{"object": "contacts", "group_by": "company"})
+	if len(byCompany.Rows) != 25 || !byCompany.Truncated || byCompany.Total != 100 {
+		t.Errorf("contacts by company = %d rows, truncated %v, total %v", len(byCompany.Rows), byCompany.Truncated, byCompany.Total)
 	}
 
 	weekly := run(map[string]any{"object": "contacts", "group_by": "week"})

@@ -42,12 +42,12 @@ func TakeLead(ctx context.Context, form models.Form, lead Lead) (Intake, error) 
 	if err != nil {
 		return Intake{}, err
 	}
-	if company := strings.TrimSpace(lead.Company); company != "" && contact.OrganizationID == nil {
-		organization, err := leadOrganization(ctx, form.WorkspaceID, assignee, company)
+	if name := strings.TrimSpace(lead.Company); name != "" && contact.CompanyID == nil {
+		company, err := leadCompany(ctx, form.WorkspaceID, assignee, name)
 		if err != nil {
 			return Intake{}, err
 		}
-		if err := model.Update(ctx, &contact, db.Values{"organization_id": organization.ID}); err != nil {
+		if err := model.Update(ctx, &contact, db.Values{"company_id": company.ID}); err != nil {
 			return Intake{}, err
 		}
 	}
@@ -64,7 +64,7 @@ func TakeLead(ctx context.Context, form models.Form, lead Lead) (Intake, error) 
 			title := cleanText(cmpText(lead.Company, contact.FullName()), 200) + " - " + form.Title
 			deal := models.Deal{
 				WorkspaceID: form.WorkspaceID, PipelineID: stage.PipelineID, PipelineStageID: stage.ID, Title: clipText(title, 256),
-				OrganizationID: contact.OrganizationID, ContactID: &contact.ID, OwnerID: assignee, Currency: workspace.Currency,
+				CompanyID: contact.CompanyID, ContactID: &contact.ID, OwnerID: assignee, Currency: workspace.Currency,
 				StageEnteredAt: date.Now(ctx),
 			}
 			if err := model.Create(ctx, &deal); err != nil {
@@ -209,15 +209,15 @@ func leadContact(ctx context.Context, workspaceID, ownerID uuid.UUID, lead Lead)
 	return contact, model.Create(ctx, &contact)
 }
 
-func leadOrganization(ctx context.Context, workspaceID, ownerID uuid.UUID, company string) (models.Organization, error) {
-	found, err := model.Query[models.Organization]().WhereEq("workspace_id", workspaceID).WhereRaw("lower(name) = lower(?)", company).
-		Scope(models.LiveOrganizations).OrderBy("created_at").First(ctx)
+func leadCompany(ctx context.Context, workspaceID, ownerID uuid.UUID, name string) (models.Company, error) {
+	found, err := model.Query[models.Company]().WhereEq("workspace_id", workspaceID).WhereRaw("lower(name) = lower(?)", name).
+		Scope(models.LiveCompanies).OrderBy("created_at").First(ctx)
 	if err == nil || !db.IsNotFound(err) {
 		return found, err
 	}
-	organization := models.Organization{WorkspaceID: workspaceID, Name: clipText(company, 256), OwnerID: &ownerID}
+	company := models.Company{WorkspaceID: workspaceID, Name: clipText(name, 256), OwnerID: &ownerID}
 
-	return organization, model.Create(ctx, &organization)
+	return company, model.Create(ctx, &company)
 }
 
 func cmpText(text, fallback string) string {
@@ -242,7 +242,7 @@ const contactScores = `
     SELECT c.id,
         least(100, least(s.replies, 4) * 5 + least(s.meetings, 2) * 10
             + CASE WHEN s.last_touch >= ?::timestamptz - interval '7 days' THEN 20 WHEN s.last_touch >= ?::timestamptz - interval '30 days' THEN 10 ELSE 0 END
-            + ((c.email IS NOT NULL)::int + (c.phone IS NOT NULL)::int + (c.job_title IS NOT NULL)::int + (c.organization_id IS NOT NULL)::int) * 5
+            + ((c.email IS NOT NULL)::int + (c.phone IS NOT NULL)::int + (c.job_title IS NOT NULL)::int + (c.company_id IS NOT NULL)::int) * 5
             + s.open_deal::int * 10 + s.won::int * 10 + s.clicked::int * 5)::smallint AS score,
         concat_ws(', ',
             CASE WHEN s.replies > 0 THEN s.replies || CASE WHEN s.replies = 1 THEN ' reply' ELSE ' replies' END || ' this month' END,
@@ -268,7 +268,7 @@ const contactScores = `
     ) s
     WHERE c.workspace_id = ? AND c.deleted_at IS NULL`
 
-const organizationScores = `
+const companiescores = `
     SELECT o.id,
         least(100, least(s.replies, 4) * 5 + least(s.meetings, 2) * 10
             + CASE WHEN s.last_touch >= ?::timestamptz - interval '7 days' THEN 20 WHEN s.last_touch >= ?::timestamptz - interval '30 days' THEN 10 ELSE 0 END
@@ -280,21 +280,21 @@ const organizationScores = `
             CASE WHEN s.last_touch >= ?::timestamptz - interval '7 days' THEN 'in touch this week' WHEN s.last_touch IS NULL THEN 'no contact yet' END,
             CASE WHEN s.open_deal THEN 'an open deal' END,
             CASE WHEN s.won THEN 'bought before' END) AS reasons
-    FROM organizations o
+    FROM companies o
     CROSS JOIN LATERAL (SELECT
         (SELECT count(*) FROM messages m WHERE m.workspace_id = o.workspace_id AND m.deleted_at IS NULL AND m.direction = 'inbound'
             AND m.sent_at >= ?::timestamptz - interval '30 days'
-            AND (m.organization_id = o.id OR m.contact_id IN (SELECT c.id FROM contacts c WHERE c.workspace_id = o.workspace_id AND c.organization_id = o.id))) AS replies,
+            AND (m.company_id = o.id OR m.contact_id IN (SELECT c.id FROM contacts c WHERE c.workspace_id = o.workspace_id AND c.company_id = o.id))) AS replies,
         (SELECT count(*) FROM activities a WHERE a.workspace_id = o.workspace_id AND a.deleted_at IS NULL AND a.kind IN ('call', 'meeting')
             AND coalesce(a.completed_at, a.due_at, a.created_at) BETWEEN ?::timestamptz - interval '60 days' AND ?
-            AND (a.organization_id = o.id OR a.contact_id IN (SELECT c.id FROM contacts c WHERE c.workspace_id = o.workspace_id AND c.organization_id = o.id))) AS meetings,
+            AND (a.company_id = o.id OR a.contact_id IN (SELECT c.id FROM contacts c WHERE c.workspace_id = o.workspace_id AND c.company_id = o.id))) AS meetings,
         greatest(
             (SELECT max(m.sent_at) FROM messages m WHERE m.workspace_id = o.workspace_id AND m.deleted_at IS NULL
-                AND (m.organization_id = o.id OR m.contact_id IN (SELECT c.id FROM contacts c WHERE c.workspace_id = o.workspace_id AND c.organization_id = o.id))),
+                AND (m.company_id = o.id OR m.contact_id IN (SELECT c.id FROM contacts c WHERE c.workspace_id = o.workspace_id AND c.company_id = o.id))),
             (SELECT max(coalesce(a.completed_at, a.created_at)) FROM activities a WHERE a.workspace_id = o.workspace_id AND a.deleted_at IS NULL AND a.kind <> 'task'
-                AND (a.organization_id = o.id OR a.contact_id IN (SELECT c.id FROM contacts c WHERE c.workspace_id = o.workspace_id AND c.organization_id = o.id)))) AS last_touch,
-        EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = o.workspace_id AND d.organization_id = o.id AND d.deleted_at IS NULL AND d.status = 'open') AS open_deal,
-        EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = o.workspace_id AND d.organization_id = o.id AND d.deleted_at IS NULL AND d.status = 'won') AS won
+                AND (a.company_id = o.id OR a.contact_id IN (SELECT c.id FROM contacts c WHERE c.workspace_id = o.workspace_id AND c.company_id = o.id)))) AS last_touch,
+        EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = o.workspace_id AND d.company_id = o.id AND d.deleted_at IS NULL AND d.status = 'open') AS open_deal,
+        EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = o.workspace_id AND d.company_id = o.id AND d.deleted_at IS NULL AND d.status = 'won') AS won
     ) s
     WHERE o.workspace_id = ? AND o.deleted_at IS NULL`
 
@@ -302,8 +302,8 @@ func scoreQuery(entity models.Entity) (string, bool) {
 	switch entity {
 	case models.EntityContact:
 		return contactScores, true
-	case models.EntityOrganization:
-		return organizationScores, true
+	case models.EntityCompany:
+		return companiescores, true
 	}
 
 	return "", false
@@ -323,7 +323,7 @@ func ScoreOf(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, i
 	if !ok {
 		return nil, nil
 	}
-	found, err := db.Select[Score](ctx, query+" AND "+map[models.Entity]string{models.EntityContact: "c", models.EntityOrganization: "o"}[entity]+".id = ?",
+	found, err := db.Select[Score](ctx, query+" AND "+map[models.Entity]string{models.EntityContact: "c", models.EntityCompany: "o"}[entity]+".id = ?",
 		append(scoreArgs(ctx, entity, workspaceID), id)...)
 	if err != nil || len(found) == 0 {
 		return nil, err
@@ -333,7 +333,7 @@ func ScoreOf(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, i
 }
 
 func ScoreWorkspace(ctx context.Context, workspaceID uuid.UUID) error {
-	for entity, table := range map[models.Entity]string{models.EntityContact: "contacts", models.EntityOrganization: "organizations"} {
+	for entity, table := range map[models.Entity]string{models.EntityContact: "contacts", models.EntityCompany: "companies"} {
 		query, _ := scoreQuery(entity)
 		statement := `UPDATE ` + table + ` t SET score = s.score, score_reasons = nullif(left(s.reasons, 256), '')
             FROM (` + query + `) s WHERE t.workspace_id = ? AND t.id = s.id

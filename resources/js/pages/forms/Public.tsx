@@ -27,7 +27,7 @@ interface PublicForm {
 }
 
 const blank = { name: '', email: '', phone: '', company: '', message: '', website: '', consented: false };
-const autoComplete: Record<string, string> = { name: 'name', email: 'email', phone: 'tel', company: 'organization' };
+const autoComplete: Record<string, string> = { name: 'name', email: 'email', phone: 'tel', company: 'company' };
 const inputTypes: Record<string, string> = { email: 'email', phone: 'tel', url: 'url', date: 'date' };
 
 const fieldClass =

@@ -25,10 +25,10 @@ Every item below is built that way:
 
 Built, tested through HTTP feature tests and checked in Chrome against the seeded demo workspace:
 
-- Deals, pipelines, organizations, contacts, partners and commission, products, tasks.
+- Deals, pipelines, companies, contacts, partners and commission, products, tasks.
 - Record tools: custom fields, tags, saved views, bulk edit, search, files, audit history, duplicate
   merge.
-- Search by meaning: when AI is on, `search:embed` indexes organizations, contacts, deals, partners,
+- Search by meaning: when AI is on, `search:embed` indexes companies, contacts, deals, partners,
   notes and messages every five minutes with `google/gemini-embedding-2` (pgvector `halfvec`). Search,
   Ask and MCP return every word match first, unchanged, then up to 10 meaning matches. The vector half
   is an exact search with no approximate index, so it never drops a match.
@@ -60,13 +60,13 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
 - AI through OpenRouter: summaries, next steps, drafts, transcript to notes, Ask, enrichment, inbound
   triage, and a deal assessment (score, verdict, reasons, advice) beside the free rule-based health
   score, on demand and nightly for deals that changed, at most 100 per workspace a night. Offered models live in `ai.Offered` in `ai/ai.go`, cheapest first.
-- REST API under `/api/v1`: deals and their products, organizations, contacts, partners, products,
+- REST API under `/api/v1`: deals and their products, companies, contacts, partners, products,
   activities, quotes and their lines (draft, send, revise), commissions, messages, tags and restore.
   The MCP tools cover the same ground.
 - MCP server at `/mcp`, partner portal at `/p/{slug}`, privacy (consent, export, erasure, retention),
   offline quick capture.
 - The current workspace lives on `users.current_workspace_id`; URLs carry no workspace.
-- Deleted deals, organizations, contacts, partners, tasks, teams, automations and sequences are
+- Deleted deals, companies, contacts, partners, tasks, teams, automations and sequences are
   restored from Settings, Deleted, or from Undo on the delete toast (`actions.Restore`). Members
   restore records they deleted; managers restore anything. A team returns with its members, an
   automation with its switch, a sequence with the enrollments its deletion stopped. Merged, erased
@@ -77,9 +77,9 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   (anonymized and retired, refused while they are a workspace's only owner). Deleted records are
   never purged on their own: they stay restorable until their workspace is deleted, and personal
   data goes through erasure.
-- Lists: deals, contacts, organizations, partners, products, commissions, tasks (Table view) and the
+- Lists: deals, contacts, companies, partners, products, commissions, tasks (Table view) and the
   inbox search every word typed across the columns a person expects, sort on the server, page at 10,
-  25, 50 or 100, and keep all of it in the address. Deals, contacts and organizations choose their
+  25, 50 or 100, and keep all of it in the address. Deals, contacts and companies choose their
   columns (remembered per device) and change stage and owner in place. Every row, card and list item
   ends in the same actions menu, destructive actions confirmed.
 - Every route in `routes/web.go` is called by a feature test, and every page renders in
@@ -133,7 +133,7 @@ One agent runtime, used everywhere. An agent has instructions, tools, a trigger 
 a schedule) and an approval mode per kind of action (suggest, ask, do). Its tools are the typed
 tools the REST API and MCP use, run inside `tenancy.Run` as the person it acts for.
 
-- Ask gains write tools with confirm cards: create and update deals, contacts, organizations and
+- Ask gains write tools with confirm cards: create and update deals, contacts, companies and
   tasks, move a stage, log a call or note, enroll in a sequence, draft a message or quote for the
   person to send. A command bar (Cmd-K) takes the same requests anywhere. MCP gains the same tools.
 - A model per kind of task: cheap for triage and extraction, stronger for drafts and assessments,
@@ -153,12 +153,12 @@ tools the REST API and MCP use, run inside `tenancy.Run` as the person it acts f
 
 Done: the Capture agent (Settings, Agents) reads every new email, WhatsApp, SMS, synced meeting and
 note a person logs, skipping what the AI or automations made, spam, automated senders and anything
-under 20 characters, and proposes the contacts, organizations, deals, tasks and updates it implies
+under 20 characters, and proposes the contacts, companies, deals, tasks and updates it implies
 through the same tools, never ones that reach customers. Proposals wait on Suggestions (with a count
 in the sidebar) and on the record they concern. A call recording attached to a record is transcribed
 by the cheapest offered model that takes audio (Gemini 3.7, 3.8 or 4.x), summarized and saved as a
 call; quick capture records voice notes the same way when online. Record pages show who in the
-workspace knows the person, organization or deal best, from six months of messages and activity.
+workspace knows the person, company or deal best, from six months of messages and activity.
 
 Not yet tried against the real service: OpenRouter's audio input with browser `webm` recordings.
 
@@ -192,7 +192,7 @@ check them against a real event. Voice notes sent on WhatsApp are not transcribe
 
 Done: Settings, Records lets a manager define the workspace's own kinds of records (one and several
 names), each with its own custom fields. Each kind gets a list in the sidebar under Records, search,
-a record page with owner, links to an organization, contact or deal, notes, custom fields, tags,
+a record page with owner, links to a company, contact or deal, notes, custom fields, tags,
 files and history, deletion with Undo and Settings, Deleted, and the `list_records`,
 `create_record` and `update_record` tools for Ask, agents and MCP (field values by label). The
 schema keeps kinds as workspace data: `object_types`, `objects`, and `object_id` beside the other
@@ -201,8 +201,8 @@ record parents. Still to add: tasks and notes logged on a custom record, imports
 ### 7. Reports you ask for, and a report builder
 
 Done: Reports (sidebar, Sales) builds a report from a typed spec (`reports/`): deals, contacts,
-organizations, activities or messages; counted, totalled, averaged, weighted or as a win rate; split
-by stage, pipeline, person, status, month, week, organization and more; over a period and date, as
+companies, activities or messages; counted, totalled, averaged, weighted or as a win rate; split
+by stage, pipeline, person, status, month, week, company and more; over a period and date, as
 bars, columns, one figure or a table. Totals come from one ungrouped query, so they cover every
 group, and a capped chart says so and keeps the latest periods. Queries come only from whitelisted pieces and run as the
 viewer, so visibility rules hold. With AI on, a question becomes the spec. Reports save, share with
@@ -212,7 +212,7 @@ the workspace on request, and pin to the person's own dashboard; Ask and agents 
 
 Done: Settings, Forms makes lead forms with a hosted page (`/f/<token>`) and an iframe embed. A
 submission matches or creates the contact (by email, or by phone when no email was typed) and the
-organization, optionally opens a deal in a chosen stage, logs the message, page and any phone it did
+company, optionally opens a deal in a chosen stage, logs the message, page and any phone it did
 not store as a note, records email consent for the typed address only when ticked, and goes to one person or round-robin across a team or everyone, who is notified. Bots are
 caught by a hidden field and submissions are rate limited per visitor. With AI on, each lead is
 judged against the workspace's own description of a good customer (same page) and the fit lands on
@@ -220,7 +220,7 @@ the contact's timeline. Phones that are not international numbers stay in the no
 
 ### 9. Lead and contact scoring
 
-Done: contacts and organizations carry a free 0 to 100 score from replies this month, calls and
+Done: contacts and companies carry a free 0 to 100 score from replies this month, calls and
 meetings, how recently someone was in touch, completeness, open deals and past wins, with the
 reasons (`actions.ScoreRecords`, nightly at 04:00, and live on the record page; it never touches
 history or `updated_at`). Lists show and sort by it and filter to 60 and up. "Judge fit" asks the
@@ -230,7 +230,7 @@ assistant how the record fits the workspace's description of a good customer.
 
 Done: Settings, Templates holds email, WhatsApp and SMS templates, shared or personal; the composer
 inserts them and "Tailor what is in the box" asks the assistant to fit one to the recipient. Merge
-fields (`{{first_name}}`, `{{last_name}}`, `{{full_name}}`, `{{organization}}`, `{{deal}}`,
+fields (`{{first_name}}`, `{{last_name}}`, `{{full_name}}`, `{{company}}`, `{{deal}}`,
 `{{my_name}}`, `{{workspace}}`) are filled for every message sent from a record. Email links are
 rewritten to signed `/t/<workspace>/<token>/...` redirects that count clicks; the first click
 lands on the contact's history and adds to the score. Mail the CRM sends itself as HTML carries an
@@ -323,10 +323,17 @@ workspace. "Broken website" is Noria's angle, not the feature: the ideal-custome
 signals that matter and the opener's angle live in workspace data, so a hardware supplier prospects
 with the same tools.
 
-Already there: organizations, pipelines and deals, `enrich_organization` (fills a record from its
+Already there: companies, pipelines and deals, `enrich_company` (fills a record from its
 website), the fit check against the workspace's description of a good customer, templates with merge
 fields, sequences with wait days and stop-on-reply, the follow-up writer (drafts each step, reads
 replies), scheduled custom agents with approval cards, capture of pasted replies, consent records.
+
+Done: companies can be listed with No deal yet; an open task with details, or the message composer,
+offers Send from phone, which opens WhatsApp or SMS on the person's own phone (`wa.me` and `sms:` links)
+with the text filled in, then Mark sent logs the message (provider `phone`), completes the task and can
+open a deal at a chosen stage or link the message to the open deal already there. Noria's own 135
+uncontacted leads with a phone and a still-broken site went in as dated opener tasks
+(`crm-import/4-openers.csv`, 20 a weekday).
 
 To build:
 
@@ -337,14 +344,14 @@ To build:
   or website) are marked, never duplicated.
 - Website check: a `check_website` tool, ported from `checkSite` in `leads.js`: whether the domain
   resolves, the certificate is valid for it, the page answers or errors, it redirects to another
-  host, or it shows an error or parked page. Stored on the organization as a status with the date
+  host, or it shows an error or parked page. Stored on the company as a status with the date
   checked, and usable as a report field and an automation condition.
 - Archived pages: a `read_archived_site` tool on the Wayback Machine's availability API, to recover
   an email or phone from a site that no longer loads, recording where each came from.
 - Where each fact came from: every researched field keeps its source (Google listing, live site,
   archived copy) and date, shown on the record, because direct marketing under the Data Protection
   Act needs it.
-- Prospect records: researched businesses land as organizations tagged as prospects with their
+- Prospect records: researched businesses land as companies tagged as prospects with their
   rating, review count and website status, so the CRM stays the single list; nothing about
   prospecting is a new enum or table name.
 - The opener: the follow-up writer drafts a first message from what research found (the reviews, the
@@ -382,7 +389,7 @@ pool of 10 database connections per process (`DB_MAX_CONNECTIONS`). Raise any of
 measurement shows the need, never ahead of real load.
 
 - A local load test, run on demand like the other heavy checks and never in GitHub Actions: a
-  workspace seeded at realistic volume (tens of thousands of organizations, contacts, deals,
+  workspace seeded at realistic volume (tens of thousands of companies, contacts, deals,
   activities and messages, several members with owner-only visibility), then a load tool against the
   lists with sorting and search, record pages, the board, the dashboard, reports and the API.
 - Record latency at the 50th, 95th and 99th percentile, the error rate and database time per request,
@@ -407,7 +414,7 @@ in `compose.yaml` traces back to one of them.
 - Done: every select is a searchable picker (one `PickerMenu` behind `Select`, `Combobox` and
   `InlineSelect`).
 - Done: each form is a list of questions the workspace controls: labels, hints, required, order, the
-  button text, and its own questions on contact, organization or deal custom fields, whose answers
+  button text, and its own questions on contact, company or deal custom fields, whose answers
   are filed onto those records and listed in the lead's note. Name and email are always asked.
 - Done: the assistant drafts or reworks a form from a plain description (Settings, Forms, in the
   editor), reusing the workspace's fields and proposing at most three new ones, which are created

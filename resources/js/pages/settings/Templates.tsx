@@ -138,7 +138,7 @@ function TemplateEditor({ template, onDone }: { template: MessageTemplate | null
             <Field
                 label="Message"
                 error={form.errors.body}
-                hint="Merge fields: {{first_name}}, {{last_name}}, {{full_name}}, {{organization}}, {{deal}}, {{my_name}} and {{workspace}}."
+                hint="Merge fields: {{first_name}}, {{last_name}}, {{full_name}}, {{company}}, {{deal}}, {{my_name}} and {{workspace}}."
             >
                 <Textarea
                     rows={8}

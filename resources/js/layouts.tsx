@@ -39,6 +39,7 @@ import {
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { BrandMark, Logo, PoweredBy, WorkspaceMark, brandStyle, type WorkspaceBrand } from '@/components/brand';
 import { EditActivity, ScheduleNext } from '@/components/activity';
+import { PhoneSend } from '@/components/messages';
 import { AskButton, AskDrawer } from '@/components/assistant';
 import { CommandPalette, SearchButton } from '@/components/records';
 import { Avatar, CloseButton, Dialog, MenuHeader, Readout, ReadoutGrid, cx, modifierKey } from '@/components/ui';
@@ -68,7 +69,7 @@ const navigation = [
     {
         group: 'Customers',
         items: [
-            { label: 'Organizations', path: '/organizations', icon: Building2 },
+            { label: 'Companies', path: '/companies', icon: Building2 },
             { label: 'Contacts', path: '/contacts', icon: Users },
         ],
     },
@@ -120,7 +121,7 @@ export function useOpenOnNew(open: () => void) {
 const quickAdds = [
     { key: 'd', label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
     { key: 'p', label: 'Person', href: '/contacts?new=1', icon: Users },
-    { key: 'o', label: 'Organization', href: '/organizations?new=1', icon: Building2 },
+    { key: 'o', label: 'Company', href: '/companies?new=1', icon: Building2 },
     { key: 't', label: 'Task', href: '/activities', icon: ListChecks },
 ];
 
@@ -321,6 +322,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <AskDrawer />
             <ScheduleNext />
             <EditActivity />
+            <PhoneSend />
         </div>
     );
 }
@@ -381,7 +383,7 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
 const quickCreates = [
     { label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
     { label: 'Person', href: '/contacts?new=1', icon: Users },
-    { label: 'Organization', href: '/organizations?new=1', icon: Building2 },
+    { label: 'Company', href: '/companies?new=1', icon: Building2 },
     { label: 'Task', href: '/activities?view=table', icon: ListChecks },
 ];
 
@@ -871,7 +873,7 @@ const shortcuts: Array<[string[], string]> = [
     [['N'], 'Quick add'],
     [['N', 'D'], 'New deal'],
     [['N', 'P'], 'New person'],
-    [['N', 'O'], 'New organization'],
+    [['N', 'O'], 'New company'],
     [['N', 'T'], 'New task'],
     [['/'], 'Search the list you are on'],
     [['Esc'], 'Close a dialog, menu or search'],
@@ -1170,9 +1172,9 @@ const highlights = [
 const sampleStages = ['Lead', 'Qualified', 'Proposal', 'Negotiation', 'Commitment'];
 
 const sampleWins = [
-    { organization: 'Mwangaza Supermarkets', deal: 'Store fit-out, 12 branches' },
-    { organization: 'Tumaini Academy', deal: 'School transport, 2027' },
-    { organization: 'Umoja Sacco', deal: 'Member insurance cover' },
+    { company: 'Mwangaza Supermarkets', deal: 'Store fit-out, 12 branches' },
+    { company: 'Tumaini Academy', deal: 'School transport, 2027' },
+    { company: 'Umoja Sacco', deal: 'Member insurance cover' },
 ];
 
 const sampleSteps = ['Call the finance lead', 'Send the revised proposal', 'Demo for the branch managers'];
@@ -1275,7 +1277,7 @@ function BrandAside() {
                                     <Trophy className="size-4" />
                                 </span>
                                 <div className="min-w-0">
-                                    <div className="truncate text-sm font-semibold">{sample.win.organization}</div>
+                                    <div className="truncate text-sm font-semibold">{sample.win.company}</div>
                                     <div className="truncate text-xs text-white/50">{sample.win.deal}</div>
                                 </div>
                             </div>

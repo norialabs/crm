@@ -175,7 +175,7 @@ function ReasonList({
 
 interface Plan {
     pipelines: Array<{ name: string; stages: Array<{ name: string; probability: number; rot_days: number }> }>;
-    fields: Array<{ entity: 'deal' | 'contact' | 'organization'; label: string; kind: string; options: string[] }>;
+    fields: Array<{ entity: 'deal' | 'contact' | 'company'; label: string; kind: string; options: string[] }>;
     tags: string[];
 }
 

@@ -1,7 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Copy, ExternalLink, Globe, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, Globe, Mail, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { OrganizationForm } from '@/components/forms';
+import { CompanyForm } from '@/components/forms';
 import { BulkBar, HotToggle, ListTools, ScoreBadge, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
@@ -27,11 +27,12 @@ import {
     useListQuery,
 } from '@/components/ui';
 import { ago, count } from '@/lib/format';
-import type { Choice, ListExtras, Organization, Paginated } from '@/types';
+import type { Choice, ListExtras, Company, Paginated } from '@/types';
 import { useOpenOnNew } from '@/layouts';
+import { phoneActions, PhoneLinks } from '@/components/messages';
 
 interface Props {
-    organizations: Paginated<Organization>;
+    companies: Paginated<Company>;
     members: Choice[];
     filters: {
         q: string | null;
@@ -40,17 +41,18 @@ interface Props {
         field: string | null;
         value: string | null;
         hot: boolean;
+        no_deal: boolean;
     };
     extras: ListExtras;
 }
 
-export default function OrganizationsIndex({ organizations, members, filters, extras }: Props) {
-    const selection = useSelection(organizations.data.map((organization) => organization.id));
+export default function CompaniesIndex({ companies, members, filters, extras }: Props) {
+    const selection = useSelection(companies.data.map((company) => company.id));
     const [creating, setCreating] = useState(false);
-    const [editing, setEditing] = useState<Organization | null>(null);
+    const [editing, setEditing] = useState<Company | null>(null);
     useOpenOnNew(() => setCreating(true));
     const { visit } = useListQuery();
-    const picker = useColumns('organizations', [
+    const picker = useColumns('companies', [
         { key: 'city', label: 'Location' },
         { key: 'contact', label: 'Contact' },
         { key: 'owner', label: 'Owner' },
@@ -62,31 +64,31 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
 
     return (
         <>
-            <Head title="Organizations" />
+            <Head title="Companies" />
             <PageHeader
                 collapsible
                 eyebrow="Accounts"
-                title="Organizations"
+                title="Companies"
                 actions={
                     <>
                         <ButtonLink
                             tone="ghost"
                             icon={<Copy />}
-                            href={'/duplicates?entity=organization'}
+                            href={'/duplicates?entity=company'}
                             className="max-sm:hidden"
                         >
                             Duplicates
                         </ButtonLink>
-                        <ImportButton kind="organizations" />
-                        <ExportMenu list="organizations" />
+                        <ImportButton kind="companies" />
+                        <ExportMenu list="companies" />
                         <Button tone="primary" icon={<Plus />} onClick={() => setCreating(true)}>
-                            New organization
+                            New company
                         </Button>
                     </>
                 }
             >
                 <div className="flex flex-wrap gap-2">
-                    <SearchInput placeholder="Search organizations" />
+                    <SearchInput placeholder="Search companies" />
                     <div className="w-52">
                         <Combobox
                             choices={members}
@@ -95,25 +97,32 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                             onChange={(owner) => navigate({ owner })}
                         />
                     </div>
-                    <ListTools entity="organization" extras={extras} filters={filters} onChange={navigate} />
+                    <ListTools entity="company" extras={extras} filters={filters} onChange={navigate} />
                     <HotToggle hot={!!filters.hot} onChange={(hot) => navigate({ hot: hot ?? undefined })} />
-                    <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value', 'hot']} />
+                    <Button
+                        tone={filters.no_deal ? 'primary' : 'secondary'}
+                        aria-pressed={!!filters.no_deal}
+                        onClick={() => navigate({ no_deal: filters.no_deal ? undefined : true })}
+                    >
+                        No deal yet
+                    </Button>
+                    <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value', 'hot', 'no_deal']} />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">
                 <div className="rounded-lg border bg-card">
                     <div className="flex items-center justify-between gap-2 border-b px-4 py-1.5">
                         <span className="figure text-xs text-muted-foreground">
-                            {count(organizations.total)} {organizations.total === 1 ? 'organization' : 'organizations'}
+                            {count(companies.total)} {companies.total === 1 ? 'company' : 'companies'}
                         </span>
                         <ColumnsMenu picker={picker} />
                     </div>
-                    {organizations.data.length === 0 ? (
+                    {companies.data.length === 0 ? (
                         <Empty
                             title={
                                 filters.q || filters.owner || filters.tag || filters.field
-                                    ? 'No organizations match'
-                                    : 'No organizations yet'
+                                    ? 'No companies match'
+                                    : 'No companies yet'
                             }
                         >
                             The companies you sell to. Add one, then hang its people and deals off it.
@@ -147,115 +156,115 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                 </tr>
                             </thead>
                             <tbody>
-                                {organizations.data.map((organization) => (
-                                    <tr key={organization.id} className="hover:bg-accent/60">
+                                {companies.data.map((company) => (
+                                    <tr key={company.id} className="hover:bg-accent/60">
                                         <Td className="w-10">
                                             <SelectBox
-                                                label={`Select ${organization.name}`}
-                                                checked={selection.isSelected(organization.id)}
-                                                onChange={() => selection.toggle(organization.id)}
+                                                label={`Select ${company.name}`}
+                                                checked={selection.isSelected(company.id)}
+                                                onChange={() => selection.toggle(company.id)}
                                             />
                                         </Td>
                                         <Td className="min-w-56">
                                             <Link
-                                                href={`/organizations/${organization.id}`}
+                                                href={`/companies/${company.id}`}
                                                 className="font-medium hover:text-primary"
                                             >
-                                                {organization.name}
+                                                {company.name}
                                             </Link>
-                                            <TagChips tags={extras.row_tags[organization.id]} />
+                                            <TagChips tags={extras.row_tags[company.id]} />
                                         </Td>
                                         {shows('city') && (
                                             <Td className="text-muted-foreground">
-                                                {[organization.city, organization.country].filter(Boolean).join(', ') ||
-                                                    '-'}
+                                                {[company.city, company.country].filter(Boolean).join(', ') || '-'}
                                             </Td>
                                         )}
                                         {shows('contact') && (
                                             <Td className="figure text-xs text-muted-foreground">
-                                                {organization.email ?? organization.phone ?? '-'}
+                                                {company.email ? (
+                                                    company.email
+                                                ) : company.phone ? (
+                                                    <span className="inline-flex items-center gap-1.5">
+                                                        {company.phone}
+                                                        <PhoneLinks phone={company.phone} />
+                                                    </span>
+                                                ) : (
+                                                    '-'
+                                                )}
                                             </Td>
                                         )}
                                         {shows('owner') && (
                                             <Td>
                                                 <InlineSelect
-                                                    label={`Owner of ${organization.name}`}
-                                                    value={organization.owner_id}
+                                                    label={`Owner of ${company.name}`}
+                                                    value={company.owner_id}
                                                     choices={members}
                                                     onChange={(owner_id) =>
                                                         router.post(
                                                             '/bulk',
                                                             {
-                                                                entity: 'organization',
+                                                                entity: 'company',
                                                                 action: 'owner',
-                                                                ids: [organization.id],
+                                                                ids: [company.id],
                                                                 owner_id,
                                                             },
                                                             { preserveScroll: true },
                                                         )
                                                     }
                                                 >
-                                                    {organization.owner?.name ?? '-'}
+                                                    {company.owner?.name ?? '-'}
                                                 </InlineSelect>
                                             </Td>
                                         )}
                                         {shows('score') && (
                                             <Td align="right">
-                                                <ScoreBadge
-                                                    score={organization.score}
-                                                    reasons={organization.score_reasons}
-                                                />
+                                                <ScoreBadge score={company.score} reasons={company.score_reasons} />
                                             </Td>
                                         )}
                                         {shows('updated') && (
                                             <Td align="right" className="figure text-xs text-muted-foreground">
-                                                {ago(organization.updated_at)}
+                                                {ago(company.updated_at)}
                                             </Td>
                                         )}
                                         <ActionsTd>
                                             <RowActions
-                                                label={`Actions for ${organization.name}`}
+                                                label={`Actions for ${company.name}`}
                                                 actions={[
                                                     {
                                                         label: 'Open',
                                                         icon: ExternalLink,
-                                                        href: `/organizations/${organization.id}`,
+                                                        href: `/companies/${company.id}`,
                                                     },
                                                     {
                                                         label: 'Edit',
                                                         icon: Pencil,
-                                                        onSelect: () => setEditing(organization),
+                                                        onSelect: () => setEditing(company),
                                                     },
-                                                    organization.website && {
+                                                    company.website && {
                                                         label: 'Visit website',
                                                         icon: Globe,
-                                                        href: organization.website.startsWith('http')
-                                                            ? organization.website
-                                                            : `https://${organization.website}`,
+                                                        href: company.website.startsWith('http')
+                                                            ? company.website
+                                                            : `https://${company.website}`,
                                                         external: true,
                                                     },
-                                                    organization.email && {
+                                                    company.email && {
                                                         label: 'Email',
                                                         icon: Mail,
-                                                        href: `mailto:${organization.email}`,
+                                                        href: `mailto:${company.email}`,
                                                         external: true,
                                                     },
-                                                    organization.phone && {
-                                                        label: 'Call',
-                                                        icon: Phone,
-                                                        href: `tel:${organization.phone}`,
-                                                        external: true,
-                                                    },
+                                                    ...phoneActions(company.phone),
                                                     {
                                                         label: 'Delete',
                                                         icon: Trash2,
                                                         destructive: true,
                                                         onSelect: () =>
-                                                            router.delete(`/organizations/${organization.id}`, {
+                                                            router.delete(`/companies/${company.id}`, {
                                                                 preserveScroll: true,
                                                             }),
                                                         confirm: {
-                                                            title: `Delete ${organization.name}?`,
+                                                            title: `Delete ${company.name}?`,
                                                             description:
                                                                 'It moves to Settings, Deleted, where you can restore it.',
                                                             confirmLabel: 'Delete',
@@ -269,23 +278,21 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                             </tbody>
                         </Table>
                     )}
-                    <Pagination page={organizations} />
+                    <Pagination page={companies} />
                 </div>
                 <BulkBar
-                    entity="organization"
+                    entity="company"
                     selected={selection.selected}
                     onDone={selection.clear}
                     members={members}
                     tags={extras.tags}
                 />
             </div>
-            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit organization" side>
-                {editing && (
-                    <OrganizationForm members={members} organization={editing} onDone={() => setEditing(null)} />
-                )}
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit company">
+                {editing && <CompanyForm members={members} company={editing} onDone={() => setEditing(null)} />}
             </Dialog>
-            <Dialog open={creating} onClose={() => setCreating(false)} title="New organization" side>
-                <OrganizationForm members={members} onDone={() => setCreating(false)} />
+            <Dialog open={creating} onClose={() => setCreating(false)} title="New company">
+                <CompanyForm members={members} onDone={() => setCreating(false)} />
             </Dialog>
         </>
     );

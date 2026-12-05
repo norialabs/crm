@@ -5,6 +5,8 @@ import {
     CalendarClock,
     CalendarPlus,
     Check,
+    ChevronDown,
+    ChevronUp,
     ExternalLink,
     Mail,
     MessageSquareText,
@@ -14,6 +16,7 @@ import {
     PhoneIncoming,
     PhoneOutgoing,
     RotateCcw,
+    Smartphone,
     SquareCheck,
     Trash2,
     Users,
@@ -34,6 +37,7 @@ import {
 } from '@/components/ui';
 import { ago, dateTime, fullName, localInput } from '@/lib/format';
 import { confirmFirst } from '@/lib/http';
+import { sendFromPhone, type PhoneSendRequest } from '@/components/messages';
 import { useShared, useTenant } from '@/layouts';
 import type { Activity, ActivityKind, CallDirection, CallOutcome, Choice } from '@/types';
 
@@ -167,7 +171,7 @@ function MentionTextarea({
 
 export interface Links {
     deal_id?: string | null;
-    organization_id?: string | null;
+    company_id?: string | null;
     contact_id?: string | null;
     partner_id?: string | null;
 }
@@ -312,7 +316,7 @@ export function Composer({
         call_minutes: '',
         assignee_id: tenant.user_id as string | null,
         deal_id: links.deal_id ?? null,
-        organization_id: links.organization_id ?? null,
+        company_id: links.company_id ?? null,
         contact_id: links.contact_id ?? null,
         partner_id: links.partner_id ?? null,
     });
@@ -488,10 +492,100 @@ function CallSummary({ activity }: { activity: Activity }) {
     );
 }
 
+function NoteParagraph({ text }: { text: string }) {
+    const lines = text.split('\n');
+    const blocks: Array<{ list: boolean; lines: string[] }> = [];
+    for (const line of lines) {
+        const list = /^\s*[-*]\s+/.test(line);
+        const last = blocks.at(-1);
+        if (last && last.list === list) last.lines.push(line);
+        else blocks.push({ list, lines: [line] });
+    }
+
+    return (
+        <>
+            {blocks.map((block, index) =>
+                block.list ? (
+                    <ul key={index} className="list-disc space-y-0.5 pl-4 marker:text-muted-foreground">
+                        {block.lines.map((line, item) => (
+                            <li key={item}>{line.replace(/^\s*[-*]\s+/, '')}</li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p key={index} className="whitespace-pre-line">
+                        <LeadIn text={block.lines.join('\n')} />
+                    </p>
+                ),
+            )}
+        </>
+    );
+}
+
+function LeadIn({ text }: { text: string }) {
+    const lead = /^([^:\n/]{2,48}):(?:[ \t]+|$)/.exec(text);
+    if (!lead) return text;
+
+    return (
+        <>
+            <span className="font-medium text-foreground">{lead[1]}</span>
+            {': '}
+            {text.slice(lead[0].length)}
+        </>
+    );
+}
+
+function NoteBody({ text }: { text: string }) {
+    const [expanded, setExpanded] = useState(false);
+    const paragraphs = text
+        .trim()
+        .split(/\n\s*\n/)
+        .filter((paragraph) => paragraph.trim());
+    const long = paragraphs.length > 1 || text.length > 320;
+    const shown = long && !expanded ? paragraphs.slice(0, 1) : paragraphs;
+
+    return (
+        <div className="space-y-2 text-[13px] leading-relaxed text-foreground/80">
+            <div className={cx('space-y-2', long && !expanded && 'line-clamp-3')}>
+                {shown.map((paragraph, index) => (
+                    <NoteParagraph key={index} text={paragraph} />
+                ))}
+            </div>
+            {long && (
+                <button
+                    type="button"
+                    onClick={() => setExpanded(!expanded)}
+                    className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                    {expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                    {expanded ? 'Show less' : 'Show more'}
+                </button>
+            )}
+        </div>
+    );
+}
+
 export function ActivityItem({ activity }: { activity: Activity }) {
     const tenant = useTenant();
     const Icon = kindIcon(activity.kind);
     const open = activity.due_at !== null && activity.completed_at === null;
+    const happened =
+        activity.due_at && activity.kind !== 'task' && activity.kind !== 'meeting' && activity.completed_at;
+    const when = activity.due_at
+        ? activity.kind === 'meeting'
+            ? `${dateTime(activity.due_at, tenant.timezone)}${
+                  activity.ends_at ? ` to ${dateTime(activity.ends_at, tenant.timezone)}` : ''
+              }`
+            : happened
+              ? dateTime(activity.due_at, tenant.timezone)
+              : `Due ${dateTime(activity.due_at, tenant.timezone)}`
+        : null;
+    const notes = [
+        activity.creator?.name,
+        happened || !activity.due_at ? `logged ${ago(activity.created_at)}` : null,
+        activity.kind === 'task' && activity.assignee ? `for ${activity.assignee.name}` : null,
+        activity.kind === 'meeting' && activity.invite_contact ? 'contact invited' : null,
+        activity.completed_at && activity.kind === 'task' ? 'done' : null,
+    ].filter(Boolean);
 
     return (
         <li className="group relative flex gap-3 border-b border-rule px-4 py-3 last:border-0">
@@ -503,8 +597,8 @@ export function ActivityItem({ activity }: { activity: Activity }) {
             >
                 <Icon className="size-3.5" />
             </span>
-            <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                     <span className="text-sm font-medium">{activity.subject}</span>
                     {activity.kind === 'call' && <CallSummary activity={activity} />}
                     {activity.deal && (
@@ -512,24 +606,19 @@ export function ActivityItem({ activity }: { activity: Activity }) {
                             {activity.deal.title}
                         </Link>
                     )}
+                    {when && (
+                        <span
+                            className={cx(
+                                'figure ml-auto text-xs whitespace-nowrap',
+                                open ? 'text-warning' : 'text-muted-foreground',
+                            )}
+                        >
+                            {when}
+                        </span>
+                    )}
                 </div>
-                {activity.body && <p className="text-sm whitespace-pre-line text-muted-foreground">{activity.body}</p>}
-                <p className="figure text-[11px] text-muted-foreground">
-                    {activity.creator?.name} - {ago(activity.created_at)}
-                    {activity.due_at &&
-                        activity.kind === 'meeting' &&
-                        ` - ${dateTime(activity.due_at, tenant.timezone)}${
-                            activity.ends_at ? ` to ${dateTime(activity.ends_at, tenant.timezone)}` : ''
-                        }${activity.invite_contact ? ', contact invited' : ''}`}
-                    {activity.due_at &&
-                        activity.kind !== 'meeting' &&
-                        (activity.kind !== 'task' && activity.completed_at
-                            ? ` - happened ${dateTime(activity.due_at, tenant.timezone)}`
-                            : ` - due ${dateTime(activity.due_at, tenant.timezone)}${
-                                  activity.assignee ? ` for ${activity.assignee.name}` : ''
-                              }`)}
-                    {activity.completed_at && activity.due_at && activity.kind === 'task' && ' - done'}
-                </p>
+                {activity.body && <NoteBody text={activity.body} />}
+                {notes.length > 0 && <p className="text-xs text-muted-foreground">{notes.join(', ')}</p>}
             </div>
             <div className="flex items-start gap-1">
                 {activity.due_at && (activity.kind === 'task' || !activity.completed_at) && (
@@ -603,7 +692,7 @@ export function ScheduleNext() {
 
 export function CompleteToggle({ activity }: { activity: Activity }) {
     const done = activity.completed_at !== null;
-    const linked = activity.deal_id || activity.contact_id || activity.organization_id || activity.partner_id;
+    const linked = activity.deal_id || activity.contact_id || activity.company_id || activity.partner_id;
     const complete = () => {
         const url = `/activities/${activity.id}/completion`;
         if (done) {
@@ -622,7 +711,7 @@ export function CompleteToggle({ activity }: { activity: Activity }) {
                             detail: {
                                 deal_id: activity.deal_id,
                                 contact_id: activity.contact_id,
-                                organization_id: activity.organization_id,
+                                company_id: activity.company_id,
                                 partner_id: activity.partner_id,
                             },
                         }),
@@ -660,8 +749,8 @@ export function TaskRow({ task, overdue }: { task: Activity; overdue?: boolean }
     const done = task.completed_at !== null;
     const about = task.deal
         ? { label: task.deal.title, href: `/deals/${task.deal.id}` }
-        : task.organization
-          ? { label: task.organization.name, href: `/organizations/${task.organization.id}` }
+        : task.company
+          ? { label: task.company.name, href: `/companies/${task.company.id}` }
           : task.contact
             ? { label: fullName(task.contact), href: `/contacts/${task.contact.id}` }
             : task.partner && partners
@@ -710,7 +799,7 @@ function payloadOf(activity: Activity, timezone: string) {
         call_minutes: activity.duration_seconds ? String(Math.round(activity.duration_seconds / 60)) : '',
         assignee_id: activity.assignee_id,
         deal_id: activity.deal_id,
-        organization_id: activity.organization_id,
+        company_id: activity.company_id,
         contact_id: activity.contact_id,
         partner_id: activity.partner_id,
     };
@@ -745,10 +834,18 @@ function reschedule(activity: Activity, timezone: string, offsetDays: number) {
 
 function recordOf(activity: Activity, partners: boolean): { label: string; href: string } | null {
     if (activity.deal) return { label: 'Open deal', href: `/deals/${activity.deal.id}` };
-    if (activity.organization)
-        return { label: 'Open organization', href: `/organizations/${activity.organization.id}` };
+    if (activity.company) return { label: 'Open company', href: `/companies/${activity.company.id}` };
     if (activity.contact) return { label: 'Open contact', href: `/contacts/${activity.contact.id}` };
     if (activity.partner && partners) return { label: 'Open partner', href: `/partners/${activity.partner.id}` };
+    return null;
+}
+
+function phoneTarget(activity: Activity): Omit<PhoneSendRequest, 'body' | 'taskId'> | null {
+    const phone = activity.contact?.phone ?? activity.company?.phone ?? null;
+    if (activity.deal) return { entity: 'deal', id: activity.deal.id, name: activity.deal.title, phone };
+    if (activity.company) return { entity: 'company', id: activity.company.id, name: activity.company.name, phone };
+    if (activity.contact)
+        return { entity: 'contact', id: activity.contact.id, name: fullName(activity.contact), phone };
     return null;
 }
 
@@ -757,6 +854,7 @@ export function activityActions(activity: Activity, timezone: string, partners =
     const scheduled = activity.due_at !== null && (activity.kind === 'task' || !done);
     const movable = scheduled && !done && activity.kind !== 'meeting';
     const record = recordOf(activity, partners);
+    const target = phoneTarget(activity);
     const completion = `/activities/${activity.id}/completion`;
 
     return [
@@ -783,6 +881,14 @@ export function activityActions(activity: Activity, timezone: string, partners =
             icon: CalendarClock,
             onSelect: () => reschedule(activity, timezone, daysUntilMonday(timezone)),
         },
+        activity.kind === 'task' &&
+            !done &&
+            activity.body?.trim() &&
+            target && {
+                label: 'Send from phone',
+                icon: Smartphone,
+                onSelect: () => sendFromPhone({ ...target, body: activity.body ?? '', taskId: activity.id }),
+            },
         record && { label: record.label, icon: ExternalLink, href: record.href },
         {
             label: 'Delete',

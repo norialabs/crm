@@ -7,7 +7,7 @@ import (
 	"go.laravel.com/model"
 )
 
-type Organization struct {
+type Company struct {
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Name        string     `json:"name"`
@@ -28,32 +28,32 @@ type Organization struct {
 	Owner *User `json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`
 }
 
-func LiveOrganizations(q *model.Builder[Organization]) *model.Builder[Organization] {
+func LiveCompanies(q *model.Builder[Company]) *model.Builder[Company] {
 	return q.WhereNull("deleted_at")
 }
 
 type Contact struct {
-	ID             uuid.UUID  `json:"id"`
-	WorkspaceID    uuid.UUID  `json:"workspace_id"`
-	OrganizationID *uuid.UUID `json:"organization_id"`
-	PartnerID      *uuid.UUID `json:"partner_id"`
-	FirstName      string     `json:"first_name"`
-	LastName       *string    `json:"last_name"`
-	JobTitle       *string    `json:"job_title"`
-	Email          *string    `json:"email"`
-	Phone          *string    `json:"phone"`
-	OwnerID        *uuid.UUID `json:"owner_id"`
-	Notes          *string    `json:"notes"`
-	Score          *int16     `json:"score"`
-	ScoreWhy       *string    `json:"score_reasons" db:"score_reasons"`
-	ImportID       *uuid.UUID `json:"import_id"`
-	DeletedAt      *time.Time `json:"deleted_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	CompanyID   *uuid.UUID `json:"company_id"`
+	PartnerID   *uuid.UUID `json:"partner_id"`
+	FirstName   string     `json:"first_name"`
+	LastName    *string    `json:"last_name"`
+	JobTitle    *string    `json:"job_title"`
+	Email       *string    `json:"email"`
+	Phone       *string    `json:"phone"`
+	OwnerID     *uuid.UUID `json:"owner_id"`
+	Notes       *string    `json:"notes"`
+	Score       *int16     `json:"score"`
+	ScoreWhy    *string    `json:"score_reasons" db:"score_reasons"`
+	ImportID    *uuid.UUID `json:"import_id"`
+	DeletedAt   *time.Time `json:"deleted_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 
-	Organization *Organization `json:"organization,omitzero" model:"belongs_to"`
-	Partner      *Partner      `json:"partner,omitzero" model:"belongs_to"`
-	Owner        *User         `json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`
+	Company *Company `json:"company,omitzero" model:"belongs_to"`
+	Partner *Partner `json:"partner,omitzero" model:"belongs_to"`
+	Owner   *User    `json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`
 }
 
 func LiveContacts(q *model.Builder[Contact]) *model.Builder[Contact] {

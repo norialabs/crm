@@ -109,7 +109,7 @@ func choice(description string, values ...string) map[string]any {
 }
 
 var all = []Tool{
-	{Name: "search_crm", Title: "Search the CRM", Description: "Find deals, organizations, contacts, partners, products, notes and messages by words, and by meaning when the workspace is indexed.",
+	{Name: "search_crm", Title: "Search the CRM", Description: "Find deals, companies, contacts, partners, products, notes and messages by words, and by meaning when the workspace is indexed.",
 		InputSchema: object([]string{"query"}, map[string]any{"query": text("Words to look for")})},
 	{Name: "list_deals", Title: "List deals", Description: "List deals with filters: status, owner, stage, close dates, minimum value, unhealthy only.",
 		InputSchema: object(nil, map[string]any{
@@ -118,8 +118,8 @@ var all = []Tool{
 			"min_value": map[string]any{"type": "integer", "description": "Minimum value in major currency units"},
 			"unhealthy": map[string]any{"type": "boolean"}, "limit": map[string]any{"type": "integer", "maximum": 100},
 		})},
-	{Name: "get_record", Title: "Read a record", Description: "Read a deal, organization, contact or partner in full, with recent activity and messages.",
-		InputSchema: object([]string{"entity", "id"}, map[string]any{"entity": choice("", "deal", "organization", "contact", "partner"), "id": text("The record's id")})},
+	{Name: "get_record", Title: "Read a record", Description: "Read a deal, company, contact or partner in full, with recent activity and messages.",
+		InputSchema: object([]string{"entity", "id"}, map[string]any{"entity": choice("", "deal", "company", "contact", "partner"), "id": text("The record's id")})},
 	{Name: "pipeline_summary", Title: "Pipeline summary", Description: "Open deals by stage: count, value and weighted value.", InputSchema: object(nil, map[string]any{})},
 	{Name: "forecast", Title: "Forecast", Description: "Quota, wins, commit, best case and pipeline per person for a month.",
 		InputSchema: object(nil, map[string]any{"month": text("YYYY-MM, defaults to this month")})},
@@ -128,47 +128,47 @@ var all = []Tool{
 	{Name: "create_deal", Title: "Create a deal", Effect: Change, Description: "Add a deal to a pipeline stage. Use pipeline_summary or list_deals to see stages; stage is matched by name.",
 		InputSchema: object([]string{"title"}, map[string]any{
 			"title": text("Deal title"), "stage": text("Stage name, defaults to the first stage"), "value": text("Amount in major units, such as 250000"),
-			"organization_id": text("Organization id from search_crm"), "contact_id": text("Contact id from search_crm"),
+			"company_id": text("Company id from search_crm"), "contact_id": text("Contact id from search_crm"),
 			"expected_close_on": text("YYYY-MM-DD"), "description": text(""),
 		})},
 	{Name: "move_deal", Title: "Move a deal", Effect: Change, Description: "Move an open deal to another stage, matched by name.",
 		InputSchema: object([]string{"deal_id", "stage"}, map[string]any{"deal_id": text(""), "stage": text("Stage name")})},
 	{Name: "close_deal", Title: "Close a deal", Effect: Change, Description: "Mark an open deal won or lost.",
 		InputSchema: object([]string{"deal_id", "outcome"}, map[string]any{"deal_id": text(""), "outcome": choice("", "won", "lost"), "lost_reason": text("")})},
-	{Name: "create_organization", Title: "Create an organization", Effect: Change, Description: "Add an organization. Search first to avoid duplicates.",
+	{Name: "create_company", Title: "Create a company", Effect: Change, Description: "Add a company. Search first to avoid duplicates.",
 		InputSchema: object([]string{"name"}, map[string]any{"name": text(""), "website": text("https://..."), "email": text(""), "phone": text("E.164"), "city": text(""), "country": text("ISO 3166-1 alpha-2")})},
 	{Name: "create_form", Title: "Create a web form", Effect: Change, Description: "Draft and save a lead capture form from a plain description of who it is for and what to ask. It reuses the workspace's fields and adds new ones only when needed. The form starts switched off so a person can review it before sharing.",
 		InputSchema: object([]string{"description"}, map[string]any{"description": text("Who the form is for, where it will be used and what to ask")})},
 	{Name: "create_contact", Title: "Create a contact", Effect: Change, Description: "Add a person. Search first to avoid duplicates.",
-		InputSchema: object([]string{"first_name"}, map[string]any{"first_name": text(""), "last_name": text(""), "job_title": text(""), "email": text(""), "phone": text("E.164"), "organization_id": text("")})},
-	{Name: "update_deal", Title: "Change a deal", Effect: Change, Description: "Change a deal's title, value, expected close, description, organization or contact; only what you send changes, and null clears a field.",
+		InputSchema: object([]string{"first_name"}, map[string]any{"first_name": text(""), "last_name": text(""), "job_title": text(""), "email": text(""), "phone": text("E.164"), "company_id": text("")})},
+	{Name: "update_deal", Title: "Change a deal", Effect: Change, Description: "Change a deal's title, value, expected close, description, company or contact; only what you send changes, and null clears a field.",
 		InputSchema: object([]string{"deal_id"}, map[string]any{
 			"deal_id": text(""), "title": text(""), "value": text("Amount in major units, such as 250000"), "expected_close_on": text("YYYY-MM-DD"),
-			"description": text(""), "organization_id": text("Organization id from search_crm"), "contact_id": text("Contact id from search_crm"),
+			"description": text(""), "company_id": text("Company id from search_crm"), "contact_id": text("Contact id from search_crm"),
 		})},
-	{Name: "update_organization", Title: "Change an organization", Effect: Change, Description: "Change an organization's details; only what you send changes, and null clears a field.",
-		InputSchema: object([]string{"organization_id"}, map[string]any{
-			"organization_id": text(""), "name": text(""), "website": text("https://..."), "email": text(""), "phone": text("E.164"),
+	{Name: "update_company", Title: "Change a company", Effect: Change, Description: "Change a company's details; only what you send changes, and null clears a field.",
+		InputSchema: object([]string{"company_id"}, map[string]any{
+			"company_id": text(""), "name": text(""), "website": text("https://..."), "email": text(""), "phone": text("E.164"),
 			"city": text(""), "country": text("ISO 3166-1 alpha-2"), "notes": text(""),
 		})},
 	{Name: "update_contact", Title: "Change a contact", Effect: Change, Description: "Change a person's details; only what you send changes, and null clears a field.",
 		InputSchema: object([]string{"contact_id"}, map[string]any{
 			"contact_id": text(""), "first_name": text(""), "last_name": text(""), "job_title": text(""), "email": text(""),
-			"phone": text("E.164"), "organization_id": text("Organization id from search_crm"), "notes": text(""),
+			"phone": text("E.164"), "company_id": text("Company id from search_crm"), "notes": text(""),
 		})},
-	{Name: "merge_records", Title: "Merge duplicates", Effect: Change, Description: "Merge a duplicate organization or contact into the one that stays. The duplicate's deals, people, activity and messages move across, and the duplicate is removed.",
+	{Name: "merge_records", Title: "Merge duplicates", Effect: Change, Description: "Merge a duplicate company or contact into the one that stays. The duplicate's deals, people, activity and messages move across, and the duplicate is removed.",
 		InputSchema: object([]string{"entity", "survivor_id", "duplicate_id"}, map[string]any{
-			"entity": choice("", "organization", "contact"), "survivor_id": text("The record that stays"), "duplicate_id": text("The record merged into it"),
+			"entity": choice("", "company", "contact"), "survivor_id": text("The record that stays"), "duplicate_id": text("The record merged into it"),
 		})},
-	{Name: "enrich_organization", Title: "Fill in an organization from its website", Effect: Change, Description: "Read the organization's own website and fill in its empty city, country, phone, email and a short description.",
-		InputSchema: object([]string{"organization_id"}, map[string]any{"organization_id": text("")})},
+	{Name: "enrich_company", Title: "Fill in a company from its website", Effect: Change, Description: "Read the company's own website and fill in its empty city, country, phone, email and a short description.",
+		InputSchema: object([]string{"company_id"}, map[string]any{"company_id": text("")})},
 	{Name: "search_knowledge", Title: "Search the workspace's documents", Description: "Search the product sheets, price lists, FAQs and pages the workspace uploaded. Use it for questions about products, prices, terms and policies, and name the source in your answer.",
 		InputSchema: object([]string{"query"}, map[string]any{"query": text("What to look for")})},
-	{Name: "run_report", Title: "Run a report", Description: "Count or total deals, contacts, organizations, activities or messages, grouped and over a period. Use it for questions like win rate by owner this quarter, or deals won by month.",
+	{Name: "run_report", Title: "Run a report", Description: "Count or total deals, contacts, companies, activities or messages, grouped and over a period. Use it for questions like win rate by owner this quarter, or deals won by month.",
 		InputSchema: object([]string{"object"}, map[string]any{
-			"object":      choice("", "deals", "contacts", "organizations", "activities", "messages"),
+			"object":      choice("", "deals", "contacts", "companies", "activities", "messages"),
 			"measure":     choice("value and the ones after it are for deals only", "count", "value", "average_value", "weighted_value", "win_rate"),
-			"group_by":    choice("", "none", "stage", "pipeline", "owner", "status", "month", "week", "organization", "forecast", "kind", "channel", "direction", "city", "country"),
+			"group_by":    choice("", "none", "stage", "pipeline", "owner", "status", "month", "week", "company", "forecast", "kind", "channel", "direction", "city", "country"),
 			"date_field":  choice("Which date the period and month or week grouping use", "created", "closed", "expected_close", "due", "completed", "sent"),
 			"period":      choice("", "all", "this_month", "last_month", "this_quarter", "last_quarter", "this_year", "last_year", "last_30_days", "last_90_days", "last_12_months"),
 			"status":      choice("Deals only", "any", "open", "won", "lost"),
@@ -177,26 +177,26 @@ var all = []Tool{
 		})},
 	{Name: "list_records", Title: "List custom records", Description: "List the workspace's own kinds of records, or the records of one kind, optionally matching words. Without a kind it lists the kinds there are.",
 		InputSchema: object(nil, map[string]any{"kind": text("A kind of record by its name, such as the plural shown in the CRM"), "query": text("Words to look for in names and notes")})},
-	{Name: "create_record", Title: "Create a custom record", Effect: Change, Description: "Add a record of one of the workspace's own kinds, optionally linked to an organization, contact or deal, with custom field values by field label.",
+	{Name: "create_record", Title: "Create a custom record", Effect: Change, Description: "Add a record of one of the workspace's own kinds, optionally linked to a company, contact or deal, with custom field values by field label.",
 		InputSchema: object([]string{"kind", "name"}, map[string]any{
 			"kind": text("The kind of record, from list_records"), "name": text(""), "notes": text(""),
-			"organization_id": text(""), "contact_id": text(""), "deal_id": text(""),
+			"company_id": text(""), "contact_id": text(""), "deal_id": text(""),
 			"fields": map[string]any{"type": "object", "description": "Custom field values keyed by field label", "additionalProperties": map[string]any{"type": "string"}},
 		})},
 	{Name: "update_record", Title: "Change a custom record", Effect: Change, Description: "Change a custom record's name, notes, links or custom field values; only what you send changes.",
 		InputSchema: object([]string{"record_id"}, map[string]any{
-			"record_id": text(""), "name": text(""), "notes": text(""), "organization_id": text(""), "contact_id": text(""), "deal_id": text(""),
+			"record_id": text(""), "name": text(""), "notes": text(""), "company_id": text(""), "contact_id": text(""), "deal_id": text(""),
 			"fields": map[string]any{"type": "object", "description": "Custom field values keyed by field label", "additionalProperties": map[string]any{"type": "string"}},
 		})},
-	{Name: "log_activity", Title: "Log an activity", Effect: Change, Description: "Record a note, call, meeting or email on a deal, organization, contact or partner.",
+	{Name: "log_activity", Title: "Log an activity", Effect: Change, Description: "Record a note, call, meeting or email on a deal, company, contact or partner.",
 		InputSchema: object([]string{"kind", "subject", "entity", "id"}, map[string]any{
 			"kind": choice("", "note", "call", "meeting", "email"), "subject": text(""), "body": text(""),
-			"entity": choice("", "deal", "organization", "contact", "partner"), "id": text("The record's id"),
+			"entity": choice("", "deal", "company", "contact", "partner"), "id": text("The record's id"),
 		})},
 	{Name: "create_task", Title: "Create a task", Effect: Change, Description: "Schedule a follow-up task, optionally on a record.",
 		InputSchema: object([]string{"subject", "due"}, map[string]any{
 			"subject": text(""), "body": text(""), "due": text("Workspace local time, YYYY-MM-DDTHH:MM"),
-			"entity": choice("", "deal", "organization", "contact", "partner"), "id": text("The record's id"),
+			"entity": choice("", "deal", "company", "contact", "partner"), "id": text("The record's id"),
 		})},
 	{Name: "complete_task", Title: "Complete a task", Effect: Change, Description: "Mark a task done.",
 		InputSchema: object([]string{"task_id"}, map[string]any{"task_id": text("")})},
@@ -215,15 +215,15 @@ var all = []Tool{
 		InputSchema: object(nil, map[string]any{"status": choice("", "accrued", "approved", "paid", "void"), "partner_id": text(""), "limit": map[string]any{"type": "integer", "maximum": 100}})},
 	{Name: "settle_commission", Partners: true, Title: "Approve or pay a commission", Effect: External, Description: "Move a commission to approved or paid. Managers only.",
 		InputSchema: object([]string{"commission_id", "status"}, map[string]any{"commission_id": text(""), "status": choice("", "approved", "paid", "void"), "reference": text("Payment reference")})},
-	{Name: "send_message", Title: "Send a message", Effect: External, Description: "Send an email, WhatsApp or SMS to a deal, organization, contact or partner.",
+	{Name: "send_message", Title: "Send a message", Effect: External, Description: "Send an email, WhatsApp or SMS to a deal, company, contact or partner.",
 		InputSchema: object([]string{"entity", "id", "channel", "body"}, map[string]any{
-			"entity": choice("", "deal", "organization", "contact", "partner"), "id": text("The record's id"),
+			"entity": choice("", "deal", "company", "contact", "partner"), "id": text("The record's id"),
 			"channel": choice("", "email", "whatsapp", "sms"), "subject": text("Email subject"), "body": text(""),
 		})},
 	{Name: "archive_product", Title: "Archive or restore a product", Effect: Change, Description: "Take a product out of the catalog, or put it back. Deals that sold it keep it. Managers only.",
 		InputSchema: object([]string{"product_id", "archived"}, map[string]any{"product_id": text("Product id from search_crm"), "archived": map[string]any{"type": "boolean"}})},
-	{Name: "restore_record", Title: "Restore a deleted record", Effect: Change, Description: "Bring back a deleted deal, organization, contact, partner or task.",
-		InputSchema: object([]string{"entity", "id"}, map[string]any{"entity": choice("", "deal", "organization", "contact", "partner", "activity"), "id": text("")})},
+	{Name: "restore_record", Title: "Restore a deleted record", Effect: Change, Description: "Bring back a deleted deal, company, contact, partner or task.",
+		InputSchema: object([]string{"entity", "id"}, map[string]any{"entity": choice("", "deal", "company", "contact", "partner", "activity"), "id": text("")})},
 }
 
 func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments json.RawMessage) (any, error) {
@@ -318,16 +318,16 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		closed, err := deals.Close(ctx, tenant, input.DealID, closing)
 		return dealView(tenant, closed), err
-	case "create_organization":
-		var form accounts.OrganizationForm
+	case "create_company":
+		var form accounts.CompanyForm
 		if err := decode(&form); err != nil {
 			return nil, err
 		}
 		if err := valid(ctx, &form); err != nil {
 			return nil, err
 		}
-		organization, err := accounts.CreateOrganization(ctx, tenant, form)
-		return map[string]any{"id": organization.ID, "name": organization.Name, "path": tenant.Path("/organizations/" + organization.ID.String())}, err
+		company, err := accounts.CreateCompany(ctx, tenant, form)
+		return map[string]any{"id": company.ID, "name": company.Name, "path": tenant.Path("/companies/" + company.ID.String())}, err
 	case "create_form":
 		var input struct {
 			Description string `json:"description"`
@@ -381,7 +381,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		value := money.Major(deal.ValueMinor, deal.Currency)
 		current := map[string]any{
-			"title": deal.Title, "organization_id": deal.OrganizationID, "contact_id": deal.ContactID, "partner_id": deal.PartnerID,
+			"title": deal.Title, "company_id": deal.CompanyID, "contact_id": deal.ContactID, "partner_id": deal.PartnerID,
 			"owner_id": deal.OwnerID, "value": value, "expected_close_on": deal.ExpectedCloseOn, "description": deal.Description,
 		}
 		var form deals.DealDetails
@@ -393,30 +393,30 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		saved, err := deals.Edit(ctx, tenant, input.DealID, form)
 		return dealView(tenant, saved), err
-	case "update_organization":
+	case "update_company":
 		var input struct {
-			OrganizationID uuid.UUID `json:"organization_id"`
+			CompanyID uuid.UUID `json:"company_id"`
 		}
 		if err := json.Unmarshal(arguments, &input); err != nil {
 			return nil, fmt.Errorf("the arguments don't fit this tool: %w", err)
 		}
-		organization, err := accounts.FindOrganization(ctx, tenant, input.OrganizationID)
+		company, err := accounts.FindCompany(ctx, tenant, input.CompanyID)
 		if err != nil {
 			return nil, err
 		}
 		current := map[string]any{
-			"name": organization.Name, "website": organization.Website, "email": organization.Email, "phone": organization.Phone,
-			"city": organization.City, "country": organization.Country, "owner_id": organization.OwnerID, "notes": organization.Notes,
+			"name": company.Name, "website": company.Website, "email": company.Email, "phone": company.Phone,
+			"city": company.City, "country": company.Country, "owner_id": company.OwnerID, "notes": company.Notes,
 		}
-		var form accounts.OrganizationForm
-		if err := overlay(current, arguments, "organization_id", &form); err != nil {
+		var form accounts.CompanyForm
+		if err := overlay(current, arguments, "company_id", &form); err != nil {
 			return nil, err
 		}
 		if err := valid(ctx, &form); err != nil {
 			return nil, err
 		}
-		saved, err := accounts.EditOrganization(ctx, tenant, input.OrganizationID, form)
-		return map[string]any{"id": saved.ID, "name": saved.Name, "path": tenant.Path("/organizations/" + saved.ID.String())}, err
+		saved, err := accounts.EditCompany(ctx, tenant, input.CompanyID, form)
+		return map[string]any{"id": saved.ID, "name": saved.Name, "path": tenant.Path("/companies/" + saved.ID.String())}, err
 	case "update_contact":
 		var input struct {
 			ContactID uuid.UUID `json:"contact_id"`
@@ -430,7 +430,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		current := map[string]any{
 			"first_name": contact.FirstName, "last_name": contact.LastName, "job_title": contact.JobTitle, "email": contact.Email,
-			"phone": contact.Phone, "organization_id": contact.OrganizationID, "partner_id": contact.PartnerID, "owner_id": contact.OwnerID,
+			"phone": contact.Phone, "company_id": contact.CompanyID, "partner_id": contact.PartnerID, "owner_id": contact.OwnerID,
 			"notes": contact.Notes,
 		}
 		var form accounts.ContactForm
@@ -451,8 +451,8 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		if err := decode(&input); err != nil {
 			return nil, err
 		}
-		if input.Entity != models.EntityOrganization && input.Entity != models.EntityContact {
-			return nil, errors.New("only organizations and contacts can be merged")
+		if input.Entity != models.EntityCompany && input.Entity != models.EntityContact {
+			return nil, errors.New("only companies and contacts can be merged")
 		}
 		if input.SurvivorID == input.DuplicateID {
 			return nil, errors.New("pick two different records")
@@ -461,15 +461,15 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 			return actions.Merge(ctx, tenant.WorkspaceID, input.Entity, input.SurvivorID, input.DuplicateID)
 		})
 		return map[string]any{"id": input.SurvivorID, "merged": err == nil, "path": tenant.Path("/" + input.Entity.Table() + "/" + input.SurvivorID.String())}, err
-	case "enrich_organization":
+	case "enrich_company":
 		var input struct {
-			OrganizationID uuid.UUID `json:"organization_id"`
+			CompanyID uuid.UUID `json:"company_id"`
 		}
 		if err := decode(&input); err != nil {
 			return nil, err
 		}
-		filled, err := assistant.EnrichOrganization(ctx, tenant, input.OrganizationID)
-		return map[string]any{"id": input.OrganizationID, "filled": filled, "path": tenant.Path("/organizations/" + input.OrganizationID.String())}, err
+		filled, err := assistant.EnrichCompany(ctx, tenant, input.CompanyID)
+		return map[string]any{"id": input.CompanyID, "filled": filled, "path": tenant.Path("/companies/" + input.CompanyID.String())}, err
 	case "search_knowledge":
 		var input struct {
 			Query string `json:"query"`
@@ -572,7 +572,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		form := activities.ActivityForm{
 			Kind: task.Kind, Subject: task.Subject, Body: task.Body, AssigneeID: task.AssigneeID, DealID: task.DealID,
-			OrganizationID: task.OrganizationID, ContactID: task.ContactID, PartnerID: task.PartnerID, Done: task.CompletedAt != nil,
+			CompanyID: task.CompanyID, ContactID: task.ContactID, PartnerID: task.PartnerID, Done: task.CompletedAt != nil,
 		}
 		if task.DueAt != nil {
 			due := activities.LocalAt(*task.DueAt, tenant.Timezone)
@@ -711,7 +711,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 			return nil, err
 		}
 		if !offered(tenant, input.Entity) && input.Entity != models.EntityActivity {
-			return nil, errors.New("only deals, organizations, contacts, partners and tasks can be restored here")
+			return nil, errors.New("only deals, companies, contacts, partners and tasks can be restored here")
 		}
 		err := tenant.Scope(ctx, func(ctx context.Context) error {
 			return actions.Restore(ctx, tenant.WorkspaceID, input.Entity, input.ID, tenant.UserID, tenant.Role.CanManageWorkspace())
@@ -799,14 +799,14 @@ func listRecords(ctx context.Context, tenant tenancy.Tenant, kindName, query str
 
 func saveRecord(ctx context.Context, tenant tenancy.Tenant, creating bool, arguments json.RawMessage) (any, error) {
 	var input struct {
-		Kind           string            `json:"kind"`
-		RecordID       *uuid.UUID        `json:"record_id"`
-		Name           *string           `json:"name"`
-		Notes          *string           `json:"notes"`
-		OrganizationID *uuid.UUID        `json:"organization_id"`
-		ContactID      *uuid.UUID        `json:"contact_id"`
-		DealID         *uuid.UUID        `json:"deal_id"`
-		Fields         map[string]string `json:"fields"`
+		Kind      string            `json:"kind"`
+		RecordID  *uuid.UUID        `json:"record_id"`
+		Name      *string           `json:"name"`
+		Notes     *string           `json:"notes"`
+		CompanyID *uuid.UUID        `json:"company_id"`
+		ContactID *uuid.UUID        `json:"contact_id"`
+		DealID    *uuid.UUID        `json:"deal_id"`
+		Fields    map[string]string `json:"fields"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(arguments))
 	decoder.DisallowUnknownFields()
@@ -832,12 +832,12 @@ func saveRecord(ctx context.Context, tenant tenancy.Tenant, creating bool, argum
 				return err
 			}
 			form = objects.ObjectForm{ObjectTypeID: current.ObjectTypeID, Name: current.Name, OwnerID: current.OwnerID,
-				OrganizationID: current.OrganizationID, ContactID: current.ContactID, DealID: current.DealID, Notes: current.Notes}
+				CompanyID: current.CompanyID, ContactID: current.ContactID, DealID: current.DealID, Notes: current.Notes}
 		}
 		if input.Name != nil {
 			form.Name = *input.Name
 		}
-		for target, value := range map[**uuid.UUID]*uuid.UUID{&form.OrganizationID: input.OrganizationID, &form.ContactID: input.ContactID, &form.DealID: input.DealID} {
+		for target, value := range map[**uuid.UUID]*uuid.UUID{&form.CompanyID: input.CompanyID, &form.ContactID: input.ContactID, &form.DealID: input.DealID} {
 			if value != nil {
 				*target = value
 			}
@@ -914,7 +914,7 @@ func overlay(current map[string]any, arguments json.RawMessage, key string, into
 }
 
 func Previous(ctx context.Context, tenant tenancy.Tenant, name string, arguments json.RawMessage) (json.RawMessage, bool) {
-	keys := map[string]string{"update_deal": "deal_id", "update_organization": "organization_id", "update_contact": "contact_id"}
+	keys := map[string]string{"update_deal": "deal_id", "update_company": "company_id", "update_contact": "contact_id"}
 	key, ok := keys[name]
 	if !ok {
 		return nil, false
@@ -936,21 +936,21 @@ func Previous(ctx context.Context, tenant tenancy.Tenant, name string, arguments
 			return nil, false
 		}
 		current = map[string]any{"title": deal.Title, "value": money.Major(deal.ValueMinor, deal.Currency), "expected_close_on": deal.ExpectedCloseOn,
-			"description": deal.Description, "organization_id": deal.OrganizationID, "contact_id": deal.ContactID}
-	case "update_organization":
-		organization, err := accounts.FindOrganization(ctx, tenant, id)
+			"description": deal.Description, "company_id": deal.CompanyID, "contact_id": deal.ContactID}
+	case "update_company":
+		company, err := accounts.FindCompany(ctx, tenant, id)
 		if err != nil {
 			return nil, false
 		}
-		current = map[string]any{"name": organization.Name, "website": organization.Website, "email": organization.Email, "phone": organization.Phone,
-			"city": organization.City, "country": organization.Country, "notes": organization.Notes}
+		current = map[string]any{"name": company.Name, "website": company.Website, "email": company.Email, "phone": company.Phone,
+			"city": company.City, "country": company.Country, "notes": company.Notes}
 	case "update_contact":
 		contact, err := accounts.FindContact(ctx, tenant, id)
 		if err != nil {
 			return nil, false
 		}
 		current = map[string]any{"first_name": contact.FirstName, "last_name": contact.LastName, "job_title": contact.JobTitle, "email": contact.Email,
-			"phone": contact.Phone, "organization_id": contact.OrganizationID, "notes": contact.Notes}
+			"phone": contact.Phone, "company_id": contact.CompanyID, "notes": contact.Notes}
 	}
 
 	restore := map[string]any{key: id}
@@ -1013,7 +1013,7 @@ func createDeal(ctx context.Context, tenant tenancy.Tenant, decode func(any) err
 		Title           string     `json:"title"`
 		Stage           string     `json:"stage"`
 		Value           *string    `json:"value"`
-		OrganizationID  *uuid.UUID `json:"organization_id"`
+		CompanyID       *uuid.UUID `json:"company_id"`
 		ContactID       *uuid.UUID `json:"contact_id"`
 		ExpectedCloseOn *string    `json:"expected_close_on"`
 		Description     *string    `json:"description"`
@@ -1028,7 +1028,7 @@ func createDeal(ctx context.Context, tenant tenancy.Tenant, decode func(any) err
 	}
 
 	payload := map[string]any{
-		"title": input.Title, "pipeline_stage_id": stageID, "organization_id": input.OrganizationID,
+		"title": input.Title, "pipeline_stage_id": stageID, "company_id": input.CompanyID,
 		"contact_id": input.ContactID, "expected_close_on": input.ExpectedCloseOn, "description": input.Description,
 	}
 	if input.Value != nil {

@@ -24,7 +24,7 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX products_workspace_id_import_id_index ON products (workspace_id, import_id)`,
 		`CREATE UNIQUE INDEX products_workspace_id_code_unique ON products (workspace_id, code)`,
 		`CREATE INDEX products_workspace_id_name_index ON products (workspace_id, name)`,
-		`CREATE TABLE organizations (
+		`CREATE TABLE companies (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
         name varchar(256) NOT NULL,
@@ -41,16 +41,16 @@ func createCRMTables(ctx context.Context) error {
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
-        CONSTRAINT organizations_workspace_id_id_unique UNIQUE (workspace_id, id),
-        CONSTRAINT organizations_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
+        CONSTRAINT companies_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT companies_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
             REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id),
-        CONSTRAINT organizations_import_id_foreign FOREIGN KEY (workspace_id, import_id)
+        CONSTRAINT companies_import_id_foreign FOREIGN KEY (workspace_id, import_id)
             REFERENCES imports (workspace_id, id) ON DELETE SET NULL (import_id)
     )`,
-		`CREATE INDEX organizations_workspace_id_import_id_index ON organizations (workspace_id, import_id)`,
-		`CREATE INDEX organizations_workspace_id_name_index ON organizations (workspace_id, name)`,
-		`CREATE INDEX organizations_workspace_id_owner_id_index ON organizations (workspace_id, owner_id)`,
-		`CREATE POLICY organizations_visible ON organizations AS RESTRICTIVE FOR SELECT USING (app_can_see(owner_id))`,
+		`CREATE INDEX companies_workspace_id_import_id_index ON companies (workspace_id, import_id)`,
+		`CREATE INDEX companies_workspace_id_name_index ON companies (workspace_id, name)`,
+		`CREATE INDEX companies_workspace_id_owner_id_index ON companies (workspace_id, owner_id)`,
+		`CREATE POLICY companies_visible ON companies AS RESTRICTIVE FOR SELECT USING (app_can_see(owner_id))`,
 		`CREATE TABLE partners (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -84,7 +84,7 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE TABLE contacts (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        organization_id uuid,
+        company_id uuid,
         partner_id uuid,
         first_name varchar(128) NOT NULL,
         last_name varchar(128),
@@ -100,8 +100,8 @@ func createCRMTables(ctx context.Context) error {
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT contacts_workspace_id_id_unique UNIQUE (workspace_id, id),
-        CONSTRAINT contacts_organization_id_foreign FOREIGN KEY (workspace_id, organization_id)
-            REFERENCES organizations (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT contacts_company_id_foreign FOREIGN KEY (workspace_id, company_id)
+            REFERENCES companies (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT contacts_partner_id_foreign FOREIGN KEY (workspace_id, partner_id)
             REFERENCES partners (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT contacts_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
@@ -111,7 +111,7 @@ func createCRMTables(ctx context.Context) error {
     )`,
 		`CREATE INDEX contacts_workspace_id_import_id_index ON contacts (workspace_id, import_id)`,
 		`CREATE INDEX contacts_workspace_id_first_name_index ON contacts (workspace_id, first_name)`,
-		`CREATE INDEX contacts_workspace_id_organization_id_index ON contacts (workspace_id, organization_id)`,
+		`CREATE INDEX contacts_workspace_id_company_id_index ON contacts (workspace_id, company_id)`,
 		`CREATE INDEX contacts_workspace_id_partner_id_index ON contacts (workspace_id, partner_id)`,
 		`CREATE INDEX contacts_workspace_id_owner_id_index ON contacts (workspace_id, owner_id)`,
 		`CREATE INDEX contacts_workspace_id_email_index ON contacts (workspace_id, lower(email))`,
@@ -197,7 +197,7 @@ func createCRMTables(ctx context.Context) error {
         pipeline_id uuid NOT NULL,
         pipeline_stage_id uuid NOT NULL,
         title varchar(256) NOT NULL,
-        organization_id uuid,
+        company_id uuid,
         contact_id uuid,
         partner_id uuid,
         owner_id uuid NOT NULL,
@@ -225,8 +225,8 @@ func createCRMTables(ctx context.Context) error {
             REFERENCES pipelines (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT deals_pipeline_id_pipeline_stage_id_foreign FOREIGN KEY (workspace_id, pipeline_id, pipeline_stage_id)
             REFERENCES pipeline_stages (workspace_id, pipeline_id, id) ON DELETE RESTRICT,
-        CONSTRAINT deals_organization_id_foreign FOREIGN KEY (workspace_id, organization_id)
-            REFERENCES organizations (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT deals_company_id_foreign FOREIGN KEY (workspace_id, company_id)
+            REFERENCES companies (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT deals_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
             REFERENCES contacts (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT deals_partner_id_foreign FOREIGN KEY (workspace_id, partner_id)
@@ -244,7 +244,7 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX deals_workspace_id_pipeline_id_index ON deals (workspace_id, pipeline_id)`,
 		`CREATE INDEX deals_workspace_id_pipeline_id_pipeline_stage_id_index
         ON deals (workspace_id, pipeline_id, pipeline_stage_id)`,
-		`CREATE INDEX deals_workspace_id_organization_id_index ON deals (workspace_id, organization_id)`,
+		`CREATE INDEX deals_workspace_id_company_id_index ON deals (workspace_id, company_id)`,
 		`CREATE INDEX deals_workspace_id_contact_id_index ON deals (workspace_id, contact_id)`,
 		`CREATE INDEX deals_workspace_id_partner_id_index ON deals (workspace_id, partner_id)`,
 		`CREATE INDEX deals_workspace_id_owner_id_index ON deals (workspace_id, owner_id)`,
@@ -336,7 +336,7 @@ func createCRMTables(ctx context.Context) error {
         assignee_id uuid,
         creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
         deal_id uuid,
-        organization_id uuid,
+        company_id uuid,
         contact_id uuid,
         partner_id uuid,
         source varchar(32),
@@ -349,8 +349,8 @@ func createCRMTables(ctx context.Context) error {
             REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (assignee_id),
         CONSTRAINT activities_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
             REFERENCES deals (workspace_id, id) ON DELETE RESTRICT,
-        CONSTRAINT activities_organization_id_foreign FOREIGN KEY (workspace_id, organization_id)
-            REFERENCES organizations (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT activities_company_id_foreign FOREIGN KEY (workspace_id, company_id)
+            REFERENCES companies (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT activities_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
             REFERENCES contacts (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT activities_partner_id_foreign FOREIGN KEY (workspace_id, partner_id)
@@ -364,7 +364,7 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX activities_workspace_id_assignee_id_index ON activities (workspace_id, assignee_id)`,
 		`CREATE INDEX activities_workspace_id_creator_id_index ON activities (workspace_id, creator_id)`,
 		`CREATE INDEX activities_workspace_id_deal_id_index ON activities (workspace_id, deal_id)`,
-		`CREATE INDEX activities_workspace_id_organization_id_index ON activities (workspace_id, organization_id)`,
+		`CREATE INDEX activities_workspace_id_company_id_index ON activities (workspace_id, company_id)`,
 		`CREATE INDEX activities_workspace_id_contact_id_index ON activities (workspace_id, contact_id)`,
 		`CREATE INDEX activities_workspace_id_partner_id_index ON activities (workspace_id, partner_id)`,
 		`CREATE UNIQUE INDEX activities_workspace_id_source_external_id_unique ON activities (workspace_id, source, external_id)
@@ -558,7 +558,7 @@ func createCRMTables(ctx context.Context) error {
         object_type_id uuid NOT NULL,
         name varchar(256) NOT NULL,
         owner_id uuid,
-        organization_id uuid,
+        company_id uuid,
         contact_id uuid,
         deal_id uuid,
         notes text,
@@ -570,8 +570,8 @@ func createCRMTables(ctx context.Context) error {
             REFERENCES object_types (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT objects_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
             REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id),
-        CONSTRAINT objects_organization_id_foreign FOREIGN KEY (workspace_id, organization_id)
-            REFERENCES organizations (workspace_id, id) ON DELETE SET NULL (organization_id),
+        CONSTRAINT objects_company_id_foreign FOREIGN KEY (workspace_id, company_id)
+            REFERENCES companies (workspace_id, id) ON DELETE SET NULL (company_id),
         CONSTRAINT objects_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
             REFERENCES contacts (workspace_id, id) ON DELETE SET NULL (contact_id),
         CONSTRAINT objects_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
@@ -579,7 +579,7 @@ func createCRMTables(ctx context.Context) error {
     )`,
 		`CREATE INDEX objects_workspace_id_object_type_id_index ON objects (workspace_id, object_type_id, created_at)`,
 		`CREATE INDEX objects_workspace_id_owner_id_index ON objects (workspace_id, owner_id)`,
-		`CREATE INDEX objects_workspace_id_organization_id_index ON objects (workspace_id, organization_id)`,
+		`CREATE INDEX objects_workspace_id_company_id_index ON objects (workspace_id, company_id)`,
 		`CREATE INDEX objects_workspace_id_contact_id_index ON objects (workspace_id, contact_id)`,
 		`CREATE INDEX objects_workspace_id_deal_id_index ON objects (workspace_id, deal_id)`,
 		`CREATE POLICY objects_visible ON objects AS RESTRICTIVE FOR SELECT USING (app_can_see(owner_id))`,
@@ -595,7 +595,7 @@ func createCRMTables(ctx context.Context) error {
         CONSTRAINT close_reasons_workspace_id_outcome_label_unique UNIQUE (workspace_id, outcome, label)
     )`,
 	},
-		"products", "organizations", "partners", "contacts", "partner_products", "pipelines", "pipeline_stages",
+		"products", "companies", "partners", "contacts", "partner_products", "pipelines", "pipeline_stages",
 		"deals", "deal_products", "deal_stage_changes", "commissions", "activities", "quotes", "quote_lines", "quotas",
 		"portal_users", "deal_registrations", "contact_consents", "data_requests", "object_types", "objects", "close_reasons", "exchange_rates",
 	)

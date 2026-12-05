@@ -146,7 +146,7 @@ type Page struct {
 	Owner         *uuid.UUID `json:"owner_id"`
 	Status        *string    `json:"status"`
 	Pipeline      *uuid.UUID `json:"pipeline_id"`
-	Organization  *uuid.UUID `json:"organization_id"`
+	Company       *uuid.UUID `json:"company_id"`
 	Contact       *uuid.UUID `json:"contact_id"`
 	Partner       *uuid.UUID `json:"partner_id"`
 	Deal          *uuid.UUID `json:"deal_id"`
@@ -198,8 +198,8 @@ func ListDeals(r *web.Request) *web.Response {
 
 	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
 		found, err := since(deals.Listing(tenant, filters), query).
-			When(query.Organization != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
-				return q.WhereEq("organization_id", *query.Organization)
+			When(query.Company != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+				return q.WhereEq("company_id", *query.Company)
 			}).
 			When(query.Contact != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 				return q.WhereEq("contact_id", *query.Contact)
@@ -294,7 +294,7 @@ func UpdateDeal(r *web.Request) *web.Response {
 	}
 
 	form := DealPatch{DealDetails: deals.DealDetails{
-		Title: current.Title, OrganizationID: current.OrganizationID, ContactID: current.ContactID,
+		Title: current.Title, CompanyID: current.CompanyID, ContactID: current.ContactID,
 		PartnerID: current.PartnerID, OwnerID: current.OwnerID, ExpectedCloseOn: current.ExpectedCloseOn,
 		Description: current.Description,
 	}}
@@ -382,7 +382,7 @@ func CloseDeal(r *web.Request) *web.Response {
 	return showDeal(r, tenant, id, http.StatusOK)
 }
 
-func ListOrganizations(r *web.Request) *web.Response {
+func ListCompanies(r *web.Request) *web.Response {
 	tenant, query, err := page(r)
 	if err != nil {
 		return web.Fail(err)
@@ -391,72 +391,72 @@ func ListOrganizations(r *web.Request) *web.Response {
 	filters := accounts.AccountFilters{Q: query.Q, Owner: query.Owner, Tag: query.Tag}
 
 	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
-		return since(accounts.OrganizationListing(tenant, filters), query).Paginate(ctx, r.Page(query.PerPage))
+		return since(accounts.CompanyListing(tenant, filters), query).Paginate(ctx, r.Page(query.PerPage))
 	})
 }
 
-type OrganizationInput struct {
-	accounts.OrganizationForm
+type CompanyInput struct {
+	accounts.CompanyForm
 	Fields map[string][]string `json:"fields"`
 	Tags   []string            `json:"tags"`
 }
 
-func (f *OrganizationInput) Rules() validation.Rules {
+func (f *CompanyInput) Rules() validation.Rules {
 	return validation.For(f, rule.Field(&f.Fields, rule.Max(200)), rule.Field(&f.Tags, rule.Max(50), rule.Each(rule.Max(64))))
 }
 
-func CreateOrganization(r *web.Request) *web.Response {
+func CreateCompany(r *web.Request) *web.Response {
 	tenant, err := tenancy.Current(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	form, err := r.Validate[OrganizationInput]()
+	form, err := r.Validate[CompanyInput]()
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	organization, err := accounts.CreateOrganization(r, tenant, form.OrganizationForm)
+	company, err := accounts.CreateCompany(r, tenant, form.CompanyForm)
 	if err != nil {
 		return web.Fail(err)
 	}
-	if err := decorate(r, tenant, models.EntityOrganization, organization.ID, form.Fields, form.Tags); err != nil {
+	if err := decorate(r, tenant, models.EntityCompany, company.ID, form.Fields, form.Tags); err != nil {
 		return web.Fail(err)
 	}
 
-	return showOrganization(r, tenant, organization.ID, http.StatusCreated)
+	return showCompany(r, tenant, company.ID, http.StatusCreated)
 }
 
-func ShowOrganization(r *web.Request) *web.Response {
-	tenant, id, err := subject(r, "organization")
+func ShowCompany(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "company")
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	return showOrganization(r, tenant, id, http.StatusOK)
+	return showCompany(r, tenant, id, http.StatusOK)
 }
 
-func showOrganization(r *web.Request, tenant tenancy.Tenant, id uuid.UUID, status int) *web.Response {
-	organization, err := accounts.FindOrganization(r, tenant, id)
+func showCompany(r *web.Request, tenant tenancy.Tenant, id uuid.UUID, status int) *web.Response {
+	company, err := accounts.FindCompany(r, tenant, id)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	return withExtras(r, tenant, models.EntityOrganization, id, organization, status)
+	return withExtras(r, tenant, models.EntityCompany, id, company, status)
 }
 
-func UpdateOrganization(r *web.Request) *web.Response {
-	tenant, id, err := subject(r, "organization")
+func UpdateCompany(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "company")
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	current, err := accounts.FindOrganization(r, tenant, id)
+	current, err := accounts.FindCompany(r, tenant, id)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	form := OrganizationInput{OrganizationForm: accounts.OrganizationForm{
+	form := CompanyInput{CompanyForm: accounts.CompanyForm{
 		Name: current.Name, Website: current.Website, Email: current.Email, Phone: current.Phone,
 		City: current.City, Country: current.Country, OwnerID: current.OwnerID, Notes: current.Notes,
 	}}
@@ -468,22 +468,22 @@ func UpdateOrganization(r *web.Request) *web.Response {
 		form.Tags = nil
 	}
 
-	if _, err := accounts.EditOrganization(r, tenant, id, form.OrganizationForm); err != nil {
+	if _, err := accounts.EditCompany(r, tenant, id, form.CompanyForm); err != nil {
 		return web.Fail(err)
 	}
-	if err := decorate(r, tenant, models.EntityOrganization, id, form.Fields, form.Tags); err != nil {
+	if err := decorate(r, tenant, models.EntityCompany, id, form.Fields, form.Tags); err != nil {
 		return web.Fail(err)
 	}
 
-	return showOrganization(r, tenant, id, http.StatusOK)
+	return showCompany(r, tenant, id, http.StatusOK)
 }
 
-func DeleteOrganization(r *web.Request) *web.Response {
-	tenant, id, err := subject(r, "organization")
+func DeleteCompany(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "company")
 	if err != nil {
 		return web.Fail(err)
 	}
-	if err := accounts.RemoveOrganization(r, tenant, id); err != nil {
+	if err := accounts.RemoveCompany(r, tenant, id); err != nil {
 		return web.Fail(err)
 	}
 
@@ -500,8 +500,8 @@ func ListContacts(r *web.Request) *web.Response {
 
 	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
 		found, err := since(accounts.ContactListing(tenant, filters), query).
-			When(query.Organization != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
-				return q.WhereEq("organization_id", *query.Organization)
+			When(query.Company != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
+				return q.WhereEq("company_id", *query.Company)
 			}).
 			Paginate(ctx, r.Page(query.PerPage))
 		if err != nil {
@@ -576,7 +576,7 @@ func UpdateContact(r *web.Request) *web.Response {
 
 	form := ContactInput{ContactForm: accounts.ContactForm{
 		FirstName: current.FirstName, LastName: current.LastName, JobTitle: current.JobTitle, Email: current.Email,
-		Phone: current.Phone, OrganizationID: current.OrganizationID, PartnerID: current.PartnerID,
+		Phone: current.Phone, CompanyID: current.CompanyID, PartnerID: current.PartnerID,
 		OwnerID: current.OwnerID, Notes: current.Notes,
 	}}
 	form, sentTags, err := merged(r, form)
@@ -792,8 +792,8 @@ func ListActivities(r *web.Request) *web.Response {
 			When(query.Deal != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
 				return q.WhereEq("deal_id", *query.Deal)
 			}).
-			When(query.Organization != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
-				return q.WhereEq("organization_id", *query.Organization)
+			When(query.Company != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+				return q.WhereEq("company_id", *query.Company)
 			}).
 			When(query.Contact != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
 				return q.WhereEq("contact_id", *query.Contact)
@@ -1103,7 +1103,7 @@ func UpdateActivity(r *web.Request) *web.Response {
 
 	form := activities.ActivityForm{
 		Kind: current.Kind, Subject: current.Subject, Body: current.Body, AssigneeID: current.AssigneeID,
-		DealID: current.DealID, OrganizationID: current.OrganizationID, ContactID: current.ContactID, PartnerID: current.PartnerID,
+		DealID: current.DealID, CompanyID: current.CompanyID, ContactID: current.ContactID, PartnerID: current.PartnerID,
 		Done: current.CompletedAt != nil,
 	}
 	if current.DueAt != nil {
@@ -1471,7 +1471,7 @@ func ListMessages(r *web.Request) *web.Response {
 			query.Partner = nil
 		}
 		for column, value := range map[string]*uuid.UUID{
-			"deal_id": query.Deal, "contact_id": query.Contact, "organization_id": query.Organization, "partner_id": query.Partner,
+			"deal_id": query.Deal, "contact_id": query.Contact, "company_id": query.Company, "partner_id": query.Partner,
 		} {
 			if value != nil {
 				filtered = filtered.WhereEq(column, *value)

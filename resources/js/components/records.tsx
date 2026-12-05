@@ -22,7 +22,6 @@ import {
     Package,
     Paperclip,
     Pencil,
-    Phone,
     Plus,
     RotateCcw,
     Search,
@@ -60,7 +59,7 @@ import {
 } from '@/components/ui';
 import { ActivityItem, Composer, NextUp, type Links } from '@/components/activity';
 import { ActionCard, AssistantPanel } from '@/components/assistant';
-import { MessageComposer, MessageItem } from '@/components/messages';
+import { MessageComposer, MessageItem, phoneActions } from '@/components/messages';
 import { ago, currencySymbol, dateTime, fullName, money } from '@/lib/format';
 import { useShared, useTenant } from '@/layouts';
 import type {
@@ -148,6 +147,7 @@ export function RecordPage({
     main,
     history,
     phone,
+    name,
 }: {
     entity: Entity;
     id: string;
@@ -156,6 +156,7 @@ export function RecordPage({
     activities: Activity[];
     links: Links;
     phone?: string | null;
+    name?: string;
     side?: ReactNode;
     main?: ReactNode;
     history?: HistoryExtra[];
@@ -171,7 +172,14 @@ export function RecordPage({
                 <FilesPanel entity={entity} id={id} attachments={extras.attachments} />
             </aside>
             <div className="min-w-0 space-y-4">
-                <RecordComposer entity={entity} id={id} links={links} members={lookups.members} phone={phone} />
+                <RecordComposer
+                    entity={entity}
+                    id={id}
+                    links={links}
+                    members={lookups.members}
+                    phone={phone}
+                    name={name}
+                />
                 <RecordSuggestions suggestions={extras.suggestions} />
                 <NextUp activities={activities} />
                 {main}
@@ -312,12 +320,14 @@ export function RecordComposer({
     links,
     members,
     phone,
+    name,
 }: {
     entity: Entity;
     id: string;
     links: Links;
     members: Choice[];
     phone?: string | null;
+    name?: string;
 }) {
     const [mode, setMode] = useState<'activity' | 'message' | 'logged-email'>('activity');
 
@@ -350,7 +360,7 @@ export function RecordComposer({
         >
             {mode === 'message' ? (
                 <div className="space-y-2">
-                    <MessageComposer entity={entity} id={id} />
+                    <MessageComposer entity={entity} id={id} phone={phone} name={name} />
                     <p className="text-right text-xs text-muted-foreground">
                         Sent it from somewhere else?{' '}
                         <button
@@ -941,7 +951,7 @@ const fieldNames: Record<string, string> = {
     assignee_id: 'Assignee',
     pipeline_stage_id: 'Stage',
     pipeline_id: 'Pipeline',
-    organization_id: 'Organization',
+    company_id: 'Company',
     contact_id: 'Contact',
     partner_id: 'Partner',
     product_id: 'Product',
@@ -970,7 +980,7 @@ function useResolver(lookups?: Lookups) {
         if (!lookups) return names;
         const add = (choices: Choice[]) => choices.forEach((choice) => names.set(choice.id, choice.label));
         add(lookups.members);
-        add(lookups.organizations);
+        add(lookups.companies);
         add(lookups.contacts);
         add(lookups.partners);
         lookups.products.forEach((product) => names.set(product.id, product.label));
@@ -1343,7 +1353,7 @@ export function BulkBar({
 }
 
 const hitLabels: Record<string, string> = {
-    organization: 'Organization',
+    company: 'Company',
     contact: 'Contact',
     deal: 'Deal',
     partner: 'Partner',
@@ -1353,7 +1363,7 @@ const hitLabels: Record<string, string> = {
 };
 
 const hitIcons: Record<string, ComponentType<{ className?: string }>> = {
-    organization: Building2,
+    company: Building2,
     contact: UserRound,
     deal: KanbanSquare,
     partner: Handshake,
@@ -1398,14 +1408,14 @@ function readRecent(workspaceId: string): Recent[] {
 function visitedRecord(component: string, props: Record<string, unknown>): Recent | null {
     const deal = props.deal as Deal | undefined;
     const contact = props.contact as Contact | undefined;
-    const organization = props.organization as { id: string; name: string; city: string | null } | undefined;
+    const company = props.company as { id: string; name: string; city: string | null } | undefined;
     const partner = props.partner as { id: string; name: string } | undefined;
     if (component === 'deals/Show' && deal)
         return {
             entity: 'deal',
             id: deal.id,
             title: deal.title,
-            subtitle: deal.organization?.name ?? null,
+            subtitle: deal.company?.name ?? null,
             url: `/deals/${deal.id}`,
         };
     if (component === 'contacts/Show' && contact)
@@ -1413,16 +1423,16 @@ function visitedRecord(component: string, props: Record<string, unknown>): Recen
             entity: 'contact',
             id: contact.id,
             title: fullName(contact),
-            subtitle: contact.organization?.name ?? contact.email,
+            subtitle: contact.company?.name ?? contact.email,
             url: `/contacts/${contact.id}`,
         };
-    if (component === 'organizations/Show' && organization)
+    if (component === 'companies/Show' && company)
         return {
-            entity: 'organization',
-            id: organization.id,
-            title: organization.name,
-            subtitle: organization.city,
-            url: `/organizations/${organization.id}`,
+            entity: 'company',
+            id: company.id,
+            title: company.name,
+            subtitle: company.city,
+            url: `/companies/${company.id}`,
         };
     if (component === 'partners/Show' && partner)
         return {
@@ -1478,13 +1488,13 @@ function useCommands(): PaletteItem[] {
             run: go('/contacts?new=1'),
         },
         {
-            id: 'new-organization',
+            id: 'new-company',
             group: 'Create',
-            label: 'New organization',
+            label: 'New company',
             hint: 'N O',
             icon: Plus,
             keywords: 'add create company account',
-            run: go('/organizations?new=1'),
+            run: go('/companies?new=1'),
         },
         {
             id: 'new-task',
@@ -1593,12 +1603,12 @@ function useCommands(): PaletteItem[] {
             run: go('/contacts'),
         },
         {
-            id: 'go-organizations',
+            id: 'go-companies',
             group: 'Go to',
-            label: 'Organizations',
+            label: 'Companies',
             icon: Building2,
             keywords: 'companies accounts',
-            run: go('/organizations'),
+            run: go('/companies'),
         },
         {
             id: 'go-products',
@@ -1821,7 +1831,7 @@ export function CommandPalette() {
                 ...commands.filter(
                     (item) =>
                         item.group !== 'Go to' ||
-                        ['go-inbox', 'go-tasks', 'go-deals', 'go-contacts', 'go-organizations'].includes(item.id),
+                        ['go-inbox', 'go-tasks', 'go-deals', 'go-contacts', 'go-companies'].includes(item.id),
                 ),
             ];
         }
@@ -2049,7 +2059,7 @@ export function contactActions(contact: Contact, edit?: () => void): MaybeAction
         { label: 'Open', icon: ExternalLink, href: `/contacts/${contact.id}` },
         edit && { label: 'Edit', icon: Pencil, onSelect: edit },
         contact.email && { label: 'Email', icon: Mail, href: `mailto:${contact.email}`, external: true },
-        contact.phone && { label: 'Call', icon: Phone, href: `tel:${contact.phone}`, external: true },
+        ...phoneActions(contact.phone),
         contact.email && {
             label: 'Copy email',
             icon: Copy,
@@ -2084,7 +2094,7 @@ export function ObjectForm({
         object_type_id: type.id,
         name: object?.name ?? '',
         owner_id: object?.owner_id ?? null,
-        organization_id: object?.organization_id ?? null,
+        company_id: object?.company_id ?? null,
         contact_id: object?.contact_id ?? null,
         deal_id: object?.deal_id ?? null,
         notes: object?.notes ?? '',
@@ -2116,11 +2126,11 @@ export function ObjectForm({
                 />
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Organization" error={form.errors.organization_id}>
+                <Field label="Company" error={form.errors.company_id}>
                     <Combobox
-                        choices={lookups.organizations}
-                        value={form.data.organization_id}
-                        onChange={(value) => form.setData('organization_id', value)}
+                        choices={lookups.companies}
+                        value={form.data.company_id}
+                        onChange={(value) => form.setData('company_id', value)}
                     />
                 </Field>
                 <Field label="Contact" error={form.errors.contact_id}>

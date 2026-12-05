@@ -233,10 +233,10 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
                     tags={extras.tags}
                 />
             </div>
-            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit partner" side>
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit partner">
                 {editing && <PartnerForm members={members} partner={editing} onDone={() => setEditing(null)} />}
             </Dialog>
-            <Dialog open={creating} onClose={() => setCreating(false)} title="New partner" side>
+            <Dialog open={creating} onClose={() => setCreating(false)} title="New partner">
                 {creating && <PartnerForm members={members} onDone={() => setCreating(false)} />}
             </Dialog>
         </>

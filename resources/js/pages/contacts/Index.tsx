@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Copy, ExternalLink, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, Mail, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ContactForm } from '@/components/forms';
 import { BulkBar, HotToggle, ListTools, ScoreBadge, SelectBox, TagChips, useSelection } from '@/components/records';
@@ -29,6 +29,7 @@ import {
 import { useOpenOnNew, useTenant } from '@/layouts';
 import { count, date, fullName } from '@/lib/format';
 import type { Contact, ListExtras, Lookups, Paginated } from '@/types';
+import { phoneActions, PhoneLinks } from '@/components/messages';
 
 interface Props {
     contacts: Paginated<Contact>;
@@ -52,7 +53,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
     useOpenOnNew(() => setCreating(true));
     const { visit } = useListQuery();
     const picker = useColumns('contacts', [
-        { key: 'organization', label: 'Works at' },
+        { key: 'company', label: 'Works at' },
         { key: 'email', label: 'Email' },
         { key: 'phone', label: 'Phone' },
         { key: 'owner', label: 'Owner' },
@@ -118,7 +119,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                     : 'No contacts yet'
                             }
                         >
-                            The people you talk to, and the organizations they work at.
+                            The people you talk to, and the companies they work at.
                         </Empty>
                     ) : (
                         <Table scroll>
@@ -132,7 +133,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                         />
                                     </Th>
                                     <SortTh column="name">Name</SortTh>
-                                    {shows('organization') && <SortTh column="organization">Works at</SortTh>}
+                                    {shows('company') && <SortTh column="company">Works at</SortTh>}
                                     {shows('email') && <SortTh column="email">Email</SortTh>}
                                     {shows('phone') && <SortTh column="phone">Phone</SortTh>}
                                     {shows('owner') && <SortTh column="owner">Owner</SortTh>}
@@ -173,9 +174,9 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                             )}
                                             <TagChips tags={extras.row_tags[contact.id]} />
                                         </Td>
-                                        {shows('organization') && (
+                                        {shows('company') && (
                                             <Td className="text-muted-foreground">
-                                                {contact.organization?.name ??
+                                                {contact.company?.name ??
                                                     (tenant.partners ? contact.partner?.name : null) ??
                                                     '-'}
                                             </Td>
@@ -187,7 +188,14 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                         )}
                                         {shows('phone') && (
                                             <Td className="figure text-xs" empty={!contact.phone}>
-                                                {contact.phone ?? '-'}
+                                                {contact.phone ? (
+                                                    <span className="inline-flex items-center gap-1.5">
+                                                        {contact.phone}
+                                                        <PhoneLinks phone={contact.phone} />
+                                                    </span>
+                                                ) : (
+                                                    '-'
+                                                )}
                                             </Td>
                                         )}
                                         {shows('owner') && (
@@ -246,12 +254,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                                         href: `mailto:${contact.email}`,
                                                         external: true,
                                                     },
-                                                    contact.phone && {
-                                                        label: 'Call',
-                                                        icon: Phone,
-                                                        href: `tel:${contact.phone}`,
-                                                        external: true,
-                                                    },
+                                                    ...phoneActions(contact.phone),
                                                     {
                                                         label: 'Delete',
                                                         icon: Trash2,
@@ -285,10 +288,10 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                     tags={extras.tags}
                 />
             </div>
-            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit contact" side>
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit contact">
                 {editing && <ContactForm lookups={lookups} contact={editing} onDone={() => setEditing(null)} />}
             </Dialog>
-            <Dialog open={creating} onClose={() => setCreating(false)} title="New contact" side>
+            <Dialog open={creating} onClose={() => setCreating(false)} title="New contact">
                 {creating && <ContactForm lookups={lookups} onDone={() => setCreating(false)} />}
             </Dialog>
         </>

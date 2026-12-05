@@ -261,10 +261,10 @@ func TestEnrichmentReadsOnlyTheCompanysOwnSite(t *testing.T) {
 	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
-	organization := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Organization, error) {
+	company := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
 		site := "https://www.mwangaza.co.ke"
-		organization := models.Organization{WorkspaceID: workspace.ID, Name: "Mwangaza", Website: &site}
-		return organization, model.Create(ctx, &organization)
+		company := models.Company{WorkspaceID: workspace.ID, Name: "Mwangaza", Website: &site}
+		return company, model.Create(ctx, &company)
 	})
 	html := func(body string) httpclienttest.Response {
 		return httpclienttest.Text("<html><body>"+body+"</body></html>").WithHeader("Content-Type", "text/html; charset=utf-8")
@@ -276,7 +276,7 @@ func TestEnrichmentReadsOnlyTheCompanysOwnSite(t *testing.T) {
 	fake.replies = []any{fake.text(map[string]any{
 		"description": "Supermarket chain in Western Kenya.", "city": "Kisumu", "country": "ke", "phone": "+254 700 111 222", "email": "", "size": "",
 	})}
-	page := tests.Path(workspace, "/organizations/"+organization.ID.String())
+	page := tests.Path(workspace, "/companies/"+company.ID.String())
 
 	client.ActingAs(&owner).From(page).Post(page+"/enrichment", nil).AssertRedirectBack()
 
@@ -286,13 +286,13 @@ func TestEnrichmentReadsOnlyTheCompanysOwnSite(t *testing.T) {
 	}
 	fake.http.AssertNotSent(func(req *httpclienttest.Request) bool { return strings.Contains(req.URL, "tracker.example.com") })
 
-	enriched := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Organization, error) {
-		return model.Query[models.Organization]().WhereEq("workspace_id", workspace.ID).WhereEq("id", organization.ID).First(ctx)
+	enriched := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
+		return model.Query[models.Company]().WhereEq("workspace_id", workspace.ID).WhereEq("id", company.ID).First(ctx)
 	})
 	if enriched.City == nil || *enriched.City != "Kisumu" || *enriched.Country != "KE" || *enriched.Phone != "+254700111222" {
-		t.Errorf("organization = %+v", enriched)
+		t.Errorf("company = %+v", enriched)
 	}
-	history := tests.Events(t, client, workspace, organization.ID)
+	history := tests.Events(t, client, workspace, company.ID)
 	if last := history[len(history)-1]; last.Source != "ai" {
 		t.Errorf("source = %s, want ai", last.Source)
 	}
@@ -601,7 +601,7 @@ func TestAWorkspaceDecidesWhatTheAssistantDoesWithoutAsking(t *testing.T) {
 
 	fake.replies = []any{
 		fake.reply("",
-			fake.call("call_1", "create_organization", map[string]any{"name": "Kilimo Traders"}),
+			fake.call("call_1", "create_company", map[string]any{"name": "Kilimo Traders"}),
 			fake.call("call_2", "send_message", map[string]any{"entity": "contact", "id": contact.ID.String(), "channel": "email", "subject": "Hello", "body": "Hi Achieng"}),
 		),
 		fake.reply("Added Kilimo Traders. The email waits for you."),
@@ -616,13 +616,13 @@ func TestAWorkspaceDecidesWhatTheAssistantDoesWithoutAsking(t *testing.T) {
 	if len(reply.Actions) != 2 {
 		t.Fatalf("actions = %+v", reply.Actions)
 	}
-	if reply.Actions[0].Status != "applied" || !strings.HasPrefix(reply.Actions[0].Path, "/organizations/") {
+	if reply.Actions[0].Status != "applied" || !strings.HasPrefix(reply.Actions[0].Path, "/companies/") {
 		t.Errorf("a change is made at once when the workspace allows it: %+v", reply.Actions[0])
 	}
 	if reply.Actions[1].Status != "proposed" {
 		t.Errorf("a message still waits for a confirm unless sending is allowed too: %+v", reply.Actions[1])
 	}
-	if told := fmt.Sprint(fake.requests[1]["messages"]); !strings.Contains(told, `"status":"done"`) || !strings.Contains(told, "/organizations/") {
+	if told := fmt.Sprint(fake.requests[1]["messages"]); !strings.Contains(told, `"status":"done"`) || !strings.Contains(told, "/companies/") {
 		t.Errorf("the model must hear what was done and where: %s", told)
 	}
 }
@@ -636,7 +636,7 @@ func TestOnlyThePersonWhoAskedCanDecideTheirProposals(t *testing.T) {
 	enableAI(t, client, workspace)
 
 	fake.replies = []any{
-		fake.reply("", fake.call("call_1", "create_organization", map[string]any{"name": "Kilimo Traders"})),
+		fake.reply("", fake.call("call_1", "create_company", map[string]any{"name": "Kilimo Traders"})),
 		fake.reply("Proposed."),
 	}
 	reply := client.ActingAs(&member).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Add Kilimo Traders"}).
@@ -989,10 +989,10 @@ func TestTheHygieneAgentSuggestsEachFixOnce(t *testing.T) {
 	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
-	first := tests.Organization(t, client, workspace, "Kilimo Traders")
-	second := tests.Organization(t, client, workspace, "Kilimo Traders Ltd")
+	first := tests.Company(t, client, workspace, "Kilimo Traders")
+	second := tests.Company(t, client, workspace, "Kilimo Traders Ltd")
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
-		return db.Exec(ctx, "UPDATE organizations SET website = 'https://kilimo.co.ke' WHERE workspace_id = ? AND id IN (?, ?)", workspace.ID, first.ID, second.ID)
+		return db.Exec(ctx, "UPDATE companies SET website = 'https://kilimo.co.ke' WHERE workspace_id = ? AND id IN (?, ?)", workspace.ID, first.ID, second.ID)
 	})
 	stale := tests.Deal(t, client, workspace, owner, "Dusty deal", 50_000, nil)
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
@@ -1023,7 +1023,7 @@ func TestTheHygieneAgentSuggestsEachFixOnce(t *testing.T) {
 	for _, action := range suggested {
 		tools = append(tools, action.Tool)
 	}
-	if fmt.Sprint(tools) != "[create_task enrich_organization enrich_organization merge_records]" {
+	if fmt.Sprint(tools) != "[create_task enrich_company enrich_company merge_records]" {
 		t.Fatalf("suggestions = %v, want one merge, two fill-ins and one check-in, each once", tools)
 	}
 	if runs := agentRuns(t, client, workspace, hygiene); len(runs) != 2 || runs[0].Proposed != 4 || runs[1].Proposed != 0 {
@@ -1749,7 +1749,7 @@ func TestTheAssistantMatchesImportColumnsTheNamesMissed(t *testing.T) {
 		map[string]any{"field": "email", "column": 0},
 		map[string]any{"field": "nonsense", "column": 2},
 	}})}
-	review := upload(t, client, owner, workspace, "organizations", "accounts.csv", body)
+	review := upload(t, client, owner, workspace, "companies", "accounts.csv", body)
 	for range 2 {
 		client.ActingAs(&owner).Get(review).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 			props.Equals("mapping.name", float64(0)).Equals("mapping.phone", float64(1)).Equals("mapping.city", float64(2)).
@@ -1945,13 +1945,13 @@ func TestAssistantChatsStaySeparatePerWorkspaceAndChannel(t *testing.T) {
 
 	use(workspace)
 	fake.replies = []any{
-		fake.reply("", fake.call("call_2", "create_organization", map[string]any{"name": "Harbor Systems"})),
+		fake.reply("", fake.call("call_2", "create_company", map[string]any{"name": "Harbor Systems"})),
 		fake.reply("I proposed adding Harbor Systems."),
 	}
 	say("new_batch", "whatsapp", "Add Harbor Systems")
 	second := func() models.AgentAction {
 		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.AgentAction, error) {
-			return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).WhereEq("tool", "create_organization").First(ctx)
+			return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).WhereEq("tool", "create_company").First(ctx)
 		})
 	}
 	newer := second()
@@ -2090,7 +2090,7 @@ func TestTheAssistantDraftsAFormFromAPlainDescription(t *testing.T) {
 	member := tests.MemberOf(t, client, workspace, models.RoleMember)
 	stage := tests.Stages(t, client, workspace)[0]
 	branches := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.CustomField, error) {
-		field := models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityOrganization, Key: "branches", Label: "Branches", Kind: models.FieldChoice}
+		field := models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityCompany, Key: "branches", Label: "Branches", Kind: models.FieldChoice}
 		if err := model.Create(ctx, &field); err != nil {
 			return field, err
 		}
@@ -2111,7 +2111,7 @@ func TestTheAssistantDraftsAFormFromAPlainDescription(t *testing.T) {
 		"questions": []map[string]any{
 			{"kind": "email", "label": "School email", "placeholder": "bursar@school.ac.ke", "required": false},
 			{"kind": "field", "field_key": "branches", "label": "How many campuses?", "placeholder": "Pick one", "required": true},
-			{"kind": "new_field", "new_field": map[string]any{"entity": "organization", "label": "Students enrolled", "kind": "number", "options": []string{}}, "label": "Students enrolled", "placeholder": "850", "required": true},
+			{"kind": "new_field", "new_field": map[string]any{"entity": "company", "label": "Students enrolled", "kind": "number", "options": []string{}}, "label": "Students enrolled", "placeholder": "850", "required": true},
 			{"kind": "new_field", "new_field": map[string]any{"entity": "deal", "label": "Delivery term", "kind": "choice", "options": []string{"Term 1", "Term 2", "Term 3", "term 1"}}, "label": "Which term?", "required": false},
 			{"kind": "new_field", "new_field": map[string]any{"entity": "contact", "label": "Role", "kind": "choice", "options": []string{"Bursar"}}, "label": "Your role", "required": false},
 			{"kind": "field", "field_key": "made_up", "label": "Ghost", "required": false},
@@ -2134,7 +2134,7 @@ func TestTheAssistantDraftsAFormFromAPlainDescription(t *testing.T) {
 	}]().Draft
 
 	prompt := fmt.Sprint(fake.requests[0]["messages"])
-	if !strings.Contains(prompt, "key branches: Branches on the organization, choice") || !strings.Contains(prompt, "Business: Acme") || !strings.Contains(prompt, "student numbers") {
+	if !strings.Contains(prompt, "key branches: Branches on the company, choice") || !strings.Contains(prompt, "Business: Acme") || !strings.Contains(prompt, "student numbers") {
 		t.Errorf("the prompt must carry the business, its fields and the request: %s", prompt)
 	}
 	if draft.Title != "Equip your school - on time" || draft.Intro != "Tell us about your school and we'll quote within a day." || draft.SubmitLabel != "Get a quote" {
@@ -2170,7 +2170,7 @@ func TestTheAssistantDraftsAFormFromAPlainDescription(t *testing.T) {
 	for _, field := range made {
 		names = append(names, string(field.Entity)+":"+field.Label+":"+string(field.Kind))
 	}
-	if got := strings.Join(names, ","); got != "organization:Branches:choice,deal:Delivery term:choice,organization:Students enrolled:number" {
+	if got := strings.Join(names, ","); got != "company:Branches:choice,deal:Delivery term:choice,company:Students enrolled:number" {
 		t.Errorf("fields after saving twice = %s", got)
 	}
 	saved := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Form, error) {

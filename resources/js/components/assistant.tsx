@@ -551,7 +551,7 @@ export function AskDrawer() {
     }
 
     return (
-        <Dialog open={open} onClose={() => setOpen(false)} title="Ask or tell the assistant" side>
+        <Dialog open={open} onClose={() => setOpen(false)} title="Ask or tell the assistant">
             <div className="flex h-full flex-col gap-3">
                 <div className="flex-1 space-y-3 overflow-y-auto text-sm">
                     {turns.length === 0 && (

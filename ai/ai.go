@@ -790,7 +790,7 @@ type PlannedStage struct {
 }
 
 type PlannedField struct {
-	Entity  string   `json:"entity" jsonschema:"enum=deal,enum=contact,enum=organization"`
+	Entity  string   `json:"entity" jsonschema:"enum=deal,enum=contact,enum=company"`
 	Label   string   `json:"label"`
 	Kind    string   `json:"kind" jsonschema:"enum=text,enum=long_text,enum=number,enum=money,enum=date,enum=boolean,enum=choice,enum=multi_choice,enum=url,enum=email,enum=phone"`
 	Options []string `json:"options" jsonschema:"description=The choices\\, for choice and multi_choice only\\, otherwise empty"`
@@ -1031,15 +1031,15 @@ type Profile struct {
 	Size        string `json:"size" jsonschema:"description=Approximate number of employees if stated\\, or empty"`
 }
 
-func Enrich(ctx context.Context, tenant tenancy.Tenant, organization models.Organization) (Profile, error) {
-	if organization.Website == nil || *organization.Website == "" {
-		return Profile{}, errors.New("add the organization's website first")
+func Enrich(ctx context.Context, tenant tenancy.Tenant, company models.Company) (Profile, error) {
+	if company.Website == nil || *company.Website == "" {
+		return Profile{}, errors.New("add the company's website first")
 	}
 	if err := Ready(ctx, tenant.WorkspaceID); err != nil {
 		return Profile{}, err
 	}
 
-	pages, err := readSite(ctx, *organization.Website)
+	pages, err := readSite(ctx, *company.Website)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -1050,7 +1050,7 @@ func Enrich(ctx context.Context, tenant tenancy.Tenant, organization models.Orga
 		Feature:     "enrich",
 		Tier:        TierQuick,
 		System:      "Fill in the company's public profile from the text of its own website. Use only what the site states.",
-		Prompt:      "Company: " + organization.Name + "\nWebsite: " + *organization.Website + "\n\n" + pages,
+		Prompt:      "Company: " + company.Name + "\nWebsite: " + *company.Website + "\n\n" + pages,
 		Effort:      "low",
 	})
 }
@@ -1118,7 +1118,7 @@ func saveInsight(ctx context.Context, tenant tenancy.Tenant, entity models.Entit
 
 	link := models.LinkTo(entity, id)
 	insight := models.Insight{
-		WorkspaceID: tenant.WorkspaceID, DealID: link.DealID, OrganizationID: link.OrganizationID,
+		WorkspaceID: tenant.WorkspaceID, DealID: link.DealID, CompanyID: link.CompanyID,
 		ContactID: link.ContactID, PartnerID: link.PartnerID, ObjectID: link.ObjectID, Kind: kind, Content: content,
 		Model: answeredBy, RequesterID: requester,
 	}
@@ -1834,11 +1834,11 @@ var embeddingSources = []struct {
 	entity models.Entity
 	query  string
 }{
-	{models.EntityOrganization, `SELECT r.id, concat_ws(E'\n', r.name, r.website, r.city, r.notes) AS text FROM organizations r`},
+	{models.EntityCompany, `SELECT r.id, concat_ws(E'\n', r.name, r.website, r.city, r.notes) AS text FROM companies r`},
 	{models.EntityContact, `SELECT r.id, concat_ws(E'\n', r.first_name || coalesce(' ' || r.last_name, ''), r.job_title, o.name, r.notes) AS text
-        FROM contacts r LEFT JOIN organizations o ON o.workspace_id = r.workspace_id AND o.id = r.organization_id`},
+        FROM contacts r LEFT JOIN companies o ON o.workspace_id = r.workspace_id AND o.id = r.company_id`},
 	{models.EntityDeal, `SELECT r.id, concat_ws(E'\n', r.title, o.name, r.description) AS text
-        FROM deals r LEFT JOIN organizations o ON o.workspace_id = r.workspace_id AND o.id = r.organization_id`},
+        FROM deals r LEFT JOIN companies o ON o.workspace_id = r.workspace_id AND o.id = r.company_id`},
 	{models.EntityPartner, `SELECT r.id, concat_ws(E'\n', r.name, r.website, r.city, r.notes) AS text FROM partners r`},
 	{models.EntityActivity, `SELECT r.id, concat_ws(E'\n', r.subject, r.body) AS text FROM activities r`},
 	{models.EntityMessage, `SELECT r.id, concat_ws(E'\n', r.subject, coalesce(r.body_text, r.snippet)) AS text FROM messages r`},
@@ -2310,7 +2310,7 @@ Ask only what the team needs to qualify and follow up, because every extra quest
 Always ask for the name and email. Ask for the phone when follow-up is by call or WhatsApp, and the company when they sell to businesses.
 Use the message question for the visitor's own words about what they want.
 Prefer an existing field from the list, by its key, over inventing one. Propose a new_field only when nothing fits, at most three:
-put facts about the visitor's company on the organization, facts about the person on the contact, and facts about this request,
+put facts about the visitor's company on the company, facts about the person on the contact, and facts about this request,
 such as quantity, budget or timing, on the deal. Give choice fields two to eight short options in a sensible order.
 
 Write the way this business would speak to a customer: plain, warm and confident, addressed to "you".

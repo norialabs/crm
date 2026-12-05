@@ -37,7 +37,7 @@ func TestAWorkspaceDefinesItsOwnKindsOfRecords(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	member := tests.MemberOf(t, client, workspace, models.RoleMember)
 	_, other := tests.OwnerWithWorkspace(t, client, "Globex")
-	buyer := tests.Organization(t, client, workspace, "Kilimo Traders")
+	buyer := tests.Company(t, client, workspace, "Kilimo Traders")
 	settings := tests.Path(workspace, "/settings/objects")
 
 	client.ActingAs(&member).From(settings).PostJSON(tests.Path(workspace, "/object-types"), map[string]any{"singular": "Vehicle", "plural": "Vehicles"}).AssertForbidden()
@@ -64,15 +64,15 @@ func TestAWorkspaceDefinesItsOwnKindsOfRecords(t *testing.T) {
 
 	list := tests.Path(workspace, "/objects?type=vehicles")
 	assertRedirected(t, client.WithoutRedirects().ActingAs(&member).From(list).PostJSON(tests.Path(workspace, "/objects"), map[string]any{
-		"object_type_id": vehicles.ID, "name": "KDA 123A", "organization_id": buyer.ID, "notes": "Delivery van",
+		"object_type_id": vehicles.ID, "name": "KDA 123A", "company_id": buyer.ID, "notes": "Delivery van",
 	}))
 	van := objectNamed(t, client, workspace, "KDA 123A")
-	if van.OwnerID == nil || *van.OwnerID != member.ID || van.OrganizationID == nil || *van.OrganizationID != buyer.ID {
+	if van.OwnerID == nil || *van.OwnerID != member.ID || van.CompanyID == nil || *van.CompanyID != buyer.ID {
 		t.Fatalf("van = %+v", van)
 	}
 	client.ActingAs(&member).From(list).PostJSON(tests.Path(workspace, "/objects"), map[string]any{
-		"object_type_id": vehicles.ID, "name": "Elsewhere", "organization_id": tests.Organization(t, client, other, "Their org").ID,
-	}).AssertInvalid("organization_id")
+		"object_type_id": vehicles.ID, "name": "Elsewhere", "company_id": tests.Company(t, client, other, "Their org").ID,
+	}).AssertInvalid("company_id")
 
 	page := tests.Path(workspace, "/objects/"+van.ID.String())
 	fuel := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.CustomField, error) {

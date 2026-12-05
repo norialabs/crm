@@ -7,6 +7,7 @@ import { date, dateTime, fullName } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import { RecordDeals, RecordPage } from '@/components/records';
 import type { Extras, Activity, Contact, Deal, Lookups } from '@/types';
+import { phoneActions, PhoneLinks } from '@/components/messages';
 
 interface Props {
     extras: Extras;
@@ -81,12 +82,7 @@ export default function ContactShow({
                                     href: `mailto:${contact.email}`,
                                     external: true,
                                 },
-                                contact.phone && {
-                                    label: 'Call',
-                                    icon: Phone,
-                                    href: `tel:${contact.phone}`,
-                                    external: true,
-                                },
+                                ...phoneActions(contact.phone),
                                 {
                                     label: 'Delete',
                                     icon: Trash2,
@@ -105,12 +101,12 @@ export default function ContactShow({
             >
                 <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
                     {contact.job_title && <span>{contact.job_title}</span>}
-                    {contact.organization && (
+                    {contact.company && (
                         <Link
-                            href={`/organizations/${contact.organization.id}`}
+                            href={`/companies/${contact.company.id}`}
                             className="flex items-center gap-1.5 hover:text-primary"
                         >
-                            <Building2 className="size-3.5" /> {contact.organization.name}
+                            <Building2 className="size-3.5" /> {contact.company.name}
                         </Link>
                     )}
                     {tenant.partners && contact.partner && (
@@ -127,18 +123,22 @@ export default function ContactShow({
                         </a>
                     )}
                     {contact.phone && (
-                        <a
-                            href={`tel:${contact.phone}`}
-                            className="figure flex items-center gap-1.5 hover:text-primary"
-                        >
-                            <Phone className="size-3.5" /> {contact.phone}
-                        </a>
+                        <span className="flex items-center gap-1.5">
+                            <a
+                                href={`tel:${contact.phone}`}
+                                className="figure flex items-center gap-1.5 hover:text-primary"
+                            >
+                                <Phone className="size-3.5" /> {contact.phone}
+                            </a>
+                            <PhoneLinks phone={contact.phone} />
+                        </span>
                     )}
                 </div>
             </PageHeader>
 
             <RecordPage
                 entity="contact"
+                name={fullName(contact)}
                 phone={contact.phone}
                 id={contact.id}
                 extras={extras}
@@ -146,7 +146,7 @@ export default function ContactShow({
                 activities={activities}
                 links={{
                     contact_id: contact.id,
-                    organization_id: contact.organization_id,
+                    company_id: contact.company_id,
                     partner_id: contact.partner_id,
                 }}
                 side={
@@ -167,15 +167,15 @@ export default function ContactShow({
                 }
             />
 
-            <Dialog open={sheet === 'edit'} onClose={() => setSheet(null)} title="Edit contact" side>
+            <Dialog open={sheet === 'edit'} onClose={() => setSheet(null)} title="Edit contact">
                 {sheet === 'edit' && <ContactForm lookups={lookups} contact={contact} onDone={() => setSheet(null)} />}
             </Dialog>
-            <Dialog open={sheet === 'deal'} onClose={() => setSheet(null)} title="New deal" side>
+            <Dialog open={sheet === 'deal'} onClose={() => setSheet(null)} title="New deal">
                 {sheet === 'deal' && (
                     <DealForm
                         lookups={lookups}
                         contactId={contact.id}
-                        organizationId={contact.organization_id ?? undefined}
+                        companyId={contact.company_id ?? undefined}
                         onDone={() => setSheet(null)}
                     />
                 )}

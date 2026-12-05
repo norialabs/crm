@@ -23,7 +23,7 @@ type Deal struct {
 	PipelineID       uuid.UUID         `json:"pipeline_id"`
 	PipelineStageID  uuid.UUID         `json:"pipeline_stage_id"`
 	Title            string            `json:"title"`
-	OrganizationID   *uuid.UUID        `json:"organization_id"`
+	CompanyID        *uuid.UUID        `json:"company_id"`
 	ContactID        *uuid.UUID        `json:"contact_id"`
 	PartnerID        *uuid.UUID        `json:"partner_id"`
 	OwnerID          uuid.UUID         `json:"owner_id"`
@@ -49,7 +49,7 @@ type Deal struct {
 
 	Pipeline      *Pipeline      `json:"pipeline,omitzero" model:"belongs_to"`
 	PipelineStage *PipelineStage `json:"pipeline_stage,omitzero" model:"belongs_to"`
-	Organization  *Organization  `json:"organization,omitzero" model:"belongs_to"`
+	Company       *Company       `json:"company,omitzero" model:"belongs_to"`
 	Contact       *Contact       `json:"contact,omitzero" model:"belongs_to"`
 	Partner       *Partner       `json:"partner,omitzero" model:"belongs_to"`
 	Owner         *User          `json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`

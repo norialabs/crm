@@ -6,7 +6,7 @@
 {{template "title" "Your commission was paid"}}
 <p>Hi {{.Partner}}, {{.Workspace}} has paid your commission for the deal below. Thank you for the business.</p>
 {{template "figure" (dict "Label" "Amount paid" "Value" .Amount "Note" (print "Paid " .PaidOn) "Tone" "success")}}
-{{template "facts" (list (list "Deal" .Deal) (list "Customer" .Organization) (list "Payment reference" .Reference))}}
+{{template "facts" (list (list "Deal" .Deal) (list "Customer" .Company) (list "Payment reference" .Reference))}}
 {{template "note" (render "questions_note" .)}}
 {{end -}}
 

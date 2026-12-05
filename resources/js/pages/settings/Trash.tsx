@@ -7,7 +7,7 @@ import { SettingsTabs, useTenant } from '@/layouts';
 
 type TrashedEntity =
     | 'deal'
-    | 'organization'
+    | 'company'
     | 'contact'
     | 'partner'
     | 'activity'
@@ -26,7 +26,7 @@ interface Trashed {
 
 const entityLabels: Record<TrashedEntity, string> = {
     deal: 'Deal',
-    organization: 'Organization',
+    company: 'Company',
     contact: 'Contact',
     partner: 'Partner',
     activity: 'Task',

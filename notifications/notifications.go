@@ -235,7 +235,7 @@ func DealCreated(ctx context.Context, workspaceID, dealID, actorID uuid.UUID) er
 
 	message := telegram.Titled("📥", "New deal").
 		Headline(deal.Title).
-		Line(cmp.Or(deal.organization, "No organization yet")).
+		Line(cmp.Or(deal.company, "No company yet")).
 		Gap().
 		Figure("Value", money.Display(deal.ValueMinor, deal.Currency)).
 		Field("Stage", deal.PipelineStage.Name).
@@ -334,16 +334,16 @@ func DealWon(ctx context.Context, workspaceID, dealID, actorID uuid.UUID) error 
 			Body:  value,
 			Path:  "/deals/" + deal.ID.String(),
 		}, mails.DealWonEmail{
-			Name:         firstName(user.Name),
-			Owner:        deal.Owner.Name,
-			Deal:         deal.Title,
-			Organization: deal.organization,
-			Value:        value,
-			ClosedOn:     closedOn,
-			Partner:      partnerName,
-			Commission:   commissionText,
-			Workspace:    workspace.Name,
-			URL:          deal.url,
+			Name:       firstName(user.Name),
+			Owner:      deal.Owner.Name,
+			Deal:       deal.Title,
+			Company:    deal.company,
+			Value:      value,
+			ClosedOn:   closedOn,
+			Partner:    partnerName,
+			Commission: commissionText,
+			Workspace:  workspace.Name,
+			URL:        deal.url,
 		})
 		if err != nil {
 			return err
@@ -352,7 +352,7 @@ func DealWon(ctx context.Context, workspaceID, dealID, actorID uuid.UUID) error 
 
 	message := telegram.Titled("🏆", "Deal won").
 		Headline(deal.Title).
-		Line(cmp.Or(deal.organization, "No organization")).
+		Line(cmp.Or(deal.company, "No company")).
 		Gap().
 		Figure("Value", value).
 		Field("Owner", deal.Owner.Name)
@@ -385,7 +385,7 @@ func DealLost(ctx context.Context, workspaceID, dealID uuid.UUID) error {
 
 	message := telegram.Titled("🔻", "Deal lost").
 		Headline(deal.Title).
-		Line(cmp.Or(deal.organization, "No organization")).
+		Line(cmp.Or(deal.company, "No company")).
 		Gap().
 		Figure("Value", money.Display(deal.ValueMinor, deal.Currency)).
 		Field("Owner", deal.Owner.Name)
@@ -432,13 +432,13 @@ func CommissionPaid(ctx context.Context, workspaceID, commissionID uuid.UUID) er
 
 	if commission.Partner.Email != nil {
 		err := mail.To(mail.Addr(*commission.Partner.Email, commission.Partner.Name)).Queue(ctx, mails.CommissionPaidEmail{
-			Partner:      commission.Partner.Name,
-			Workspace:    workspace.Name,
-			Deal:         commission.Deal.Title,
-			Organization: deal.organization,
-			Amount:       amount,
-			Reference:    reference,
-			PaidOn:       day(paidAt, workspace.Timezone),
+			Partner:   commission.Partner.Name,
+			Workspace: workspace.Name,
+			Deal:      commission.Deal.Title,
+			Company:   deal.company,
+			Amount:    amount,
+			Reference: reference,
+			PaidOn:    day(paidAt, workspace.Timezone),
 		})
 		if err != nil {
 			return err
@@ -475,7 +475,7 @@ func TaskDigests(ctx context.Context, workspace models.Workspace) (int, error) {
 
 	data, err := tenancy.RunValue(ctx, workspace.ID, func(ctx context.Context) (digestData, error) {
 		tasks, err := model.Query[models.Activity]().
-			With("deal", "organization", "contact", "partner").
+			With("deal", "company", "contact", "partner").
 			WhereEq("workspace_id", workspace.ID).
 			Scope(models.OpenTasks).
 			WhereLt("due_at", endOfToday).
@@ -553,9 +553,9 @@ func TaskDigests(ctx context.Context, workspace models.Workspace) (int, error) {
 
 type dealContext struct {
 	models.Deal
-	organization string
-	contact      string
-	url          string
+	company string
+	contact string
+	url     string
 }
 
 func QuoteAccepted(ctx context.Context, workspaceID, quoteID uuid.UUID) error {
@@ -621,7 +621,7 @@ func QuoteAccepted(ctx context.Context, workspaceID, quoteID uuid.UUID) error {
 func loadDeal(ctx context.Context, workspace models.Workspace, dealID uuid.UUID) (dealContext, error) {
 	deal, err := tenancy.RunValue(ctx, workspace.ID, func(ctx context.Context) (models.Deal, error) {
 		return model.Query[models.Deal]().
-			With("owner", "organization", "contact", "partner", "pipeline_stage").
+			With("owner", "company", "contact", "partner", "pipeline_stage").
 			WhereEq("workspace_id", workspace.ID).
 			WhereEq("id", dealID).
 			First(ctx)
@@ -631,8 +631,8 @@ func loadDeal(ctx context.Context, workspace models.Workspace, dealID uuid.UUID)
 	}
 
 	loaded := dealContext{Deal: deal, url: link(ctx, workspace, "/deals/"+deal.ID.String())}
-	if deal.Organization != nil {
-		loaded.organization = deal.Organization.Name
+	if deal.Company != nil {
+		loaded.company = deal.Company.Name
 	}
 	if deal.Contact != nil {
 		loaded.contact = deal.Contact.FullName()
@@ -652,13 +652,13 @@ func assigned(ctx context.Context, workspace models.Workspace, deal dealContext,
 
 	return notify(ctx, workspace, *deal.Owner, KindDealAssigned, Notice{
 		Title: actor.Name + " handed you " + deal.Title,
-		Body:  cmp.Or(deal.organization, money.Display(deal.ValueMinor, deal.Currency)),
+		Body:  cmp.Or(deal.company, money.Display(deal.ValueMinor, deal.Currency)),
 		Path:  "/deals/" + deal.ID.String(),
 	}, mails.DealAssignedEmail{
 		Name:          firstName(deal.Owner.Name),
 		Assigner:      actor.Name,
 		Deal:          deal.Title,
-		Organization:  deal.organization,
+		Company:       deal.company,
 		Contact:       deal.contact,
 		Partner:       partner,
 		Value:         money.Display(deal.ValueMinor, deal.Currency),
@@ -690,15 +690,15 @@ func commissionAccrued(ctx context.Context, workspace models.Workspace, deal dea
 			Body:  deal.Title,
 			Path:  "/commissions?partner=" + deal.Partner.ID.String(),
 		}, mails.CommissionApprovalEmail{
-			Name:         firstName(manager.Name),
-			Partner:      deal.Partner.Name,
-			Deal:         deal.Title,
-			Organization: deal.organization,
-			Amount:       amount,
-			Rate:         rate,
-			Base:         base,
-			Workspace:    workspace.Name,
-			URL:          url,
+			Name:      firstName(manager.Name),
+			Partner:   deal.Partner.Name,
+			Deal:      deal.Title,
+			Company:   deal.company,
+			Amount:    amount,
+			Rate:      rate,
+			Base:      base,
+			Workspace: workspace.Name,
+			URL:       url,
 		})
 		if err != nil {
 			return err
@@ -742,8 +742,8 @@ func about(task models.Activity) string {
 	switch {
 	case task.Deal != nil:
 		return task.Deal.Title
-	case task.Organization != nil:
-		return task.Organization.Name
+	case task.Company != nil:
+		return task.Company.Name
 	case task.Contact != nil:
 		return task.Contact.FullName()
 	case task.Partner != nil:
@@ -757,8 +757,8 @@ func aboutPath(task models.Activity) string {
 	switch {
 	case task.DealID != nil:
 		return "/deals/" + task.DealID.String()
-	case task.OrganizationID != nil:
-		return "/organizations/" + task.OrganizationID.String()
+	case task.CompanyID != nil:
+		return "/companies/" + task.CompanyID.String()
 	case task.ContactID != nil:
 		return "/contacts/" + task.ContactID.String()
 	case task.PartnerID != nil:
@@ -1137,7 +1137,7 @@ func DealStalled(ctx context.Context, workspaceID, dealID uuid.UUID) error {
 
 	return notify(ctx, workspace, *deal.Owner, KindDealStalled, Notice{
 		Title: deal.Title + " has gone quiet in " + deal.PipelineStage.Name,
-		Body:  cmp.Or(deal.organization, money.Display(deal.ValueMinor, deal.Currency)),
+		Body:  cmp.Or(deal.company, money.Display(deal.ValueMinor, deal.Currency)),
 		Path:  "/deals/" + deal.ID.String(),
 	}, nil)
 }
@@ -1150,7 +1150,7 @@ func TaskOverdue(ctx context.Context, workspaceID, activityID uuid.UUID) error {
 	}
 	task, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.Activity, error) {
 		return model.Query[models.Activity]().
-			With("deal", "organization", "contact", "partner", "assignee", "creator").
+			With("deal", "company", "contact", "partner", "assignee", "creator").
 			WhereEq("workspace_id", workspaceID).WhereEq("id", activityID).First(ctx)
 	})
 	if err != nil {

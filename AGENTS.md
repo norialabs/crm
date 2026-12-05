@@ -1,7 +1,7 @@
 # Noria CRM
 
 A full-stack Laravel for Go application with an Inertia, React, TypeScript and Tailwind frontend.
-It is a general-purpose CRM: deals through pipelines, the organizations and people behind them, one
+It is a general-purpose CRM: deals through pipelines, the companies and people behind them, one
 inbox for email, WhatsApp and SMS, tasks, quotes, forecasts, products, automations and AI. Partners and
 commission are an optional feature, off unless a workspace turns them on (`workspaces.partners_enabled`,
 carried on `Tenant.Partners`); nothing about them may leak into a workspace that has not.

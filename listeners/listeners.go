@@ -143,7 +143,7 @@ func audits() []laravel.Listener {
 	return slices.Concat(
 		audit(models.EntityDeal, func(m models.Deal) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.ID }, dealKind),
 		auditAs(models.EntityDeal, "line", func(m models.DealProduct) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.DealID }),
-		audit(models.EntityOrganization, func(m models.Organization) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.ID }, lifecycleKind),
+		audit(models.EntityCompany, func(m models.Company) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.ID }, lifecycleKind),
 		audit(models.EntityContact, func(m models.Contact) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.ID }, lifecycleKind),
 		audit(models.EntityPartner, func(m models.Partner) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.ID }, lifecycleKind),
 		auditAs(models.EntityPartner, "product", func(m models.PartnerProduct) (uuid.UUID, uuid.UUID) { return m.WorkspaceID, m.PartnerID }),

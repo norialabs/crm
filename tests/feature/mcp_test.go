@@ -268,7 +268,7 @@ func TestClaudeAndChatGPTConnectThroughOAuth(t *testing.T) {
 	if failed {
 		t.Errorf("a connected app reads as the person: %s", text)
 	}
-	if _, failed := toolText(t, mcpCall(t, client, access, "tools/call", map[string]any{"name": "create_organization", "arguments": map[string]any{"name": "Nope"}})); !failed {
+	if _, failed := toolText(t, mcpCall(t, client, access, "tools/call", map[string]any{"name": "create_company", "arguments": map[string]any{"name": "Nope"}})); !failed {
 		t.Error("a read-only connection cannot change anything")
 	}
 
@@ -359,7 +359,7 @@ func TestAConnectorGetsOnlyTheScopeAndResourceItAskedFor(t *testing.T) {
 	if reader["scope"] != "crm:read" {
 		t.Errorf("a read-only request posted as write got %v", reader["scope"])
 	}
-	if _, failed := toolText(t, mcpCall(t, client, reader["access_token"].(string), "tools/call", map[string]any{"name": "create_organization", "arguments": map[string]any{"name": "Nope"}})); !failed {
+	if _, failed := toolText(t, mcpCall(t, client, reader["access_token"].(string), "tools/call", map[string]any{"name": "create_company", "arguments": map[string]any{"name": "Nope"}})); !failed {
 		t.Error("a read-only grant cannot change anything")
 	}
 

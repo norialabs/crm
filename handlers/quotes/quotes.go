@@ -1023,7 +1023,7 @@ func Document(ctx context.Context, workspaceID, quoteID uuid.UUID) ([]byte, stri
 			return found, err
 		}
 		found.quote, err = model.Query[models.Quote]().
-			With("deal", "deal.organization", "deal.contact").
+			With("deal", "deal.company", "deal.contact").
 			WhereEq("workspace_id", workspaceID).
 			WhereEq("id", quoteID).
 			Scope(models.LiveQuotes).
@@ -1035,8 +1035,8 @@ func Document(ctx context.Context, workspaceID, quoteID uuid.UUID) ([]byte, stri
 			return found, err
 		}
 		if deal := found.quote.Deal; deal != nil {
-			if deal.Organization != nil {
-				found.buyer = append(found.buyer, deal.Organization.Name)
+			if deal.Company != nil {
+				found.buyer = append(found.buyer, deal.Company.Name)
 			}
 			if deal.Contact != nil {
 				found.buyer = append(found.buyer, deal.Contact.FullName())

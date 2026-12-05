@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import { Check, Copy, Crown, LogOut, Mail, Phone, Plus, Send, Trash2, Upload, UserMinus, X } from 'lucide-react';
+import { Check, Copy, Crown, LogOut, Mail, Plus, Send, Trash2, Upload, UserMinus, X } from 'lucide-react';
 import { WorkspaceMark, brandStyle, type WorkspaceBrand } from '@/components/brand';
 import { useState } from 'react';
 import {
@@ -23,6 +23,7 @@ import {
 import { ago, currencySymbol, date } from '@/lib/format';
 import { SettingsTabs, useTenant } from '@/layouts';
 import type { Role, Workspace } from '@/types';
+import { phoneActions } from '@/components/messages';
 
 interface Member {
     id: string;
@@ -368,12 +369,7 @@ export default function WorkspaceSettings({
                                                         href: `mailto:${member.email}`,
                                                         external: true,
                                                     },
-                                                    member.phone && {
-                                                        label: 'Call',
-                                                        icon: Phone,
-                                                        href: `tel:${member.phone}`,
-                                                        external: true,
-                                                    },
+                                                    ...phoneActions(member.phone),
                                                     tenant.role === 'owner' &&
                                                         !isMe && {
                                                             label: 'Hand the workspace over',
@@ -1085,7 +1081,7 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                     checked={ai.applies_changes}
                     disabled={!ai.configured}
                     label="Let the assistant make changes without asking"
-                    note="Creating and updating deals, contacts, organizations and tasks, moving stages and logging activity. Each change is recorded in the record's history as made by the assistant, and can be undone."
+                    note="Creating and updating deals, contacts, companies and tasks, moving stages and logging activity. Each change is recorded in the record's history as made by the assistant, and can be undone."
                 />
                 <Autonomy
                     field="sends_messages"

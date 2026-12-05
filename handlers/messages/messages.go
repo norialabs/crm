@@ -1,6 +1,7 @@
 package messages
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -34,6 +35,8 @@ import (
 	"app/actions"
 	"app/calcom"
 	"app/events"
+	"app/handlers/activities"
+	"app/handlers/deals"
 	"app/handlers/lookups"
 	"app/jobs"
 	"app/mailboxes"
@@ -199,6 +202,158 @@ func Store(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+type PhoneMessage struct {
+	Channel models.Channel `json:"channel"`
+	To      *string        `json:"to"`
+	Body    string         `json:"body"`
+	TaskID  *uuid.UUID     `json:"task_id"`
+	StageID *uuid.UUID     `json:"stage_id"`
+}
+
+func (f *PhoneMessage) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Channel, rule.Required, rule.In(models.ChannelWhatsApp, models.ChannelSMS)),
+		rule.Field(&f.To, rule.Max(256)),
+		rule.Field(&f.Body, rule.Required, rule.Max(50000)),
+	)
+}
+
+func StorePhone(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	entity := models.Entity(r.PathValue("entity"))
+	if !entity.Linkable() || !tenant.Offers(entity) {
+		return web.Abort(http.StatusNotFound)
+	}
+	id, err := lookups.RouteID(r, "record")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[PhoneMessage]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if _, err := LogFromPhone(r, tenant, entity, id, form); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Logged as sent from your phone.")
+
+	return web.Back()
+}
+
+func LogFromPhone(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, form PhoneMessage) (models.Message, error) {
+	ctx = tenancy.With(ctx, tenant)
+
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Message, error) {
+		sender, err := model.Find[models.User](ctx, tenant.UserID)
+		if err != nil {
+			return models.Message{}, err
+		}
+		found, err := resolve(ctx, tenant, entity, id)
+		if err != nil {
+			return models.Message{}, err
+		}
+		if found.contactID != nil {
+			allowed, reason, err := actions.Reachable(ctx, tenant.WorkspaceID, *found.contactID, form.Channel, false)
+			if err != nil {
+				return models.Message{}, err
+			}
+			if !allowed {
+				return models.Message{}, lookups.Invalid("channel", reason)
+			}
+		}
+
+		to := found.address(form.Channel)
+		if form.To != nil && strings.TrimSpace(*form.To) != "" {
+			to = strings.TrimSpace(*form.To)
+		}
+		if to == "" {
+			return models.Message{}, lookups.Invalid("to", "Add a phone number for this record first, or type one.")
+		}
+
+		if form.StageID != nil && found.dealID == nil && (found.companyID != nil || found.contactID != nil) {
+			dealID, err := openDeal(ctx, tenant, found, *form.StageID)
+			if err != nil {
+				return models.Message{}, err
+			}
+			found.dealID = &dealID
+		}
+
+		found.values["my_name"], found.values["workspace"] = sender.Name, tenant.Name
+		body := fill(form.Body, found.values)
+		message := models.Message{
+			WorkspaceID: tenant.WorkspaceID,
+			Channel:     form.Channel,
+			Direction:   "outbound",
+			Provider:    "phone",
+			ToAddresses: &to,
+			BodyText:    &body,
+			Snippet:     snippet(body),
+			Status:      models.MessageSent,
+			SentAt:      date.Now(ctx),
+			ContactID:   found.contactID,
+			CompanyID:   found.companyID,
+			DealID:      found.dealID,
+			PartnerID:   found.partnerID,
+			UserID:      &tenant.UserID,
+		}
+		if err := actions.RecordOutbound(ctx, &message); err != nil {
+			return message, err
+		}
+		if form.TaskID != nil {
+			if _, err := activities.Complete(ctx, tenant, *form.TaskID); err != nil {
+				return message, err
+			}
+		}
+		if !tenant.Partners {
+			message.PartnerID = nil
+		}
+
+		return message, nil
+	})
+}
+
+func openDeal(ctx context.Context, tenant tenancy.Tenant, found target, stageID uuid.UUID) (uuid.UUID, error) {
+	stage, err := model.Query[models.PipelineStage]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", stageID).
+		Scope(models.ActiveStages).First(ctx)
+	if db.IsNotFound(err) {
+		return uuid.UUID{}, lookups.Invalid("stage_id", "Pick a stage that still exists.")
+	}
+	if err != nil {
+		return uuid.UUID{}, err
+	}
+
+	existing := model.Query[models.Deal]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("pipeline_id", stage.PipelineID).
+		WhereEq("status", models.DealOpen).Scope(models.LiveDeals)
+	if found.companyID != nil {
+		existing = existing.WhereEq("company_id", *found.companyID)
+	} else {
+		existing = existing.WhereEq("contact_id", *found.contactID)
+	}
+	deal, err := existing.OrderBy("created_at").First(ctx)
+	if err == nil {
+		return deal.ID, nil
+	}
+	if !db.IsNotFound(err) {
+		return uuid.UUID{}, err
+	}
+
+	created, err := deals.Create(ctx, tenant, deals.NewDeal{
+		Title:           cmp.Or(found.values["company"], found.values["full_name"]),
+		PipelineStageID: stage.ID,
+		CompanyID:       found.companyID,
+		ContactID:       found.contactID,
+	})
+
+	return created.ID, err
+}
+
 type Undelivered struct {
 	Reason string
 }
@@ -269,21 +424,21 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 			form.Subject = &filled
 		}
 		message := models.Message{
-			WorkspaceID:    tenant.WorkspaceID,
-			Channel:        form.Channel,
-			Direction:      "outbound",
-			Provider:       "reach",
-			ToAddresses:    &to,
-			Subject:        form.Subject,
-			BodyText:       &form.Body,
-			Snippet:        snippet(form.Body),
-			Status:         models.MessageQueued,
-			SentAt:         now,
-			ContactID:      target.contactID,
-			OrganizationID: target.organizationID,
-			DealID:         target.dealID,
-			PartnerID:      target.partnerID,
-			UserID:         &tenant.UserID,
+			WorkspaceID: tenant.WorkspaceID,
+			Channel:     form.Channel,
+			Direction:   "outbound",
+			Provider:    "reach",
+			ToAddresses: &to,
+			Subject:     form.Subject,
+			BodyText:    &form.Body,
+			Snippet:     snippet(form.Body),
+			Status:      models.MessageQueued,
+			SentAt:      now,
+			ContactID:   target.contactID,
+			CompanyID:   target.companyID,
+			DealID:      target.dealID,
+			PartnerID:   target.partnerID,
+			UserID:      &tenant.UserID,
 		}
 
 		if form.Channel == models.ChannelEmail {
@@ -412,13 +567,13 @@ func trackedBody(ctx context.Context, message models.Message) string {
 }
 
 type target struct {
-	contactID      *uuid.UUID
-	organizationID *uuid.UUID
-	dealID         *uuid.UUID
-	partnerID      *uuid.UUID
-	email          string
-	phone          string
-	values         map[string]string
+	contactID *uuid.UUID
+	companyID *uuid.UUID
+	dealID    *uuid.UUID
+	partnerID *uuid.UUID
+	email     string
+	phone     string
+	values    map[string]string
 }
 
 func (t target) address(channel models.Channel) string {
@@ -441,15 +596,15 @@ func resolve(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, i
 		if err != nil {
 			return found, err
 		}
-		found.dealID, found.organizationID, found.partnerID, contactID = &deal.ID, deal.OrganizationID, deal.PartnerID, deal.ContactID
+		found.dealID, found.companyID, found.partnerID, contactID = &deal.ID, deal.CompanyID, deal.PartnerID, deal.ContactID
 		found.values["deal"] = deal.Title
-	case models.EntityOrganization:
-		organization, err := model.Query[models.Organization]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveOrganizations).First(ctx)
+	case models.EntityCompany:
+		company, err := model.Query[models.Company]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveCompanies).First(ctx)
 		if err != nil {
 			return found, err
 		}
-		found.organizationID = &organization.ID
-		found.email, found.phone = valueOr(organization.Email), valueOr(organization.Phone)
+		found.companyID = &company.ID
+		found.email, found.phone = valueOr(company.Email), valueOr(company.Phone)
 	case models.EntityPartner:
 		partner, err := model.Query[models.Partner]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LivePartners).First(ctx)
 		if err != nil {
@@ -465,15 +620,15 @@ func resolve(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, i
 			return found, err
 		}
 		found.contactID = &contact.ID
-		if found.organizationID == nil {
-			found.organizationID = contact.OrganizationID
+		if found.companyID == nil {
+			found.companyID = contact.CompanyID
 		}
 		found.email, found.phone = valueOr(contact.Email), valueOr(contact.Phone)
 		found.values["first_name"], found.values["last_name"], found.values["full_name"] = contact.FirstName, valueOr(contact.LastName), contact.FullName()
 	}
-	if found.organizationID != nil {
-		if organization, err := model.Query[models.Organization]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", *found.organizationID).First(ctx); err == nil {
-			found.values["organization"] = organization.Name
+	if found.companyID != nil {
+		if company, err := model.Query[models.Company]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", *found.companyID).First(ctx); err == nil {
+			found.values["company"] = company.Name
 		}
 	}
 

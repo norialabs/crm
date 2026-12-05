@@ -15,25 +15,25 @@ import (
 type Entity string
 
 const (
-	EntityDeal         Entity = "deal"
-	EntityOrganization Entity = "organization"
-	EntityContact      Entity = "contact"
-	EntityPartner      Entity = "partner"
-	EntityProduct      Entity = "product"
-	EntityActivity     Entity = "activity"
-	EntityCommission   Entity = "commission"
-	EntityPipeline     Entity = "pipeline"
-	EntityMember       Entity = "member"
-	EntityWorkspace    Entity = "workspace"
-	EntityQuote        Entity = "quote"
-	EntityMessage      Entity = "message"
-	EntityTeam         Entity = "team"
-	EntityAutomation   Entity = "automation"
-	EntitySequence     Entity = "sequence"
-	EntityObject       Entity = "object"
+	EntityDeal       Entity = "deal"
+	EntityCompany    Entity = "company"
+	EntityContact    Entity = "contact"
+	EntityPartner    Entity = "partner"
+	EntityProduct    Entity = "product"
+	EntityActivity   Entity = "activity"
+	EntityCommission Entity = "commission"
+	EntityPipeline   Entity = "pipeline"
+	EntityMember     Entity = "member"
+	EntityWorkspace  Entity = "workspace"
+	EntityQuote      Entity = "quote"
+	EntityMessage    Entity = "message"
+	EntityTeam       Entity = "team"
+	EntityAutomation Entity = "automation"
+	EntitySequence   Entity = "sequence"
+	EntityObject     Entity = "object"
 )
 
-var LinkableEntities = []Entity{EntityDeal, EntityOrganization, EntityContact, EntityPartner}
+var LinkableEntities = []Entity{EntityDeal, EntityCompany, EntityContact, EntityPartner}
 
 func (e Entity) Linkable() bool {
 	for _, linkable := range LinkableEntities {
@@ -59,17 +59,19 @@ func (e Entity) Table() string {
 		return "activities"
 	case EntityMember:
 		return "memberships"
+	case EntityCompany:
+		return "companies"
 	}
 
 	return string(e) + "s"
 }
 
 type RecordLink struct {
-	DealID         *uuid.UUID `json:"deal_id"`
-	OrganizationID *uuid.UUID `json:"organization_id"`
-	ContactID      *uuid.UUID `json:"contact_id"`
-	PartnerID      *uuid.UUID `json:"partner_id"`
-	ObjectID       *uuid.UUID `json:"object_id"`
+	DealID    *uuid.UUID `json:"deal_id"`
+	CompanyID *uuid.UUID `json:"company_id"`
+	ContactID *uuid.UUID `json:"contact_id"`
+	PartnerID *uuid.UUID `json:"partner_id"`
+	ObjectID  *uuid.UUID `json:"object_id"`
 }
 
 func LinkTo(entity Entity, id uuid.UUID) RecordLink {
@@ -77,8 +79,8 @@ func LinkTo(entity Entity, id uuid.UUID) RecordLink {
 	switch entity {
 	case EntityDeal:
 		link.DealID = &id
-	case EntityOrganization:
-		link.OrganizationID = &id
+	case EntityCompany:
+		link.CompanyID = &id
 	case EntityContact:
 		link.ContactID = &id
 	case EntityPartner:
@@ -94,8 +96,8 @@ func (l RecordLink) Parent() (Entity, uuid.UUID) {
 	switch {
 	case l.DealID != nil:
 		return EntityDeal, *l.DealID
-	case l.OrganizationID != nil:
-		return EntityOrganization, *l.OrganizationID
+	case l.CompanyID != nil:
+		return EntityCompany, *l.CompanyID
 	case l.ContactID != nil:
 		return EntityContact, *l.ContactID
 	case l.PartnerID != nil:
@@ -204,22 +206,22 @@ func ActiveOptions(q *model.Builder[CustomFieldOption]) *model.Builder[CustomFie
 }
 
 type CustomFieldValue struct {
-	ID             uuid.UUID        `json:"id"`
-	WorkspaceID    uuid.UUID        `json:"workspace_id"`
-	CustomFieldID  uuid.UUID        `json:"custom_field_id"`
-	DealID         *uuid.UUID       `json:"deal_id"`
-	OrganizationID *uuid.UUID       `json:"organization_id"`
-	ContactID      *uuid.UUID       `json:"contact_id"`
-	PartnerID      *uuid.UUID       `json:"partner_id"`
-	ObjectID       *uuid.UUID       `json:"object_id"`
-	TextValue      *string          `json:"text_value"`
-	NumberValue    *numeric.Decimal `json:"number_value"`
-	MinorValue     *int64           `json:"minor_value"`
-	DateValue      *date.Date       `json:"date_value"`
-	BooleanValue   *bool            `json:"boolean_value"`
-	OptionID       *uuid.UUID       `json:"option_id"`
-	CreatedAt      time.Time        `json:"created_at"`
-	UpdatedAt      time.Time        `json:"updated_at"`
+	ID            uuid.UUID        `json:"id"`
+	WorkspaceID   uuid.UUID        `json:"workspace_id"`
+	CustomFieldID uuid.UUID        `json:"custom_field_id"`
+	DealID        *uuid.UUID       `json:"deal_id"`
+	CompanyID     *uuid.UUID       `json:"company_id"`
+	ContactID     *uuid.UUID       `json:"contact_id"`
+	PartnerID     *uuid.UUID       `json:"partner_id"`
+	ObjectID      *uuid.UUID       `json:"object_id"`
+	TextValue     *string          `json:"text_value"`
+	NumberValue   *numeric.Decimal `json:"number_value"`
+	MinorValue    *int64           `json:"minor_value"`
+	DateValue     *date.Date       `json:"date_value"`
+	BooleanValue  *bool            `json:"boolean_value"`
+	OptionID      *uuid.UUID       `json:"option_id"`
+	CreatedAt     time.Time        `json:"created_at"`
+	UpdatedAt     time.Time        `json:"updated_at"`
 }
 
 type Tag struct {
@@ -239,16 +241,16 @@ func LiveTags(q *model.Builder[Tag]) *model.Builder[Tag] {
 }
 
 type Tagging struct {
-	ID             uuid.UUID  `json:"id"`
-	WorkspaceID    uuid.UUID  `json:"workspace_id"`
-	TagID          uuid.UUID  `json:"tag_id"`
-	DealID         *uuid.UUID `json:"deal_id"`
-	OrganizationID *uuid.UUID `json:"organization_id"`
-	ContactID      *uuid.UUID `json:"contact_id"`
-	PartnerID      *uuid.UUID `json:"partner_id"`
-	ObjectID       *uuid.UUID `json:"object_id"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	TagID       uuid.UUID  `json:"tag_id"`
+	DealID      *uuid.UUID `json:"deal_id"`
+	CompanyID   *uuid.UUID `json:"company_id"`
+	ContactID   *uuid.UUID `json:"contact_id"`
+	PartnerID   *uuid.UUID `json:"partner_id"`
+	ObjectID    *uuid.UUID `json:"object_id"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 
 	Tag *Tag `json:"tag,omitzero" model:"belongs_to"`
 }
@@ -266,27 +268,27 @@ type SavedView struct {
 }
 
 type Attachment struct {
-	ID             uuid.UUID  `json:"id"`
-	WorkspaceID    uuid.UUID  `json:"workspace_id"`
-	DealID         *uuid.UUID `json:"deal_id"`
-	OrganizationID *uuid.UUID `json:"organization_id"`
-	ContactID      *uuid.UUID `json:"contact_id"`
-	PartnerID      *uuid.UUID `json:"partner_id"`
-	ObjectID       *uuid.UUID `json:"object_id"`
-	FileName       string     `json:"file_name"`
-	ContentType    string     `json:"content_type"`
-	SizeBytes      int64      `json:"size_bytes"`
-	Path           string     `json:"-"`
-	UploaderID     uuid.UUID  `json:"uploader_id"`
-	DeletedAt      *time.Time `json:"deleted_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	DealID      *uuid.UUID `json:"deal_id"`
+	CompanyID   *uuid.UUID `json:"company_id"`
+	ContactID   *uuid.UUID `json:"contact_id"`
+	PartnerID   *uuid.UUID `json:"partner_id"`
+	ObjectID    *uuid.UUID `json:"object_id"`
+	FileName    string     `json:"file_name"`
+	ContentType string     `json:"content_type"`
+	SizeBytes   int64      `json:"size_bytes"`
+	Path        string     `json:"-"`
+	UploaderID  uuid.UUID  `json:"uploader_id"`
+	DeletedAt   *time.Time `json:"deleted_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 
 	Uploader *User `json:"uploader,omitzero" model:"belongs_to,foreign_key=uploader_id"`
 }
 
 func (a Attachment) Parent() (Entity, uuid.UUID) {
-	return RecordLink{DealID: a.DealID, OrganizationID: a.OrganizationID, ContactID: a.ContactID, PartnerID: a.PartnerID, ObjectID: a.ObjectID}.Parent()
+	return RecordLink{DealID: a.DealID, CompanyID: a.CompanyID, ContactID: a.ContactID, PartnerID: a.PartnerID, ObjectID: a.ObjectID}.Parent()
 }
 
 func LiveAttachments(q *model.Builder[Attachment]) *model.Builder[Attachment] {
@@ -294,19 +296,19 @@ func LiveAttachments(q *model.Builder[Attachment]) *model.Builder[Attachment] {
 }
 
 type Insight struct {
-	ID             uuid.UUID  `json:"id"`
-	WorkspaceID    uuid.UUID  `json:"workspace_id"`
-	DealID         *uuid.UUID `json:"deal_id"`
-	OrganizationID *uuid.UUID `json:"organization_id"`
-	ContactID      *uuid.UUID `json:"contact_id"`
-	PartnerID      *uuid.UUID `json:"partner_id"`
-	ObjectID       *uuid.UUID `json:"object_id"`
-	Kind           string     `json:"kind"`
-	Content        string     `json:"content"`
-	Model          string     `json:"model"`
-	RequesterID    *uuid.UUID `json:"requester_id"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	DealID      *uuid.UUID `json:"deal_id"`
+	CompanyID   *uuid.UUID `json:"company_id"`
+	ContactID   *uuid.UUID `json:"contact_id"`
+	PartnerID   *uuid.UUID `json:"partner_id"`
+	ObjectID    *uuid.UUID `json:"object_id"`
+	Kind        string     `json:"kind"`
+	Content     string     `json:"content"`
+	Model       string     `json:"model"`
+	RequesterID *uuid.UUID `json:"requester_id"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 func (Insight) TableName() string {
@@ -494,24 +496,24 @@ func ActiveObjectTypes(q *model.Builder[ObjectType]) *model.Builder[ObjectType] 
 }
 
 type Object struct {
-	ID             uuid.UUID  `json:"id"`
-	WorkspaceID    uuid.UUID  `json:"workspace_id"`
-	ObjectTypeID   uuid.UUID  `json:"object_type_id"`
-	Name           string     `json:"name"`
-	OwnerID        *uuid.UUID `json:"owner_id"`
-	OrganizationID *uuid.UUID `json:"organization_id"`
-	ContactID      *uuid.UUID `json:"contact_id"`
-	DealID         *uuid.UUID `json:"deal_id"`
-	Notes          *string    `json:"notes"`
-	DeletedAt      *time.Time `json:"deleted_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID           uuid.UUID  `json:"id"`
+	WorkspaceID  uuid.UUID  `json:"workspace_id"`
+	ObjectTypeID uuid.UUID  `json:"object_type_id"`
+	Name         string     `json:"name"`
+	OwnerID      *uuid.UUID `json:"owner_id"`
+	CompanyID    *uuid.UUID `json:"company_id"`
+	ContactID    *uuid.UUID `json:"contact_id"`
+	DealID       *uuid.UUID `json:"deal_id"`
+	Notes        *string    `json:"notes"`
+	DeletedAt    *time.Time `json:"deleted_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 
-	Type         *ObjectType   `json:"type,omitzero" model:"belongs_to,foreign_key=object_type_id"`
-	Owner        *User         `json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`
-	Organization *Organization `json:"organization,omitzero" model:"belongs_to"`
-	Contact      *Contact      `json:"contact,omitzero" model:"belongs_to"`
-	Deal         *Deal         `json:"deal,omitzero" model:"belongs_to"`
+	Type    *ObjectType `json:"type,omitzero" model:"belongs_to,foreign_key=object_type_id"`
+	Owner   *User       `json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`
+	Company *Company    `json:"company,omitzero" model:"belongs_to"`
+	Contact *Contact    `json:"contact,omitzero" model:"belongs_to"`
+	Deal    *Deal       `json:"deal,omitzero" model:"belongs_to"`
 }
 
 func LiveObjects(q *model.Builder[Object]) *model.Builder[Object] {
@@ -606,7 +608,7 @@ var StandardFormFields = []StandardField{
 	{FormName, "Your name", "Full name", true},
 	{FormEmail, "Email", "you@company.com", true},
 	{FormPhone, "Phone", "Best number to reach you", false},
-	{FormCompany, "Company", "Company or organization", false},
+	{FormCompany, "Company", "Company name", false},
 	{FormMessage, "What are you looking for?", "Tell us what you need, and by when", false},
 }
 

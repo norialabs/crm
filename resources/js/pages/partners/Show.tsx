@@ -241,7 +241,7 @@ export default function PartnerShow(props: Props) {
                                                         {deal.title}
                                                     </Link>
                                                     <span className="block text-xs text-muted-foreground">
-                                                        {deal.organization?.name ?? '-'}
+                                                        {deal.company?.name ?? '-'}
                                                     </span>
                                                 </Td>
                                                 <Td className="text-muted-foreground">{deal.pipeline_stage?.name}</Td>
@@ -274,17 +274,17 @@ export default function PartnerShow(props: Props) {
                 }
             />
 
-            <Dialog open={sheet === 'edit'} onClose={() => setSheet(null)} title="Edit partner" side>
+            <Dialog open={sheet === 'edit'} onClose={() => setSheet(null)} title="Edit partner">
                 {sheet === 'edit' && (
                     <PartnerForm members={lookups.members} partner={partner} onDone={() => setSheet(null)} />
                 )}
             </Dialog>
-            <Dialog open={sheet === 'deal'} onClose={() => setSheet(null)} title="Register a partner deal" side>
+            <Dialog open={sheet === 'deal'} onClose={() => setSheet(null)} title="Register a partner deal">
                 {sheet === 'deal' && (
                     <DealForm lookups={lookups} partnerId={partner.id} onDone={() => setSheet(null)} />
                 )}
             </Dialog>
-            <Dialog open={sheet === 'contact'} onClose={() => setSheet(null)} title="New contact" side>
+            <Dialog open={sheet === 'contact'} onClose={() => setSheet(null)} title="New contact">
                 {sheet === 'contact' && (
                     <ContactForm lookups={lookups} partnerId={partner.id} onDone={() => setSheet(null)} />
                 )}

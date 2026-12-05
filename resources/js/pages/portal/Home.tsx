@@ -24,7 +24,7 @@ interface Props {
     deals: Array<{
         id: string;
         title: string;
-        organization: string | null;
+        company: string | null;
         stage: string;
         status: DealStatus;
         value_minor: number;
@@ -111,9 +111,9 @@ export default function PortalHome({ deals, commissions, totals, registrations }
                                     <tr key={deal.id}>
                                         <Td>
                                             <span className="font-medium">{deal.title}</span>
-                                            {deal.organization && (
+                                            {deal.company && (
                                                 <span className="block text-xs text-muted-foreground">
-                                                    {deal.organization}
+                                                    {deal.company}
                                                 </span>
                                             )}
                                         </Td>

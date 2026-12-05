@@ -299,7 +299,7 @@ func TestARemovedMemberKeepsTheirSeatAndGetsItBackWhenInvitedAgain(t *testing.T)
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	seller := tests.MemberOf(t, client, workspace, models.RoleAdmin)
-	account := tests.Organization(t, client, workspace, "Globex")
+	account := tests.Company(t, client, workspace, "Globex")
 	seat := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Membership, error) {
 		if err := model.Update(ctx, &account, db.Values{"owner_id": seller.ID}); err != nil {
 			return models.Membership{}, err
@@ -331,14 +331,14 @@ func TestARemovedMemberKeepsTheirSeatAndGetsItBackWhenInvitedAgain(t *testing.T)
 	removed := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Membership, error) {
 		return model.Find[models.Membership](ctx, seat.ID)
 	})
-	unowned := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Organization, error) {
-		return model.Find[models.Organization](ctx, account.ID)
+	unowned := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
+		return model.Find[models.Company](ctx, account.ID)
 	})
 	if removed.DeletedAt == nil {
 		t.Error("want the removed seat to be soft deleted")
 	}
 	if unowned.OwnerID != nil {
-		t.Errorf("organization owner = %v, want none", *unowned.OwnerID)
+		t.Errorf("company owner = %v, want none", *unowned.OwnerID)
 	}
 
 	client.ActingAs(&owner).

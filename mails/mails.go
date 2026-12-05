@@ -120,7 +120,7 @@ type DealAssignedEmail struct {
 	Name          string
 	Assigner      string
 	Deal          string
-	Organization  string
+	Company       string
 	Contact       string
 	Partner       string
 	Value         string
@@ -135,16 +135,16 @@ func (m DealAssignedEmail) Build() mail.Message {
 }
 
 type DealWonEmail struct {
-	Name         string
-	Owner        string
-	Deal         string
-	Organization string
-	Value        string
-	ClosedOn     string
-	Partner      string
-	Commission   string
-	Workspace    string
-	URL          string
+	Name       string
+	Owner      string
+	Deal       string
+	Company    string
+	Value      string
+	ClosedOn   string
+	Partner    string
+	Commission string
+	Workspace  string
+	URL        string
 }
 
 func (m DealWonEmail) Build() mail.Message {
@@ -152,15 +152,15 @@ func (m DealWonEmail) Build() mail.Message {
 }
 
 type CommissionApprovalEmail struct {
-	Name         string
-	Partner      string
-	Deal         string
-	Organization string
-	Amount       string
-	Rate         string
-	Base         string
-	Workspace    string
-	URL          string
+	Name      string
+	Partner   string
+	Deal      string
+	Company   string
+	Amount    string
+	Rate      string
+	Base      string
+	Workspace string
+	URL       string
 }
 
 func (m CommissionApprovalEmail) Build() mail.Message {
@@ -168,13 +168,13 @@ func (m CommissionApprovalEmail) Build() mail.Message {
 }
 
 type CommissionPaidEmail struct {
-	Partner      string
-	Workspace    string
-	Deal         string
-	Organization string
-	Amount       string
-	Reference    string
-	PaidOn       string
+	Partner   string
+	Workspace string
+	Deal      string
+	Company   string
+	Amount    string
+	Reference string
+	PaidOn    string
 }
 
 func (m CommissionPaidEmail) Build() mail.Message {
@@ -449,7 +449,7 @@ func Sample(ctx context.Context, name string) mail.Mailable {
 			Name:          "Baraka",
 			Assigner:      "Wanjiku Kamau",
 			Deal:          "NoriaPOS for 12 branches",
-			Organization:  "Mwangaza Supermarkets",
+			Company:       "Mwangaza Supermarkets",
 			Contact:       "Grace Wambui",
 			Partner:       "Savannah Systems",
 			Value:         "Ksh 540,000",
@@ -460,38 +460,38 @@ func Sample(ctx context.Context, name string) mail.Mailable {
 		}
 	case "deal-won":
 		return DealWonEmail{
-			Name:         "Wanjiku",
-			Owner:        "Baraka Otieno",
-			Deal:         "NoriaPOS for 12 branches",
-			Organization: "Mwangaza Supermarkets",
-			Value:        "Ksh 540,000",
-			ClosedOn:     "2 Dec 2026",
-			Partner:      "Savannah Systems",
-			Commission:   "Ksh 81,000 at 15%",
-			Workspace:    "Noria Technologies",
-			URL:          dealURL,
+			Name:       "Wanjiku",
+			Owner:      "Baraka Otieno",
+			Deal:       "NoriaPOS for 12 branches",
+			Company:    "Mwangaza Supermarkets",
+			Value:      "Ksh 540,000",
+			ClosedOn:   "2 Dec 2026",
+			Partner:    "Savannah Systems",
+			Commission: "Ksh 81,000 at 15%",
+			Workspace:  "Noria Technologies",
+			URL:        dealURL,
 		}
 	case "commission-approval":
 		return CommissionApprovalEmail{
-			Name:         "Wanjiku",
-			Partner:      "Savannah Systems",
-			Deal:         "NoriaPOS for 12 branches",
-			Organization: "Mwangaza Supermarkets",
-			Amount:       "Ksh 81,000",
-			Rate:         "15%",
-			Base:         "Ksh 540,000",
-			Workspace:    "Noria Technologies",
-			URL:          url + "/commissions",
+			Name:      "Wanjiku",
+			Partner:   "Savannah Systems",
+			Deal:      "NoriaPOS for 12 branches",
+			Company:   "Mwangaza Supermarkets",
+			Amount:    "Ksh 81,000",
+			Rate:      "15%",
+			Base:      "Ksh 540,000",
+			Workspace: "Noria Technologies",
+			URL:       url + "/commissions",
 		}
 	case "commission-paid":
 		return CommissionPaidEmail{
-			Partner:      "Savannah Systems",
-			Workspace:    "Noria Technologies",
-			Deal:         "NoriaPOS for 12 branches",
-			Organization: "Mwangaza Supermarkets",
-			Amount:       "Ksh 81,000",
-			Reference:    "MPESA-QX12K8L",
-			PaidOn:       "2 Dec 2026",
+			Partner:   "Savannah Systems",
+			Workspace: "Noria Technologies",
+			Deal:      "NoriaPOS for 12 branches",
+			Company:   "Mwangaza Supermarkets",
+			Amount:    "Ksh 81,000",
+			Reference: "MPESA-QX12K8L",
+			PaidOn:    "2 Dec 2026",
 		}
 	case "task-digest":
 		return TaskDigestEmail{

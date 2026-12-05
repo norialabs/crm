@@ -221,7 +221,7 @@ func Index(r *web.Request) *web.Response {
 		if err != nil {
 			return listed{}, err
 		}
-		page, err := model.Query[models.Object]().With("owner", "organization", "contact", "deal").
+		page, err := model.Query[models.Object]().With("owner", "company", "contact", "deal").
 			WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("object_type_id", kind.ID).Scope(models.LiveObjects).
 			When(filters.Q != "", lookups.MatchingEveryWord[models.Object](filters.Q, "objects.name", "objects.notes")).
 			Scope(func(q *model.Builder[models.Object]) *model.Builder[models.Object] {
@@ -277,13 +277,13 @@ func Show(r *web.Request) *web.Response {
 }
 
 type ObjectForm struct {
-	ObjectTypeID   uuid.UUID  `json:"object_type_id"`
-	Name           string     `json:"name"`
-	OwnerID        *uuid.UUID `json:"owner_id"`
-	OrganizationID *uuid.UUID `json:"organization_id"`
-	ContactID      *uuid.UUID `json:"contact_id"`
-	DealID         *uuid.UUID `json:"deal_id"`
-	Notes          *string    `json:"notes"`
+	ObjectTypeID uuid.UUID  `json:"object_type_id"`
+	Name         string     `json:"name"`
+	OwnerID      *uuid.UUID `json:"owner_id"`
+	CompanyID    *uuid.UUID `json:"company_id"`
+	ContactID    *uuid.UUID `json:"contact_id"`
+	DealID       *uuid.UUID `json:"deal_id"`
+	Notes        *string    `json:"notes"`
 }
 
 func (f *ObjectForm) Rules() validation.Rules {
@@ -327,7 +327,7 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ObjectForm) (models
 		}
 		object := models.Object{
 			WorkspaceID: tenant.WorkspaceID, ObjectTypeID: form.ObjectTypeID, Name: strings.TrimSpace(form.Name), OwnerID: form.OwnerID,
-			OrganizationID: form.OrganizationID, ContactID: form.ContactID, DealID: form.DealID, Notes: form.Notes,
+			CompanyID: form.CompanyID, ContactID: form.ContactID, DealID: form.DealID, Notes: form.Notes,
 		}
 		if err := model.Create(ctx, &object); err != nil {
 			return object, err
@@ -370,7 +370,7 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form ObjectF
 		}
 		before := object
 		if err := model.Update(ctx, &object, db.Values{
-			"name": strings.TrimSpace(form.Name), "owner_id": form.OwnerID, "organization_id": form.OrganizationID,
+			"name": strings.TrimSpace(form.Name), "owner_id": form.OwnerID, "company_id": form.CompanyID,
 			"contact_id": form.ContactID, "deal_id": form.DealID, "notes": form.Notes,
 		}); err != nil {
 			return object, err
@@ -411,7 +411,7 @@ func Destroy(r *web.Request) *web.Response {
 }
 
 func Find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Object, error) {
-	object, err := model.Query[models.Object]().With("type", "owner", "organization", "contact", "deal").
+	object, err := model.Query[models.Object]().With("type", "owner", "company", "contact", "deal").
 		WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveObjects).First(ctx)
 	if db.IsNotFound(err) {
 		return object, &web.Error{Status: http.StatusNotFound}
@@ -424,7 +424,7 @@ func references(ctx context.Context, tenant tenancy.Tenant, form ObjectForm) err
 	if err := lookups.EnsureOwner(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
 		return err
 	}
-	if err := lookups.EnsureOrganization(ctx, tenant, form.OrganizationID); err != nil {
+	if err := lookups.EnsureCompany(ctx, tenant, form.CompanyID); err != nil {
 		return err
 	}
 	for column, id := range map[string]*uuid.UUID{"contacts": form.ContactID, "deals": form.DealID} {
