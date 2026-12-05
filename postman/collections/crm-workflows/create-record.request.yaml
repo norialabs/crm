@@ -1,0 +1,22 @@
+$kind: http-request
+name: Create a custom record
+method: POST
+url: '{{baseUrl}}/api/v1/records'
+headers:
+    Authorization: 'Bearer {{crmToken}}'
+    Content-Type: 'application/json'
+body:
+    type: json
+    content: |
+        {"name":"Contract fixture","object_type_id":"{{objectTypeId}}"}
+order: 3000
+scripts:
+    - type: afterResponse
+      language: text/javascript
+      code: |
+          pm.test('Creates the record in the requested type', () => {
+            pm.response.to.have.status(201);
+            const record = pm.response.json().data;
+            pm.expect(record.object_type_id).to.equal(pm.collectionVariables.get('objectTypeId'));
+            pm.collectionVariables.set('objectId', record.id);
+          });

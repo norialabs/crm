@@ -114,6 +114,24 @@ export default function Dashboard(props: Props) {
                                 : `${Math.round(props.cycle.average_cycle_days)} days to win, on average`
                         }
                     />
+                    {props.reports.length > 0 && (
+                        <div className="grid gap-4 lg:grid-cols-2">
+                            {props.reports.map((report) => (
+                                <Panel
+                                    key={report.id}
+                                    title={
+                                        <Link href={`/reports/${report.id}`} className="hover:underline">
+                                            {report.name}
+                                        </Link>
+                                    }
+                                    note={report.result.title}
+                                >
+                                    <ReportChart result={report.result} />
+                                </Panel>
+                            ))}
+                        </div>
+                    )}
+
                     {tenant.partners && (
                         <Readout
                             label="Commission owed"
@@ -123,24 +141,6 @@ export default function Dashboard(props: Props) {
                         />
                     )}
                 </ReadoutGrid>
-                {props.reports.length > 0 && (
-                    <div className="grid gap-4 lg:grid-cols-2">
-                        {props.reports.map((report) => (
-                            <Panel
-                                key={report.id}
-                                title={
-                                    <Link href={`/reports/${report.id}`} className="hover:underline">
-                                        {report.name}
-                                    </Link>
-                                }
-                                note={report.result.title}
-                            >
-                                <ReportChart result={report.result} />
-                            </Panel>
-                        ))}
-                    </div>
-                )}
-
                 <ForecastPanel forecast={props.forecast} currency={currency} />
 
                 <div className="grid gap-4 xl:grid-cols-2">
@@ -165,7 +165,7 @@ export default function Dashboard(props: Props) {
                                 {props.at_risk.map((deal) => (
                                     <li
                                         key={deal.id}
-                                        className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
+                                        className="flex items-center gap-3 border-b border-rule px-4 py-2.5 transition-colors last:border-0 hover:bg-accent/50"
                                     >
                                         <HealthBadge score={deal.health_score} reasons={deal.reasons} />
                                         <div className="min-w-0 flex-1">
@@ -211,7 +211,7 @@ export default function Dashboard(props: Props) {
                                 {props.inbox.oldest.map((waiting) => (
                                     <li
                                         key={waiting.message_id}
-                                        className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
+                                        className="flex items-center gap-3 border-b border-rule px-4 py-2.5 transition-colors last:border-0 hover:bg-accent/50"
                                     >
                                         <Avatar name={waiting.contact} size="sm" />
                                         <div className="min-w-0 flex-1">
@@ -276,7 +276,7 @@ export default function Dashboard(props: Props) {
                         actions={
                             <Link
                                 className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
-                                href={'/activities'}
+                                href={'/tasks'}
                             >
                                 All tasks
                                 <ArrowRight />
@@ -316,6 +316,24 @@ export default function Dashboard(props: Props) {
                     </Panel>
                 </div>
 
+                {props.reports.length > 0 && (
+                    <div className="grid gap-4 lg:grid-cols-2">
+                        {props.reports.map((report) => (
+                            <Panel
+                                key={report.id}
+                                title={
+                                    <Link href={`/reports/${report.id}`} className="hover:underline">
+                                        {report.name}
+                                    </Link>
+                                }
+                                note={report.result.title}
+                            >
+                                <ReportChart result={report.result} />
+                            </Panel>
+                        ))}
+                    </div>
+                )}
+
                 {tenant.partners && (
                     <Panel
                         title="Partners this quarter"
@@ -329,7 +347,7 @@ export default function Dashboard(props: Props) {
                                 {props.partners.map((partner) => (
                                     <li
                                         key={partner.partner_id}
-                                        className="grid grid-cols-[1fr_auto_auto] items-center gap-6 border-b border-rule px-4 py-2.5 last:border-0"
+                                        className="grid grid-cols-[1fr_auto_auto] items-center gap-6 border-b border-rule px-4 py-2.5 transition-colors last:border-0 hover:bg-accent/50"
                                     >
                                         <Link
                                             href={`/partners/${partner.partner_id}`}
@@ -367,7 +385,13 @@ function ForecastPanel({ forecast, currency }: { forecast: Props['forecast']; cu
     return (
         <Panel
             title={`Forecast, ${forecast.label}`}
-            note={forecast.quota_minor > 0 ? 'Against the team quota' : 'No quota set for this month'}
+            note={
+                forecast.quota_minor > 0
+                    ? attained !== null
+                        ? `${attained}% of team quota won`
+                        : 'Against the team quota'
+                    : 'No quota set for this month'
+            }
             actions={
                 <Link
                     className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
@@ -412,9 +436,29 @@ function ForecastPanel({ forecast, currency }: { forecast: Props['forecast']; cu
                     />
                     {forecast.quota_minor > 0 && (
                         <span
-                            className="absolute inset-y-0 w-px bg-foreground"
+                            className="absolute inset-y-0 w-0.5 bg-foreground"
                             style={{ left: width(forecast.quota_minor) }}
                         />
+                    )}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2 rounded-xs bg-success" />
+                        Won
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2 rounded-xs bg-primary/55" />
+                        Commit
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2 rounded-xs bg-primary/25" />
+                        Best case
+                    </span>
+                    {forecast.quota_minor > 0 && (
+                        <span className="inline-flex items-center gap-1.5">
+                            <span className="h-2.5 w-0.5 bg-foreground" />
+                            Quota
+                        </span>
                     )}
                 </div>
             </div>
@@ -428,7 +472,10 @@ function DealList({ deals, empty, detail }: { deals: Deal[]; empty: string; deta
     return (
         <ul>
             {deals.map((deal) => (
-                <li key={deal.id} className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0">
+                <li
+                    key={deal.id}
+                    className="flex items-center gap-3 border-b border-rule px-4 py-2.5 transition-colors last:border-0 hover:bg-accent/50"
+                >
                     {deal.owner && <Avatar user={deal.owner} size="sm" />}
                     <div className="min-w-0 flex-1">
                         <Link href={`/deals/${deal.id}`} className="block truncate text-sm hover:text-primary">

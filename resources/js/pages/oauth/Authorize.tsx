@@ -86,9 +86,7 @@ export default function Authorize({ problem, client, request_id, workspaces = []
                         <p className="text-sm">Read only.</p>
                     )}
                 </Field>
-                <p className="text-xs text-muted-foreground">
-                    You can disconnect it any time under Settings, Access and integrations.
-                </p>
+                <p className="text-xs text-muted-foreground">You can disconnect it any time under Settings, Access.</p>
                 <div className="flex gap-2">
                     <Button
                         type="submit"

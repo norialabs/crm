@@ -1,0 +1,20 @@
+$kind: http-request
+name: Edit note without losing its parent
+method: PATCH
+url: '{{baseUrl}}/api/v1/timeline/{{activityId}}'
+headers:
+    Authorization: 'Bearer {{crmToken}}'
+    Content-Type: 'application/json'
+body:
+    type: json
+    content: |
+        {"subject":"Edited fixture note"}
+order: 5000
+scripts:
+    - type: afterResponse
+      language: text/javascript
+      code: |
+          pm.test('Keeps the record link on a partial update', () => {
+            pm.response.to.have.status(200);
+            pm.expect(pm.response.json().data.object_id).to.equal(pm.collectionVariables.get('objectId'));
+          });

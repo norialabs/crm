@@ -174,6 +174,7 @@ export interface Links {
     company_id?: string | null;
     contact_id?: string | null;
     partner_id?: string | null;
+    object_id?: string | null;
 }
 
 export const callOutcomes: Array<{
@@ -186,6 +187,8 @@ export const callOutcomes: Array<{
     { value: 'left_voicemail', label: 'Left voicemail', tone: 'neutral' },
     { value: 'busy', label: 'Busy', tone: 'warning' },
     { value: 'wrong_number', label: 'Wrong number', tone: 'destructive' },
+    { value: 'failed', label: 'Failed', tone: 'destructive' },
+    { value: 'canceled', label: 'Canceled', tone: 'neutral' },
 ];
 
 function nowLocal(timezone: string): string {
@@ -319,6 +322,7 @@ export function Composer({
         company_id: links.company_id ?? null,
         contact_id: links.contact_id ?? null,
         partner_id: links.partner_id ?? null,
+        object_id: links.object_id ?? null,
     });
 
     const isTask = form.data.kind === 'task';
@@ -341,7 +345,7 @@ export function Composer({
                     call_outcome: data.kind === 'call' ? data.call_outcome : null,
                     call_minutes: data.kind === 'call' && data.call_minutes !== '' ? Number(data.call_minutes) : null,
                 }));
-                form.post('/activities', {
+                form.post('/timeline', {
                     preserveScroll: true,
                     onSuccess: () => {
                         form.reset(
@@ -692,9 +696,10 @@ export function ScheduleNext() {
 
 export function CompleteToggle({ activity }: { activity: Activity }) {
     const done = activity.completed_at !== null;
-    const linked = activity.deal_id || activity.contact_id || activity.company_id || activity.partner_id;
+    const linked =
+        activity.deal_id || activity.contact_id || activity.company_id || activity.partner_id || activity.object_id;
     const complete = () => {
-        const url = `/activities/${activity.id}/completion`;
+        const url = `/timeline/${activity.id}/completion`;
         if (done) {
             router.delete(url, { preserveScroll: true });
             return;
@@ -713,6 +718,7 @@ export function CompleteToggle({ activity }: { activity: Activity }) {
                                 contact_id: activity.contact_id,
                                 company_id: activity.company_id,
                                 partner_id: activity.partner_id,
+                                object_id: activity.object_id,
                             },
                         }),
                     );
@@ -802,6 +808,7 @@ function payloadOf(activity: Activity, timezone: string) {
         company_id: activity.company_id,
         contact_id: activity.contact_id,
         partner_id: activity.partner_id,
+        object_id: activity.object_id,
     };
 }
 
@@ -820,13 +827,13 @@ function daysUntilMonday(timezone: string): number {
 
 function reschedule(activity: Activity, timezone: string, offsetDays: number) {
     const time = localInput(activity.due_at, timezone).slice(11) || '09:00';
+    const { call_minutes: _callMinutes, ...payload } = payloadOf(activity, timezone);
     router.put(
-        `/activities/${activity.id}`,
+        `/timeline/${activity.id}`,
         {
-            ...payloadOf(activity, timezone),
+            ...payload,
             due_at: `${dayIn(timezone, offsetDays)}T${time}`,
             ends_at: null,
-            call_minutes: activity.duration_seconds ? Math.round(activity.duration_seconds / 60) : null,
         },
         { preserveScroll: true },
     );
@@ -836,6 +843,7 @@ function recordOf(activity: Activity, partners: boolean): { label: string; href:
     if (activity.deal) return { label: 'Open deal', href: `/deals/${activity.deal.id}` };
     if (activity.company) return { label: 'Open company', href: `/companies/${activity.company.id}` };
     if (activity.contact) return { label: 'Open contact', href: `/contacts/${activity.contact.id}` };
+    if (activity.object_id) return { label: 'Open record', href: `/records/${activity.object_id}` };
     if (activity.partner && partners) return { label: 'Open partner', href: `/partners/${activity.partner.id}` };
     return null;
 }
@@ -855,7 +863,7 @@ export function activityActions(activity: Activity, timezone: string, partners =
     const movable = scheduled && !done && activity.kind !== 'meeting';
     const record = recordOf(activity, partners);
     const target = phoneTarget(activity);
-    const completion = `/activities/${activity.id}/completion`;
+    const completion = `/timeline/${activity.id}/completion`;
 
     return [
         { label: 'Edit', icon: Pencil, onSelect: () => editActivity(activity) },
@@ -894,7 +902,7 @@ export function activityActions(activity: Activity, timezone: string, partners =
             label: 'Delete',
             icon: Trash2,
             destructive: true,
-            onSelect: () => router.delete(`/activities/${activity.id}`, { preserveScroll: true }),
+            onSelect: () => router.delete(`/timeline/${activity.id}`, { preserveScroll: true }),
             confirm: {
                 title: `Delete "${activity.subject}"?`,
                 description: 'It moves to Settings, Deleted, where you can restore it.',
@@ -906,7 +914,8 @@ export function activityActions(activity: Activity, timezone: string, partners =
 
 function ActivityEditor({ activity, members, onDone }: { activity: Activity; members: Choice[]; onDone: () => void }) {
     const tenant = useTenant();
-    const form = useForm(payloadOf(activity, tenant.timezone));
+    const initial = payloadOf(activity, tenant.timezone);
+    const form = useForm(initial);
     const isMeeting = form.data.kind === 'meeting';
     const isCall = form.data.kind === 'call';
     const scheduled = !isCall && (form.data.kind === 'task' || isMeeting || form.data.due_at !== '');
@@ -916,16 +925,18 @@ function ActivityEditor({ activity, members, onDone }: { activity: Activity; mem
             className="space-y-3"
             onSubmit={(event) => {
                 event.preventDefault();
-                form.transform((data) => ({
+                form.transform(({ call_minutes, ...data }) => ({
                     ...data,
                     due_at: data.due_at || null,
                     ends_at: data.kind === 'meeting' ? data.ends_at || null : null,
                     invite_contact: data.kind === 'meeting' && data.invite_contact,
                     call_direction: data.kind === 'call' ? data.call_direction : null,
                     call_outcome: data.kind === 'call' ? data.call_outcome : null,
-                    call_minutes: data.kind === 'call' && data.call_minutes !== '' ? Number(data.call_minutes) : null,
+                    ...(data.kind === 'call' && call_minutes !== initial.call_minutes
+                        ? { call_minutes: call_minutes === '' ? null : Number(call_minutes) }
+                        : {}),
                 }));
-                form.put(`/activities/${activity.id}`, { preserveScroll: true, onSuccess: onDone });
+                form.put(`/timeline/${activity.id}`, { preserveScroll: true, onSuccess: onDone });
             }}
         >
             <div className="grid grid-cols-5 gap-1">

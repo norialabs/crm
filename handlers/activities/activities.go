@@ -146,21 +146,22 @@ func (t *LocalDateTime) UnmarshalText(text []byte) error {
 }
 
 type ActivityForm struct {
-	Kind          models.ActivityKind   `json:"kind"`
-	Subject       string                `json:"subject"`
-	Body          *string               `json:"body"`
-	DueAt         *LocalDateTime        `json:"due_at"`
-	EndsAt        *LocalDateTime        `json:"ends_at"`
-	InviteContact bool                  `json:"invite_contact"`
-	CallDirection *models.CallDirection `json:"call_direction"`
-	CallOutcome   *models.CallOutcome   `json:"call_outcome"`
-	CallMinutes   *int32                `json:"call_minutes"`
-	AssigneeID    *uuid.UUID            `json:"assignee_id"`
-	DealID        *uuid.UUID            `json:"deal_id"`
-	CompanyID     *uuid.UUID            `json:"company_id"`
-	ContactID     *uuid.UUID            `json:"contact_id"`
-	PartnerID     *uuid.UUID            `json:"partner_id"`
-	Done          bool                  `json:"done"`
+	Kind          models.ActivityKind          `json:"kind"`
+	Subject       string                       `json:"subject"`
+	Body          *string                      `json:"body"`
+	DueAt         *LocalDateTime               `json:"due_at"`
+	EndsAt        *LocalDateTime               `json:"ends_at"`
+	InviteContact bool                         `json:"invite_contact"`
+	CallDirection *models.CallDirection        `json:"call_direction"`
+	CallOutcome   *models.CallOutcome          `json:"call_outcome"`
+	CallMinutes   validation.Sometimes[*int32] `json:"call_minutes,omitzero"`
+	AssigneeID    *uuid.UUID                   `json:"assignee_id"`
+	DealID        *uuid.UUID                   `json:"deal_id"`
+	CompanyID     *uuid.UUID                   `json:"company_id"`
+	ContactID     *uuid.UUID                   `json:"contact_id"`
+	ObjectID      *uuid.UUID                   `json:"object_id"`
+	PartnerID     *uuid.UUID                   `json:"partner_id"`
+	Done          bool                         `json:"done"`
 
 	captureID *string
 }
@@ -182,7 +183,7 @@ type callDetails struct {
 	seconds   *int32
 }
 
-func callOf(form ActivityForm, dueAt *time.Time, now time.Time) callDetails {
+func callOf(form ActivityForm, dueAt *time.Time, now time.Time, seconds *int32) callDetails {
 	if form.Kind != models.ActivityCall {
 		return callDetails{}
 	}
@@ -194,10 +195,11 @@ func callOf(form ActivityForm, dueAt *time.Time, now time.Time) callDetails {
 	if dueAt != nil && dueAt.After(now) {
 		return callDetails{direction: direction}
 	}
-	var seconds *int32
-	if form.CallMinutes != nil {
-		total := *form.CallMinutes * 60
-		seconds = &total
+	if minutes, present := form.CallMinutes.Get(); present {
+		seconds = nil
+		if minutes != nil {
+			seconds = new(*minutes * 60)
+		}
 	}
 
 	return callDetails{direction: direction, outcome: form.CallOutcome, seconds: seconds}
@@ -315,7 +317,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("activities/Index", inertia.Props{
+	return inertia.Render("tasks/Index", inertia.Props{
 		"agenda":   tasks,
 		"calendar": week,
 		"table":    table,
@@ -419,7 +421,7 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 				completedAt = &finish
 			}
 		}
-		call := callOf(form, dueAt, date.Now(ctx))
+		call := callOf(form, dueAt, date.Now(ctx), nil)
 
 		activity := models.Activity{
 			WorkspaceID:     tenant.WorkspaceID,
@@ -439,6 +441,7 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 			CompanyID:       form.CompanyID,
 			ContactID:       form.ContactID,
 			PartnerID:       form.PartnerID,
+			ObjectID:        form.ObjectID,
 		}
 		if form.captureID != nil {
 			source := "capture"
@@ -497,7 +500,7 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 			return activity, err
 		}
 		before := activity.Body
-		call := callOf(form, dueAt, date.Now(ctx))
+		call := callOf(form, dueAt, date.Now(ctx), activity.DurationSeconds)
 
 		err = model.Update(ctx, &activity, db.Values{
 			"call_direction":   call.direction,
@@ -514,6 +517,7 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 			"company_id":       form.CompanyID,
 			"contact_id":       form.ContactID,
 			"partner_id":       form.PartnerID,
+			"object_id":        form.ObjectID,
 		})
 		if err != nil {
 			return activity, err
@@ -723,6 +727,17 @@ func ensureLinks(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) 
 	}
 	if err := lookups.EnsurePartner(ctx, tenant, form.PartnerID); err != nil {
 		return err
+	}
+
+	if form.ObjectID != nil {
+		found, err := model.Query[models.Object]().WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("id", *form.ObjectID).Scope(models.LiveObjects).Exists(ctx)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return lookups.Invalid("object_id", "Pick a record in this workspace.")
+		}
 	}
 
 	if form.DealID != nil {

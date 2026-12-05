@@ -13,11 +13,20 @@ type Services struct {
 	Telegram  Telegram
 	Mailboxes Mailboxes
 	AI        AI
+	Places    Places
+}
+
+type Places struct {
+	Key string
 }
 
 type AI struct {
-	APIKey  string
-	BaseURL string
+	APIKey           string
+	BaseURL          string
+	AnthropicKey     string
+	AnthropicBaseURL string
+	OpenAIKey        string
+	OpenAIBaseURL    string
 }
 
 type Mailboxes struct {
@@ -75,9 +84,14 @@ func New(env *config.Env, app *laravel.App) Services {
 			GoogleClientID:     env.String("GOOGLE_CLIENT_ID", ""),
 			GoogleClientSecret: env.String("GOOGLE_CLIENT_SECRET", ""),
 		},
+		Places: Places{Key: env.String("GOOGLE_MAPS_API_KEY", "")},
 		AI: AI{
-			APIKey:  env.String("OPENROUTER_API_KEY", ""),
-			BaseURL: env.String("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+			APIKey:           env.String("OPENROUTER_API_KEY", ""),
+			BaseURL:          env.String("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+			AnthropicKey:     env.String("ANTHROPIC_API_KEY", ""),
+			AnthropicBaseURL: env.String("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+			OpenAIKey:        env.String("OPENAI_API_KEY", ""),
+			OpenAIBaseURL:    env.String("OPENAI_BASE_URL", "https://api.openai.com/v1"),
 		},
 		Telegram: Telegram{
 			BotToken: env.String("TELEGRAM_BOT_TOKEN", ""),

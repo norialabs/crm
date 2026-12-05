@@ -21,6 +21,7 @@ import (
 	"app/agents"
 	"app/ai"
 	"app/automations"
+	"app/calls"
 	"app/commands"
 	"app/database/migrations"
 	"app/database/schema"
@@ -31,6 +32,7 @@ import (
 	"app/models"
 	"app/money"
 	"app/notifications"
+	"app/prospecting"
 	"app/resources"
 	"app/routes"
 	"app/services"
@@ -48,6 +50,7 @@ func Options() laravel.Options {
 	return laravel.Options{
 		Configure: func(cfg *config.Config, env *config.Env) {
 			proxies = env.List("TRUSTED_PROXIES")
+			cfg.Cache.RedisConnection = "default"
 			configureMail(cfg, env)
 		},
 		Routes: laravel.Routes{
@@ -83,7 +86,7 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      slices.Concat(jobs.All, automations.Jobs, ai.Jobs, agents.Jobs),
+		Jobs:      slices.Concat(jobs.All, automations.Jobs, ai.Jobs, agents.Jobs, []any{calls.FollowUpCall{}, calls.TranscribeCall{}, prospecting.ExpireJob{}, prospecting.DiscoveryJob{}, prospecting.DiscoveryOutreachJob{}}),
 
 		Services: laravel.BuildServices(services.New),
 	}

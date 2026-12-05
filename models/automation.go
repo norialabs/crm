@@ -10,7 +10,7 @@ import (
 var AutomationTriggers = []string{
 	"deal.created", "deal.stage_changed", "deal.won", "deal.lost", "deal.reassigned", "deal.rotting", "deal.updated",
 	"contact.created", "company.created", "partner.created",
-	"activity.overdue", "message.received", "message.triaged", "quote.accepted", "quote.declined",
+	"activity.overdue", "call.ended", "call.missed", "message.received", "message.triaged", "quote.accepted", "quote.declined",
 }
 
 var ConditionOperators = []string{"equals", "not_equals", "contains", "greater_than", "less_than", "is_set", "is_not_set", "changed", "changed_to"}

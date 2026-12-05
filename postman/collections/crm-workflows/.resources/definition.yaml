@@ -1,0 +1,6 @@
+$kind: collection
+name: CRM workflows
+description: Custom records, linked activities, and MCP authorization contracts. Run against a disposable workspace with a write token and at least one active custom record type.
+variables:
+    baseUrl: 'http://127.0.0.1:8600'
+    crmToken: ''

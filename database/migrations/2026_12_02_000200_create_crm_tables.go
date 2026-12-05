@@ -29,6 +29,16 @@ func createCRMTables(ctx context.Context) error {
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
         name varchar(256) NOT NULL,
         website varchar(256),
+        website_status varchar(32),
+        website_checked_at timestamptz,
+        website_checked_url varchar(2048),
+        outreach_opted_out_at timestamptz,
+        discovery_source_url varchar(2048),
+        discovered_at timestamptz,
+        phone_source_url varchar(2048),
+        phone_source_at timestamptz,
+        email_source_url varchar(2048),
+        email_source_at timestamptz,
         email varchar(256),
         phone varchar(16),
         city varchar(128),
@@ -319,6 +329,54 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX commissions_workspace_id_status_index ON commissions (workspace_id, status)`,
 		`CREATE INDEX commissions_workspace_id_partner_id_index ON commissions (workspace_id, partner_id)`,
 		`CREATE INDEX commissions_workspace_id_deal_id_index ON commissions (workspace_id, deal_id)`,
+		`CREATE TABLE object_types (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        key varchar(64) NOT NULL,
+        singular varchar(64) NOT NULL,
+        plural varchar(64) NOT NULL,
+        position integer NOT NULL DEFAULT 0,
+        archived_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT object_types_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE UNIQUE INDEX object_types_workspace_id_key_unique ON object_types (workspace_id, key)`,
+		`CREATE TABLE objects (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        object_type_id uuid NOT NULL,
+        name varchar(256) NOT NULL,
+        owner_id uuid,
+        company_id uuid,
+        contact_id uuid,
+        deal_id uuid,
+        notes text,
+        import_id uuid,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT objects_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT objects_object_type_id_foreign FOREIGN KEY (workspace_id, object_type_id)
+            REFERENCES object_types (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT objects_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id),
+        CONSTRAINT objects_company_id_foreign FOREIGN KEY (workspace_id, company_id)
+            REFERENCES companies (workspace_id, id) ON DELETE SET NULL (company_id),
+        CONSTRAINT objects_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
+            REFERENCES contacts (workspace_id, id) ON DELETE SET NULL (contact_id),
+        CONSTRAINT objects_import_id_foreign FOREIGN KEY (workspace_id, import_id)
+            REFERENCES imports (workspace_id, id) ON DELETE SET NULL (import_id),
+        CONSTRAINT objects_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
+            REFERENCES deals (workspace_id, id) ON DELETE SET NULL (deal_id)
+    )`,
+		`CREATE INDEX objects_workspace_id_object_type_id_index ON objects (workspace_id, object_type_id, created_at)`,
+		`CREATE INDEX objects_workspace_id_import_id_index ON objects (workspace_id, import_id)`,
+		`CREATE INDEX objects_workspace_id_owner_id_index ON objects (workspace_id, owner_id)`,
+		`CREATE INDEX objects_workspace_id_company_id_index ON objects (workspace_id, company_id)`,
+		`CREATE INDEX objects_workspace_id_contact_id_index ON objects (workspace_id, contact_id)`,
+		`CREATE INDEX objects_workspace_id_deal_id_index ON objects (workspace_id, deal_id)`,
+		`CREATE POLICY objects_visible ON objects AS RESTRICTIVE FOR SELECT USING (app_can_see(owner_id))`,
 		`CREATE TABLE activities (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -339,12 +397,14 @@ func createCRMTables(ctx context.Context) error {
         company_id uuid,
         contact_id uuid,
         partner_id uuid,
+        object_id uuid,
         source varchar(32),
         external_id varchar(512),
         import_id uuid,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
+        CONSTRAINT activities_workspace_id_id_unique UNIQUE (workspace_id, id),
         CONSTRAINT activities_assignee_id_foreign FOREIGN KEY (workspace_id, assignee_id)
             REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (assignee_id),
         CONSTRAINT activities_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
@@ -355,6 +415,8 @@ func createCRMTables(ctx context.Context) error {
             REFERENCES contacts (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT activities_partner_id_foreign FOREIGN KEY (workspace_id, partner_id)
             REFERENCES partners (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT activities_object_id_foreign FOREIGN KEY (workspace_id, object_id)
+            REFERENCES objects (workspace_id, id) ON DELETE SET NULL (object_id),
         CONSTRAINT activities_import_id_foreign FOREIGN KEY (workspace_id, import_id)
             REFERENCES imports (workspace_id, id) ON DELETE SET NULL (import_id)
     )`,
@@ -369,8 +431,113 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX activities_workspace_id_partner_id_index ON activities (workspace_id, partner_id)`,
 		`CREATE UNIQUE INDEX activities_workspace_id_source_external_id_unique ON activities (workspace_id, source, external_id)
         WHERE external_id IS NOT NULL`,
+		`CREATE INDEX activities_workspace_id_object_id_index ON activities (workspace_id, object_id)`,
 		`CREATE POLICY activities_visible ON activities AS RESTRICTIVE FOR SELECT
-        USING (app_can_see(assignee_id) OR creator_id = app_viewer_id())`,
+        USING ((app_can_see(assignee_id) OR creator_id = app_viewer_id())
+            AND (object_id IS NULL OR EXISTS (
+                SELECT 1 FROM objects WHERE objects.workspace_id = activities.workspace_id
+                    AND objects.id = activities.object_id AND objects.deleted_at IS NULL
+            )))`,
+		`CREATE TABLE outreach_entries (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        company_id uuid NOT NULL,
+        owner_id uuid NOT NULL,
+        task_id uuid,
+        deal_id uuid,
+        first_stage_id uuid,
+        reply_stage_id uuid,
+        channel varchar(16) NOT NULL,
+        recipient_phone varchar(16),
+        draft text NOT NULL,
+        segment varchar(64),
+        priority integer NOT NULL DEFAULT 0,
+        needs_site_problem boolean NOT NULL DEFAULT false,
+        due_at timestamptz NOT NULL,
+        sent_at timestamptz,
+        followed_up_at timestamptz,
+        replied_at timestamptz,
+        finished_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT outreach_entries_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT outreach_entries_company_id_foreign FOREIGN KEY (workspace_id, company_id)
+            REFERENCES companies (workspace_id, id) ON DELETE CASCADE,
+        CONSTRAINT outreach_entries_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE,
+        CONSTRAINT outreach_entries_task_id_foreign FOREIGN KEY (workspace_id, task_id)
+            REFERENCES activities (workspace_id, id) ON DELETE SET NULL (task_id),
+        CONSTRAINT outreach_entries_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
+            REFERENCES deals (workspace_id, id) ON DELETE SET NULL (deal_id),
+        CONSTRAINT outreach_entries_first_stage_id_foreign FOREIGN KEY (workspace_id, first_stage_id)
+            REFERENCES pipeline_stages (workspace_id, id) ON DELETE SET NULL (first_stage_id),
+        CONSTRAINT outreach_entries_reply_stage_id_foreign FOREIGN KEY (workspace_id, reply_stage_id)
+            REFERENCES pipeline_stages (workspace_id, id) ON DELETE SET NULL (reply_stage_id)
+    )`,
+		`CREATE UNIQUE INDEX outreach_entries_workspace_id_company_id_unique ON outreach_entries (workspace_id, company_id)`,
+		`CREATE INDEX outreach_entries_workspace_id_channel_recipient_phone_index ON outreach_entries (workspace_id, channel, recipient_phone)`,
+		`CREATE INDEX outreach_entries_workspace_id_deal_id_index ON outreach_entries (workspace_id, deal_id)`,
+		`CREATE INDEX outreach_entries_workspace_id_owner_id_due_at_index ON outreach_entries (workspace_id, owner_id, due_at) WHERE finished_at IS NULL`,
+		`CREATE POLICY outreach_entries_visible ON outreach_entries AS RESTRICTIVE FOR SELECT USING (
+            EXISTS (SELECT 1 FROM companies WHERE companies.workspace_id = outreach_entries.workspace_id
+                AND companies.id = outreach_entries.company_id AND companies.deleted_at IS NULL)
+        )`,
+		`CREATE TABLE discovery_searches (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        owner_id uuid NOT NULL,
+        town varchar(128) NOT NULL,
+        keyword varchar(128) NOT NULL,
+        every_days integer NOT NULL DEFAULT 7,
+        site_filter varchar(16) NOT NULL DEFAULT 'any',
+        auto_add boolean NOT NULL DEFAULT false,
+        auto_queue boolean NOT NULL DEFAULT false,
+        channel varchar(16) NOT NULL DEFAULT 'whatsapp',
+        next_run_at timestamptz NOT NULL,
+        last_run_at timestamptz,
+        last_found integer NOT NULL DEFAULT 0,
+        last_error varchar(1024),
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT discovery_searches_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT discovery_searches_every_days_range CHECK (every_days BETWEEN 1 AND 365),
+        CONSTRAINT discovery_searches_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
+    )`,
+		`CREATE INDEX discovery_searches_workspace_id_next_run_at_index ON discovery_searches (workspace_id, next_run_at) WHERE deleted_at IS NULL`,
+		`CREATE INDEX discovery_searches_workspace_id_owner_id_index ON discovery_searches (workspace_id, owner_id)`,
+		`CREATE TABLE discoveries (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        search_id uuid,
+        source_url varchar(2048) NOT NULL,
+        name varchar(256) NOT NULL,
+        category varchar(128),
+        website varchar(256),
+        website_status varchar(32),
+        phone varchar(16),
+        city varchar(128),
+        status varchar(16) NOT NULL DEFAULT 'new',
+        company_id uuid,
+        decided_by uuid,
+        decided_at timestamptz,
+        outreach_pending boolean NOT NULL DEFAULT false,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT discoveries_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT discoveries_workspace_id_source_url_unique UNIQUE (workspace_id, source_url),
+        CONSTRAINT discoveries_search_id_foreign FOREIGN KEY (workspace_id, search_id)
+            REFERENCES discovery_searches (workspace_id, id) ON DELETE SET NULL (search_id),
+        CONSTRAINT discoveries_company_id_foreign FOREIGN KEY (workspace_id, company_id)
+            REFERENCES companies (workspace_id, id) ON DELETE SET NULL (company_id),
+        CONSTRAINT discoveries_decided_by_foreign FOREIGN KEY (workspace_id, decided_by)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (decided_by)
+    )`,
+		`CREATE INDEX discoveries_workspace_id_status_index ON discoveries (workspace_id, status, created_at)`,
+		`CREATE INDEX discoveries_workspace_id_search_id_index ON discoveries (workspace_id, search_id)`,
+		`CREATE INDEX discoveries_workspace_id_company_id_index ON discoveries (workspace_id, company_id)`,
+		`CREATE INDEX discoveries_workspace_id_decided_by_index ON discoveries (workspace_id, decided_by)`,
 		`CREATE TABLE quotes (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -539,50 +706,6 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX data_requests_workspace_id_completed_at_index ON data_requests (workspace_id, completed_at)`,
 		`CREATE INDEX data_requests_workspace_id_contact_id_index ON data_requests (workspace_id, contact_id)`,
 		`CREATE INDEX data_requests_workspace_id_handler_id_index ON data_requests (workspace_id, handler_id)`,
-		`CREATE TABLE object_types (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        key varchar(64) NOT NULL,
-        singular varchar(64) NOT NULL,
-        plural varchar(64) NOT NULL,
-        position integer NOT NULL DEFAULT 0,
-        archived_at timestamptz,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL,
-        CONSTRAINT object_types_workspace_id_id_unique UNIQUE (workspace_id, id)
-    )`,
-		`CREATE UNIQUE INDEX object_types_workspace_id_key_unique ON object_types (workspace_id, key)`,
-		`CREATE TABLE objects (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        object_type_id uuid NOT NULL,
-        name varchar(256) NOT NULL,
-        owner_id uuid,
-        company_id uuid,
-        contact_id uuid,
-        deal_id uuid,
-        notes text,
-        deleted_at timestamptz,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL,
-        CONSTRAINT objects_workspace_id_id_unique UNIQUE (workspace_id, id),
-        CONSTRAINT objects_object_type_id_foreign FOREIGN KEY (workspace_id, object_type_id)
-            REFERENCES object_types (workspace_id, id) ON DELETE RESTRICT,
-        CONSTRAINT objects_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
-            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id),
-        CONSTRAINT objects_company_id_foreign FOREIGN KEY (workspace_id, company_id)
-            REFERENCES companies (workspace_id, id) ON DELETE SET NULL (company_id),
-        CONSTRAINT objects_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
-            REFERENCES contacts (workspace_id, id) ON DELETE SET NULL (contact_id),
-        CONSTRAINT objects_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
-            REFERENCES deals (workspace_id, id) ON DELETE SET NULL (deal_id)
-    )`,
-		`CREATE INDEX objects_workspace_id_object_type_id_index ON objects (workspace_id, object_type_id, created_at)`,
-		`CREATE INDEX objects_workspace_id_owner_id_index ON objects (workspace_id, owner_id)`,
-		`CREATE INDEX objects_workspace_id_company_id_index ON objects (workspace_id, company_id)`,
-		`CREATE INDEX objects_workspace_id_contact_id_index ON objects (workspace_id, contact_id)`,
-		`CREATE INDEX objects_workspace_id_deal_id_index ON objects (workspace_id, deal_id)`,
-		`CREATE POLICY objects_visible ON objects AS RESTRICTIVE FOR SELECT USING (app_can_see(owner_id))`,
 		`CREATE TABLE close_reasons (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -597,6 +720,6 @@ func createCRMTables(ctx context.Context) error {
 	},
 		"products", "companies", "partners", "contacts", "partner_products", "pipelines", "pipeline_stages",
 		"deals", "deal_products", "deal_stage_changes", "commissions", "activities", "quotes", "quote_lines", "quotas",
-		"portal_users", "deal_registrations", "contact_consents", "data_requests", "object_types", "objects", "close_reasons", "exchange_rates",
+		"portal_users", "deal_registrations", "contact_consents", "data_requests", "object_types", "objects", "outreach_entries", "discovery_searches", "discoveries", "close_reasons", "exchange_rates",
 	)
 }

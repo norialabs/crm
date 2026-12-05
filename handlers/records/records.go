@@ -2022,7 +2022,7 @@ func hitURL(tenant tenancy.Tenant, hit Hit) string {
 	switch hit.Entity {
 	case "message", "activity":
 		if hit.Parent != nil && hit.ParentOf != nil {
-			return tenant.Path("/" + models.Entity(*hit.ParentOf).Table() + "/" + hit.Parent.String())
+			return tenant.Path("/" + models.Entity(*hit.ParentOf).Path() + "/" + hit.Parent.String())
 		}
 		if hit.Entity == "message" {
 			return tenant.Path("/inbox?q=" + url.QueryEscape(hit.Title))
@@ -2033,10 +2033,10 @@ func hitURL(tenant tenancy.Tenant, hit Hit) string {
 	case "product":
 		return tenant.Path("/products?q=" + url.QueryEscape(hit.Title))
 	case "activity":
-		return tenant.Path("/activities?q=" + url.QueryEscape(hit.Title))
+		return tenant.Path("/tasks?q=" + url.QueryEscape(hit.Title))
 	}
 
-	return tenant.Path("/" + models.Entity(hit.Entity).Table() + "/" + hit.ID.String())
+	return tenant.Path("/" + models.Entity(hit.Entity).Path() + "/" + hit.ID.String())
 }
 
 func siteHost(alias string) string {
@@ -2079,7 +2079,7 @@ func ShowTrash(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("settings/Trash", inertia.Props{"trashed": trashed, "everyone": manager})
+	return inertia.Render("settings/Deleted", inertia.Props{"trashed": trashed, "everyone": manager})
 }
 
 func Restore(r *web.Request) *web.Response {

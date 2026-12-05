@@ -1,3 +1,4 @@
+import { ImportButton } from '@/components/transfer';
 import { Head, Link, router } from '@inertiajs/react';
 import { Plus, Settings2 } from 'lucide-react';
 import { useState } from 'react';
@@ -42,8 +43,9 @@ export default function ObjectIndex({
                 title={type.plural}
                 actions={
                     <>
+                        <ImportButton kind="objects" />
                         {tenant.role !== 'member' && (
-                            <ButtonLink href="/settings/objects" icon={<Settings2 />}>
+                            <ButtonLink href="/settings/records" icon={<Settings2 />}>
                                 Fields
                             </ButtonLink>
                         )}
@@ -78,17 +80,17 @@ export default function ObjectIndex({
                                     <tr
                                         key={object.id}
                                         className="cursor-pointer hover:bg-accent/60"
-                                        onClick={() => router.visit(`/objects/${object.id}`)}
+                                        onClick={() => router.visit(`/records/${object.id}`)}
                                     >
                                         <Td>
                                             <Link
-                                                href={`/objects/${object.id}`}
+                                                href={`/records/${object.id}`}
                                                 className="font-medium hover:underline"
                                             >
                                                 {object.name}
                                             </Link>
                                         </Td>
-                                        <Td className="text-muted-foreground">
+                                        <Td label="Linked" className="text-muted-foreground">
                                             {[
                                                 object.company?.name,
                                                 object.contact && fullName(object.contact),
@@ -97,8 +99,14 @@ export default function ObjectIndex({
                                                 .filter(Boolean)
                                                 .join(', ') || '-'}
                                         </Td>
-                                        <Td className="text-muted-foreground">{object.owner?.name ?? '-'}</Td>
-                                        <Td align="right" className="figure text-xs text-muted-foreground">
+                                        <Td label="Owner" className="text-muted-foreground" empty={!object.owner}>
+                                            {object.owner?.name ?? '-'}
+                                        </Td>
+                                        <Td
+                                            label="Updated"
+                                            align="right"
+                                            className="figure text-xs text-muted-foreground"
+                                        >
                                             {ago(object.updated_at)}
                                         </Td>
                                     </tr>

@@ -39,6 +39,7 @@ import (
 )
 
 var EventTypes = []string{
+	"call.ended", "call.missed",
 	"deal.created", "deal.updated", "deal.stage_changed", "deal.won", "deal.lost", "deal.reopened", "deal.reassigned", "deal.deleted",
 	"company.created", "company.updated", "company.deleted", "company.merged",
 	"contact.created", "contact.updated", "contact.deleted", "contact.merged",
@@ -704,6 +705,7 @@ func AuthorizationServer(r *web.Request) *web.Response {
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"none"},
+		"client_id_metadata_document_supported": true,
 		"scopes_supported":                      oauthScopes,
 	})
 }
@@ -714,7 +716,7 @@ func oauthError(status int, code, description string) *web.Response {
 
 func allowedRedirect(raw string) bool {
 	target, err := url.Parse(raw)
-	if err != nil || target.Fragment != "" || target.Host == "" || len(raw) > 2048 {
+	if err != nil || target.Fragment != "" || target.User != nil || target.Hostname() == "" || len(raw) > 2048 {
 		return false
 	}
 	if target.Scheme == "https" {
@@ -776,6 +778,76 @@ func findClient(ctx context.Context, clientID, redirect string) (models.OAuthCli
 	return client, redirect == "" || slices.Contains(strings.Split(client.RedirectURIs, "\n"), redirect)
 }
 
+func clientForAuthorization(r *web.Request, request AuthorizeQuery) (models.OAuthClient, bool) {
+	if !strings.HasPrefix(request.ClientID, "https://") {
+		return findClient(r, request.ClientID, request.RedirectURI)
+	}
+	if !allowedRedirect(request.RedirectURI) || request.ResponseType != "code" || request.CodeChallengeMethod != "S256" ||
+		len(request.CodeChallenge) < 43 || len(request.CodeChallenge) > 128 || !targetsMCP(r, request.Resource) {
+		return models.OAuthClient{}, false
+	}
+	if _, err := rate.Attempt(r, "oauth-metadata:"+r.IP(), rate.PerMinute(12)); err != nil {
+		return models.OAuthClient{}, false
+	}
+	if err := loadClientMetadata(r, request.ClientID, request.RedirectURI); err != nil {
+		return models.OAuthClient{}, false
+	}
+	return findClient(r, request.ClientID, request.RedirectURI)
+}
+
+func loadClientMetadata(ctx context.Context, clientID, redirect string) error {
+	invalid := errors.New("Invalid client metadata.")
+	target, err := url.Parse(clientID)
+	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil ||
+		target.Path == "" || target.Path == "/" || target.Fragment != "" || len(clientID) > 2048 ||
+		(target.Port() != "" && target.Port() != "443") {
+		return invalid
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	response, err := jobs.Outbound(ctx).CheckRedirect(func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}).Stream(ctx, http.MethodGet, clientID)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return invalid
+	}
+	raw, err := io.ReadAll(io.LimitReader(response.Body, (32<<10)+1))
+	if err != nil || len(raw) > 32<<10 {
+		return invalid
+	}
+	var document struct {
+		ClientID     string   `json:"client_id"`
+		ClientName   string   `json:"client_name"`
+		RedirectURIs []string `json:"redirect_uris"`
+		AuthMethod   string   `json:"token_endpoint_auth_method"`
+	}
+	if json.Unmarshal(raw, &document) != nil || document.ClientID != clientID ||
+		len(document.RedirectURIs) == 0 || len(document.RedirectURIs) > 10 ||
+		!slices.Contains(document.RedirectURIs, redirect) || (document.AuthMethod != "" && document.AuthMethod != "none") {
+		return invalid
+	}
+	for _, uri := range document.RedirectURIs {
+		if !allowedRedirect(uri) {
+			return invalid
+		}
+	}
+	name := []rune(strings.TrimSpace(document.ClientName))
+	if len(name) == 0 {
+		return invalid
+	}
+	now := date.Now(ctx)
+	_, err = db.Exec(ctx, `INSERT INTO oauth_clients (client_id, name, redirect_uris, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?) ON CONFLICT (client_id) DO UPDATE
+        SET name = EXCLUDED.name, redirect_uris = EXCLUDED.redirect_uris, updated_at = EXCLUDED.updated_at`,
+		clientID, string(name[:min(len(name), 64)]), strings.Join(document.RedirectURIs, "\n"), now, now)
+	return err
+}
+
 func redirectWith(redirect string, values url.Values) string {
 	target, _ := url.Parse(redirect)
 	query := target.Query()
@@ -809,7 +881,7 @@ func Authorize(r *web.Request) *web.Response {
 		CodeChallenge: query.Get("code_challenge"), CodeChallengeMethod: query.Get("code_challenge_method"),
 		State: query.Get("state"), Scope: query.Get("scope"), Resource: query.Get("resource"),
 	}
-	client, ok := findClient(r, request.ClientID, request.RedirectURI)
+	client, ok := clientForAuthorization(r, request)
 	if !ok || request.RedirectURI == "" {
 		return inertia.Render("oauth/Authorize", inertia.Props{"problem": "This app is not registered with Noria CRM, or it asked to return somewhere it did not register. Add the connector again from the app."})
 	}

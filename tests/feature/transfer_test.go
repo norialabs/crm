@@ -85,6 +85,70 @@ func TestAnUploadedCSVOpensAReviewWithItsColumnsMatched(t *testing.T) {
 		AssertProp("mapping.website", nil)
 }
 
+func TestCSVFilesReadWithAnyCommonDelimiterAndABOM(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+
+	review := upload(t, client, owner, workspace, "companies", "accounts.csv",
+		[]byte("\xEF\xBB\xBFName;City\nAcme;Nairobi\n\n;\nGlobex;Mombasa\n"))
+
+	client.ActingAs(&owner).Get(review).
+		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("headers", 2).Count("rows", 2).Etc() }).
+		AssertProp("headers.0", "Name").
+		AssertProp("headers.1", "City").
+		AssertProp("rows.0.1", "Nairobi").
+		AssertProp("rows.1.0", "Globex").
+		AssertProp("mapping.name", 0).
+		AssertProp("mapping.city", 1)
+}
+
+func TestJSONRecordsReadInFirstSeenKeyOrder(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+
+	review := upload(t, client, owner, workspace, "companies", "accounts.json",
+		[]byte(`[{"name":"Acme","seats":12},{"name":"Globex","active":true}]`))
+
+	client.ActingAs(&owner).Get(review).
+		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("headers", 3).Count("rows", 2).Etc() }).
+		AssertProp("headers.1", "seats").
+		AssertProp("headers.2", "active").
+		AssertProp("rows.0.1", "12").
+		AssertProp("rows.0.2", "").
+		AssertProp("rows.1.1", "").
+		AssertProp("rows.1.2", "yes")
+}
+
+func TestDatesReadDayFirstUnlessTheYearLeads(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	review := upload(t, client, owner, workspace, "deals", "d.csv", []byte("Title\nw\nx\ny\nz\n"))
+
+	client.ActingAs(&owner).
+		PostJSON(review+"/check", map[string]any{"rows": rows(
+			cells{"title": "Leap", "stage": "Proposal", "expected_close_on": "31/02/2026"},
+			cells{"title": "Vague", "stage": "Proposal", "expected_close_on": "next week"},
+		)}).
+		AssertJSONPath("rows.0.issues.expected_close_on", "Use a date like 2026-03-01 or 01/03/2026.").
+		AssertJSONPath("rows.1.issues.expected_close_on", "Use a date like 2026-03-01 or 01/03/2026.")
+
+	written := []string{"2026-03-01", "01/03/2026", "1.3.26", "2026-03-01 14:30"}
+	imported := []cells{}
+	for _, raw := range written {
+		imported = append(imported, cells{"title": "Close " + raw, "stage": "Proposal", "expected_close_on": raw})
+	}
+	assertRedirected(t, client.WithoutRedirects().ActingAs(&owner).PostJSON(review, map[string]any{"rows": imported}))
+
+	for _, raw := range written {
+		deal := first(t, client, workspace, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+			return q.WhereEq("title", "Close "+raw)
+		})
+		if deal.ExpectedCloseOn == nil || deal.ExpectedCloseOn.String() != "2026-03-01" {
+			t.Errorf("%q read as %v, want 2026-03-01", raw, deal.ExpectedCloseOn)
+		}
+	}
+}
+
 func TestFilesThatCannotBeReadAreRefusedAtUpload(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
@@ -298,7 +362,7 @@ func TestContactsAndDealsLinkToExistingRecordsByName(t *testing.T) {
 func TestTasksNeedADueDateAndGetAnAssignee(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	review := upload(t, client, owner, workspace, "activities", "t.csv", []byte("Type\nx\ny\n"))
+	review := upload(t, client, owner, workspace, "timeline", "t.csv", []byte("Type\nx\ny\n"))
 
 	client.ActingAs(&owner).
 		PostJSON(review+"/check", map[string]any{"rows": rows(cells{"kind": "Task", "subject": "Call back"})}).
@@ -342,7 +406,7 @@ func TestExcelAndJSONFilesImportLikeCSV(t *testing.T) {
 
 	workbook, err := transfer.Write(transfer.FormatXLSX, transfer.Table{
 		Headers: []string{"Product", "SKU", "List price", "Billing"},
-		Rows:    [][]any{{"SchoolTrack", "school", 120000, "Yearly"}},
+		Rows:    [][]any{{"SchoolTrack", "school", 1250.5, "Yearly"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -350,7 +414,7 @@ func TestExcelAndJSONFilesImportLikeCSV(t *testing.T) {
 	review := upload(t, client, owner, workspace, "products", "catalog.xlsx", workbook)
 	client.ActingAs(&owner).Get(review).
 		AssertInertia("imports/Review").
-		AssertProp("rows.0.2", "120000").
+		AssertProp("rows.0.2", "1250.5").
 		AssertProp("mapping.price", 2).
 		AssertProp("mapping.billing_period", 3)
 
@@ -526,7 +590,7 @@ func TestListsExportAsCSVExcelOrJSONWithTheirFilters(t *testing.T) {
 		t.Error("the Excel export is not a zip file")
 	}
 
-	for _, list := range []string{"contacts", "partners", "products", "activities", "commissions"} {
+	for _, list := range []string{"contacts", "partners", "products", "tasks", "commissions"} {
 		client.ActingAs(&owner).Get(tests.Path(workspace, "/"+list+"/export?format=csv")).AssertOK()
 	}
 }

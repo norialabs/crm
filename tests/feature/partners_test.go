@@ -274,8 +274,8 @@ func TestPartnersStayOutOfAWorkspaceUntilItTurnsThemOn(t *testing.T) {
 	client.WithToken(token).GetJSON("/api/v1/commissions").AssertNotFound()
 	client.Get("/p/" + workspace.Slug + "/login").AssertNotFound()
 
-	client.ActingAs(&member).From("/settings").PutJSON("/features", map[string]bool{"partners": true}).AssertForbidden()
-	client.ActingAs(&owner).From("/settings").PutJSON("/features", map[string]bool{"partners": true}).AssertRedirect("/settings")
+	client.ActingAs(&member).From("/settings/workspace").PutJSON("/features", map[string]bool{"partners": true}).AssertForbidden()
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/features", map[string]bool{"partners": true}).AssertRedirect("/settings/workspace")
 	client.ActingAs(&owner).Get("/partners").AssertOK()
 	client.WithToken(token).GetJSON("/api/v1/partners").AssertOK()
 	client.Get("/p/" + workspace.Slug + "/login").AssertOK()
@@ -283,7 +283,7 @@ func TestPartnersStayOutOfAWorkspaceUntilItTurnsThemOn(t *testing.T) {
 	partner := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
 	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 100_000, &partner.ID)
 
-	client.ActingAs(&owner).From("/settings").PutJSON("/features", map[string]bool{"partners": false}).AssertRedirect("/settings")
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/features", map[string]bool{"partners": false}).AssertRedirect("/settings/workspace")
 	client.AssertDatabaseHas("workspaces", db.Values{"id": workspace.ID, "partners_enabled": false})
 
 	client.ActingAs(&owner).From("/deals").PostJSON("/deals", map[string]any{
@@ -354,7 +354,7 @@ func TestATurnedOffPartnerFeatureShowsNothingOfItsHistory(t *testing.T) {
 		return task, model.Create(ctx, &task)
 	})
 
-	client.ActingAs(&owner).From("/settings").PutJSON("/features", map[string]bool{"partners": false}).AssertRedirect("/settings")
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/features", map[string]bool{"partners": false}).AssertRedirect("/settings/workspace")
 	token := client.WithToken(apiToken(t, client, workspace, owner, models.AbilityRead))
 
 	client.ActingAs(&owner).Get(page).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
@@ -381,12 +381,12 @@ func TestATurnedOffPartnerFeatureShowsNothingOfItsHistory(t *testing.T) {
 		"contact export":  client.ActingAs(&owner).Get("/contacts/export").AssertOK().Body,
 		"personal data":   client.ActingAs(&owner).Get("/contacts/" + contact.ID.String() + "/personal-data").AssertOK().Body,
 		"inbox":           client.ActingAs(&owner).Get("/inbox").AssertOK().Body,
-		"activity export": client.ActingAs(&owner).Get("/activities/export").AssertOK().Body,
+		"activity export": client.ActingAs(&owner).Get("/tasks/export").AssertOK().Body,
 		"dashboard":       client.ActingAs(&owner).Get("/").AssertOK().Body,
 		"api contacts":    token.GetJSON("/api/v1/contacts").AssertOK().Body,
 		"api contact":     token.GetJSON("/api/v1/contacts/" + contact.ID.String()).AssertOK().Body,
-		"api activities":  token.GetJSON("/api/v1/activities").AssertOK().Body,
-		"api activity":    token.GetJSON("/api/v1/activities/" + task.ID.String()).AssertOK().Body,
+		"api activities":  token.GetJSON("/api/v1/timeline").AssertOK().Body,
+		"api activity":    token.GetJSON("/api/v1/timeline/" + task.ID.String()).AssertOK().Body,
 	}
 	for name, body := range responses {
 		if strings.Contains(body, partner.ID.String()) || strings.Contains(body, "Savannah") {

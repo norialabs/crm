@@ -29,7 +29,7 @@ const entityLabels: Record<TrashedEntity, string> = {
     company: 'Company',
     contact: 'Contact',
     partner: 'Partner',
-    activity: 'Task',
+    activity: 'Timeline entry',
     team: 'Team',
     automation: 'Automation',
     sequence: 'Sequence',

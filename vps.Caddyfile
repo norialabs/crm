@@ -3,7 +3,7 @@ crm.noria.co.ke {
 	import access_log crm
 
 	request_body {
-		max_size 20MB
+		max_size 64MB
 	}
 
 	@hashed path /build/assets/*

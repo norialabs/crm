@@ -1,0 +1,21 @@
+$kind: http-request
+name: Log a note on a custom record
+method: POST
+url: '{{baseUrl}}/api/v1/timeline'
+headers:
+    Authorization: 'Bearer {{crmToken}}'
+    Content-Type: 'application/json'
+body:
+    type: json
+    content: |
+        {"kind":"note","subject":"Contract fixture note","object_id":"{{objectId}}"}
+order: 4000
+scripts:
+    - type: afterResponse
+      language: text/javascript
+      code: |
+          pm.test('Links the activity to the custom record', () => {
+            pm.response.to.have.status(201);
+            pm.expect(pm.response.json().data.object_id).to.equal(pm.collectionVariables.get('objectId'));
+            pm.collectionVariables.set('activityId', pm.response.json().data.id);
+          });

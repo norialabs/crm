@@ -391,11 +391,11 @@ func TestBulkReassignAndBulkDeleteSkipWhatCannotGo(t *testing.T) {
 }
 
 func restore(client *laraveltest.Client, user models.User, entity string, id uuid.UUID) *webtest.Response {
-	return client.ActingAs(&user).From("/settings/trash").Post("/records/"+entity+"/"+id.String()+"/restoration", nil)
+	return client.ActingAs(&user).From("/settings/deleted").Post("/records/"+entity+"/"+id.String()+"/restoration", nil)
 }
 
 func trashed(client *laraveltest.Client, user models.User, n int) {
-	client.ActingAs(&user).Get("/settings/trash").AssertOK().AssertInertia("settings/Trash").
+	client.ActingAs(&user).Get("/settings/deleted").AssertOK().AssertInertia("settings/Deleted").
 		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("trashed", n) })
 }
 
@@ -414,7 +414,7 @@ func TestADeletedWonDealComesBackWithItsApprovedCommission(t *testing.T) {
 
 	client.ActingAs(&owner).Delete(page).AssertRedirect("/deals")
 	client.ActingAs(&owner).Get(page).AssertNotFound()
-	client.ActingAs(&owner).Get("/settings/trash").AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&owner).Get("/settings/deleted").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("trashed", 1).
 			Equals("trashed.0.entity", "deal").
 			Equals("trashed.0.name", "Payroll").
@@ -550,14 +550,14 @@ func TestDeletingOffersUndoAndATaskWaitsForItsDeal(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	deal := tests.Deal(t, client, workspace, owner, "Payroll", 1_000, nil)
 	reseller := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
-	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+	client.ActingAs(&owner).From("/tasks").Post("/timeline", url.Values{
 		"kind": {"task"}, "subject": {"Call the finance lead"}, "due_at": {"2026-12-10T09:00"}, "deal_id": {deal.ID.String()},
 	}).AssertRedirectBackWithoutErrors()
 	task := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
 		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("subject", "Call the finance lead").First(ctx)
 	})
 
-	client.ActingAs(&owner).From("/activities").Delete("/activities/"+task.ID.String()).
+	client.ActingAs(&owner).From("/tasks").Delete("/timeline/"+task.ID.String()).
 		AssertFlash("undo", "/records/activity/"+task.ID.String()+"/restoration")
 	client.ActingAs(&owner).Delete("/deals/"+deal.ID.String()).
 		AssertFlash("undo", "/records/deal/"+deal.ID.String()+"/restoration")
@@ -594,7 +594,7 @@ func TestARestoredTeamGivesBackWhatItsMembersSaw(t *testing.T) {
 	client.ActingAs(&owner).From("/settings/access").Delete("/teams/"+team.ID.String()).
 		AssertFlash("undo", "/records/team/"+team.ID.String()+"/restoration")
 	visible(0)
-	client.ActingAs(&owner).Get("/settings/trash").AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&owner).Get("/settings/deleted").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("trashed", 1).Equals("trashed.0.entity", "team").Equals("trashed.0.deleter_name", owner.Name)
 	})
 	trashed(client, member, 0)
@@ -708,7 +708,7 @@ func TestSearchFindsByMeaningAfterTheWordMatches(t *testing.T) {
 	member := tests.MemberOf(t, client, workspace, models.RoleMember)
 	contact := tests.Contact(t, client, workspace, "Achieng", nil)
 	deal := tests.Deal(t, client, workspace, owner, "Payroll rollout", 5_000, nil)
-	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+	client.ActingAs(&owner).From("/tasks").Post("/timeline", url.Values{
 		"kind": {"note"}, "subject": {"Call notes"}, "body": {"They want salary processing for 300 staff."}, "contact_id": {contact.ID.String()},
 	}).AssertRedirectBackWithoutErrors()
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {

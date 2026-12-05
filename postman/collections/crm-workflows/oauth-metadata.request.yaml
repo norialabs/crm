@@ -1,0 +1,16 @@
+$kind: http-request
+name: MCP authorization metadata
+method: GET
+url: '{{baseUrl}}/.well-known/oauth-authorization-server'
+order: 1000
+scripts:
+    - type: afterResponse
+      language: text/javascript
+      code: |
+          pm.test('Supports client metadata documents and dynamic registration', () => {
+            pm.response.to.have.status(200);
+            const metadata = pm.response.json();
+            pm.expect(metadata.client_id_metadata_document_supported).to.equal(true);
+            pm.expect(metadata.registration_endpoint).to.equal(pm.variables.get('baseUrl') + '/oauth/register');
+            pm.expect(metadata.code_challenge_methods_supported).to.include('S256');
+          });

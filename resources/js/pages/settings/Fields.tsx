@@ -30,8 +30,8 @@ export default function FieldsSettings({ fields, tags, kinds, colors, can_manage
 
     return (
         <>
-            <Head title="Fields and tags" />
-            <PageHeader eyebrow="Settings" title="Fields and tags">
+            <Head title="Fields" />
+            <PageHeader eyebrow="Settings" title="Fields">
                 <SettingsTabs current="fields" />
             </PageHeader>
             <div className="grid gap-4 p-4 sm:p-6 xl:grid-cols-[1fr_22rem]">

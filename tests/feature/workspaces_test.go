@@ -114,7 +114,7 @@ func TestOutsidersCannotOpenAWorkspace(t *testing.T) {
 
 	client.ActingAs(&outsider).Post("/workspaces/"+workspace.ID.String()+"/switch", nil).AssertNotFound()
 	client.ActingAs(&outsider).Get("/workspaces/" + workspace.ID.String() + "/open?to=/settings").AssertNotFound()
-	client.ActingAs(&outsider).Get("/settings").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&outsider).Get("/settings/workspace").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("tenant.name", "Globex")
 	})
 }
@@ -140,7 +140,7 @@ func TestTheCurrentWorkspaceFollowsThePersonAcrossSwitches(t *testing.T) {
 		PostJSON("/deals", map[string]string{"title": "Written from a stale tab"}).
 		AssertStatus(http.StatusConflict).AssertJSONPath("message", "You switched to Globex in another tab, so nothing was saved here.")
 
-	client.WithoutRedirects().ActingAs(&owner).Get("/workspaces/" + acme.ID.String() + "/open?to=/settings").AssertRedirect("/settings")
+	client.WithoutRedirects().ActingAs(&owner).Get("/workspaces/" + acme.ID.String() + "/open?to=/settings/workspace").AssertRedirect("/settings/workspace")
 	client.ActingAs(&owner).Get("/").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("tenant.name", "Acme")
 	})
@@ -180,7 +180,7 @@ func TestAnInvitedPersonJoinsWithANewAccount(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 
 	page := client.ActingAs(&owner).
-		From(tests.Path(workspace, "/settings")).
+		From(tests.Path(workspace, "/settings/workspace")).
 		Post(tests.Path(workspace, "/invitations"), url.Values{"email": {"Baraka@Example.com"}, "role": {"member"}}).
 		AssertInertia("settings/Workspace").
 		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("invitations", 1) }).
@@ -342,7 +342,7 @@ func TestARemovedMemberKeepsTheirSeatAndGetsItBackWhenInvitedAgain(t *testing.T)
 	}
 
 	client.ActingAs(&owner).
-		Get(tests.Path(workspace, "/settings")).
+		Get(tests.Path(workspace, "/settings/workspace")).
 		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("members", 1) })
 
 	client.WithoutRedirects().
@@ -390,7 +390,7 @@ func TestARevokedInvitationIsKeptButNoLongerOpens(t *testing.T) {
 	client.Get("/invitations/" + token).AssertNotFound()
 
 	client.ActingAs(&owner).
-		Get(tests.Path(workspace, "/settings")).
+		Get(tests.Path(workspace, "/settings/workspace")).
 		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("invitations", 0) })
 
 	revoked := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Invitation, error) {
@@ -445,7 +445,7 @@ func TestAMemberLeavesAndTheirDealsGoToAnOwner(t *testing.T) {
 		return model.Query[models.Membership]().WhereEq("workspace_id", workspace.ID).WhereEq("user_id", seller.ID).First(ctx)
 	})
 
-	client.WithoutRedirects().ActingAs(&seller).From("/settings").Delete("/members/" + seat.ID.String()).AssertRedirect("/workspaces?all=1")
+	client.WithoutRedirects().ActingAs(&seller).From("/settings/workspace").Delete("/members/" + seat.ID.String()).AssertRedirect("/workspaces?all=1")
 
 	client.ActingAs(&seller).Get("/deals").AssertOK().AssertInertia("workspaces/Index")
 	handed := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
@@ -471,8 +471,8 @@ func TestAnOwnerHandsTheWorkspaceToSomeoneAndStepsDown(t *testing.T) {
 
 	client.ActingAs(&admin).Post(handOver, nil).AssertForbidden()
 	client.ActingAs(&outsider).Post(handOver, nil).AssertNotFound()
-	client.ActingAs(&owner).From("/settings").Post("/members/"+seatOf(owner).ID.String()+"/ownership", nil).AssertInvalid("member")
-	client.ActingAs(&owner).From("/settings").Post(handOver, nil).AssertRedirectBack().AssertValid()
+	client.ActingAs(&owner).From("/settings/workspace").Post("/members/"+seatOf(owner).ID.String()+"/ownership", nil).AssertInvalid("member")
+	client.ActingAs(&owner).From("/settings/workspace").Post(handOver, nil).AssertRedirectBack().AssertValid()
 
 	if role := seatOf(successor).Role; role != models.RoleOwner {
 		t.Errorf("the successor is %s, want owner", role)
@@ -480,7 +480,7 @@ func TestAnOwnerHandsTheWorkspaceToSomeoneAndStepsDown(t *testing.T) {
 	if role := seatOf(owner).Role; role != models.RoleAdmin {
 		t.Errorf("the previous owner is %s, want admin", role)
 	}
-	client.ActingAs(&owner).From("/settings").Post(handOver, nil).AssertForbidden()
+	client.ActingAs(&owner).From("/settings/workspace").Post(handOver, nil).AssertForbidden()
 }
 
 func TestADeletedWorkspaceLocksAtOnceAndIsPurgedAfterItsGrace(t *testing.T) {
@@ -504,8 +504,8 @@ func TestADeletedWorkspaceLocksAtOnceAndIsPurgedAfterItsGrace(t *testing.T) {
 	client.WithToken(token).GetJSON("/api/v1/me").AssertOK()
 
 	client.ActingAs(&member).DeleteJSON("/workspace", map[string]string{"confirm": "Acme"}).AssertForbidden()
-	client.ActingAs(&owner).From("/settings").DeleteJSON("/workspace", map[string]string{"confirm": "acme"}).AssertInvalid("confirm")
-	client.WithoutRedirects().ActingAs(&owner).From("/settings").DeleteJSON("/workspace", map[string]string{"confirm": "Acme"}).
+	client.ActingAs(&owner).From("/settings/workspace").DeleteJSON("/workspace", map[string]string{"confirm": "acme"}).AssertInvalid("confirm")
+	client.WithoutRedirects().ActingAs(&owner).From("/settings/workspace").DeleteJSON("/workspace", map[string]string{"confirm": "Acme"}).
 		AssertRedirect("/workspaces?all=1")
 	for _, who := range []models.User{owner, partner} {
 		emails.AssertQueued(func(m mails.WorkspaceClosingEmail, email mail.QueuedEmail) bool {
@@ -535,8 +535,8 @@ func TestADeletedWorkspaceLocksAtOnceAndIsPurgedAfterItsGrace(t *testing.T) {
 	client.ActingAs(&member).Get("/deals").AssertInertia("deals/Index")
 	client.WithToken(token).GetJSON("/api/v1/me").AssertOK()
 
-	client.ActingAs(&owner).Get("/settings")
-	client.WithoutRedirects().ActingAs(&owner).From("/settings").DeleteJSON("/workspace", map[string]string{"confirm": "Acme"}).
+	client.ActingAs(&owner).Get("/settings/workspace")
+	client.WithoutRedirects().ActingAs(&owner).From("/settings/workspace").DeleteJSON("/workspace", map[string]string{"confirm": "Acme"}).
 		AssertRedirect("/workspaces?all=1")
 
 	client.Travel(29 * 24 * time.Hour)

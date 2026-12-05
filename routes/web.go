@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/ai"
 	"app/events"
 	"app/handlers/access"
 	"app/handlers/accounts"
@@ -35,6 +36,7 @@ import (
 	"app/handlers/portal"
 	"app/handlers/privacy"
 	"app/handlers/products"
+	"app/handlers/prospects"
 	"app/handlers/quotes"
 	"app/handlers/records"
 	"app/handlers/reports"
@@ -115,7 +117,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 }
 
 func platformRoutes(route *routing.Router) {
-	route.Get("/platform", platform.Workspaces)
+	route.Get("/platform/workspaces", platform.Workspaces)
 	route.Get("/platform/people", platform.People)
 	route.Post("/platform/workspaces/{workspace}/suspension", platform.StoreSuspension)
 	route.Delete("/platform/workspaces/{workspace}/suspension", platform.DestroySuspension)
@@ -159,6 +161,26 @@ func workspaceRoutes(route *routing.Router) {
 	route.Get("/forecast", forecast.Show)
 	route.Put("/quotas", forecast.UpdateQuota)
 
+	route.Get("/outreach", prospects.Index)
+	route.Put("/outreach/settings", prospects.Settings)
+	route.Post("/outreach/places", prospects.Search)
+	route.Post("/outreach/directory", prospects.Directory)
+	route.Post("/outreach/discoveries/{discovery}/accept", prospects.AcceptFound)
+	route.Delete("/outreach/discoveries/{discovery}", prospects.DismissFound)
+	route.Post("/outreach/searches", prospects.StoreSearch)
+	route.Put("/outreach/searches/{search}", prospects.UpdateSearch)
+	route.Post("/outreach/searches/{search}/run", prospects.RunSearchNow)
+	route.Delete("/outreach/searches/{search}", prospects.DestroySearch)
+	route.Post("/outreach/imported", prospects.Adopt)
+	route.Post("/outreach", prospects.Store)
+	route.Post("/outreach/{outreach}/prepare", prospects.Prepare)
+	route.Post("/outreach/{outreach}/sent", prospects.MarkSent)
+	route.Post("/outreach/{outreach}/reply", prospects.RecordReply)
+	route.Delete("/outreach/{outreach}", prospects.Dismiss)
+	route.Post("/companies/{company}/website-check", prospects.Check)
+	route.Post("/companies/{company}/website-archive", prospects.Archive)
+	route.Post("/companies/{company}/website-archive/contact", prospects.SaveArchiveContact)
+	route.Post("/companies/{company}/outreach-draft", prospects.Draft)
 	route.Get("/companies", accounts.IndexCompanies)
 	route.Get("/companies/export", accounts.ExportCompanies)
 	route.Post("/companies", accounts.StoreCompany)
@@ -199,15 +221,15 @@ func workspaceRoutes(route *routing.Router) {
 	route.Put("/products/{product}", products.Update)
 	route.Delete("/products/{product}", products.Destroy)
 
-	route.Get("/activities", activities.Index)
-	route.Get("/activities/export", activities.Export)
-	route.Post("/activities", activities.Store)
+	route.Get("/tasks", activities.Index)
+	route.Get("/tasks/export", activities.Export)
+	route.Post("/timeline", activities.Store)
 	route.Post("/captures", activities.Capture)
 	route.Post("/captures/voice", assistant.StoreVoiceNote).Timeout(6 * time.Minute)
-	route.Put("/activities/{activity}", activities.Update)
-	route.Delete("/activities/{activity}", activities.Destroy)
-	route.Post("/activities/{activity}/completion", activities.StoreCompletion)
-	route.Delete("/activities/{activity}/completion", activities.DestroyCompletion)
+	route.Put("/timeline/{activity}", activities.Update)
+	route.Delete("/timeline/{activity}", activities.Destroy)
+	route.Post("/timeline/{activity}/completion", activities.StoreCompletion)
+	route.Delete("/timeline/{activity}/completion", activities.DestroyCompletion)
 
 	route.Get("/account", authhandlers.ShowAccount)
 	route.Put("/account", authhandlers.UpdateAccount)
@@ -230,8 +252,8 @@ func workspaceRoutes(route *routing.Router) {
 	route.Delete("/account/sessions", authhandlers.DestroyOtherSessions)
 	route.Delete("/account/sessions/{session}", authhandlers.DestroySession)
 
-	route.Get("/settings", workspaces.ShowSettings)
-	route.Put("/settings", workspaces.UpdateSettings)
+	route.Get("/settings/workspace", workspaces.ShowSettings)
+	route.Put("/settings/workspace", workspaces.UpdateSettings)
 	route.Put("/exchange-rates", workspaces.UpdateRate)
 	route.Post("/settings/brand", workspaces.UpdateBrand)
 	route.Delete("/exchange-rates/{currency}", workspaces.DestroyRate)
@@ -266,11 +288,13 @@ func workspaceRoutes(route *routing.Router) {
 	route.Delete("/agent-actions/{action}", agents.Destroy)
 	route.Post("/agent-actions/{action}/undo", agents.StoreUndo)
 	route.Get("/settings/agents", agents.Agents)
-	route.Get("/settings/objects", objects.Types)
+	route.Get("/settings/records", objects.Types)
 	route.Get("/settings/forms", forms.Index)
 	route.Get("/settings/templates", messages.Templates)
 	route.Get("/settings/knowledge", assistant.Knowledge)
-	route.Post("/knowledge", assistant.StoreKnowledge).Timeout(2 * time.Minute)
+	route.Post("/knowledge", assistant.StoreKnowledge).Timeout(5 * time.Minute).
+		Limits(web.Limits{Body: ai.KnowledgeFileBytes + 1<<20, Uploads: ai.KnowledgeFileBytes + 1<<20})
+	route.Put("/knowledge/{source}/refresh", assistant.ScheduleKnowledge)
 	route.Delete("/knowledge/{source}", assistant.DestroyKnowledge)
 	route.Post("/message-templates", messages.StoreTemplate)
 	route.Put("/message-templates/{template}", messages.UpdateTemplate)
@@ -279,9 +303,9 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/forms/plan", forms.Plan).Timeout(2 * time.Minute)
 	route.Put("/forms/{form}", forms.Update)
 	route.Delete("/forms/{form}", forms.Destroy)
-	route.Post("/object-types", objects.StoreType)
-	route.Put("/object-types/{type}", objects.UpdateType)
-	route.Delete("/object-types/{type}", objects.DestroyType)
+	route.Post("/record-types", objects.StoreType)
+	route.Put("/record-types/{type}", objects.UpdateType)
+	route.Delete("/record-types/{type}", objects.DestroyType)
 	route.Get("/reports", reports.Index)
 	route.Post("/reports", reports.Store)
 	route.Post("/reports/preview", reports.Preview)
@@ -289,11 +313,11 @@ func workspaceRoutes(route *routing.Router) {
 	route.Get("/reports/{report}", reports.Show)
 	route.Put("/reports/{report}", reports.Update)
 	route.Delete("/reports/{report}", reports.Destroy)
-	route.Get("/objects", objects.Index)
-	route.Post("/objects", objects.Store)
-	route.Get("/objects/{object}", objects.Show)
-	route.Put("/objects/{object}", objects.Update)
-	route.Delete("/objects/{object}", objects.Destroy)
+	route.Get("/records", objects.Index)
+	route.Post("/records", objects.Store)
+	route.Get("/records/{object}", objects.Show)
+	route.Put("/records/{object}", objects.Update)
+	route.Delete("/records/{object}", objects.Destroy)
 	route.Post("/agents", agents.StoreAgent)
 	route.Put("/agents/{agent}", agents.UpdateAgent)
 	route.Delete("/agents/{agent}", agents.DestroyAgent)
@@ -331,7 +355,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Put("/records/{entity}/{record}/fields", records.UpdateValues)
 	route.Put("/records/{entity}/{record}/tags", records.UpdateTags)
 	route.Post("/records/{entity}/{record}/restoration", records.Restore)
-	route.Get("/settings/trash", records.ShowTrash)
+	route.Get("/settings/deleted", records.ShowTrash)
 	route.Post("/records/{entity}/{record}/attachments", records.StoreAttachment).Limits(web.Limits{Uploads: 26 << 20})
 	route.Get("/attachments/{attachment}", records.ShowAttachment)
 	route.Delete("/attachments/{attachment}", records.DestroyAttachment)

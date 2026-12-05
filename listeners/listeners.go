@@ -21,6 +21,7 @@ import (
 	"app/jobs"
 	"app/models"
 	"app/notifications"
+	"app/prospecting"
 	"app/tenancy"
 )
 
@@ -29,7 +30,9 @@ var All = append(audits(),
 	laravel.Listen(automations.Dispatch),
 	laravel.Listen(ai.QueueTriage),
 	laravel.Listen(agents.QueueReplyReview),
+	laravel.Listen(prospecting.IncomingReply),
 	laravel.Listen(agents.QueueCapture),
+	laravel.Listen(agents.QueueEvent),
 	laravel.Listen(QueueCalendarPush),
 	laravel.Listen(NotifyPeople),
 )

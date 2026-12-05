@@ -8,11 +8,13 @@ import {
     ActionsTh,
     Badge,
     Button,
+    ConfirmButton,
     Field,
     FieldAction,
     Input,
     PageHeader,
     Panel,
+    PasswordInput,
     RowActions,
     Select,
     Table,
@@ -61,6 +63,8 @@ interface Props {
     messaging: { reach_hook: string; has_reach_secret: boolean; whatsapp_ready: boolean };
     ai: {
         configured: boolean;
+        provider: AIProvider;
+        providers: Array<{ id: AIProvider; server: boolean; own_key: boolean; available: boolean }>;
         enabled: boolean;
         model: string | null;
         quick_model: string | null;
@@ -95,7 +99,10 @@ interface AIModel {
 
 const roles: Role[] = ['owner', 'admin', 'member'];
 
+type AIProvider = 'openrouter' | 'anthropic' | 'openai';
+
 const providerNames: Record<string, string> = {
+    openrouter: 'OpenRouter',
     openai: 'OpenAI',
     anthropic: 'Anthropic',
     google: 'Google',
@@ -148,7 +155,7 @@ export default function WorkspaceSettings({
 
     return (
         <>
-            <Head title="Settings" />
+            <Head title="Workspace" />
             <PageHeader eyebrow={tenant.name} title="Settings">
                 <SettingsTabs current="workspace" />
             </PageHeader>
@@ -158,7 +165,7 @@ export default function WorkspaceSettings({
                         className="grid gap-4 sm:grid-cols-[1fr_16rem_auto] sm:items-start"
                         onSubmit={(event) => {
                             event.preventDefault();
-                            general.put('/settings', { preserveScroll: true });
+                            general.put('/settings/workspace', { preserveScroll: true });
                         }}
                     >
                         <Field label="Name" error={general.errors.name}>
@@ -216,7 +223,7 @@ export default function WorkspaceSettings({
                         onSubmit={(event) => {
                             event.preventDefault();
                             general.transform((data) => ({ ...data, telegram_chat: data.telegram_chat || null }));
-                            general.put('/settings', { preserveScroll: true });
+                            general.put('/settings/workspace', { preserveScroll: true });
                         }}
                     >
                         <Field
@@ -914,7 +921,7 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
                         quote_terms: data.quote_terms || null,
                         quote_approval_percent: data.quote_approval_percent.trim() || null,
                     }));
-                    form.put('/settings', { preserveScroll: true });
+                    form.put('/settings/workspace', { preserveScroll: true });
                 }}
             >
                 <Field label="Tax %" error={form.errors.tax_percent}>
@@ -1033,9 +1040,11 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
     return (
         <Panel title="AI assistant" note="Summaries, drafts, notes, enrichment, triage and Ask">
             <div className="space-y-3 text-sm">
+                <Providers ai={ai} />
                 {!ai.configured && (
                     <p className="text-muted-foreground">
-                        AI isn't set up on this server yet: it needs an OpenRouter API key.
+                        {providerNames[ai.provider]} has no API key on this server yet. Add this workspace's own key
+                        below, or pick another provider.
                     </p>
                 )}
                 <label className="flex items-start gap-2">
@@ -1051,9 +1060,10 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                     <span>
                         Turn on AI features for this workspace
                         <span className="block text-xs text-muted-foreground">
-                            When on, the record, its activity and its messages are sent through OpenRouter to the model
-                            below, only to providers that don't keep or train on the data. Nothing is sent while this is
-                            off.
+                            {ai.provider === 'openrouter'
+                                ? "When on, the record, its activity and its messages are sent through OpenRouter to the model below, only to providers that don't keep or train on the data."
+                                : `When on, the record, its activity and its messages are sent to ${providerNames[ai.provider]} for the model below, under ${providerNames[ai.provider]}'s API data terms.`}{' '}
+                            Nothing is sent while this is off.
                         </span>
                     </span>
                 </label>
@@ -1072,16 +1082,19 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                     ai={ai}
                 />
                 <p className="text-xs text-muted-foreground">
-                    Cheapest first. Prices are per million tokens, as OpenRouter lists them. If{' '}
-                    {chosen?.name ?? 'a model'} is down, the next cheapest models from two other providers answer
-                    instead.
+                    Cheapest first. Prices are per million tokens at list price. If {chosen?.name ?? 'a model'} is down,{' '}
+                    {ai.provider === 'openrouter'
+                        ? 'the next cheapest models from two other providers answer instead.'
+                        : `the next cheapest ${providerNames[ai.provider]} models answer instead.`}{' '}
+                    Search by meaning uses OpenRouter when a key is available; without one, records are still found by
+                    their words.
                 </p>
                 <Autonomy
                     field="applies_changes"
                     checked={ai.applies_changes}
                     disabled={!ai.configured}
                     label="Let the assistant make changes without asking"
-                    note="Creating and updating deals, contacts, companies and tasks, moving stages and logging activity. Each change is recorded in the record's history as made by the assistant, and can be undone."
+                    note="Creating and updating deals, contacts, companies and tasks, moving stages and logging to the timeline. Each change is recorded on the record's timeline as made by the assistant, and can be undone."
                 />
                 <Autonomy
                     field="sends_messages"
@@ -1134,6 +1147,83 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                 )}
             </div>
         </Panel>
+    );
+}
+
+function Providers({ ai }: { ai: Props['ai'] }) {
+    return (
+        <div className="space-y-3">
+            <Field
+                label="Provider"
+                hint="OpenRouter reaches every listed model with one key. Anthropic and OpenAI connect directly."
+            >
+                <Select
+                    value={ai.provider}
+                    onChange={(event) => router.put('/ai', { provider: event.target.value }, { preserveScroll: true })}
+                >
+                    {ai.providers.map((choice) => (
+                        <option key={choice.id} value={choice.id}>
+                            {providerNames[choice.id]}
+                            {choice.own_key ? ' - own key' : choice.server ? ' - server key' : ' - needs a key'}
+                        </option>
+                    ))}
+                </Select>
+            </Field>
+            {ai.providers.map((choice) => (
+                <ProviderKey key={choice.id} choice={choice} />
+            ))}
+        </div>
+    );
+}
+
+function ProviderKey({ choice }: { choice: Props['ai']['providers'][number] }) {
+    const field = `${choice.id}_key`;
+    const form = useForm({ [field]: '' });
+    const name = providerNames[choice.id];
+    return (
+        <form
+            onSubmit={(event) => {
+                event.preventDefault();
+                form.put('/ai', { preserveScroll: true, onSuccess: () => form.reset() });
+            }}
+        >
+            <Field
+                label={`This workspace's ${name} key`}
+                error={form.errors[field]}
+                hint={
+                    choice.own_key
+                        ? `Saved. Usage is billed to this workspace's ${name} account.`
+                        : choice.server
+                          ? `Optional. Without it, the server's ${name} key is used.`
+                          : `Needed to use ${name}.`
+                }
+            >
+                <div className="flex gap-2">
+                    <PasswordInput
+                        value={form.data[field]}
+                        autoComplete="off"
+                        placeholder={choice.own_key ? 'Saved' : `${name} API key`}
+                        onChange={(event) => form.setData(field, event.target.value)}
+                    />
+                    <Button type="submit" loading={form.processing} disabled={!form.data[field]?.trim()}>
+                        Save
+                    </Button>
+                    {choice.own_key && (
+                        <ConfirmButton
+                            confirmLabel="Remove"
+                            description={
+                                choice.server
+                                    ? `The server's ${name} key is used instead.`
+                                    : `${name} stops working for this workspace until a key is added.`
+                            }
+                            onConfirm={() => router.put('/ai', { [field]: null }, { preserveScroll: true })}
+                        >
+                            Remove
+                        </ConfirmButton>
+                    )}
+                </div>
+            </Field>
+        </form>
     );
 }
 

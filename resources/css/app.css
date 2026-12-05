@@ -263,6 +263,13 @@ td.figure {
         display: none;
     }
 
+    .table-stack tbody td[data-label]::before {
+        content: attr(data-label) ': ';
+        font-family: var(--font-sans);
+        font-weight: 400;
+        opacity: 0.72;
+    }
+
     .table-stack tbody tr:has(> td[data-lead]) {
         padding-left: 2.75rem;
     }

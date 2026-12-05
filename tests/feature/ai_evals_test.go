@@ -58,7 +58,7 @@ func TestEvalAskPicksTheRightTool(t *testing.T) {
 		{"Add Savannah Tools as a new company", "create_company"},
 		{"Fleet tracking is now worth 1.2 million", "update_deal"},
 		{"We lost Fleet tracking to a cheaper supplier", "close_deal"},
-		{"Log a note on Kilimo Traders that they want quarterly billing", "log_activity"},
+		{"Log a note on Kilimo Traders that they want quarterly billing", "log_to_timeline"},
 		{"Make a web form for our trade show stand that asks the company and what they need", "create_form"},
 	}
 

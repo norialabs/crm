@@ -109,7 +109,7 @@ function describe(method: string, path: string, data: Payload): Confirmation {
         const rows = ((field(data, 'rows') as Array<Record<string, unknown>> | undefined) ?? []).filter(
             (row) => row._skip !== '1',
         );
-        const kind = importing[1] === 'activities' ? 'tasks and activities' : importing[1];
+        const kind = importing[1] === 'timeline' ? 'timeline entries' : importing[1];
         return {
             title: `Import ${rows.length} ${rows.length === 1 ? 'row' : 'rows'} of ${kind}?`,
             description: 'They are saved now. You can undo the whole import from Settings, Imports.',

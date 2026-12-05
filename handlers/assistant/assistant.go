@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
 	"go.laravel.com/queue"
+	"go.laravel.com/storage"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -28,7 +31,6 @@ import (
 	"app/handlers/deals"
 	"app/handlers/lookups"
 	"app/handlers/records"
-	"app/mailboxes"
 	"app/models"
 	"app/money"
 	"app/tenancy"
@@ -517,24 +519,27 @@ func Knowledge(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("settings/Knowledge", inertia.Props{"sources": sources, "ai_ready": ai.Ready(r, tenant.WorkspaceID) == nil})
+	return inertia.Render("settings/Knowledge", inertia.Props{"sources": sources, "ai_ready": ai.Ready(r, tenant.WorkspaceID) == nil,
+		"legacy_formats": ai.LegacyFormats})
 }
 
 type KnowledgeForm struct {
-	Title string      `json:"title"`
-	Kind  string      `json:"kind"`
-	Text  *string     `json:"text"`
-	URL   *string     `json:"url"`
-	File  *web.Upload `json:"file"`
+	Title       string      `json:"title"`
+	Kind        string      `json:"kind"`
+	Text        *string     `json:"text"`
+	URL         *string     `json:"url"`
+	File        *web.Upload `json:"file"`
+	RefreshDays int32       `json:"refresh_days"`
 }
 
 func (f *KnowledgeForm) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Title, rule.Required, rule.Max(256)),
 		rule.Field(&f.Kind, rule.Required, rule.In("text", "url", "file")),
-		rule.Field(&f.Text, rule.When(f.Kind == "text", rule.Required), rule.Max(200000)),
+		rule.Field(&f.Text, rule.When(f.Kind == "text", rule.Required), rule.Max(ai.KnowledgeFileBytes)),
 		rule.Field(&f.URL, rule.When(f.Kind == "url", rule.Required), rule.URL, rule.Max(2048)),
-		rule.Field(&f.File, rule.When(f.Kind == "file", rule.Required), rule.Extensions("txt", "md", "csv", "html", "htm", "json"), rule.Max(2048)),
+		rule.Field(&f.File, rule.When(f.Kind == "file", rule.Required), rule.Extensions(slices.Concat(ai.KnowledgeExtensions, slices.Collect(maps.Keys(ai.LegacyFormats)))...), rule.Max(ai.KnowledgeFileBytes>>10)),
+		rule.Field(&f.RefreshDays, rule.Min(0), rule.Max(365)),
 	)
 }
 
@@ -548,40 +553,119 @@ func StoreKnowledge(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	text := ""
+	source := models.KnowledgeSource{ID: uuid.NewV7(), WorkspaceID: tenant.WorkspaceID, Title: strings.TrimSpace(form.Title), Kind: form.Kind, CreatorID: tenant.UserID}
+	job := ai.KnowledgeJob{WorkspaceID: tenant.WorkspaceID, SourceID: source.ID}
 	switch form.Kind {
 	case "text":
-		text = *form.Text
+		job.Text = *form.Text
+	case "url":
+		source.URL = form.URL
+		source.RefreshDays = form.RefreshDays
+		source.NextRefreshAt = ai.ScheduleKnowledge(r, form.RefreshDays)
 	case "file":
-		file, err := form.File.Open()
+		extension := strings.TrimPrefix(strings.ToLower(path.Ext(form.File.Name)), ".")
+		if !slices.Contains(ai.KnowledgeExtensions, extension) && ai.LegacyFormats[extension] == "" {
+			extension = form.File.Extension()
+		}
+		if message := ai.LegacyFormats[extension]; message != "" {
+			return web.Fail(lookups.Invalid("file", message))
+		}
+		if !slices.Contains(ai.KnowledgeExtensions, extension) {
+			return web.Fail(lookups.Invalid("file", "Choose a supported document format."))
+		}
+		if ai.Readable(extension) && ai.Ready(r, tenant.WorkspaceID) != nil {
+			needsAI := true
+			if extension == "pdf" {
+				file, err := form.File.Open()
+				if err != nil {
+					return web.Fail(err)
+				}
+				needsAI, err = ai.PDFNeedsOCR(file, form.File.Size)
+				_ = file.Close()
+				if err != nil {
+					return web.Fail(lookups.Invalid("file", err.Error()))
+				}
+			}
+			if needsAI {
+				return web.Fail(lookups.Invalid("file", "Turn on the assistant so it can read the scanned pages in this file."))
+			}
+		}
+		job.Extension = extension
+		job.File, err = form.File.StoreAs(r, storage.From(r), "knowledge/"+tenant.WorkspaceID.String(), source.ID.String()+"."+extension)
 		if err != nil {
 			return web.Fail(err)
-		}
-		raw, err := io.ReadAll(io.LimitReader(file, 2<<20))
-		_ = file.Close()
-		if err != nil {
-			return web.Fail(err)
-		}
-		text = string(raw)
-		if extension := form.File.Extension(); extension == "html" || extension == "htm" {
-			text = mailboxes.StripHTML(text)
 		}
 	}
-
-	source, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.KnowledgeSource, error) {
-		source := models.KnowledgeSource{WorkspaceID: tenant.WorkspaceID, Title: strings.TrimSpace(form.Title), Kind: form.Kind, URL: form.URL, CreatorID: tenant.UserID}
-		return source, model.Create(ctx, &source)
+	err = tenancy.Run(r, tenant.WorkspaceID, func(ctx context.Context) error {
+		if err := model.Create(ctx, &source); err != nil {
+			return err
+		}
+		_, err := queue.Dispatch(ctx, job)
+		return err
 	})
 	if err != nil {
-		return web.Fail(err)
-	}
-	if _, err := queue.Dispatch(r, ai.KnowledgeJob{WorkspaceID: tenant.WorkspaceID, SourceID: source.ID, Text: text}); err != nil {
+		if job.File != "" {
+			err = errors.Join(err, storage.Delete(context.WithoutCancel(r), job.File))
+		}
 		return web.Fail(err)
 	}
 
 	inertia.Flash(r, "toast", source.Title+" added. The assistant can use it in a moment.")
 
 	return web.Back()
+}
+
+type KnowledgeRefreshForm struct {
+	Days int32 `json:"days"`
+	Now  bool  `json:"now"`
+}
+
+func (f *KnowledgeRefreshForm) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Days, rule.Min(0), rule.Max(365)))
+}
+
+func ScheduleKnowledge(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	id, err := lookups.RouteID(r, "source")
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[KnowledgeRefreshForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		source, err := model.Query[models.KnowledgeSource]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).
+			WhereEq("kind", "url").Scope(models.LiveKnowledge).LockForUpdate().First(ctx)
+		if db.IsNotFound(err) {
+			return &web.Error{Status: http.StatusNotFound}
+		}
+		if err != nil {
+			return err
+		}
+		if source.CreatorID != tenant.UserID && !tenant.Role.CanManageWorkspace() {
+			return &web.Error{Status: http.StatusForbidden}
+		}
+		update := db.Values{"refresh_days": form.Days, "next_refresh_at": ai.ScheduleKnowledge(ctx, form.Days)}
+		if form.Now && source.Chunks == 0 {
+			update["status"], update["error"] = "pending", nil
+		}
+		if err := model.Update(ctx, &source, update); err != nil {
+			return err
+		}
+		if form.Now {
+			_, err := queue.Dispatch(ctx, ai.KnowledgeJob{WorkspaceID: tenant.WorkspaceID, SourceID: source.ID})
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.NoContent()
 }
 
 func DestroyKnowledge(r *web.Request) *web.Response {
@@ -699,6 +783,10 @@ func EnrichCompany(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (in
 
 type Settings struct {
 	Enabled        *bool                         `json:"enabled"`
+	Provider       *models.AIProvider            `json:"provider"`
+	OpenRouterKey  validation.Sometimes[*string] `json:"openrouter_key"`
+	AnthropicKey   validation.Sometimes[*string] `json:"anthropic_key"`
+	OpenAIKey      validation.Sometimes[*string] `json:"openai_key"`
 	Model          validation.Sometimes[*string] `json:"model"`
 	QuickModel     validation.Sometimes[*string] `json:"quick_model"`
 	AppliesChanges *bool                         `json:"applies_changes"`
@@ -708,7 +796,9 @@ type Settings struct {
 }
 
 func (f *Settings) Rules() validation.Rules {
-	return validation.For(f, rule.Field(&f.Model, rule.Max(64)), rule.Field(&f.QuickModel, rule.Max(64)), rule.Field(&f.IdealCustomer, rule.Max(2000)))
+	return validation.For(f, rule.Field(&f.Model, rule.Max(64)), rule.Field(&f.QuickModel, rule.Max(64)), rule.Field(&f.IdealCustomer, rule.Max(2000)),
+		rule.Field(&f.Provider, rule.In(models.ProviderOpenRouter, models.ProviderAnthropic, models.ProviderOpenAI)),
+		rule.Field(&f.OpenRouterKey, rule.Max(512)), rule.Field(&f.AnthropicKey, rule.Max(512)), rule.Field(&f.OpenAIKey, rule.Max(512)))
 }
 
 func UpdateSettings(r *web.Request) *web.Response {
@@ -735,12 +825,32 @@ func UpdateSettings(r *web.Request) *web.Response {
 		if form.Enabled != nil {
 			change["ai_enabled"] = *form.Enabled
 		}
+		for column, typed := range map[string]validation.Sometimes[*string]{"ai_openrouter_key": form.OpenRouterKey,
+			"ai_anthropic_key": form.AnthropicKey, "ai_openai_key": form.OpenAIKey} {
+			if !typed.Present {
+				continue
+			}
+			change[column] = nil
+			if key := strings.TrimSpace(valueOr(typed.Value)); key != "" {
+				change[column] = key
+			}
+		}
+		provider := workspace.AIProvider
+		if form.Provider != nil {
+			provider = *form.Provider
+			change["ai_provider"] = provider
+			for column, current := range map[string]*string{"ai_model": workspace.AIModel, "ai_quick_model": workspace.AIQuickModel} {
+				if current != nil && !ai.OffersFor(provider, *current) {
+					change[column] = nil
+				}
+			}
+		}
 		for column, picked := range map[string]validation.Sometimes[*string]{"ai_model": form.Model, "ai_quick_model": form.QuickModel} {
 			switch {
 			case !picked.Present:
-			case picked.Value == nil:
+			case picked.Value == nil || *picked.Value == "":
 				change[column] = nil
-			case ai.Offers(*picked.Value):
+			case ai.OffersFor(provider, *picked.Value):
 				change[column] = *picked.Value
 			default:
 				return lookups.Invalid(strings.TrimPrefix(column, "ai_"), "Pick one of the offered models.")
@@ -935,7 +1045,7 @@ func valueOr(text *string) string {
 func Explain(err error) error {
 	switch {
 	case errors.Is(err, ai.ErrNotConfigured):
-		return lookups.Invalid("ai", "AI isn't set up on this server yet.")
+		return lookups.Invalid("ai", "AI has no key for this workspace's provider yet. Add one in Settings, Workspace, or pick another provider.")
 	case errors.Is(err, ai.ErrDisabled):
 		return lookups.Invalid("ai", "An admin needs to turn on AI features in settings first.")
 	case errors.Is(err, ai.ErrRefused):

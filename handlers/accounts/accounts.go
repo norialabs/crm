@@ -402,8 +402,25 @@ func EditCompany(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form 
 			return company, err
 		}
 
-		return company, model.Update(ctx, &company, form.values())
+		values := form.values()
+		if valueOf(company.Website) != valueOf(form.Website) {
+			values["website_status"], values["website_checked_at"], values["website_checked_url"] = nil, nil, nil
+		}
+		if valueOf(company.Phone) != valueOf(form.Phone) {
+			values["phone_source_url"], values["phone_source_at"] = nil, nil
+		}
+		if valueOf(company.Email) != valueOf(form.Email) {
+			values["email_source_url"], values["email_source_at"] = nil, nil
+		}
+		return company, model.Update(ctx, &company, values)
 	})
+}
+
+func valueOf(text *string) string {
+	if text == nil {
+		return ""
+	}
+	return *text
 }
 
 func FindCompany(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Company, error) {

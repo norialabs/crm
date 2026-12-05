@@ -1,5 +1,5 @@
 import { Link, router, usePage } from '@inertiajs/react';
-import { Activity, Check, FileText, ListPlus, Send, Sparkles, Undo2, Wand2, X } from 'lucide-react';
+import { Activity, Check, FileText, ListPlus, RotateCcw, Send, Sparkles, Undo2, Wand2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Dialog, Field, Panel, Textarea, cx } from '@/components/ui';
 import { ago } from '@/lib/format';
@@ -90,12 +90,13 @@ export function AssistantPanel({
         );
 
     const add = (suggestion: AISuggestion) => {
-        createTask('/activities', entity, id, suggestion, tenant.user_id);
+        createTask('/timeline', entity, id, suggestion, tenant.user_id);
         setCreated((current) => [...current, suggestion.subject]);
     };
 
     return (
         <Panel
+            className="border-primary/20"
             title={
                 <span className="flex items-center gap-1.5">
                     <Sparkles className="size-3.5 text-primary" /> Assistant
@@ -472,22 +473,71 @@ export function ActionCard({ action, onChange }: { action: AgentAction; onChange
     );
 }
 
-function Answer({ text }: { text: string }) {
+function inlineAnswer(text: string): ReactNode[] {
     const parts: ReactNode[] = [];
-    const pattern = /\[([^\]]+)\]\((\/[^)\s]+)\)/g;
+    const pattern = /\[([^\]]+)\]\((\/[^)\s]+)\)|\*\*([^*]+)\*\*|`([^`]+)`/g;
     let last = 0;
     for (const match of text.matchAll(pattern)) {
-        parts.push(text.slice(last, match.index));
-        parts.push(
-            <Link key={match.index} href={match[2] ?? '#'} className="text-primary hover:underline">
-                {match[1]}
-            </Link>,
-        );
+        if ((match.index ?? 0) > last) parts.push(text.slice(last, match.index));
+        if (match[1] && match[2]) {
+            parts.push(
+                <Link key={match.index} href={match[2]} className="font-medium text-primary hover:underline">
+                    {match[1]}
+                </Link>,
+            );
+        } else if (match[3]) {
+            parts.push(
+                <strong key={match.index} className="font-semibold text-foreground">
+                    {match[3]}
+                </strong>,
+            );
+        } else if (match[4]) {
+            parts.push(
+                <code key={match.index} className="figure rounded-sm bg-secondary px-1 py-0.5 text-[12px]">
+                    {match[4]}
+                </code>,
+            );
+        }
         last = (match.index ?? 0) + match[0].length;
     }
-    parts.push(text.slice(last));
+    if (last < text.length) parts.push(text.slice(last));
+    return parts;
+}
 
-    return <p className="whitespace-pre-line">{parts}</p>;
+function Answer({ text }: { text: string }) {
+    const lines = text.split('\n');
+    const blocks: ReactNode[] = [];
+    let listItems: string[] = [];
+
+    const flushList = (keyPrefix: string) => {
+        if (listItems.length === 0) return;
+        blocks.push(
+            <ul key={keyPrefix} className="list-disc space-y-1 pl-4">
+                {listItems.map((item, i) => (
+                    <li key={i}>{inlineAnswer(item)}</li>
+                ))}
+            </ul>,
+        );
+        listItems = [];
+    };
+
+    lines.forEach((line, index) => {
+        const bullet = line.match(/^\s*[-*]\s+(.+)$/);
+        if (bullet?.[1]) {
+            listItems.push(bullet[1]);
+            return;
+        }
+        flushList(`list-${index}`);
+        if (!line.trim()) return;
+        blocks.push(
+            <p key={`p-${index}`} className="leading-relaxed">
+                {inlineAnswer(line)}
+            </p>,
+        );
+    });
+    flushList('list-end');
+
+    return <div className="space-y-2">{blocks}</div>;
 }
 
 function spoken(turn: Turn): string {
@@ -553,10 +603,26 @@ export function AskDrawer() {
     return (
         <Dialog open={open} onClose={() => setOpen(false)} title="Ask or tell the assistant">
             <div className="flex h-full flex-col gap-3">
+                {turns.length > 0 && (
+                    <div className="flex justify-end">
+                        <Button
+                            size="sm"
+                            tone="ghost"
+                            icon={<RotateCcw />}
+                            disabled={busy}
+                            onClick={() => {
+                                setTurns([]);
+                                setError(null);
+                            }}
+                        >
+                            New chat
+                        </Button>
+                    </div>
+                )}
                 <div className="flex-1 space-y-3 overflow-y-auto text-sm">
                     {turns.length === 0 && (
-                        <div className="space-y-2 text-muted-foreground">
-                            <p>Ask in plain words. For example:</p>
+                        <div className="space-y-2">
+                            <p className="text-xs font-medium text-muted-foreground">Ask in plain words</p>
                             {[
                                 'Which deals over 500k have gone quiet?',
                                 'What is overdue for me this week?',
@@ -565,10 +631,11 @@ export function AskDrawer() {
                                 <button
                                     key={example}
                                     type="button"
-                                    className="block text-left text-primary hover:underline"
+                                    className="flex w-full items-center gap-2 rounded-md border bg-background px-3 py-2 text-left text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-accent"
                                     onClick={() => setQuestion(example)}
                                 >
-                                    {example}
+                                    <Sparkles className="size-3.5 shrink-0 text-primary" />
+                                    <span>{example}</span>
                                 </button>
                             ))}
                         </div>
@@ -608,7 +675,16 @@ export function AskDrawer() {
                             )}
                         </div>
                     ))}
-                    {busy && <p className="text-xs text-muted-foreground">Looking through the CRM...</p>}
+                    {busy && (
+                        <div className="mr-8 flex items-center gap-2 rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground">
+                            <span className="inline-flex gap-1">
+                                <span className="size-1.5 animate-pulse rounded-full bg-primary" />
+                                <span className="size-1.5 animate-pulse rounded-full bg-primary [animation-delay:150ms]" />
+                                <span className="size-1.5 animate-pulse rounded-full bg-primary [animation-delay:300ms]" />
+                            </span>
+                            Looking through the CRM...
+                        </div>
+                    )}
                     {error && <p className="text-xs text-destructive">{error}</p>}
                     <div ref={end} />
                 </div>
@@ -640,15 +716,20 @@ export function AskDrawer() {
     );
 }
 
-export function AskButton() {
+export function AskButton({ compact }: { compact?: boolean }) {
     return (
         <button
             type="button"
+            title={compact ? 'Ask the assistant' : undefined}
+            aria-label={compact ? 'Ask the assistant' : undefined}
             onClick={() => window.dispatchEvent(new Event('open-ask'))}
-            className="flex h-9 w-full items-center gap-2 rounded-md border bg-background px-2.5 text-sm text-muted-foreground hover:text-foreground"
+            className={cx(
+                'flex h-9 w-full items-center rounded-md border bg-background text-sm text-muted-foreground transition-colors hover:border-ring/40 hover:text-foreground',
+                compact ? 'justify-center px-0' : 'gap-2 px-2.5',
+            )}
         >
-            <Sparkles className="size-4 text-primary" />
-            <span className="flex-1 text-left">Ask</span>
+            <Sparkles className="size-4 shrink-0 text-primary" />
+            {!compact && <span className="flex-1 text-left">Ask</span>}
         </button>
     );
 }

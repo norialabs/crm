@@ -926,6 +926,8 @@ export function Dialog({
     title,
     children,
     confirmation,
+    centered,
+    hideHeader,
     wide,
 }: {
     open: boolean;
@@ -933,10 +935,12 @@ export function Dialog({
     title: string;
     children: ReactNode;
     confirmation?: boolean;
+    centered?: boolean;
+    hideHeader?: boolean;
     wide?: boolean;
 }) {
     const ref = useRef<HTMLDialogElement>(null);
-    const side = !confirmation;
+    const side = !confirmation && !centered;
 
     useEffect(() => {
         const dialog = ref.current;
@@ -955,23 +959,28 @@ export function Dialog({
     return (
         <dialog
             ref={ref}
+            aria-label={hideHeader ? title : undefined}
             onClose={onClose}
             className={cx(
-                'm-0 max-h-dvh bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/20',
+                'm-0 max-h-dvh bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/25',
                 side
                     ? cx('ml-auto h-dvh w-full animate-slide-in border-l', wide ? 'max-w-3xl' : 'max-w-xl')
-                    : 'mx-auto mt-[8vh] w-[calc(100%-2rem)] max-w-lg animate-settle rounded-lg border',
+                    : centered
+                      ? 'mx-auto mt-[10vh] w-[calc(100%-2rem)] max-w-xl animate-settle overflow-hidden rounded-lg border'
+                      : 'mx-auto mt-[8vh] w-[calc(100%-2rem)] max-w-lg animate-settle rounded-lg border',
             )}
         >
             {open && (
                 <div className={cx('flex flex-col', side && 'h-full')}>
-                    <header className="flex h-12 shrink-0 items-center justify-between border-b px-4">
-                        <h2 className="text-sm font-semibold">{title}</h2>
-                        <Button size="sm" tone="ghost" onClick={onClose} aria-label="Close">
-                            <X className="size-4" />
-                        </Button>
-                    </header>
-                    <div className={cx('p-4', side && 'flex-1 overflow-y-auto')}>{children}</div>
+                    {!hideHeader && (
+                        <header className="flex h-12 shrink-0 items-center justify-between border-b px-4">
+                            <h2 className="text-sm font-semibold">{title}</h2>
+                            <Button size="sm" tone="ghost" onClick={onClose} aria-label="Close">
+                                <X className="size-4" />
+                            </Button>
+                        </header>
+                    )}
+                    <div className={cx(hideHeader ? '' : 'p-4', side && 'flex-1 overflow-y-auto')}>{children}</div>
                 </div>
             )}
         </dialog>
@@ -1456,17 +1465,20 @@ export function Td({
     className,
     lead,
     empty,
+    label,
 }: {
     children?: ReactNode;
     align?: 'left' | 'right';
     className?: string;
     lead?: boolean;
     empty?: boolean;
+    label?: string;
 }) {
     return (
         <td
             data-lead={lead || undefined}
             data-empty={empty || undefined}
+            data-label={label || undefined}
             className={cx('h-11 border-b border-rule px-4', align === 'right' && 'text-right', className)}
         >
             {children}

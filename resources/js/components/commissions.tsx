@@ -100,7 +100,7 @@ export function CommissionLedger({
                                     </span>
                                 </Td>
                                 {showPartner && (
-                                    <Td>
+                                    <Td label="Partner" empty={!commission.partner}>
                                         {commission.partner && (
                                             <Link
                                                 href={`/partners/${commission.partner.id}`}
@@ -111,7 +111,7 @@ export function CommissionLedger({
                                         )}
                                     </Td>
                                 )}
-                                <Td>
+                                <Td label="Status">
                                     <Badge
                                         tone={
                                             commission.status === 'paid'
@@ -126,10 +126,10 @@ export function CommissionLedger({
                                         {commission.status}
                                     </Badge>
                                 </Td>
-                                <Td align="right" className="figure text-muted-foreground">
+                                <Td label="Rate" align="right" className="figure text-muted-foreground">
                                     {percent(commission.rate_bps)}
                                 </Td>
-                                <Td align="right" className="figure">
+                                <Td label="Amount" align="right" className="figure">
                                     {money(commission.amount_minor, commission.currency)}
                                 </Td>
                                 <ActionsTd>

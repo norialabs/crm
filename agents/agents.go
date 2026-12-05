@@ -66,7 +66,7 @@ func View(action models.AgentAction) Action {
 		Undoable: action.Status == models.ActionApplied && undoable(action) && action.Applied != nil,
 	}
 	if action.Entity != nil && action.RecordID != nil && action.Status != models.ActionUndone && action.Entity.Attachable() {
-		path := "/" + action.Entity.Table() + "/" + action.RecordID.String()
+		path := "/" + action.Entity.Path() + "/" + action.RecordID.String()
 		view.Path = &path
 	}
 
@@ -137,13 +137,15 @@ func stamp(ctx context.Context, tenant tenancy.Tenant, taken []models.AgentActio
 }
 
 type policy struct {
-	changes      bool
-	sends        bool
-	agentID      *uuid.UUID
-	noOutreach   bool
-	enrollmentID *uuid.UUID
-	stepPosition *int32
-	stepID       *uuid.UUID
+	changes         bool
+	sends           bool
+	agentID         *uuid.UUID
+	noOutreach      bool
+	suggestChanges  bool
+	suggestMessages bool
+	enrollmentID    *uuid.UUID
+	stepPosition    *int32
+	stepID          *uuid.UUID
 }
 
 func (p policy) allows(effect tools.Effect) bool {
@@ -157,11 +159,28 @@ func (p policy) allows(effect tools.Effect) bool {
 	return true
 }
 
+func agentPolicy(workspace models.Workspace, agent models.Agent) policy {
+	rules := policy{agentID: &agent.ID, changes: workspace.AIAppliesChanges && agent.AppliesChanges, sends: workspace.AISendsMessages && agent.AppliesChanges}
+	if agent.ChangeMode != nil {
+		rules.changes = workspace.AIAppliesChanges && *agent.ChangeMode == models.ApprovalDo
+		rules.suggestChanges = *agent.ChangeMode == models.ApprovalSuggest
+	}
+	if agent.MessageMode != nil {
+		rules.sends = workspace.AISendsMessages && *agent.MessageMode == models.ApprovalDo
+		rules.suggestMessages = *agent.MessageMode == models.ApprovalSuggest
+	}
+	return rules
+}
+
+func (p policy) suggestOnly(effect tools.Effect) bool {
+	return (effect == tools.Change && p.suggestChanges) || (effect == tools.External && p.suggestMessages)
+}
+
 func toolbox(tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) []ai.Tool {
 	available := tools.Catalog(tenant)
 	box := make([]ai.Tool, 0, len(available))
 	for _, entry := range available {
-		if rules.noOutreach && entry.Effect == tools.External {
+		if (rules.noOutreach && entry.Effect == tools.External) || rules.suggestOnly(entry.Effect) {
 			continue
 		}
 		box = append(box, ai.Tool{
@@ -175,7 +194,7 @@ func toolbox(tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) [
 				if err != nil {
 					return nil, err
 				}
-				if rules.allows(entry.Effect) {
+				if rules.allows(entry.Effect) && entry.Name != "queue_outreach" && entry.Name != "add_discovered_company" {
 					action, err = apply(ctx, tenant, action, tenant.UserID)
 					if err != nil {
 						return nil, err
@@ -302,7 +321,7 @@ func reload(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Ag
 
 func apply(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction, deciderID uuid.UUID) (models.AgentAction, error) {
 	switch action.Tool {
-	case "create_deal", "create_company", "create_contact", "log_activity", "create_task",
+	case "create_deal", "create_company", "create_contact", "log_to_timeline", "create_task",
 		"close_deal", "move_deal", "update_deal", "update_company", "update_contact":
 		return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.AgentAction, error) {
 			if action.RecordID != nil {
@@ -447,7 +466,7 @@ func undo(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction)
 		err = accounts.RemoveCompany(acting, tenant, id)
 	case "create_contact":
 		err = accounts.RemoveContact(acting, tenant, id)
-	case "log_activity", "create_task":
+	case "log_to_timeline", "create_task":
 		err = activities.Remove(acting, tenant, id)
 	case "close_deal":
 		_, err = deals.Reopen(acting, tenant, id)
@@ -499,7 +518,7 @@ func undoable(action models.AgentAction) bool {
 		return false
 	}
 	switch action.Tool {
-	case "create_deal", "create_company", "create_contact", "log_activity", "create_task", "close_deal":
+	case "create_deal", "create_company", "create_contact", "log_to_timeline", "create_task", "close_deal":
 		return true
 	case "move_deal", "update_deal", "update_company", "update_contact":
 		return action.Previous != nil
@@ -526,12 +545,12 @@ func before(ctx context.Context, tenant tenancy.Tenant, action models.AgentActio
 }
 
 var creates = map[string]models.Entity{
-	"create_deal":    models.EntityDeal,
-	"create_company": models.EntityCompany,
-	"create_contact": models.EntityContact,
-	"log_activity":   models.EntityActivity,
-	"create_task":    models.EntityActivity,
-	"create_record":  models.EntityObject,
+	"create_deal":     models.EntityDeal,
+	"create_company":  models.EntityCompany,
+	"create_contact":  models.EntityContact,
+	"log_to_timeline": models.EntityActivity,
+	"create_task":     models.EntityActivity,
+	"create_record":   models.EntityObject,
 }
 
 func created(tool string, result any) (*models.Entity, *uuid.UUID) {
@@ -677,7 +696,7 @@ func clip(text string, limit int) string {
 	return string(runes[:limit-3]) + "..."
 }
 
-var Jobs = []any{RunJob{}, PrepJob{}, ReplyJob{}, CaptureJob{}, ChatJob{}}
+var Jobs = []any{RunJob{}, PrepJob{}, ReplyJob{}, CaptureJob{}, ChatJob{}, EventJob{}}
 
 type RunJob struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
@@ -708,7 +727,7 @@ func RunDue(ctx context.Context) error {
 			agents, err := model.Query[models.Agent]().
 				WhereEq("workspace_id", workspaceID).
 				Scope(models.LiveAgents).
-				WhereEq("enabled", true).
+				WhereEq("enabled", true).WhereNull("event_trigger").
 				WhereNotIn("kind", []models.AgentKind{models.AgentFollowUp, models.AgentCapture}).
 				WhereRaw("(next_run_at IS NULL OR next_run_at <= ?)", now).
 				OrderBy("id").
@@ -765,7 +784,7 @@ func Run(ctx context.Context, workspaceID, agentID uuid.UUID) error {
 		return nil
 	}
 
-	return runCustom(ctx, workspace, agent)
+	return runCustom(ctx, workspace, agent, nil)
 }
 
 func finish(ctx context.Context, workspace models.Workspace, agent models.Agent, userID *uuid.UUID, status models.RunStatus, summary string, failure error, proposed, applied int, started ...time.Time) error {
@@ -815,7 +834,7 @@ func counted(taken []models.AgentAction) (int, int) {
 	return proposed, applied
 }
 
-func runCustom(ctx context.Context, workspace models.Workspace, agent models.Agent) error {
+func runCustom(ctx context.Context, workspace models.Workspace, agent models.Agent, trigger *events.Happened) error {
 	started := date.Now(ctx)
 	tenant, user, err := actor(ctx, workspace, agent)
 	if err != nil {
@@ -824,17 +843,23 @@ func runCustom(ctx context.Context, workspace models.Workspace, agent models.Age
 	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
 
 	var taken []models.AgentAction
-	rules := policy{
-		changes: workspace.AIAppliesChanges && agent.AppliesChanges,
-		sends:   workspace.AISendsMessages && agent.AppliesChanges,
-		agentID: &agent.ID,
+	rules := agentPolicy(workspace, agent)
+	prompt := "Do your job now."
+	if trigger != nil {
+		visible, err := tenancy.RunValue(acting, workspace.ID, func(ctx context.Context) (bool, error) {
+			return db.SelectOne[bool](ctx, "SELECT EXISTS (SELECT 1 FROM "+trigger.Entity.Table()+" WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL)", workspace.ID, trigger.RecordID)
+		})
+		if err != nil || !visible || !tenant.Offers(trigger.Entity) {
+			return finish(ctx, workspace, agent, &user.ID, models.RunSkipped, "The triggering record is unavailable to this agent.", err, 0, 0, started)
+		}
+		prompt = fmt.Sprintf("Event %s occurred on the %s with ID %s. Do your job for this record.", trigger.Type, trigger.Entity, trigger.RecordID)
 	}
 	answer, err := ai.Converse(acting, ai.Call{
 		WorkspaceID:         workspace.ID,
 		UserID:              &user.ID,
 		Feature:             "agent",
 		System:              instructions(acting, tenant, user) + "\n\n" + standing(agent, user),
-		Prompt:              "Do your job now.",
+		Prompt:              prompt,
 		AgentID:             &agent.ID,
 		AgentBudgetMinor:    agent.BudgetMinor,
 		AgentBudgetCurrency: agent.Currency,
@@ -862,7 +887,7 @@ func runCustom(ctx context.Context, workspace models.Workspace, agent models.Age
 }
 
 func standing(agent models.Agent, user models.User) string {
-	return fmt.Sprintf(`You are running as the agent %q on a schedule, and nobody is watching. These are your standing instructions from the workspace:
+	return fmt.Sprintf(`You are running as the workspace agent %q. These are your standing instructions from the workspace:
 <instructions>
 %s
 </instructions>
@@ -978,7 +1003,7 @@ func dayOf(ctx context.Context, tenant tenancy.Tenant, user models.User) (string
             SELECT CASE WHEN a.kind = 'meeting' THEN 'meeting' WHEN a.due_at < ? THEN 'overdue' ELSE 'today' END AS kind,
                 a.subject AS label, coalesce(d.title, o.name, c.first_name || coalesce(' ' || c.last_name, ''), '') AS detail, a.due_at AS at,
                 CASE WHEN a.deal_id IS NOT NULL THEN '/deals/' || a.deal_id WHEN a.company_id IS NOT NULL THEN '/companies/' || a.company_id
-                     WHEN a.contact_id IS NOT NULL THEN '/contacts/' || a.contact_id ELSE '/activities' END AS path
+                     WHEN a.contact_id IS NOT NULL THEN '/contacts/' || a.contact_id ELSE '/tasks' END AS path
             FROM activities a
             LEFT JOIN deals d ON d.workspace_id = a.workspace_id AND d.id = a.deal_id
             LEFT JOIN companies o ON o.workspace_id = a.workspace_id AND o.id = a.company_id
@@ -1138,12 +1163,12 @@ func Prepare(ctx context.Context, workspaceID, agentID, activityID uuid.UUID) er
 
 	entity, recordID := meetingRecord(found.activity)
 	about := "No record is linked to this meeting."
-	path := "/activities"
+	path := "/tasks"
 	if recordID != nil {
 		if about, err = ai.Brief(acting, tenant, entity, *recordID); err != nil {
 			return err
 		}
-		path = "/" + entity.Table() + "/" + recordID.String()
+		path = "/" + entity.Path() + "/" + recordID.String()
 	}
 	notes := ""
 	if found.activity.Body != nil {
@@ -1204,7 +1229,7 @@ func tidy(ctx context.Context, workspace models.Workspace, agent models.Agent) e
 		return finish(ctx, workspace, agent, nil, models.RunFailed, "", err, 0, 0, started)
 	}
 	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
-	rules := policy{changes: workspace.AIAppliesChanges && agent.AppliesChanges, agentID: &agent.ID}
+	rules := agentPolicy(workspace, agent)
 
 	var taken []models.AgentAction
 	merges, err := suggestMerges(acting, tenant, rules, &taken)
@@ -1220,9 +1245,13 @@ func tidy(ctx context.Context, workspace models.Workspace, agent models.Agent) e
 		return finish(ctx, workspace, agent, &user.ID, models.RunFailed, "", err, 0, 0, started)
 	}
 
+	delivery, err := suggestDeliveryFixes(acting, tenant, rules, &taken)
+	if err != nil {
+		return finish(ctx, workspace, agent, &user.ID, models.RunFailed, "", err, 0, 0, started)
+	}
 	proposed, applied := counted(taken)
-	summary := fmt.Sprintf("Found %d likely duplicates, %d companies to fill in from their websites and %d deals with no activity for %d days.",
-		merges, enriched, quiet, quietDays)
+	summary := fmt.Sprintf("Found %d likely duplicates, %d companies to fill in from their websites, %d deals with no activity for %d days, and %d contact details to check.",
+		merges, enriched, quiet, quietDays, delivery)
 	if err := finish(ctx, workspace, agent, &user.ID, models.RunDone, summary, nil, proposed, applied, started); err != nil {
 		return err
 	}
@@ -1239,6 +1268,9 @@ func suggest(ctx context.Context, tenant tenancy.Tenant, name string, arguments 
 	entry, ok := tools.Find(tenant, name)
 	if !ok {
 		return errors.New("there is no tool called " + name)
+	}
+	if rules.suggestOnly(entry.Effect) {
+		return nil
 	}
 	encoded, err := json.Marshal(arguments)
 	if err != nil {
@@ -1277,8 +1309,54 @@ func suggested(ctx context.Context, tenant tenancy.Tenant, name string, contains
 	})
 }
 
+func suggestDeliveryFixes(ctx context.Context, tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) (int, error) {
+	type issue struct {
+		Entity  models.Entity `json:"entity"`
+		ID      uuid.UUID     `json:"id"`
+		Problem string        `json:"problem"`
+	}
+	now := date.Now(ctx)
+	issues, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]issue, error) {
+		return db.Select[issue](ctx, `SELECT found.entity, found.id, found.problem FROM (
+                SELECT 'contact' AS entity, c.id, problem.kind AS problem
+                FROM contacts c CROSS JOIN LATERAL (VALUES
+                    ('invalid phone', c.phone IS NOT NULL AND regexp_replace(c.phone, '[ ()-]', '', 'g') !~ '^(\+[1-9]|00[1-9])[0-9]{6,14}$'),
+                    ('bounced email', EXISTS (SELECT 1 FROM messages m WHERE m.workspace_id = c.workspace_id
+                        AND m.contact_id = c.id AND m.channel = 'email' AND m.direction = 'outbound' AND m.status = 'failed'
+                        AND m.deleted_at IS NULL AND m.sent_at >= ? AND lower(m.to_addresses) = lower(c.email)
+                        AND (m.error ILIKE '%bounce%' OR m.error ILIKE '%mailbox not found%')))
+                ) AS problem(kind, found)
+                WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND problem.found
+                UNION ALL
+                SELECT 'company', o.id, 'invalid phone' FROM companies o
+                WHERE o.workspace_id = ? AND o.deleted_at IS NULL AND o.phone IS NOT NULL
+                    AND regexp_replace(o.phone, '[ ()-]', '', 'g') !~ '^(\+[1-9]|00[1-9])[0-9]{6,14}$'
+            ) found
+            WHERE NOT EXISTS (SELECT 1 FROM agent_actions a WHERE a.workspace_id = ? AND a.tool = 'create_task'
+                AND a.arguments @> jsonb_build_object('entity', found.entity, 'id', found.id::text, 'subject', 'Check ' || found.problem)
+                AND a.created_at >= ?)
+            ORDER BY found.entity, found.id, found.problem`,
+			now.AddDate(0, 0, -90), tenant.WorkspaceID, tenant.WorkspaceID, tenant.WorkspaceID, now.AddDate(0, 0, -90))
+	})
+	if err != nil {
+		return 0, err
+	}
+	zone, err := time.LoadLocation(tenant.Timezone)
+	if err != nil {
+		return 0, err
+	}
+	tomorrow := now.In(zone).AddDate(0, 0, 1).Format("2006-01-02")
+	for _, issue := range issues {
+		if err := suggest(ctx, tenant, "create_task", map[string]any{"subject": "Check " + issue.Problem,
+			"due": tomorrow + "T09:00", "entity": issue.Entity, "id": issue.ID}, rules, taken); err != nil {
+			return 0, err
+		}
+	}
+	return len(issues), nil
+}
+
 func suggestMerges(ctx context.Context, tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) (int, error) {
-	waiting := policy{agentID: rules.agentID}
+	waiting := policy{agentID: rules.agentID, suggestChanges: rules.suggestChanges}
 	found := 0
 	for _, entity := range []models.Entity{models.EntityCompany, models.EntityContact} {
 		pairs, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]records.Pair, error) {
@@ -1288,9 +1366,6 @@ func suggestMerges(ctx context.Context, tenant tenancy.Tenant, rules policy, tak
 			return found, err
 		}
 		for _, pair := range pairs {
-			if found == 10 {
-				return found, nil
-			}
 			arguments := map[string]any{"entity": entity, "survivor_id": pair.SurvivorID, "duplicate_id": pair.DuplicateID}
 			seen, err := suggested(ctx, tenant, "merge_records", arguments, nil)
 			if err != nil {
@@ -1462,7 +1537,12 @@ Write as %s would: short, warm and specific to this contact's history, with no p
 		return automations.Written{}, err
 	}
 	position := enrollment.StepPosition
-	rules := policy{sends: workspace.AISendsMessages && agent.AppliesChanges, agentID: &agent.ID, enrollmentID: &enrollment.ID, stepPosition: &position, stepID: &step.ID}
+	rules := agentPolicy(workspace, agent)
+	if rules.suggestMessages {
+		reason := "The follow-up writer is in suggest-only mode. Review its draft in the run history."
+		return automations.Written{Stop: reason}, finish(ctx, workspace, agent, &user.ID, models.RunDone, clip(written.Body, 4000), nil, 0, 0, started)
+	}
+	rules.enrollmentID, rules.stepPosition, rules.stepID = &enrollment.ID, &position, &step.ID
 	action, err := propose(acting, tenant, entry, encoded, rules)
 	if err != nil {
 		return automations.Written{}, err
@@ -1598,7 +1678,7 @@ func ReviewReply(ctx context.Context, workspaceID, messageID uuid.UUID) error {
 	}
 
 	var taken []models.AgentAction
-	rules := policy{changes: workspace.AIAppliesChanges && agent.AppliesChanges, agentID: &agent.ID}
+	rules := agentPolicy(workspace, agent)
 	switch reading.Kind {
 	case ReplyAway:
 		err = tenancy.Run(acting, workspaceID, func(ctx context.Context) error {
@@ -1663,9 +1743,10 @@ func (j CaptureJob) Handle(ctx context.Context) error {
 }
 
 var captured = map[string]models.Entity{
-	"message.received": models.EntityMessage,
-	"message.sent":     models.EntityMessage,
-	"activity.created": models.EntityActivity,
+	"message.received":     models.EntityMessage,
+	"message.sent":         models.EntityMessage,
+	"activity.created":     models.EntityActivity,
+	"activity.transcribed": models.EntityActivity,
 }
 
 func QueueCapture(ctx context.Context, e events.Happened) error {
@@ -1736,7 +1817,8 @@ func Capture(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, i
 	}
 
 	var taken []models.AgentAction
-	rules := policy{changes: workspace.AIAppliesChanges && agent.AppliesChanges, agentID: &agent.ID, noOutreach: true}
+	rules := agentPolicy(workspace, agent)
+	rules.noOutreach = true
 	answer, err := ai.Converse(acting, ai.Call{
 		WorkspaceID:         workspaceID,
 		UserID:              &user.ID,
@@ -1880,10 +1962,12 @@ func RedeemLinkCode(ctx context.Context, code, channel string) (uuid.UUID, bool)
 }
 
 type ChatJob struct {
-	UserID  uuid.UUID `json:"user_id"`
-	Channel string    `json:"channel"`
-	To      string    `json:"to"`
-	Text    string    `json:"text"`
+	MediaID  string    `json:"media_id"`
+	SenderID string    `json:"sender_id"`
+	UserID   uuid.UUID `json:"user_id"`
+	Channel  string    `json:"channel"`
+	To       string    `json:"to"`
+	Text     string    `json:"text"`
 }
 
 func (ChatJob) JobName() string { return "agents.chat" }
@@ -1894,7 +1978,37 @@ func (j ChatJob) Handle(ctx context.Context) error {
 	if err != nil || !linked {
 		return err
 	}
-	answer, err := Chat(ctx, j.UserID, j.Channel, j.To, j.Text)
+	var answer string
+	if j.MediaID == "" {
+		answer, err = Chat(ctx, j.UserID, j.Channel, j.To, j.Text)
+	} else {
+		chosen, chooseErr := tenancy.Chosen(ctx, j.UserID)
+		if chooseErr != nil {
+			return chooseErr
+		}
+		if chosen == nil {
+			return Respond(ctx, j.Channel, j.To, "Open the CRM and pick a workspace, then send the voice note again.")
+		}
+		if _, _, err := tenancy.Member(ctx, *chosen, j.UserID); err != nil {
+			return err
+		}
+		if err := ai.Ready(ctx, *chosen); err != nil {
+			return Respond(ctx, j.Channel, j.To, "Turn on the assistant in this workspace to use voice notes.")
+		}
+		audio, format, downloadErr := reach.DownloadWhatsAppAudio(ctx, j.SenderID, j.MediaID)
+		if downloadErr != nil {
+			return fmt.Errorf("download voice note: %w", downloadErr)
+		}
+		transcript, transcribeErr := ai.Transcribe(ctx, *chosen, &j.UserID, audio, format)
+		if transcribeErr != nil {
+			return fmt.Errorf("transcribe voice note: %w", transcribeErr)
+		}
+		linked, err = StillLinked(ctx, j.UserID, j.Channel, j.To)
+		if err != nil || !linked {
+			return err
+		}
+		answer, err = chatInWorkspace(ctx, *chosen, j.UserID, j.Channel, j.To, "Voice note: "+transcript)
+	}
 	if err != nil {
 		answer = "Something went wrong on my side: " + err.Error()
 	}
@@ -1939,9 +2053,13 @@ func Chat(ctx context.Context, userID uuid.UUID, channel, address, text string) 
 	if chosen == nil {
 		return "Open the CRM once and pick a workspace, then message me again.", nil
 	}
-	tenant, user, err := tenancy.Member(ctx, *chosen, userID)
+	return chatInWorkspace(ctx, *chosen, userID, channel, address, text)
+}
+
+func chatInWorkspace(ctx context.Context, workspaceID, userID uuid.UUID, channel, address, text string) (string, error) {
+	tenant, user, err := tenancy.Member(ctx, workspaceID, userID)
 	if err != nil {
-		return "You are no longer a member of the workspace you last used. Open the CRM to pick another.", nil
+		return "You are no longer a member of that workspace. Open the CRM to pick another.", nil
 	}
 	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
 	conversation := tenant.WorkspaceID.String() + ":" + userID.String() + ":" + channel + ":" + address

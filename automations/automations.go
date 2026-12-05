@@ -99,6 +99,13 @@ func (j RunAutomation) Handle(ctx context.Context) error {
 		return j.record(ctx, automation, "failed", err.Error())
 	}
 
+	if strings.HasPrefix(automation.Trigger, "call.") {
+		for _, change := range j.Changes {
+			if change.After != nil {
+				subject.Fields[change.Field] = *change.After
+			}
+		}
+	}
 	if passed, why := Matches(subject, j.Changes, automation.Conditions); !passed {
 		return j.record(ctx, automation, "skipped", why)
 	}

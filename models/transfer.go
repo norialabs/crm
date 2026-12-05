@@ -14,12 +14,13 @@ const (
 	TransferProducts    TransferKind = "products"
 	TransferDeals       TransferKind = "deals"
 	TransferActivities  TransferKind = "activities"
+	TransferObjects     TransferKind = "objects"
 	TransferCommissions TransferKind = "commissions"
 )
 
 var TransferKinds = []TransferKind{
 	TransferCompanies, TransferContacts, TransferPartners, TransferProducts,
-	TransferDeals, TransferActivities, TransferCommissions,
+	TransferDeals, TransferActivities, TransferObjects, TransferCommissions,
 }
 
 func (kind TransferKind) Importable() bool {
@@ -27,7 +28,22 @@ func (kind TransferKind) Importable() bool {
 }
 
 func (kind TransferKind) Label() string {
+	switch kind {
+	case TransferActivities:
+		return "timeline"
+	case TransferObjects:
+		return "records"
+	}
 	return string(kind)
+}
+
+func TransferKindLabelled(label string) (TransferKind, bool) {
+	for _, kind := range TransferKinds {
+		if kind.Label() == label {
+			return kind, true
+		}
+	}
+	return "", false
 }
 
 type Import struct {

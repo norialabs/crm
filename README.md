@@ -14,8 +14,9 @@ You need Go 1.27 (latest patch), Node 26, Postgres 18 or later, and the Laravel 
 `curl -fsSL https://laravel.com/install.sh | sh`. The Composer-installed `laravel` command has the
 same name, so put `~/.laravel/bin` first on your `PATH` or call it by its full path.
 
-1. Copy `.env.example` to `.env`, set `DATABASE_URL`, and run `laravel key:generate`. The database
-   role needs `CREATEDB`, because the test suite makes its own copies.
+1. Copy `.env.example` to `.env`, set `DATABASE_URL` and `REDIS_URL`, and run `laravel key:generate`.
+   The database role needs `CREATEDB`, because the test suite makes its own copies. The cache and
+   its locks live in the Redis database `REDIS_DB`; `laravel cache:clear` empties that whole database.
 2. `npm install`, then `laravel migrate`.
 3. `laravel dev` starts the server on `:8600`, a queue worker and Vite.
 
@@ -72,6 +73,43 @@ approved template, because Meta only lets a business write first with one: set i
 parameters in this order: the workspace and title, the details, and the link. Until it is set, the
 WhatsApp switch stays off.
 
+## AI providers
+
+AI runs through OpenRouter by default, which reaches every offered model with one key. A workspace
+can instead connect to Anthropic or OpenAI directly, through their official Go SDKs. Server keys go
+in `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`; each `*_BASE_URL` defaults to the
+provider's own address. A workspace can also save its own key for any of the three in Settings; it
+is stored encrypted and used instead of the server's. Search by meaning uses OpenRouter embeddings
+when a key is available and falls back to matching words. Transcription and scanned pages use the
+workspace's provider when it can read them, and OpenRouter otherwise.
+Direct model selection and budget estimates use the published standard token rates from
+[Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) and
+[OpenAI](https://developers.openai.com/api/docs/pricing). Update the native catalog when model
+availability or standard prices change.
+
+## Outreach and inbound calls
+
+Outreach turns a reviewed opener into a phone link, tracks replies and opt-outs, and can queue the
+open tasks of any import, keeping their due dates. Follow-up and close delays, whether an unanswered
+outreach loses its deal, and the replies that count as an opt-out are workspace settings in
+Outreach.
+
+Set `GOOGLE_MAPS_API_KEY` to enable Google Places search, with an optional monthly request cap per
+workspace. The public directory search and scheduled searches use OpenStreetMap: the keyword matches
+business names and categories, businesses without a website are kept, and results wait in
+Discovered with their source link until someone adds or dismisses them. A scheduled search can keep
+only businesses without a website or with a broken one, add them automatically, and queue a drafted
+opener for review. Archive and site checks show where and when a detail was found.
+
+### Inbound calls
+
+No phone provider is chosen yet, so calls are not visible anywhere in the app. The provider-neutral
+logic lives in `calls/`: `calls.Record` logs a call once per provider call id, matches or creates the
+caller, emits `call.ended` and `call.missed`, opens a callback task and queues the WhatsApp
+follow-up; `calls.SaveRecording` stores a recording and queues its transcription. Per-workspace
+behavior lives in `call_settings`. Plugging in a provider means adding its signed webhook, mapping
+its payload to `calls.Call`, and adding the settings screen.
+
 ## Checks
 
 Everything runs locally before a push:
@@ -94,7 +132,8 @@ Live at `https://crm.noria.co.ke` on `norialabs-vm1`. `~/docker/crm` holds:
   where `rebuild-db` keeps each data dump.
 - `.env`: `CRM_IMAGE`, the image that is deployed, then the settings in `.env.example`'s groups.
   `DATABASE_URL` connects as `crm_svc`, the runtime role, which is not a superuser and cannot bypass
-  row level security.
+  row level security. `REDIS_URL` points at the shared `redis` container with its password, and
+  `REDIS_DB=4` is the CRM's one Redis database.
 - `.env.migrate`: only `DATABASE_URL`, as `crm_ops`, which owns `crm_core`. Only the `migrate`
   service reads it; default privileges give `crm_svc` read and write on every table `crm_ops`
   creates. Passwords come from `openssl rand -base64 24 | tr '+/' '-_' | tr -d '='`.

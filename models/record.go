@@ -66,6 +66,16 @@ func (e Entity) Table() string {
 	return string(e) + "s"
 }
 
+func (e Entity) Path() string {
+	switch e {
+	case EntityObject:
+		return "records"
+	case EntityActivity:
+		return "tasks"
+	}
+	return e.Table()
+}
+
 type RecordLink struct {
 	DealID    *uuid.UUID `json:"deal_id"`
 	CompanyID *uuid.UUID `json:"company_id"`
@@ -395,25 +405,49 @@ const (
 
 var Cadences = []Cadence{CadenceHourly, CadenceDaily, CadenceWeekdays, CadenceWeekly}
 
+type ApprovalMode string
+
+const (
+	ApprovalSuggest ApprovalMode = "suggest"
+	ApprovalAsk     ApprovalMode = "ask"
+	ApprovalDo      ApprovalMode = "do"
+)
+
+var ApprovalModes = []ApprovalMode{ApprovalSuggest, ApprovalAsk, ApprovalDo}
+
+var AgentEventTriggers = []string{
+	"deal.created", "deal.updated", "deal.stage_changed", "deal.won", "deal.lost", "deal.reopened", "deal.reassigned", "deal.rotting",
+	"company.created", "company.updated", "company.merged",
+	"contact.created", "contact.updated", "contact.merged", "contact.consent_changed",
+	"partner.created", "partner.updated", "partner.registration_submitted",
+	"activity.created", "activity.completed", "activity.overdue", "activity.transcribed", "call.ended", "call.missed",
+	"quote.sent", "quote.accepted", "quote.declined",
+	"message.received", "message.sent", "message.triaged",
+	"object.created", "object.updated",
+}
+
 type Agent struct {
-	ID             uuid.UUID  `json:"id"`
-	WorkspaceID    uuid.UUID  `json:"workspace_id"`
-	Kind           AgentKind  `json:"kind"`
-	Name           string     `json:"name"`
-	Instructions   string     `json:"instructions" db:",default"`
-	OwnerID        *uuid.UUID `json:"owner_id"`
-	Cadence        Cadence    `json:"cadence"`
-	RunHour        int16      `json:"run_hour" db:",default"`
-	RunWeekday     *int16     `json:"run_weekday"`
-	AppliesChanges bool       `json:"applies_changes" db:",default"`
-	Enabled        bool       `json:"enabled" db:",default"`
-	BudgetMinor    *int64     `json:"budget_minor"`
-	Currency       string     `json:"currency" db:",default"`
-	NextRunAt      *time.Time `json:"next_run_at"`
-	LastRunAt      *time.Time `json:"last_run_at"`
-	DeletedAt      *time.Time `json:"deleted_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ChangeMode     *ApprovalMode `json:"change_mode"`
+	MessageMode    *ApprovalMode `json:"message_mode"`
+	EventTrigger   *string       `json:"event_trigger"`
+	ID             uuid.UUID     `json:"id"`
+	WorkspaceID    uuid.UUID     `json:"workspace_id"`
+	Kind           AgentKind     `json:"kind"`
+	Name           string        `json:"name"`
+	Instructions   string        `json:"instructions" db:",default"`
+	OwnerID        *uuid.UUID    `json:"owner_id"`
+	Cadence        Cadence       `json:"cadence"`
+	RunHour        int16         `json:"run_hour" db:",default"`
+	RunWeekday     *int16        `json:"run_weekday"`
+	AppliesChanges bool          `json:"applies_changes" db:",default"`
+	Enabled        bool          `json:"enabled" db:",default"`
+	BudgetMinor    *int64        `json:"budget_minor"`
+	Currency       string        `json:"currency" db:",default"`
+	NextRunAt      *time.Time    `json:"next_run_at"`
+	LastRunAt      *time.Time    `json:"last_run_at"`
+	DeletedAt      *time.Time    `json:"deleted_at"`
+	CreatedAt      time.Time     `json:"created_at"`
+	UpdatedAt      time.Time     `json:"updated_at"`
 
 	Owner *User `json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`
 }
@@ -505,6 +539,7 @@ type Object struct {
 	ContactID    *uuid.UUID `json:"contact_id"`
 	DealID       *uuid.UUID `json:"deal_id"`
 	Notes        *string    `json:"notes"`
+	ImportID     *uuid.UUID `json:"import_id"`
 	DeletedAt    *time.Time `json:"deleted_at"`
 	CreatedAt    time.Time  `json:"created_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
@@ -626,18 +661,22 @@ type FormSubmission struct {
 }
 
 type KnowledgeSource struct {
-	ID          uuid.UUID  `json:"id"`
-	WorkspaceID uuid.UUID  `json:"workspace_id"`
-	Title       string     `json:"title"`
-	Kind        string     `json:"kind"`
-	URL         *string    `json:"url" db:"url"`
-	Status      string     `json:"status" db:",default"`
-	Error       *string    `json:"error"`
-	Chunks      int32      `json:"chunks" db:",default"`
-	CreatorID   uuid.UUID  `json:"creator_id"`
-	DeletedAt   *time.Time `json:"deleted_at"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	ID            uuid.UUID  `json:"id"`
+	WorkspaceID   uuid.UUID  `json:"workspace_id"`
+	Title         string     `json:"title"`
+	Kind          string     `json:"kind"`
+	URL           *string    `json:"url" db:"url"`
+	Status        string     `json:"status" db:",default"`
+	Error         *string    `json:"error"`
+	Chunks        int32      `json:"chunks" db:",default"`
+	RefreshDays   int32      `json:"refresh_days" db:",default"`
+	NextRefreshAt *time.Time `json:"next_refresh_at"`
+	LastReadAt    *time.Time `json:"last_read_at"`
+	ContentHash   *string    `json:"-"`
+	CreatorID     uuid.UUID  `json:"creator_id"`
+	DeletedAt     *time.Time `json:"deleted_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 
 	Creator *User `json:"creator,omitzero" model:"belongs_to,foreign_key=creator_id"`
 }

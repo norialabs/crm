@@ -26,6 +26,7 @@ import {
     RotateCcw,
     Search,
     Settings,
+    SlidersHorizontal,
     Sparkles,
     SunMoon,
     Tag as TagIcon,
@@ -42,6 +43,7 @@ import { type ComponentType, Fragment, type ReactNode, useEffect, useMemo, useRe
 import {
     Badge,
     Button,
+    CloseButton,
     Combobox,
     ConfirmButton,
     Dialog,
@@ -114,14 +116,21 @@ export function TagChip({ tag, onRemove }: { tag: Tag; onRemove?: () => void }) 
     );
 }
 
-export function TagChips({ tags }: { tags?: Tag[] }) {
+export function TagChips({ tags, limit }: { tags?: Tag[]; limit?: number }) {
     if (!tags || tags.length === 0) return null;
+    const shown = limit ? tags.slice(0, limit) : tags;
+    const hidden = limit ? Math.max(0, tags.length - limit) : 0;
 
     return (
-        <span className="mt-0.5 flex flex-wrap gap-1">
-            {tags.map((tag) => (
+        <span className="mt-1 flex flex-wrap gap-1">
+            {shown.map((tag) => (
                 <TagChip key={tag.id} tag={tag} />
             ))}
+            {hidden > 0 && (
+                <span className="figure inline-flex h-5 items-center rounded-sm bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">
+                    +{hidden}
+                </span>
+            )}
         </span>
     );
 }
@@ -390,7 +399,7 @@ type HistoryFilter = 'all' | 'activity' | 'message' | 'change';
 
 const historyFilters: Array<{ value: HistoryFilter; label: string }> = [
     { value: 'all', label: 'All' },
-    { value: 'activity', label: 'Activities' },
+    { value: 'activity', label: 'Logged' },
     { value: 'message', label: 'Messages' },
     { value: 'change', label: 'Changes' },
 ];
@@ -443,7 +452,7 @@ export function RecordHistory({
 
     return (
         <Panel
-            title="History"
+            title="Timeline"
             note={`${shown.length} ${shown.length === 1 ? 'entry' : 'entries'}`}
             actions={
                 <span className="flex gap-0.5">
@@ -497,7 +506,7 @@ export function DetailsPanel({ entity, id, fields }: { entity: Entity; id: strin
                 <p className="text-sm text-muted-foreground">
                     Track what matters to your business with{' '}
                     <Link
-                        href={entity === 'object' ? '/settings/objects' : '/settings/fields'}
+                        href={entity === 'object' ? '/settings/records' : '/settings/fields'}
                         className="text-primary hover:underline"
                     >
                         custom fields
@@ -1069,82 +1078,202 @@ export interface ListFilters {
     value?: string | null;
 }
 
+export interface FilterChip {
+    key: string;
+    label: string;
+    onClear: () => void;
+}
+
 export function ListTools({
     entity,
     extras,
     filters,
     onChange,
+    children,
+    chips = [],
+    extraCount = 0,
 }: {
     entity: Entity | 'activity';
     extras: ListExtras;
     filters: ListFilters;
     onChange: (changes: ListFilters) => void;
+    children?: ReactNode;
+    chips?: FilterChip[];
+    extraCount?: number;
 }) {
     const [saving, setSaving] = useState(false);
+    const [filtering, setFiltering] = useState(false);
     const [name, setName] = useState('');
     const [shared, setShared] = useState(false);
     const [value, setValue] = useState(filters.value ?? '');
+    const filterBox = useRef<HTMLDivElement>(null);
 
     useEffect(() => setValue(filters.value ?? ''), [filters.value]);
+
+    useEffect(() => {
+        if (!filtering) return;
+        const close = (event: MouseEvent | KeyboardEvent) => {
+            if (event instanceof KeyboardEvent) {
+                if (event.key === 'Escape') setFiltering(false);
+                return;
+            }
+            const target = event.target as HTMLElement;
+            if (!filterBox.current?.contains(target) && !target.closest('[popover]')) setFiltering(false);
+        };
+        window.addEventListener('mousedown', close);
+        window.addEventListener('keydown', close);
+        return () => {
+            window.removeEventListener('mousedown', close);
+            window.removeEventListener('keydown', close);
+        };
+    }, [filtering]);
 
     const current = typeof window === 'undefined' ? '' : window.location.search.replace(/^\?/, '');
     const active = extras.views.find((view) => sameQuery(view.query, current));
     const base = typeof window === 'undefined' ? '' : window.location.pathname;
+    const hasFilterControls = extras.tags.length > 0 || extras.fields.length > 0 || Boolean(children);
+    const activeCount = extraCount + (filters.tag ? 1 : 0) + (filters.field ? 1 : 0);
+    const activeTag = extras.tags.find((tag) => tag.id === filters.tag);
+    const activeField = extras.fields.find((field) => field.id === filters.field);
+
+    const allChips: FilterChip[] = [
+        ...chips,
+        ...(activeTag
+            ? [
+                  {
+                      key: 'tag',
+                      label: `Tag: ${activeTag.name}`,
+                      onClear: () => onChange({ tag: null }),
+                  },
+              ]
+            : []),
+        ...(activeField
+            ? [
+                  {
+                      key: 'field',
+                      label: filters.value ? `${activeField.label}: ${filters.value}` : `Field: ${activeField.label}`,
+                      onClear: () => onChange({ field: null, value: null }),
+                  },
+              ]
+            : []),
+    ];
 
     return (
         <>
-            {extras.tags.length > 0 && (
-                <div className="w-44">
-                    <Select
-                        value={filters.tag ?? ''}
-                        onChange={(event) => onChange({ tag: event.target.value || null })}
+            {hasFilterControls && (
+                <div ref={filterBox} className="relative">
+                    <Button
+                        tone={activeCount > 0 ? 'primary' : 'secondary'}
+                        icon={<SlidersHorizontal />}
+                        aria-expanded={filtering}
+                        onClick={() => setFiltering(!filtering)}
                     >
-                        <option value="">Any tag</option>
-                        {extras.tags.map((tag) => (
-                            <option key={tag.id} value={tag.id}>
-                                {tag.name}
-                            </option>
-                        ))}
-                    </Select>
-                </div>
-            )}
-            {extras.fields.length > 0 && (
-                <div className="flex gap-1">
-                    <div className="w-40">
-                        <Select
-                            value={filters.field ?? ''}
-                            onChange={(event) =>
-                                onChange({
-                                    field: event.target.value || null,
-                                    value: event.target.value ? filters.value : null,
-                                })
-                            }
-                        >
-                            <option value="">Any field</option>
-                            {extras.fields.map((field) => (
-                                <option key={field.id} value={field.id}>
-                                    {field.label}
-                                </option>
-                            ))}
-                        </Select>
-                    </div>
-                    {filters.field && (
-                        <form
-                            onSubmit={(event) => {
-                                event.preventDefault();
-                                onChange({ value: value || null });
-                            }}
-                        >
-                            <Input
-                                className="w-36"
-                                placeholder="Is or contains"
-                                value={value}
-                                onChange={(event) => setValue(event.target.value)}
-                            />
-                        </form>
+                        Filters
+                        {activeCount > 0 && (
+                            <span
+                                className={cx(
+                                    'figure ml-0.5 rounded-sm px-1 text-[11px] leading-4',
+                                    activeCount > 0
+                                        ? 'bg-white/20 text-primary-foreground'
+                                        : 'bg-secondary text-foreground',
+                                )}
+                            >
+                                {activeCount}
+                            </span>
+                        )}
+                    </Button>
+                    {filtering && (
+                        <div className="absolute top-full left-0 z-40 mt-1.5 w-[min(22rem,calc(100vw-2rem))] animate-settle rounded-md border bg-card p-3 shadow-xl shadow-black/10">
+                            <div className="mb-2.5 flex items-center justify-between border-b pb-2">
+                                <span className="eyebrow">Filter</span>
+                                <button
+                                    type="button"
+                                    aria-label="Close filters"
+                                    onClick={() => setFiltering(false)}
+                                    className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                                >
+                                    <X className="size-3.5" />
+                                </button>
+                            </div>
+                            <div className="space-y-3">
+                                {children}
+                                {extras.tags.length > 0 && (
+                                    <Field label="Tag">
+                                        <Select
+                                            value={filters.tag ?? ''}
+                                            onChange={(event) => onChange({ tag: event.target.value || null })}
+                                        >
+                                            <option value="">Any tag</option>
+                                            {extras.tags.map((tag) => (
+                                                <option key={tag.id} value={tag.id}>
+                                                    {tag.name}
+                                                </option>
+                                            ))}
+                                        </Select>
+                                    </Field>
+                                )}
+                                {extras.fields.length > 0 && (
+                                    <div className="space-y-2">
+                                        <Field label="Custom field">
+                                            <Select
+                                                value={filters.field ?? ''}
+                                                onChange={(event) =>
+                                                    onChange({
+                                                        field: event.target.value || null,
+                                                        value: event.target.value ? filters.value : null,
+                                                    })
+                                                }
+                                            >
+                                                <option value="">Any field</option>
+                                                {extras.fields.map((field) => (
+                                                    <option key={field.id} value={field.id}>
+                                                        {field.label}
+                                                    </option>
+                                                ))}
+                                            </Select>
+                                        </Field>
+                                        {filters.field && (
+                                            <form
+                                                className="flex gap-1.5"
+                                                onSubmit={(event) => {
+                                                    event.preventDefault();
+                                                    onChange({ value: value || null });
+                                                }}
+                                            >
+                                                <Input
+                                                    dense
+                                                    placeholder="Is or contains"
+                                                    value={value}
+                                                    onChange={(event) => setValue(event.target.value)}
+                                                />
+                                                <Button size="sm" type="submit">
+                                                    Apply
+                                                </Button>
+                                            </form>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
                     )}
                 </div>
             )}
+            {allChips.map((chip) => (
+                <span
+                    key={chip.key}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-secondary/70 px-2.5 text-xs font-medium text-foreground"
+                >
+                    <span className="max-w-44 truncate">{chip.label}</span>
+                    <button
+                        type="button"
+                        aria-label={`Remove ${chip.label}`}
+                        onClick={chip.onClear}
+                        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                        <X className="size-3" />
+                    </button>
+                </span>
+            ))}
             <div className="flex flex-wrap items-center gap-1.5">
                 {extras.views.map((view) => (
                     <ViewChip key={view.id} view={view} active={view.id === active?.id} base={base} />
@@ -1503,7 +1632,7 @@ function useCommands(): PaletteItem[] {
             hint: 'N T',
             icon: Plus,
             keywords: 'add create todo follow up',
-            run: go('/activities'),
+            run: go('/tasks'),
         },
         managing && {
             id: 'new-product',
@@ -1527,7 +1656,7 @@ function useCommands(): PaletteItem[] {
             label: 'Overdue tasks',
             icon: AlarmClock,
             keywords: 'late follow ups',
-            run: go('/activities?view=table&status=overdue'),
+            run: go('/tasks?view=table&status=overdue'),
         },
         {
             id: 'week',
@@ -1536,7 +1665,7 @@ function useCommands(): PaletteItem[] {
             detail: 'Tasks and meetings',
             icon: CalendarDays,
             keywords: 'calendar schedule',
-            run: go('/activities?view=week'),
+            run: go('/tasks?view=week'),
         },
         {
             id: 'unread',
@@ -1559,7 +1688,7 @@ function useCommands(): PaletteItem[] {
             group: 'Go to',
             label: 'Dashboard',
             icon: LayoutDashboard,
-            keywords: 'home',
+            keywords: 'dashboard home',
             run: go('/'),
         },
         {
@@ -1575,13 +1704,13 @@ function useCommands(): PaletteItem[] {
             group: 'Go to',
             label: 'Tasks',
             icon: ListChecks,
-            keywords: 'activities agenda',
-            run: go('/activities'),
+            keywords: 'tasks agenda',
+            run: go('/tasks'),
         },
         {
             id: 'go-deals',
             group: 'Go to',
-            label: 'Deals board',
+            label: 'Deals',
             icon: KanbanSquare,
             keywords: 'pipeline kanban',
             run: go('/deals?view=board'),
@@ -1648,12 +1777,12 @@ function useCommands(): PaletteItem[] {
             label: 'Settings',
             icon: Settings,
             keywords: 'workspace team members',
-            run: go('/settings'),
+            run: go('/settings/workspace'),
         },
         {
             id: 'go-pipelines',
             group: 'Go to',
-            label: 'Pipelines and stages',
+            label: 'Pipelines',
             icon: Settings,
             keywords: 'settings stages',
             run: go('/settings/pipelines'),
@@ -1661,7 +1790,7 @@ function useCommands(): PaletteItem[] {
         {
             id: 'go-fields',
             group: 'Go to',
-            label: 'Fields and tags',
+            label: 'Fields',
             icon: Settings,
             keywords: 'settings custom',
             run: go('/settings/fields'),
@@ -1677,7 +1806,7 @@ function useCommands(): PaletteItem[] {
         {
             id: 'go-suggestions',
             group: 'Go to',
-            label: 'Suggestions waiting for you',
+            label: 'Suggestions',
             icon: Sparkles,
             keywords: 'ai assistant proposals confirm',
             run: go('/suggestions'),
@@ -1693,10 +1822,10 @@ function useCommands(): PaletteItem[] {
         {
             id: 'go-trash',
             group: 'Go to',
-            label: 'Deleted records',
+            label: 'Deleted',
             icon: Trash2,
             keywords: 'trash restore undo',
-            run: go('/settings/trash'),
+            run: go('/settings/deleted'),
         },
         {
             id: 'go-account',
@@ -1875,9 +2004,9 @@ export function CommandPalette() {
     };
 
     return (
-        <Dialog open={open} onClose={() => setOpen(false)} title="Search and commands">
-            <div className="-m-4">
-                <div className="flex items-center gap-2 border-b px-4">
+        <Dialog centered hideHeader open={open} onClose={() => setOpen(false)} title="Search and commands">
+            <div>
+                <div className="flex items-center gap-2.5 border-b px-4">
                     {searching ? (
                         <LoaderCircle className="size-4 animate-spin text-muted-foreground" />
                     ) : (
@@ -1903,6 +2032,7 @@ export function CommandPalette() {
                         aria-label="Search records, or type a command"
                         className="h-12 w-full bg-transparent text-sm outline-none"
                     />
+                    <CloseButton onClose={() => setOpen(false)} />
                 </div>
                 <ul ref={list} className="max-h-[60vh] overflow-y-auto py-1">
                     {typed.length >= 2 && !searching && hits.length === 0 && (
@@ -1971,16 +2101,25 @@ export function CommandPalette() {
     );
 }
 
-export function SearchButton({ children }: { children?: ReactNode }) {
+export function SearchButton({ children, compact }: { children?: ReactNode; compact?: boolean }) {
     return (
         <button
             type="button"
+            title={compact ? `Search (${modifierKey} K)` : undefined}
+            aria-label={compact ? 'Search' : undefined}
             onClick={() => window.dispatchEvent(new Event('open-search'))}
-            className="flex h-9 w-full items-center gap-2 rounded-md border bg-background px-2.5 text-sm text-muted-foreground hover:text-foreground"
+            className={cx(
+                'flex h-9 w-full items-center rounded-md border bg-background text-sm text-muted-foreground transition-colors hover:border-ring/40 hover:text-foreground',
+                compact ? 'justify-center px-0' : 'gap-2 px-2.5',
+            )}
         >
-            <Search className="size-4" />
-            <span className="flex-1 text-left">{children ?? 'Search'}</span>
-            <kbd className="figure rounded border px-1 text-[10px]">{modifierKey} K</kbd>
+            <Search className="size-4 shrink-0" />
+            {!compact && (
+                <>
+                    <span className="flex-1 text-left">{children ?? 'Search'}</span>
+                    <kbd className="figure rounded border px-1 text-[10px]">{modifierKey} K</kbd>
+                </>
+            )}
         </button>
     );
 }
@@ -2106,8 +2245,8 @@ export function ObjectForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (object) form.put(`/objects/${object.id}`, options);
-                else form.post('/objects', options);
+                if (object) form.put(`/records/${object.id}`, options);
+                else form.post('/records', options);
             }}
         >
             <Field label="Name" error={form.errors.name}>

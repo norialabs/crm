@@ -14,6 +14,7 @@ import {
     Combobox,
     Dialog,
     Empty,
+    Field,
     InlineSelect,
     PageHeader,
     Pagination,
@@ -61,6 +62,16 @@ export default function CompaniesIndex({ companies, members, filters, extras }: 
     ]);
     const shows = picker.shows;
     const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
+    const ownerLabel = members.find((member) => member.id === filters.owner)?.label;
+    const chips = [
+        ...(ownerLabel
+            ? [{ key: 'owner', label: `Owner: ${ownerLabel}`, onClear: () => navigate({ owner: null }) }]
+            : []),
+        ...(filters.hot ? [{ key: 'hot', label: 'Score 60+', onClear: () => navigate({ hot: false }) }] : []),
+        ...(filters.no_deal
+            ? [{ key: 'no_deal', label: 'No deal yet', onClear: () => navigate({ no_deal: false }) }]
+            : []),
+    ];
 
     return (
         <>
@@ -87,25 +98,35 @@ export default function CompaniesIndex({ companies, members, filters, extras }: 
                     </>
                 }
             >
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <SearchInput placeholder="Search companies" />
-                    <div className="w-52">
-                        <Combobox
-                            choices={members}
-                            value={filters.owner}
-                            placeholder="Any owner"
-                            onChange={(owner) => navigate({ owner })}
-                        />
-                    </div>
-                    <ListTools entity="company" extras={extras} filters={filters} onChange={navigate} />
-                    <HotToggle hot={!!filters.hot} onChange={(hot) => navigate({ hot: hot ?? undefined })} />
-                    <Button
-                        tone={filters.no_deal ? 'primary' : 'secondary'}
-                        aria-pressed={!!filters.no_deal}
-                        onClick={() => navigate({ no_deal: filters.no_deal ? undefined : true })}
+                    <ListTools
+                        entity="company"
+                        extras={extras}
+                        filters={filters}
+                        onChange={navigate}
+                        chips={chips}
+                        extraCount={chips.length}
                     >
-                        No deal yet
-                    </Button>
+                        <Field label="Owner">
+                            <Combobox
+                                choices={members}
+                                value={filters.owner}
+                                placeholder="Any owner"
+                                onChange={(owner) => navigate({ owner })}
+                            />
+                        </Field>
+                        <div className="flex flex-wrap gap-2">
+                            <HotToggle hot={!!filters.hot} onChange={(hot) => navigate({ hot: hot ?? undefined })} />
+                            <Button
+                                tone={filters.no_deal ? 'primary' : 'secondary'}
+                                aria-pressed={!!filters.no_deal}
+                                onClick={() => navigate({ no_deal: filters.no_deal ? undefined : true })}
+                            >
+                                No deal yet
+                            </Button>
+                        </div>
+                    </ListTools>
                     <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value', 'hot', 'no_deal']} />
                 </div>
             </PageHeader>
@@ -175,12 +196,20 @@ export default function CompaniesIndex({ companies, members, filters, extras }: 
                                             <TagChips tags={extras.row_tags[company.id]} />
                                         </Td>
                                         {shows('city') && (
-                                            <Td className="text-muted-foreground">
+                                            <Td
+                                                label="Location"
+                                                className="text-muted-foreground"
+                                                empty={!company.city && !company.country}
+                                            >
                                                 {[company.city, company.country].filter(Boolean).join(', ') || '-'}
                                             </Td>
                                         )}
                                         {shows('contact') && (
-                                            <Td className="figure text-xs text-muted-foreground">
+                                            <Td
+                                                label="Contact"
+                                                className="figure text-xs text-muted-foreground"
+                                                empty={!company.email && !company.phone}
+                                            >
                                                 {company.email ? (
                                                     company.email
                                                 ) : company.phone ? (
@@ -194,7 +223,7 @@ export default function CompaniesIndex({ companies, members, filters, extras }: 
                                             </Td>
                                         )}
                                         {shows('owner') && (
-                                            <Td>
+                                            <Td label="Owner">
                                                 <InlineSelect
                                                     label={`Owner of ${company.name}`}
                                                     value={company.owner_id}
@@ -217,12 +246,20 @@ export default function CompaniesIndex({ companies, members, filters, extras }: 
                                             </Td>
                                         )}
                                         {shows('score') && (
-                                            <Td align="right">
+                                            <Td
+                                                label="Score"
+                                                align="right"
+                                                empty={company.score === null || company.score === undefined}
+                                            >
                                                 <ScoreBadge score={company.score} reasons={company.score_reasons} />
                                             </Td>
                                         )}
                                         {shows('updated') && (
-                                            <Td align="right" className="figure text-xs text-muted-foreground">
+                                            <Td
+                                                label="Updated"
+                                                align="right"
+                                                className="figure text-xs text-muted-foreground"
+                                            >
                                                 {ago(company.updated_at)}
                                             </Td>
                                         )}

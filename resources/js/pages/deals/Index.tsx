@@ -1,5 +1,14 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { AlertTriangle, CalendarClock, CalendarPlus, Plus, ThumbsDown, Trophy } from 'lucide-react';
+import {
+    AlertTriangle,
+    ArrowRightLeft,
+    CalendarClock,
+    CalendarPlus,
+    Check,
+    Plus,
+    ThumbsDown,
+    Trophy,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { scheduleTask } from '@/components/activity';
 import { confirmFirst } from '@/lib/http';
@@ -18,6 +27,7 @@ import {
     Combobox,
     Dialog,
     Empty,
+    Field,
     InlineEdit,
     InlineSelect,
     PageHeader,
@@ -72,6 +82,25 @@ export default function DealsIndex(props: Props) {
     const pipeline = props.lookups.pipelines.find((entry) => entry.id === props.pipeline_id);
     const firstStage = pipeline?.stages[0]?.id;
     useOpenOnNew(() => setCreating(firstStage ?? ''));
+    const ownerLabel = props.lookups.members.find((member) => member.id === props.filters.owner)?.label;
+    const partnerLabel = props.lookups.partners.find((partner) => partner.id === props.filters.partner)?.label;
+    const chips = [
+        ...(props.view === 'list' && props.filters.status
+            ? [
+                  {
+                      key: 'status',
+                      label: `Status: ${props.filters.status}`,
+                      onClear: () => navigate({ status: null }),
+                  },
+              ]
+            : []),
+        ...(ownerLabel
+            ? [{ key: 'owner', label: `Owner: ${ownerLabel}`, onClear: () => navigate({ owner: null }) }]
+            : []),
+        ...(tenant.partners && partnerLabel
+            ? [{ key: 'partner', label: `Source: ${partnerLabel}`, onClear: () => navigate({ partner: null }) }]
+            : []),
+    ];
 
     return (
         <>
@@ -116,41 +145,49 @@ export default function DealsIndex(props: Props) {
                             </Select>
                         </div>
                     )}
-                    {props.view === 'list' && (
-                        <div className="w-36">
-                            <Select
-                                value={props.filters.status ?? ''}
-                                onChange={(event) =>
-                                    navigate({ status: (event.target.value || null) as DealStatus | null })
-                                }
-                            >
-                                <option value="">Any status</option>
-                                <option value="open">Open</option>
-                                <option value="won">Won</option>
-                                <option value="lost">Lost</option>
-                            </Select>
-                        </div>
-                    )}
-                    <div className="w-48">
-                        <Combobox
-                            choices={props.lookups.members}
-                            value={props.filters.owner}
-                            placeholder="Any owner"
-                            onChange={(owner) => navigate({ owner })}
-                        />
-                    </div>
-                    {tenant.partners && (
-                        <div className="w-48">
-                            <Combobox
-                                choices={props.lookups.partners}
-                                value={props.filters.partner}
-                                placeholder="Any source"
-                                onChange={(partner) => navigate({ partner })}
-                            />
-                        </div>
-                    )}
                     <SearchInput placeholder="Search deals" />
-                    <ListTools entity="deal" extras={props.extras} filters={props.filters} onChange={navigate} />
+                    <ListTools
+                        entity="deal"
+                        extras={props.extras}
+                        filters={props.filters}
+                        onChange={navigate}
+                        chips={chips}
+                        extraCount={chips.length}
+                    >
+                        {props.view === 'list' && (
+                            <Field label="Status">
+                                <Select
+                                    value={props.filters.status ?? ''}
+                                    onChange={(event) =>
+                                        navigate({ status: (event.target.value || null) as DealStatus | null })
+                                    }
+                                >
+                                    <option value="">Any status</option>
+                                    <option value="open">Open</option>
+                                    <option value="won">Won</option>
+                                    <option value="lost">Lost</option>
+                                </Select>
+                            </Field>
+                        )}
+                        <Field label="Owner">
+                            <Combobox
+                                choices={props.lookups.members}
+                                value={props.filters.owner}
+                                placeholder="Any owner"
+                                onChange={(owner) => navigate({ owner })}
+                            />
+                        </Field>
+                        {tenant.partners && (
+                            <Field label="Source">
+                                <Combobox
+                                    choices={props.lookups.partners}
+                                    value={props.filters.partner}
+                                    placeholder="Any source"
+                                    onChange={(partner) => navigate({ partner })}
+                                />
+                            </Field>
+                        )}
+                    </ListTools>
                     <ClearFilters keys={['q', 'status', 'owner', 'partner', 'tag', 'field', 'value']} />
                 </div>
             </PageHeader>
@@ -201,6 +238,7 @@ function Board({
     const [dragging, setDragging] = useState<string | null>(null);
     const [over, setOver] = useState<string | null>(null);
     const [closing, setClosing] = useState<{ deal: Deal; outcome: 'won' | 'lost' } | null>(null);
+    const [moving, setMoving] = useState<Deal | null>(null);
 
     useEffect(() => setPlacement({}), [deals]);
 
@@ -208,10 +246,12 @@ function Board({
         () =>
             stages.map((stage) => {
                 const inStage = deals.filter((deal) => (placement[deal.id] ?? deal.pipeline_stage_id) === stage.id);
+                const total = inStage.reduce((sum, deal) => sum + deal.base_value_minor, 0);
                 return {
                     stage,
                     deals: inStage,
-                    total: inStage.reduce((sum, deal) => sum + deal.base_value_minor, 0),
+                    total,
+                    weighted: Math.round((total * stage.probability) / 100),
                 };
             }),
         [deals, stages, placement],
@@ -278,7 +318,7 @@ function Board({
     return (
         <>
             <div className="flex min-h-[calc(100dvh-12rem)] snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto p-4 max-lg:min-h-[calc(100dvh-16rem)] sm:px-6 lg:snap-none">
-                {columns.map(({ stage, deals: stageDeals, total }) => (
+                {columns.map(({ stage, deals: stageDeals, total, weighted }, stageIndex) => (
                     <section
                         key={stage.id}
                         onDragOver={(event) => {
@@ -292,17 +332,28 @@ function Board({
                             setOver(null);
                             if (dealId) move(dealId, stage.id);
                         }}
+                        style={{
+                            borderTopColor: `color-mix(in oklab, var(--primary) ${25 + Math.round((stageIndex / Math.max(1, columns.length - 1)) * 75)}%, var(--border))`,
+                        }}
                         className={cx(
-                            'flex min-w-[82%] flex-1 basis-0 snap-start flex-col rounded-lg border bg-secondary/40 transition-colors sm:min-w-64 lg:min-w-56 2xl:max-w-80',
+                            'flex min-w-[82%] flex-1 basis-0 snap-start flex-col rounded-lg border border-t-2 bg-secondary/40 transition-colors sm:min-w-64 lg:min-w-56 2xl:max-w-80',
                             over === stage.id && dragging && 'border-primary/50 bg-primary/5',
                         )}
                     >
-                        <header className="flex items-start justify-between gap-2 border-b px-3 py-2.5">
+                        <header className="flex items-start justify-between gap-2 border-b bg-card/60 px-3 py-2.5">
                             <div className="min-w-0">
-                                <h2 className="truncate text-sm font-semibold">{stage.name}</h2>
-                                <p className="figure text-[11px] text-muted-foreground">
-                                    {money(total, tenant.currency, { compact: true })} - {count(stageDeals.length)} -{' '}
-                                    {stage.probability}%
+                                <div className="flex items-center gap-1.5">
+                                    <h2 className="truncate text-sm font-semibold">{stage.name}</h2>
+                                    <span className="figure rounded-sm bg-secondary px-1.5 text-[10px] leading-4 text-muted-foreground">
+                                        {count(stageDeals.length)}
+                                    </span>
+                                </div>
+                                <p className="figure mt-0.5 truncate text-[11px] text-muted-foreground">
+                                    {money(total, tenant.currency, { compact: true })}
+                                    {weighted > 0 && weighted !== total && (
+                                        <span> · {money(weighted, tenant.currency, { compact: true })} wtd</span>
+                                    )}{' '}
+                                    · {stage.probability}%
                                 </p>
                             </div>
                             <Button
@@ -347,6 +398,11 @@ function Board({
                                                     label={`Actions for ${deal.title}`}
                                                     actions={[
                                                         ...dealActions(deal).slice(0, 1),
+                                                        stages.length > 1 && {
+                                                            label: 'Move to stage',
+                                                            icon: ArrowRightLeft,
+                                                            onSelect: () => setMoving(deal),
+                                                        },
                                                         {
                                                             label: 'Schedule a task',
                                                             icon: CalendarPlus,
@@ -365,7 +421,7 @@ function Board({
                                         <p className="mt-0.5 truncate text-xs text-muted-foreground">
                                             {deal.company?.name ?? deal.contact?.first_name ?? 'No company'}
                                         </p>
-                                        <TagChips tags={tags[deal.id]} />
+                                        <TagChips tags={tags[deal.id]} limit={2} />
                                         {deal.health_score !== null &&
                                             deal.health_score !== undefined &&
                                             deal.health_score < 60 && (
@@ -412,7 +468,7 @@ function Board({
                 ))}
             </div>
             {dragging && (
-                <div className="fixed inset-x-0 bottom-[var(--bottom-inset,0px)] z-40 flex animate-settle justify-center gap-3 p-4 lg:left-60">
+                <div className="fixed inset-x-0 bottom-[var(--bottom-inset,0px)] z-40 flex animate-settle justify-center gap-3 p-4 lg:left-[var(--sidebar-w,15rem)]">
                     {(
                         [
                             ['won', 'Won', Trophy, 'border-success/40 bg-success/10 text-success'],
@@ -448,6 +504,40 @@ function Board({
                     setClosing(null);
                 }}
             />
+            <Dialog open={moving !== null} onClose={() => setMoving(null)} title="Move to stage">
+                {moving && (
+                    <div className="space-y-3">
+                        <p className="text-sm text-muted-foreground">
+                            Choose a stage for <span className="font-medium text-foreground">{moving.title}</span>.
+                        </p>
+                        <ul className="divide-y rounded-md border">
+                            {stages.map((stage) => {
+                                const current = (placement[moving.id] ?? moving.pipeline_stage_id) === stage.id;
+                                return (
+                                    <li key={stage.id}>
+                                        <button
+                                            type="button"
+                                            disabled={current}
+                                            onClick={() => {
+                                                const target = moving;
+                                                setMoving(null);
+                                                move(target.id, stage.id);
+                                            }}
+                                            className="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent disabled:opacity-50"
+                                        >
+                                            <span className="font-medium">{stage.name}</span>
+                                            <span className="figure flex items-center gap-2 text-xs text-muted-foreground">
+                                                {stage.probability}%
+                                                {current && <Check className="size-4 text-primary" />}
+                                            </span>
+                                        </button>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </div>
+                )}
+            </Dialog>
         </>
     );
 }
@@ -603,7 +693,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                     <TagChips tags={extras.row_tags[deal.id]} />
                                 </Td>
                                 {shows('stage') && (
-                                    <Td className="text-muted-foreground">
+                                    <Td label="Stage" className="text-muted-foreground">
                                         {deal.status === 'open' ? (
                                             <InlineSelect
                                                 label={`Stage of ${deal.title}`}
@@ -622,12 +712,12 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                     </Td>
                                 )}
                                 {shows('status') && (
-                                    <Td>
+                                    <Td label="Status">
                                         <StatusBadge status={deal.status} />
                                     </Td>
                                 )}
                                 {shows('owner') && (
-                                    <Td>
+                                    <Td label="Owner">
                                         <InlineSelect
                                             label={`Owner of ${deal.title}`}
                                             value={deal.owner_id}
@@ -639,7 +729,11 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                     </Td>
                                 )}
                                 {shows('close') && (
-                                    <Td className="figure text-xs whitespace-nowrap">
+                                    <Td
+                                        label="Close"
+                                        className="figure text-xs whitespace-nowrap"
+                                        empty={!deal.expected_close_on}
+                                    >
                                         <InlineEdit
                                             label={`Expected close of ${deal.title}`}
                                             type="date"
@@ -658,12 +752,15 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                     </Td>
                                 )}
                                 {shows('updated') && (
-                                    <Td className="figure text-xs whitespace-nowrap text-muted-foreground">
+                                    <Td
+                                        label="Updated"
+                                        className="figure text-xs whitespace-nowrap text-muted-foreground"
+                                    >
                                         {ago(deal.updated_at)}
                                     </Td>
                                 )}
                                 {shows('value') && (
-                                    <Td align="right" className="figure whitespace-nowrap">
+                                    <Td label="Value" align="right" className="figure whitespace-nowrap">
                                         <InlineEdit
                                             label={`Value of ${deal.title}`}
                                             numeric

@@ -190,14 +190,14 @@ func MemberJoined(ctx context.Context, workspaceID uuid.UUID, member models.User
 		err := notify(ctx, workspace, inviter, KindMemberJoined, Notice{
 			Title: member.Name + " joined " + workspace.Name,
 			Body:  "As " + roleName(role),
-			Path:  "/settings",
+			Path:  "/settings/workspace",
 		}, mails.MemberJoinedEmail{
 			Name:        firstName(inviter.Name),
 			Member:      member.Name,
 			MemberEmail: member.Email,
 			Role:        roleName(role),
 			Workspace:   workspace.Name,
-			URL:         link(ctx, workspace, "/settings"),
+			URL:         link(ctx, workspace, "/settings/workspace"),
 		})
 		if err != nil {
 			return err
@@ -208,7 +208,7 @@ func MemberJoined(ctx context.Context, workspaceID uuid.UUID, member models.User
 		Headline(member.Name).
 		Field("Role", roleName(role)).
 		Field("Email", member.Email).
-		Button("View team", link(ctx, workspace, "/settings")))
+		Button("View team", link(ctx, workspace, "/settings/workspace")))
 }
 
 func DealCreated(ctx context.Context, workspaceID, dealID, actorID uuid.UUID) error {
@@ -539,7 +539,7 @@ func TaskDigests(ctx context.Context, workspace models.Workspace) (int, error) {
 			Timezone:  workspace.Timezone,
 			Overdue:   overdue,
 			Today:     today,
-			URL:       link(ctx, workspace, "/activities"),
+			URL:       link(ctx, workspace, "/tasks"),
 		})
 		if err != nil {
 			return sent, err
@@ -765,7 +765,7 @@ func aboutPath(task models.Activity) string {
 		return "/partners/" + task.PartnerID.String()
 	}
 
-	return "/activities"
+	return "/tasks"
 }
 
 func recipient(user models.User) mail.Address {
