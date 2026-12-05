@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-04, after reordering the AI-native roadmap. Item 1 runs alongside the rest:
+Last updated 2026-12-05, after adding phone calls in, follow-up out (item 14). Item 1 runs alongside the rest:
 it needs keys and a few steps only Joseph can take. Items 2 to 13 are the current build, in order.
 
 ## Direction: AI-native
@@ -280,7 +280,38 @@ Not yet tried against the live Claude and ChatGPT connector flows: that needs th
 https address. Client ID metadata documents (the newer alternative to registration) are not
 supported yet.
 
-### 14. Finish the UI overhaul
+### 14. Phone calls in, follow-up out
+
+Seen 2026-12-05 in a buyer's public request: a business answering a growing number of calls by hand
+keeps missing the WhatsApp follow-up it means to send after each one, and wants a ready-made answer,
+not a project. Calls arrive, the person handling them is busy, and the message that should follow
+never goes. This is a feature of the CRM, not a product of its own: the call log, contact matching,
+WhatsApp through Reach, templates with merge fields, automations and sequences already exist. What is
+missing is the call reaching the CRM without anyone typing it in.
+
+- Call events in: a webhook per phone provider (start with the one a first customer uses, such as
+  Africa's Talking or Twilio) logs each inbound and outbound call as a call activity with direction,
+  outcome and minutes, matches the caller to a contact by number, and creates one when nobody
+  matches. Signed like the Reach hook, and idempotent on the provider's call id.
+- Triggers: `call.ended` and `call.missed` in `AutomationTriggers`, with direction, outcome, minutes
+  and whether the caller was new available as conditions.
+- Ready-made recipes a workspace turns on in one step: a missed call sends a WhatsApp template within
+  a minute and opens a call-back task; an answered call sends a thank-you or next-step message. Both
+  honor consent and quiet hours, and both go through the existing approval rules.
+- WhatsApp only allows free text within 24 hours of the customer's last message, so a message to a
+  caller who has not written first must be an approved template. The recipe picks the template and
+  says so when none is approved.
+- If the provider sends a recording, it goes through capture (item 3) to become the call's notes and
+  next steps.
+
+Out of scope: being the phone system. Numbers, routing callers to agents, call menus, queues and a
+browser softphone belong to a dedicated product; the CRM connects to whichever one a workspace
+already uses.
+
+Done when a missed call on a real provider number produces a logged call, a matched or new contact,
+a WhatsApp template within a minute and a call-back task, with no one touching the CRM.
+
+### 15. Finish the UI overhaul
 
 - Phone and tablet layouts: check every list, record page and the board at narrow widths.
 - Dashboard polish.
