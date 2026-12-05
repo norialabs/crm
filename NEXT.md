@@ -238,17 +238,19 @@ open pixel (Gmail mail is plain text, so opens count only there); opens show as 
 ### 11. Workspace knowledge
 
 Done: Settings, Knowledge takes pasted text, a web page, or a file up to 50 MB: PDF, Word, Excel,
-PowerPoint, OpenDocument, RTF, images, text, Markdown, CSV, HTML or JSON. A queued job reads all of
-it, splits it into passages and embeds them beside records. Scanned PDFs and images are read by a
-vision model through OpenRouter, 20 pages at a time. Ask and agents have a `search_knowledge` tool
+PowerPoint, OpenDocument, RTF, images, text, Markdown, CSV, HTML or JSON. A queued job reads it,
+splits it into passages and embeds them beside records. PDF pages with text stay in order alongside
+transcribed pages. Vision models receive only the scanned pages in each batch, up to 20 pages and
+16 MiB per request. Ask and agents have a `search_knowledge` tool
 and are told to name the document; drafts add the closest passages above a similarity floor. Without
 the assistant, passages are still found by their words. Web sources refresh on demand or on a
 schedule up to yearly and keep the last successful text when a refresh fails. Old .doc, .xls and
 .ppt files are refused with an instruction to save them in the newer format.
 
 AI providers: OpenRouter is the default; a workspace can switch to native Anthropic or OpenAI
-(official Go SDKs), and can save its own key for any of the three. Validate a real Anthropic and
-OpenAI key once available, including a scanned PDF on each.
+(official Go SDKs), and can save its own key for any of the three. Direct providers have their
+own model lists and standard token rates. OpenAI uses the Responses API for tools and files.
+Validate a real Anthropic and OpenAI key once available, including a scanned PDF on each.
 
 ### 12. Sales depth
 
@@ -293,6 +295,7 @@ call once per provider call id, matching or creating the caller, `call.ended` an
 direction, outcome, minutes and whether the contact was new, a callback task routed to the chosen
 member after the chosen delay, the approved WhatsApp template within local sending hours, and
 transcription of recordings, split into parts for long calls.
+Edits preserve the provider's exact call duration unless the duration is changed.
 
 To finish: choose the provider (Joseph decides), add its signed webhook mapping to `calls.Call`,
 add the call settings screen, and validate a missed call and a recording on a real number.
@@ -303,14 +306,16 @@ Outreach lists every due message for existing companies and queues the open task
 keeping their due dates, on WhatsApp or SMS. It drafts messages, rechecks required website problems
 before opening WhatsApp or SMS, logs sends, and schedules the follow-up and the close after the
 workspace's own delays; losing the untouched outreach deal is a workspace choice. A pasted or
-matching connected-channel reply stops the follow-up and can move the deal. Replies matching the
-workspace's opt-out list suppress future outreach to the company.
+matching connected-channel reply stops the follow-up and can move the deal. The CRM can match
+unlinked replies to the number used for outreach. Replies matching the workspace's opt-out list
+suppress future outreach to the company, including after an earlier reply.
 
 Google Places search in Outreach pages through every result, with an optional monthly request cap.
 The OpenStreetMap directory search matches names and categories, keeps businesses without a website,
 and stores results in Discovered with their source until someone adds or dismisses them. Scheduled
 searches run every few days, can keep only businesses without a working website, and can add them
-and queue a drafted opener for review. Website checks are dated on the company and groupable in
+and queue a drafted opener for review. Draft jobs retry independently of discovery while the
+company stays saved. Website checks are dated on the company and groupable in
 reports. People can add a phone or email visible in the Internet Archive with its original source.
 
 Validate paid Google Places requests once a key is available. Queue Noria's existing opener import

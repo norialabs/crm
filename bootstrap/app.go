@@ -85,7 +85,7 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      slices.Concat(jobs.All, automations.Jobs, ai.Jobs, agents.Jobs, []any{calls.FollowUpCall{}, calls.TranscribeCall{}, prospecting.ExpireJob{}, prospecting.DiscoveryJob{}}),
+		Jobs:      slices.Concat(jobs.All, automations.Jobs, ai.Jobs, agents.Jobs, []any{calls.FollowUpCall{}, calls.TranscribeCall{}, prospecting.ExpireJob{}, prospecting.DiscoveryJob{}, prospecting.DiscoveryOutreachJob{}}),
 
 		Services: laravel.BuildServices(services.New),
 	}

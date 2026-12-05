@@ -553,56 +553,60 @@ func StoreKnowledge(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	text, scanned, extension := "", []byte(nil), ""
+	source := models.KnowledgeSource{ID: uuid.NewV7(), WorkspaceID: tenant.WorkspaceID, Title: strings.TrimSpace(form.Title), Kind: form.Kind, CreatorID: tenant.UserID}
+	job := ai.KnowledgeJob{WorkspaceID: tenant.WorkspaceID, SourceID: source.ID}
 	switch form.Kind {
 	case "text":
-		text = *form.Text
+		job.Text = *form.Text
+	case "url":
+		source.URL = form.URL
+		source.RefreshDays = form.RefreshDays
+		source.NextRefreshAt = ai.ScheduleKnowledge(r, form.RefreshDays)
 	case "file":
-		file, err := form.File.Open()
-		if err != nil {
-			return web.Fail(err)
-		}
-		raw, err := io.ReadAll(io.LimitReader(file, ai.KnowledgeFileBytes))
-		_ = file.Close()
-		if err != nil {
-			return web.Fail(err)
-		}
-		extension = strings.TrimPrefix(strings.ToLower(path.Ext(form.File.Name)), ".")
+		extension := strings.TrimPrefix(strings.ToLower(path.Ext(form.File.Name)), ".")
 		if !slices.Contains(ai.KnowledgeExtensions, extension) && ai.LegacyFormats[extension] == "" {
 			extension = form.File.Extension()
 		}
-		text, err = ai.KnowledgeText(extension, raw)
-		switch {
-		case errors.Is(err, ai.ErrNoText) && ai.Readable(extension):
-			if err := ai.Ready(r, tenant.WorkspaceID); err != nil {
-				return web.Fail(lookups.Invalid("file", "This file has no text layer. Turn on the assistant so it can read scanned pages."))
+		if message := ai.LegacyFormats[extension]; message != "" {
+			return web.Fail(lookups.Invalid("file", message))
+		}
+		if !slices.Contains(ai.KnowledgeExtensions, extension) {
+			return web.Fail(lookups.Invalid("file", "Choose a supported document format."))
+		}
+		if ai.Readable(extension) && ai.Ready(r, tenant.WorkspaceID) != nil {
+			needsAI := true
+			if extension == "pdf" {
+				file, err := form.File.Open()
+				if err != nil {
+					return web.Fail(err)
+				}
+				needsAI, err = ai.PDFNeedsOCR(file, form.File.Size)
+				_ = file.Close()
+				if err != nil {
+					return web.Fail(lookups.Invalid("file", err.Error()))
+				}
 			}
-			scanned = raw
-		case err != nil:
-			return web.Fail(lookups.Invalid("file", err.Error()))
+			if needsAI {
+				return web.Fail(lookups.Invalid("file", "Turn on the assistant so it can read the scanned pages in this file."))
+			}
 		}
-	}
-
-	source, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.KnowledgeSource, error) {
-		source := models.KnowledgeSource{WorkspaceID: tenant.WorkspaceID, Title: strings.TrimSpace(form.Title), Kind: form.Kind, CreatorID: tenant.UserID}
-		if form.Kind == "url" {
-			source.URL = form.URL
-			source.RefreshDays = form.RefreshDays
-			source.NextRefreshAt = ai.ScheduleKnowledge(ctx, form.RefreshDays)
-		}
-		return source, model.Create(ctx, &source)
-	})
-	if err != nil {
-		return web.Fail(err)
-	}
-	job := ai.KnowledgeJob{WorkspaceID: tenant.WorkspaceID, SourceID: source.ID, Text: text}
-	if scanned != nil {
-		job.File, job.Extension = "knowledge/"+tenant.WorkspaceID.String()+"/"+source.ID.String()+"."+extension, extension
-		if err := storage.Put(r, job.File, scanned); err != nil {
+		job.Extension = extension
+		job.File, err = form.File.StoreAs(r, storage.From(r), "knowledge/"+tenant.WorkspaceID.String(), source.ID.String()+"."+extension)
+		if err != nil {
 			return web.Fail(err)
 		}
 	}
-	if _, err := queue.Dispatch(r, job); err != nil {
+	err = tenancy.Run(r, tenant.WorkspaceID, func(ctx context.Context) error {
+		if err := model.Create(ctx, &source); err != nil {
+			return err
+		}
+		_, err := queue.Dispatch(ctx, job)
+		return err
+	})
+	if err != nil {
+		if job.File != "" {
+			err = errors.Join(err, storage.Delete(context.WithoutCancel(r), job.File))
+		}
 		return web.Fail(err)
 	}
 

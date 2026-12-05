@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 	"uuid"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -25,6 +27,8 @@ import (
 	"github.com/invopop/jsonschema"
 	"github.com/openai/openai-go/v3"
 	openaioption "github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/responses"
+	"github.com/openai/openai-go/v3/shared"
 	"go.laravel.com/cache"
 	"go.laravel.com/config"
 	"go.laravel.com/crypt"
@@ -115,6 +119,9 @@ type Model struct {
 	Priced      bool    `json:"priced"`
 	Audio       bool    `json:"audio"`
 	Vision      bool    `json:"vision"`
+	longAfter   int64
+	longInput   float64
+	longOutput  float64
 }
 
 func (m Model) blended() float64 {
@@ -126,7 +133,14 @@ const (
 	pricesKey  = "ai:openrouter-prices"
 )
 
-func prices(ctx context.Context) (map[string]Model, error) {
+func prices(ctx context.Context, provider models.AIProvider) (map[string]Model, error) {
+	if provider == models.ProviderOpenAI || provider == models.ProviderAnthropic {
+		priced := map[string]Model{}
+		for _, model := range nativeCatalog(provider) {
+			priced[model.ID] = model
+		}
+		return priced, nil
+	}
 	if cached, found, err := cache.Get[map[string]Model](ctx, pricesKey); err == nil && found {
 		return cached, nil
 	}
@@ -193,6 +207,9 @@ func costOf(priced map[string]Model, used []spend) float64 {
 }
 
 func (m Model) cost(input, output int64) float64 {
+	if m.longAfter > 0 && input > m.longAfter {
+		return (float64(input)*m.longInput + float64(output)*m.longOutput) / 1e6
+	}
 	return (float64(input)*m.InputPrice + float64(output)*m.OutputPrice) / 1e6
 }
 
@@ -203,9 +220,9 @@ func MonthSpend(ctx context.Context, workspace models.Workspace, agentID *uuid.U
 	if err != nil || len(used) == 0 {
 		return 0, err
 	}
-	priced, err := prices(ctx)
-	if err != nil {
-		priced = nil
+	var priced map[string]Model
+	if slices.ContainsFunc(used, func(row spend) bool { return row.Input > 0 || row.Output > 0 }) {
+		priced, _ = prices(ctx, providerOf(workspace))
 	}
 
 	return costOf(priced, used), nil
@@ -252,7 +269,7 @@ func overBudget(ctx context.Context, workspace models.Workspace, agentID *uuid.U
 	if len(limits) == 0 {
 		return nil
 	}
-	priced, err := prices(ctx)
+	priced, err := prices(ctx, providerOf(workspace))
 	if err != nil {
 		return ErrUnpriced
 	}
@@ -265,15 +282,16 @@ func overBudget(ctx context.Context, workspace models.Workspace, agentID *uuid.U
 const reservationLifetime = 10 * time.Minute
 
 type hold struct {
-	id     *uuid.UUID
-	model  string
-	input  int64
-	output int64
-	priced map[string]Model
+	id       *uuid.UUID
+	model    string
+	input    int64
+	output   int64
+	priced   map[string]Model
+	provider models.AIProvider
 }
 
-func reserve(ctx context.Context, call Call, route []string, input, output int64) (hold, error) {
-	estimate := hold{model: route[0], input: input, output: output}
+func reserve(ctx context.Context, call Call, provider models.AIProvider, route []string, input, output int64) (hold, error) {
+	estimate := hold{provider: provider, model: route[0], input: input, output: output}
 	workspace, err := model.Find[models.Workspace](tenancy.Without(ctx), call.WorkspaceID)
 	if err != nil {
 		return estimate, err
@@ -286,7 +304,7 @@ func reserve(ctx context.Context, call Call, route []string, input, output int64
 		return estimate, nil
 	}
 
-	priced, err := prices(ctx)
+	priced, err := prices(ctx, provider)
 	if err != nil {
 		return estimate, ErrUnpriced
 	}
@@ -334,7 +352,7 @@ func settle(ctx context.Context, call Call, held hold, usedModel string, input, 
 	var cost *float64
 	priced := held.priced
 	if charged && priced == nil {
-		priced, _ = prices(ctx)
+		priced, _ = prices(ctx, held.provider)
 	}
 	for _, name := range []string{used, held.model} {
 		if price, ok := priced[name]; ok && price.Priced {
@@ -415,22 +433,55 @@ func pricedCatalog(ctx context.Context) []Model {
 }
 
 func CatalogFor(ctx context.Context, workspace models.Workspace, provider models.AIProvider) []Model {
-	catalog := unpriced()
-	if Configured(ctx) || Connected(ctx, workspace) {
-		catalog = pricedCatalog(ctx)
+	if provider == models.ProviderAnthropic || provider == models.ProviderOpenAI {
+		return nativeCatalog(provider)
 	}
-	if provider != models.ProviderAnthropic && provider != models.ProviderOpenAI {
-		return catalog
+	if _, connected := connectionFor(ctx, workspace, provider); connected {
+		return pricedCatalog(ctx)
 	}
-	return slices.DeleteFunc(slices.Clone(catalog), func(m Model) bool { return m.Provider != string(provider) })
+	return unpriced()
 }
 
 func OffersFor(provider models.AIProvider, id string) bool {
-	if !Offers(id) {
-		return false
+	if provider == models.ProviderAnthropic || provider == models.ProviderOpenAI {
+		return slices.ContainsFunc(nativeCatalog(provider), func(m Model) bool { return m.ID == id })
 	}
-	vendor, _, _ := strings.Cut(id, "/")
-	return (provider != models.ProviderAnthropic && provider != models.ProviderOpenAI) || vendor == string(provider)
+	return Offers(id)
+}
+
+func nativeCatalog(provider models.AIProvider) []Model {
+	var catalog []Model
+	if provider == models.ProviderOpenAI {
+		catalog = []Model{
+			{ID: "openai/gpt-6-luna", InputPrice: 0.10, OutputPrice: 0.50},
+			{ID: "openai/gpt-6.1-terra", InputPrice: 1, OutputPrice: 5},
+			{ID: "openai/gpt-6-sol", InputPrice: 2, OutputPrice: 10},
+			{ID: "openai/gpt-6.1-sol", InputPrice: 2, OutputPrice: 10},
+			{ID: "openai/gpt-6.2-sol", InputPrice: 2, OutputPrice: 10},
+			{ID: "openai/gpt-6.2-astra", InputPrice: 8, OutputPrice: 40},
+			{ID: "openai/gpt-6-astra", InputPrice: 10, OutputPrice: 50},
+		}
+		for i := range catalog {
+			m := &catalog[i]
+			m.longAfter, m.longInput, m.longOutput = 272_000, m.InputPrice*2, m.OutputPrice*1.5
+		}
+	} else {
+		catalog = []Model{
+			{ID: "anthropic/claude-haiku-5.5", InputPrice: 0.10, OutputPrice: 0.50, longAfter: 100_000, longInput: 0.50, longOutput: 2.50},
+			{ID: "anthropic/claude-sonnet-5.5", InputPrice: 2, OutputPrice: 10},
+			{ID: "anthropic/claude-sonnet-5", InputPrice: 2, OutputPrice: 10},
+			{ID: "anthropic/claude-opus-5.5", InputPrice: 4, OutputPrice: 20},
+			{ID: "anthropic/claude-opus-5", InputPrice: 5, OutputPrice: 25},
+			{ID: "anthropic/claude-fable-5.2", InputPrice: 8, OutputPrice: 40},
+			{ID: "anthropic/claude-fable-5.1", InputPrice: 10, OutputPrice: 50},
+			{ID: "anthropic/claude-fable-5", InputPrice: 10, OutputPrice: 50},
+		}
+	}
+	for i := range catalog {
+		m := &catalog[i]
+		m.Name, m.Provider, m.Priced, m.Vision = displayName(m.ID), string(provider), true, true
+	}
+	return catalog
 }
 
 func unpriced() []Model {
@@ -788,7 +839,7 @@ func send(ctx context.Context, call Call, conn connection, body completionReques
 	if err != nil {
 		return answer, err
 	}
-	held, err := reserve(ctx, call, body.Models, int64(len(encoded)), int64(body.MaxTokens))
+	held, err := reserve(ctx, call, conn.provider, body.Models, int64(len(encoded)), int64(body.MaxTokens))
 	if err != nil {
 		return answer, err
 	}
@@ -1051,7 +1102,7 @@ func multimodal(ctx context.Context, call Call, conn connection, route []string,
 		"max_tokens": 16000,
 		"provider":   map[string]any{"data_collection": "deny"},
 	}
-	held, err := reserve(ctx, call, route, estimate, 16000)
+	held, err := reserve(ctx, call, conn.provider, route, estimate, 16000)
 	if err != nil {
 		return "", err
 	}
@@ -1061,7 +1112,7 @@ func multimodal(ctx context.Context, call Call, conn connection, route []string,
 	case models.ProviderAnthropic:
 		answer, err = partsAnthropic(ctx, conn, route, system, instruction, part)
 	case models.ProviderOpenAI:
-		answer, err = partsOpenAI(ctx, conn, route, body)
+		answer, err = partsOpenAI(ctx, conn, route, system, instruction, part)
 	default:
 		answer, err = partsOpenRouter(ctx, conn, body)
 	}
@@ -1071,6 +1122,9 @@ func multimodal(ctx context.Context, call Call, conn connection, route []string,
 		return "", err
 	}
 	settle(ctx, call, held, answer.Model, int64(answer.Usage.PromptTokens), int64(answer.Usage.CompletionTokens), true)
+	if len(answer.Choices) > 0 && slices.Contains([]string{"length", "max_tokens", "max_output_tokens"}, answer.Choices[0].FinishReason) {
+		return "", errScanLength
+	}
 	if len(answer.Choices) == 0 || contentOf(answer.Choices[0].Message) == "" {
 		return "", &APIError{Status: http.StatusBadGateway, Message: "the model returned no text"}
 	}
@@ -1939,7 +1993,7 @@ func Embed(ctx context.Context, workspaceID uuid.UUID, userID *uuid.UUID, inputs
 	for _, input := range inputs {
 		size += len(input)
 	}
-	held, err := reserve(ctx, call, []string{EmbeddingModel}, int64(size), 0)
+	held, err := reserve(ctx, call, conn.provider, []string{EmbeddingModel}, int64(size), 0)
 	if err != nil {
 		return nil, err
 	}
@@ -2152,15 +2206,22 @@ type KnowledgeJob struct {
 func (KnowledgeJob) JobName() string { return "ai.knowledge" }
 
 func (KnowledgeJob) JobOptions() queue.Options {
-	return queue.Options{Tries: 3, Timeout: time.Hour, Backoff: []time.Duration{time.Minute, 10 * time.Minute}}
+	return queue.Options{RetryFor: 24 * time.Hour, MaxErrors: 3, Timeout: time.Hour, Backoff: []time.Duration{time.Minute, 10 * time.Minute}}
 }
 
+var knowledgeIngestion = make(chan struct{}, 1)
+
 func (j KnowledgeJob) Handle(ctx context.Context) error {
+	select {
+	case knowledgeIngestion <- struct{}{}:
+		defer func() { <-knowledgeIngestion }()
+	default:
+		return queue.Release(20 * time.Second)
+	}
+
 	ctx = tenancy.Without(ctx)
 	text := j.Text
-	source, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.KnowledgeSource, error) {
-		return model.Query[models.KnowledgeSource]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.SourceID).Scope(models.LiveKnowledge).First(ctx)
-	})
+	source, err := j.source(ctx)
 	if db.IsNotFound(err) {
 		if j.File != "" {
 			return storage.Delete(ctx, j.File)
@@ -2172,12 +2233,29 @@ func (j KnowledgeJob) Handle(ctx context.Context) error {
 	}
 	switch {
 	case j.File != "":
-		data, err := storage.Get(ctx, j.File)
-		if err != nil {
+		data, err := storage.GetWithLimit(ctx, j.File, KnowledgeFileBytes)
+		if errors.Is(err, fs.ErrNotExist) {
+			if source.Status == "ready" || source.Status == "failed" {
+				return nil
+			}
 			return failKnowledge(ctx, source, "The uploaded file is no longer available. Upload it again.")
 		}
-		if text, err = ReadScanned(ctx, source.WorkspaceID, &source.CreatorID, j.Extension, data); err != nil {
-			return failKnowledge(ctx, source, err.Error())
+		if err != nil && !errors.Is(err, storage.ErrTooLarge) {
+			return err
+		}
+		if err == nil {
+			text, err = readKnowledge(ctx, Call{WorkspaceID: source.WorkspaceID, UserID: &source.CreatorID, Feature: "read_document"}, j.Extension, data)
+		}
+		if err != nil {
+			var provider *APIError
+			var transport *url.Error
+			if (errors.As(err, &provider) && (provider.Status == http.StatusTooManyRequests || provider.Status >= 500)) || errors.As(err, &transport) {
+				return err
+			}
+			if err := failKnowledge(ctx, source, err.Error()); err != nil {
+				return err
+			}
+			return storage.Delete(ctx, j.File)
 		}
 		if err := Ingest(ctx, source, text); err != nil {
 			return err
@@ -2186,10 +2264,7 @@ func (j KnowledgeJob) Handle(ctx context.Context) error {
 	case source.Kind == "url" && source.URL != nil:
 		extension, raw, err := ReadPage(ctx, *source.URL)
 		if err == nil {
-			text, err = KnowledgeText(extension, raw)
-			if errors.Is(err, ErrNoText) && Readable(extension) {
-				text, err = ReadScanned(ctx, source.WorkspaceID, &source.CreatorID, extension, raw)
-			}
+			text, err = readKnowledge(ctx, Call{WorkspaceID: source.WorkspaceID, UserID: &source.CreatorID, Feature: "read_document"}, extension, raw)
 		}
 		if err != nil {
 			return failKnowledge(ctx, source, err.Error())
@@ -2197,6 +2272,28 @@ func (j KnowledgeJob) Handle(ctx context.Context) error {
 	}
 
 	return Ingest(ctx, source, text)
+}
+
+func (j KnowledgeJob) source(ctx context.Context) (models.KnowledgeSource, error) {
+	return tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.KnowledgeSource, error) {
+		return model.Query[models.KnowledgeSource]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.SourceID).Scope(models.LiveKnowledge).First(ctx)
+	})
+}
+
+func (j KnowledgeJob) Failed(ctx context.Context, failure error) error {
+	ctx = tenancy.Without(ctx)
+	source, err := j.source(ctx)
+	missing := db.IsNotFound(err)
+	if err == nil && source.Status != "ready" {
+		err = failKnowledge(ctx, source, failure.Error())
+	}
+	if missing {
+		err = nil
+	}
+	if err == nil && j.File != "" {
+		return storage.Delete(ctx, j.File)
+	}
+	return err
 }
 
 func failKnowledge(ctx context.Context, source models.KnowledgeSource, message string) error {
@@ -2248,7 +2345,7 @@ func Ingest(ctx context.Context, source models.KnowledgeSource, text string) err
 			if err := model.Create(ctx, &chunk); err != nil {
 				return err
 			}
-			rows = append(rows, embeddingSource{ID: chunk.ID, Text: source.Title + "\n" + piece})
+			rows = append(rows, embeddingSource{ID: chunk.ID, Text: piece})
 		}
 		return model.Update(ctx, &current, db.Values{"status": "ready", "error": nil, "chunks": len(pieces), "content_hash": hash, "last_read_at": now})
 	})
@@ -2257,10 +2354,15 @@ func Ingest(ctx context.Context, source models.KnowledgeSource, text string) err
 	}
 
 	for start := 0; start < len(rows); start += embeddingBatch {
-		if err := embedBatch(ctx, source.WorkspaceID, models.Entity("knowledge"), rows[start:min(start+embeddingBatch, len(rows))]); err != nil {
+		batch := rows[start:min(start+embeddingBatch, len(rows))]
+		for i := range batch {
+			batch[i].Text = source.Title + "\n" + batch[i].Text
+		}
+		if err := embedBatch(ctx, source.WorkspaceID, models.Entity("knowledge"), batch); err != nil {
 			slog.WarnContext(ctx, "knowledge could not be embedded; it is still found by its words", "source", source.ID, "error", err)
 			return nil
 		}
+		clear(batch)
 	}
 
 	return nil
@@ -2283,13 +2385,24 @@ func Chunks(text string, size, overlap int) []string {
 	}
 	for _, paragraph := range paragraphs {
 		paragraph = strings.TrimSpace(paragraph)
-		for len([]rune(paragraph)) > size {
-			runes := []rune(paragraph)
-			flush()
-			chunks = append(chunks, string(runes[:size]))
-			paragraph = string(runes[size-overlap:])
+		length := utf8.RuneCountInString(paragraph)
+		for length > size {
+			step := size - overlap
+			consumed, next := 0, 0
+			for offset := range paragraph {
+				if consumed == step {
+					next = offset
+				}
+				if consumed == size {
+					flush()
+					chunks = append(chunks, paragraph[:offset])
+					break
+				}
+				consumed++
+			}
+			paragraph, length = paragraph[next:], length-step
 		}
-		if current.Len() > 0 && len([]rune(current.String()))+len([]rune(paragraph)) > size {
+		if current.Len() > 0 && utf8.RuneCountInString(current.String())+length > size {
 			tail := []rune(current.String())
 			flush()
 			if len(tail) > overlap {
@@ -2574,11 +2687,11 @@ func nativeModel(id string) string {
 func retryable(err error) bool {
 	var anthropicFailure *anthropic.Error
 	if errors.As(err, &anthropicFailure) {
-		return anthropicFailure.StatusCode == http.StatusTooManyRequests || anthropicFailure.StatusCode >= 500
+		return anthropicFailure.StatusCode == http.StatusNotFound || anthropicFailure.StatusCode == http.StatusTooManyRequests || anthropicFailure.StatusCode >= 500
 	}
 	var openaiFailure *openai.Error
 	if errors.As(err, &openaiFailure) {
-		return openaiFailure.StatusCode == http.StatusTooManyRequests || openaiFailure.StatusCode >= 500
+		return openaiFailure.Code == "model_not_found" || openaiFailure.StatusCode == http.StatusTooManyRequests || openaiFailure.StatusCode >= 500
 	}
 	return false
 }
@@ -2606,53 +2719,133 @@ func openaiClient(conn connection, timeout time.Duration) openai.Client {
 }
 
 func sendOpenAI(ctx context.Context, conn connection, body completionRequest) (completion, error) {
-	payload := map[string]any{"messages": body.Messages, "max_completion_tokens": body.MaxTokens}
-	if len(body.Tools) > 0 {
-		payload["tools"] = body.Tools
-	}
-	if body.ResponseFormat != nil {
-		payload["response_format"] = body.ResponseFormat
+	params := responses.ResponseNewParams{
+		MaxOutputTokens: openai.Int(int64(body.MaxTokens)),
+		Store:           openai.Bool(false),
+		Include:         []responses.ResponseIncludable{responses.ResponseIncludableReasoningEncryptedContent},
 	}
 	if effort, ok := body.Reasoning["effort"].(string); ok && effort != "" {
-		payload["reasoning_effort"] = effort
+		params.Reasoning.Effort = shared.ReasoningEffort(effort)
 	}
-	return openaiCall(ctx, conn, body.Models, payload, 3*time.Minute)
+	if body.ResponseFormat != nil {
+		format := body.ResponseFormat.JSONSchema
+		params.Text.Format.OfJSONSchema = &responses.ResponseFormatTextJSONSchemaConfigParam{
+			Name: format.Name, Schema: format.Schema, Strict: openai.Bool(format.Strict),
+		}
+	}
+	for _, spec := range body.Tools {
+		tool := spec.Function
+		params.Tools = append(params.Tools, responses.ToolUnionParam{OfFunction: &responses.FunctionToolParam{
+			Name: tool.Name, Description: openai.String(tool.Description), Parameters: tool.Parameters, Strict: openai.Bool(false),
+		}})
+	}
+	for _, entry := range body.Messages {
+		switch entry.Role {
+		case "tool":
+			result := responses.ResponseInputItemParamOfFunctionCallOutput(contentOf(entry))
+			result.OfFunctionCallOutput.CallID = openai.String(entry.ToolCallID)
+			params.Input.OfInputItemList = append(params.Input.OfInputItemList, result)
+		case "assistant":
+			if len(entry.Native) > 0 {
+				var output []responses.ResponseInputItemUnionParam
+				if err := json.Unmarshal(entry.Native, &output); err != nil {
+					return completion{}, fmt.Errorf("replay the assistant's turn: %w", err)
+				}
+				params.Input.OfInputItemList = append(params.Input.OfInputItemList, output...)
+			} else {
+				params.Input.OfInputItemList = append(params.Input.OfInputItemList, responses.ResponseInputItemParamOfMessage(contentOf(entry), "assistant"))
+			}
+		default:
+			role := responses.EasyInputMessageRole(entry.Role)
+			if role == "system" {
+				role = "developer"
+			}
+			params.Input.OfInputItemList = append(params.Input.OfInputItemList, responses.ResponseInputItemParamOfMessage(contentOf(entry), role))
+		}
+	}
+	return openaiCall(ctx, conn, body.Models, params, 3*time.Minute)
 }
 
-func partsOpenAI(ctx context.Context, conn connection, route []string, body map[string]any) (completion, error) {
-	return openaiCall(ctx, conn, route, map[string]any{"messages": body["messages"], "max_completion_tokens": body["max_tokens"]}, 5*time.Minute)
+func partsOpenAI(ctx context.Context, conn connection, route []string, system, instruction string, part map[string]any) (completion, error) {
+	content := responses.ResponseInputMessageContentListParam{responses.ResponseInputContentParamOfInputText(instruction)}
+	switch part["type"] {
+	case "file":
+		file, _ := part["file"].(map[string]string)
+		content = append(content, responses.ResponseInputContentUnionParam{OfInputFile: &responses.ResponseInputFileParam{
+			Filename: openai.String(file["filename"]), FileData: openai.String(file["file_data"]),
+		}})
+	case "image_url":
+		image, _ := part["image_url"].(map[string]string)
+		content = append(content, responses.ResponseInputContentUnionParam{OfInputImage: &responses.ResponseInputImageParam{
+			ImageURL: openai.String(image["url"]), Detail: responses.ResponseInputImageDetailAuto,
+		}})
+	default:
+		return completion{}, errors.New("This model cannot read that attachment.")
+	}
+	params := responses.ResponseNewParams{
+		Instructions: openai.String(system), Store: openai.Bool(false), MaxOutputTokens: openai.Int(16000),
+		Input: responses.ResponseNewParamsInputUnion{OfInputItemList: responses.ResponseInputParam{
+			responses.ResponseInputItemParamOfMessage(content, "user"),
+		}},
+	}
+	return openaiCall(ctx, conn, route, params, 5*time.Minute)
 }
 
-func openaiCall(ctx context.Context, conn connection, route []string, payload map[string]any, timeout time.Duration) (completion, error) {
+func openaiCall(ctx context.Context, conn connection, route []string, params responses.ResponseNewParams, timeout time.Duration) (completion, error) {
 	client := openaiClient(conn, timeout)
-	var answer completion
 	for index, id := range route {
-		payload["model"] = nativeModel(id)
-		encoded, err := json.Marshal(payload)
-		if err != nil {
-			return answer, err
-		}
-		var params openai.ChatCompletionNewParams
-		if err := json.Unmarshal(encoded, &params); err != nil {
-			return answer, fmt.Errorf("build the OpenAI request: %w", err)
-		}
-		response, err := client.Chat.Completions.New(ctx, params)
+		params.Model = shared.ResponsesModel(nativeModel(id))
+		response, err := client.Responses.New(ctx, params)
 		if err != nil {
 			if retryable(err) && index < len(route)-1 {
 				continue
 			}
-			return answer, providerFailure(err)
+			return completion{}, providerFailure(err)
 		}
-		if err := json.Unmarshal([]byte(response.RawJSON()), &answer); err != nil {
-			return answer, fmt.Errorf("read the assistant's answer: %w", err)
+		if response.Status == "failed" {
+			return completion{}, &APIError{Status: http.StatusBadGateway, Message: cmp.Or(response.Error.Message, "the model failed")}
 		}
-		answer.Model = id
-		if len(answer.Choices) > 0 && answer.Choices[0].FinishReason == "content_filter" && index < len(route)-1 {
-			continue
-		}
-		return answer, nil
+		answer, err := openAICompletion(id, response)
+		return answer, err
 	}
-	return answer, &APIError{Status: http.StatusBadGateway, Message: "no model answered"}
+	return completion{}, &APIError{Status: http.StatusBadGateway, Message: "no model answered"}
+}
+
+func openAICompletion(id string, response *responses.Response) (completion, error) {
+	reply := text("assistant", response.OutputText())
+	finish := "stop"
+	if response.Status == "incomplete" {
+		finish = cmp.Or(response.IncompleteDetails.Reason, "length")
+	}
+	var output []json.RawMessage
+	for _, item := range response.Output {
+		output = append(output, json.RawMessage(item.RawJSON()))
+		switch item.Type {
+		case "function_call":
+			function := item.AsFunctionCall()
+			call := toolCall{ID: function.CallID, Type: "function"}
+			call.Function.Name, call.Function.Arguments = function.Name, function.Arguments
+			reply.ToolCalls = append(reply.ToolCalls, call)
+		case "message":
+			for _, part := range item.AsMessage().Content {
+				if part.Type == "refusal" {
+					reply.Refusal = &part.Refusal
+				}
+			}
+		}
+	}
+	var err error
+	reply.Native, err = json.Marshal(output)
+	if err != nil {
+		return completion{}, err
+	}
+	answer := completion{Model: id}
+	answer.Usage.PromptTokens, answer.Usage.CompletionTokens = int(response.Usage.InputTokens), int(response.Usage.OutputTokens)
+	answer.Choices = append(answer.Choices, struct {
+		Message      message `json:"message"`
+		FinishReason string  `json:"finish_reason"`
+	}{Message: reply, FinishReason: finish})
+	return answer, nil
 }
 
 func sendAnthropic(ctx context.Context, conn connection, body completionRequest) (completion, error) {

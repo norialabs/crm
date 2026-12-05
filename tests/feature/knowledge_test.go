@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	pdfreader "github.com/ledongthuc/pdf"
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
@@ -28,6 +31,7 @@ func TestKnowledgeUploadsReadPDFAndWordDocuments(t *testing.T) {
 	page := tests.Path(workspace, "/settings/knowledge")
 	doc := pdf.New()
 	doc.AddPage().Text(20, 80, pdf.Regular, 12, "Fleet warranty is three years.")
+	doc.AddPage()
 	files := []webtest.File{
 		{Field: "file", Name: "warranty.pdf", Content: doc.Bytes()},
 		{Field: "file", Name: "policy.docx", Content: wordFixture(t)},
@@ -170,7 +174,7 @@ func TestKnowledgeHasTheAssistantReadScannedPages(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	page := tests.Path(workspace, "/settings/knowledge")
 	scan := pdf.New()
-	scan.AddPage()
+	scan.AddPage().Fill(20, 80, 100, 40, 0)
 	upload := webtest.File{Field: "file", Name: "scanned-prices.pdf", Content: scan.Bytes()}
 	client.ActingAs(&owner).From(page).Upload(tests.Path(workspace, "/knowledge"),
 		url.Values{"title": {"Scanned prices"}, "kind": {"file"}}, upload).AssertInvalid("file")
@@ -196,6 +200,104 @@ func TestKnowledgeHasTheAssistantReadScannedPages(t *testing.T) {
 	}
 	if !sent {
 		t.Fatal("the scanned PDF was never sent to the model")
+	}
+}
+
+func TestKnowledgeReadsOnlyTheScannedPagesOfAMixedPDFInOrder(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	doc := pdf.New()
+	doc.AddPage().Text(20, 80, pdf.Regular, 12, "Cover page warranty")
+	for range 22 {
+		doc.AddPage().Fill(20, 80, 100, 40, 0)
+	}
+	doc.AddPage().Text(20, 80, pdf.Regular, 12, "Divider page warranty")
+	doc.AddPage()
+	doc.AddPage().Fill(20, 80, 100, 40, 0)
+	fake.replies = []any{fake.reply("First scanned warranty"), fake.reply("Second scanned warranty"), fake.reply("Last scanned warranty")}
+	page := tests.Path(workspace, "/settings/knowledge")
+	client.ActingAs(&owner).From(page).Upload(tests.Path(workspace, "/knowledge"),
+		url.Values{"title": {"Mixed document"}, "kind": {"file"}}, webtest.File{Field: "file", Name: "mixed.pdf", Content: doc.Bytes()}).AssertRedirect(page)
+
+	if len(fake.requests) != 3 {
+		t.Fatalf("want three OCR requests, got %d", len(fake.requests))
+	}
+	for i, want := range []int{20, 2, 1} {
+		messages := fake.requests[i]["messages"].([]any)
+		parts := messages[1].(map[string]any)["content"].([]any)
+		encoded := parts[1].(map[string]any)["file"].(map[string]any)["file_data"].(string)
+		data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(encoded, "data:application/pdf;base64,"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch, err := pdfreader.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if batch.NumPage() != want {
+			t.Fatalf("OCR batch %d contained %d pages, want %d", i+1, batch.NumPage(), want)
+		}
+	}
+	chunk := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.KnowledgeChunk, error) {
+		return model.Query[models.KnowledgeChunk]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+	want := "Cover page warranty\n\nFirst scanned warranty\n\nSecond scanned warranty\n\nDivider page warranty\n\nLast scanned warranty"
+	if chunk.Content != want {
+		t.Errorf("mixed PDF text is out of order or incomplete: %q", chunk.Content)
+	}
+}
+
+func TestKnowledgeWorkerReadsFilesLargerThanTheDefaultStorageLimit(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	page := tests.Path(workspace, "/settings/knowledge")
+	content := []byte(strings.Repeat(" ", 9<<20) + "The fleet warranty covers tyres.")
+	client.ActingAs(&owner).From(page).Upload(tests.Path(workspace, "/knowledge"),
+		url.Values{"title": {"Large warranty"}, "kind": {"file"}}, webtest.File{Field: "file", Name: "large.txt", Content: content}).AssertRedirect(page)
+	chunk := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.KnowledgeChunk, error) {
+		return model.Query[models.KnowledgeChunk]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+	if chunk.Content != "The fleet warranty covers tyres." {
+		t.Errorf("large file content = %q", chunk.Content)
+	}
+}
+
+func TestKnowledgeScansPDFsThroughTheSelectedNativeProvider(t *testing.T) {
+	for _, provider := range []struct {
+		name, key, baseURL, path, attachment, reply string
+	}{
+		{"openai", "OPENAI_API_KEY", "OPENAI_BASE_URL", "/responses", `"type":"input_file"`,
+			`{"id":"resp_1","object":"response","status":"completed","model":"gpt-6-luna","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Annual inspection is included.","annotations":[]}]}],"usage":{"input_tokens":90,"output_tokens":15}}`},
+		{"anthropic", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "/v1/messages", `"type":"document"`,
+			`{"id":"msg_1","type":"message","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"Annual inspection is included."}],"stop_reason":"end_turn","usage":{"input_tokens":90,"output_tokens":15}}`},
+	} {
+		t.Run(provider.name, func(t *testing.T) {
+			native, address := newNativeProvider(t, provider.reply)
+			client, router := withRouter(t, map[string]string{
+				provider.key: "test-native-key", provider.baseURL: address, "OPENROUTER_API_KEY": "",
+			})
+			owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+			enableAI(t, client, workspace)
+			settings := tests.Path(workspace, "/settings")
+			client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"),
+				map[string]any{"provider": provider.name, "budget": "1"}).AssertRedirect(settings)
+			doc := pdf.New()
+			doc.AddPage().Fill(20, 80, 100, 40, 0)
+			page := tests.Path(workspace, "/settings/knowledge")
+			client.ActingAs(&owner).From(page).Upload(tests.Path(workspace, "/knowledge"),
+				url.Values{"title": {"Inspection"}, "kind": {"file"}}, webtest.File{Field: "file", Name: "scanned.pdf", Content: doc.Bytes()}).AssertRedirect(page)
+			chunk := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.KnowledgeChunk, error) {
+				return model.Query[models.KnowledgeChunk]().WhereEq("workspace_id", workspace.ID).First(ctx)
+			})
+			if chunk.Content != "Annual inspection is included." || len(native.requests) != 1 || router.modelRequests != 0 {
+				t.Fatalf("native OCR produced %q, with %d native requests and %d OpenRouter model lookups", chunk.Content, len(native.requests), router.modelRequests)
+			}
+			body, _ := json.Marshal(native.requests[0])
+			if native.paths[0] != provider.path || !strings.Contains(string(body), provider.attachment) {
+				t.Errorf("unexpected native OCR request to %s", native.paths[0])
+			}
+		})
 	}
 }
 

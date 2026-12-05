@@ -16,10 +16,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 	"uuid"
 
 	"github.com/ledongthuc/pdf"
+	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
+	pdfmodel "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -36,6 +38,8 @@ var KnowledgeExtensions = []string{"txt", "md", "csv", "tsv", "json", "html", "h
 	"odt", "ods", "odp", "rtf", "png", "jpg", "jpeg", "webp"}
 
 var ErrNoText = errors.New("There was no readable text in this file.")
+
+var errKnowledgeTextLimit = errors.New("This document contains more than 50 MiB of readable text.")
 
 var LegacyFormats = map[string]string{
 	"doc": "Old Word (.doc) files can't be read. Open it in Word or Google Docs, save it as .docx, and upload that.",
@@ -72,7 +76,8 @@ func KnowledgeText(extension string, data []byte) (text string, err error) {
 	case "rtf":
 		text = rtfText(data)
 	case "pdf":
-		text, err = pdfText(data)
+		pages, readErr := pdfPages(bytes.NewReader(data), int64(len(data)))
+		text, err = extractedPDFText(pages), readErr
 	case "png", "jpg", "jpeg", "webp":
 		return "", ErrNoText
 	case "html", "htm":
@@ -84,6 +89,9 @@ func KnowledgeText(extension string, data []byte) (text string, err error) {
 		return "", err
 	}
 	text = strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(text, "\x00", ""), ""))
+	if len(text) > KnowledgeFileBytes {
+		return "", errKnowledgeTextLimit
+	}
 	if text == "" {
 		return "", ErrNoText
 	}
@@ -126,27 +134,77 @@ func extensionFor(contentType, address string) string {
 	return "txt"
 }
 
-func pdfText(data []byte) (string, error) {
-	doc, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
+type documentPage struct {
+	text string
+	scan bool
+}
+
+func pdfPages(reader io.ReaderAt, size int64) (pages []documentPage, err error) {
+	defer func() {
+		if recover() != nil {
+			pages, err = nil, errors.New("This PDF could not be read.")
+		}
+	}()
+	doc, err := pdf.NewReader(reader, size)
 	if err != nil {
-		return "", errors.New("This PDF is damaged or password-protected.")
+		return nil, errors.New("This PDF is damaged or password-protected.")
 	}
-	var text strings.Builder
-	fonts := map[string]*pdf.Font{}
+	total := 0
 	for n := 1; n <= doc.NumPage(); n++ {
 		page := doc.Page(n)
+		fonts := map[string]*pdf.Font{}
 		for _, name := range page.Fonts() {
 			font := page.Font(name)
 			fonts[name] = &font
 		}
 		plain, err := page.GetPlainText(fonts)
 		if err != nil {
-			return "", errors.New("This PDF's text could not be read.")
+			plain = ""
 		}
-		text.WriteString(plain)
-		text.WriteString("\n\n")
+		plain = strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(plain, "\x00", ""), ""))
+		total += len(plain) + 2
+		if total > KnowledgeFileBytes {
+			return nil, errKnowledgeTextLimit
+		}
+		pages = append(pages, documentPage{text: plain, scan: plain == "" && hasPageContent(page.V.Key("Contents"))})
 	}
-	return text.String(), nil
+	return pages, nil
+}
+
+func hasPageContent(contents pdf.Value) bool {
+	switch contents.Kind() {
+	case pdf.Array:
+		for i := range contents.Len() {
+			if hasPageContent(contents.Index(i)) {
+				return true
+			}
+		}
+	case pdf.Stream:
+		stream := contents.Reader()
+		defer stream.Close()
+		var sample [4096]byte
+		n, err := io.ReadFull(stream, sample[:])
+		return len(bytes.TrimSpace(sample[:n])) > 0 || (!errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF))
+	}
+	return false
+}
+
+func extractedPDFText(pages []documentPage) string {
+	var text strings.Builder
+	for _, page := range pages {
+		if page.text != "" {
+			if text.Len() > 0 {
+				text.WriteString("\n\n")
+			}
+			text.WriteString(page.text)
+		}
+	}
+	return text.String()
+}
+
+func PDFNeedsOCR(reader io.ReaderAt, size int64) (bool, error) {
+	pages, err := pdfPages(reader, size)
+	return slices.ContainsFunc(pages, func(page documentPage) bool { return page.scan }), err
 }
 
 type xmlRules struct {
@@ -160,7 +218,7 @@ var slideRules = xmlRules{text: []string{"t"}, start: map[string]string{"br": "\
 var openDocumentRules = xmlRules{start: map[string]string{"line-break": "\n", "tab": "\t", "s": " "},
 	end: map[string]string{"p": "\n", "h": "\n\n", "table-cell": "\t", "table-row": "\n"}}
 
-const maxOfficeXML = 512 << 20
+const maxOfficeXML = 128 << 20
 
 func officeText(data []byte, kind string, wanted func(string) bool, rules xmlRules) (string, error) {
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -180,6 +238,9 @@ func officeText(data []byte, kind string, wanted func(string) bool, rules xmlRul
 	var text strings.Builder
 	budget := int64(maxOfficeXML)
 	for _, entry := range entries {
+		if entry.UncompressedSize64 > uint64(budget) {
+			return "", errors.New("The expanded Office document is too large.")
+		}
 		file, err := entry.Open()
 		if err != nil {
 			return "", err
@@ -191,6 +252,9 @@ func officeText(data []byte, kind string, wanted func(string) bool, rules xmlRul
 		}
 		budget -= read
 		text.WriteString("\n\n")
+		if text.Len() > KnowledgeFileBytes {
+			return "", errKnowledgeTextLimit
+		}
 	}
 	return text.String(), nil
 }
@@ -234,6 +298,9 @@ func xmlText(reader io.Reader, rules xmlRules, text *strings.Builder) (int64, er
 				text.Write(tag)
 			}
 		}
+		if text.Len() > KnowledgeFileBytes {
+			return counted.read, errKnowledgeTextLimit
+		}
 	}
 }
 
@@ -253,13 +320,23 @@ func sheetText(data []byte) (string, error) {
 	}
 	var shared []string
 	var sheets []*zip.File
+	budget := uint64(maxOfficeXML)
 	for _, entry := range archive.File {
+		isShared := entry.Name == "xl/sharedStrings.xml"
+		isSheet := strings.HasPrefix(entry.Name, "xl/worksheets/sheet") && strings.HasSuffix(entry.Name, ".xml")
+		if !isShared && !isSheet {
+			continue
+		}
+		if entry.UncompressedSize64 > budget {
+			return "", errors.New("The expanded Excel workbook is too large.")
+		}
+		budget -= entry.UncompressedSize64
 		switch {
-		case entry.Name == "xl/sharedStrings.xml":
+		case isShared:
 			if shared, err = sharedStrings(entry); err != nil {
 				return "", err
 			}
-		case strings.HasPrefix(entry.Name, "xl/worksheets/sheet") && strings.HasSuffix(entry.Name, ".xml"):
+		case isSheet:
 			sheets = append(sheets, entry)
 		}
 	}
@@ -286,6 +363,7 @@ func sharedStrings(entry *zip.File) ([]string, error) {
 	decoder := xml.NewDecoder(io.LimitReader(file, maxOfficeXML))
 	var values []string
 	var current strings.Builder
+	var total int
 	inText := false
 	for {
 		token, err := decoder.Token()
@@ -303,6 +381,10 @@ func sharedStrings(entry *zip.File) ([]string, error) {
 			inText = tag.Name.Local == "t"
 		case xml.EndElement:
 			if tag.Name.Local == "si" {
+				total += current.Len()
+				if total > KnowledgeFileBytes {
+					return nil, errKnowledgeTextLimit
+				}
 				values = append(values, current.String())
 			}
 			if tag.Name.Local == "t" {
@@ -325,6 +407,8 @@ func sheetRows(entry *zip.File, shared []string, text *strings.Builder) error {
 	decoder := xml.NewDecoder(io.LimitReader(file, maxOfficeXML))
 	var cells []string
 	var value strings.Builder
+	rowBytes := 0
+	hasData := false
 	kind, capture := "", false
 	for {
 		token, err := decoder.Token()
@@ -339,6 +423,7 @@ func sheetRows(entry *zip.File, shared []string, text *strings.Builder) error {
 			switch tag.Name.Local {
 			case "row":
 				cells = cells[:0]
+				rowBytes, hasData = 0, false
 			case "c":
 				kind = ""
 				for _, attribute := range tag.Attr {
@@ -361,9 +446,15 @@ func sheetRows(entry *zip.File, shared []string, text *strings.Builder) error {
 						cell = shared[index]
 					}
 				}
-				cells = append(cells, strings.TrimSpace(cell))
+				cell = strings.TrimSpace(cell)
+				rowBytes += len(cell) + 1
+				if text.Len()+rowBytes > KnowledgeFileBytes {
+					return errKnowledgeTextLimit
+				}
+				hasData = hasData || cell != ""
+				cells = append(cells, cell)
 			case "row":
-				if strings.Join(cells, "") != "" {
+				if hasData {
 					text.WriteString(strings.Join(cells, "\t"))
 					text.WriteString("\n")
 				}
@@ -451,47 +542,128 @@ func windows1252(code byte) rune {
 	return rune(code)
 }
 
-const scanPages = 20
+const (
+	scanPages = 20
+	scanBytes = 16 << 20
+	blankScan = "[NO TEXT]"
+)
 
-func ReadScanned(ctx context.Context, workspaceID uuid.UUID, userID *uuid.UUID, extension string, data []byte) (string, error) {
-	workspace, err := ready(ctx, workspaceID)
+func readKnowledge(ctx context.Context, call Call, extension string, data []byte) (string, error) {
+	media := "application/pdf"
+	var pages []documentPage
+	if extension == "pdf" {
+		var err error
+		pages, err = pdfPages(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			return "", err
+		}
+		if len(pages) == 0 {
+			return "", ErrNoText
+		}
+		if !slices.ContainsFunc(pages, func(page documentPage) bool { return page.scan }) {
+			return extractedPDFText(pages), nil
+		}
+	} else if Readable(extension) {
+		media = "image/" + strings.ReplaceAll(extension, "jpg", "jpeg")
+	} else {
+		return KnowledgeText(extension, data)
+	}
+
+	workspace, err := ready(ctx, call.WorkspaceID)
 	if err != nil {
-		return "", errors.New("This file has no text layer. Turn on the assistant so it can read scanned pages.")
+		return "", err
 	}
 	conn, route := mediaRoute(ctx, workspace, func(m Model) bool { return m.Vision })
 	if len(route) == 0 {
 		return "", errors.New("No model that reads scanned pages is available.")
 	}
-	call := Call{WorkspaceID: workspaceID, UserID: userID, Feature: "read_document"}
-	const system = "Transcribe every word of the document exactly as written, in reading order. Keep headings, lists and table rows on their own lines, with table cells separated by tabs. Return only the transcribed text."
-	extension = strings.ToLower(extension)
 	if extension != "pdf" {
-		media := "image/" + strings.Replace(extension, "jpg", "jpeg", 1)
-		part := map[string]any{"type": "image_url", "image_url": map[string]string{"url": "data:" + media + ";base64," + base64.StdEncoding.EncodeToString(data)}}
-		return multimodal(ctx, call, conn, route, system, "Transcribe this image.", part, 2000)
+		return transcribeScan(ctx, call, conn, route, media, data, 1)
 	}
-	doc, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
+
+	conf := pdfmodel.NewStatelessConfiguration()
+	conf.Optimize = false
+	doc, err := api.ReadValidateAndOptimize(ctx, bytes.NewReader(data), conf, nil)
 	if err != nil {
-		return "", errors.New("This PDF is damaged or password-protected.")
+		return "", errors.New("This PDF's scanned pages could not be extracted.")
 	}
-	pages := max(doc.NumPage(), 1)
-	file := map[string]any{"type": "file", "file": map[string]string{"filename": "document.pdf",
-		"file_data": "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(data)}}
 	var text strings.Builder
-	for first := 1; first <= pages; first += scanPages {
-		last := min(first+scanPages-1, pages)
-		read, err := multimodal(ctx, call, conn, route, system, fmt.Sprintf("Transcribe pages %d to %d of this %d-page document, and nothing else.", first, last, pages),
-			file, int64(pages)*1500)
-		if err != nil {
+	for start := 0; start < len(pages); {
+		if !pages[start].scan {
+			plain := pages[start].text
+			if text.Len()+len(plain)+2 > KnowledgeFileBytes {
+				return "", errKnowledgeTextLimit
+			}
+			if plain != "" {
+				text.WriteString(plain)
+				text.WriteString("\n\n")
+			}
+			start++
+			continue
+		}
+		end := start + 1
+		for end < min(len(pages), start+scanPages) && pages[end].scan {
+			end++
+		}
+		if err := readScannedPages(ctx, call, conn, route, doc, start, end, &text); err != nil {
 			return "", err
 		}
-		text.WriteString(strings.TrimSpace(read))
-		text.WriteString("\n\n")
+		start = end
 	}
-	if !utf8.ValidString(text.String()) || strings.TrimSpace(text.String()) == "" {
-		return "", ErrNoText
+	return strings.TrimSpace(text.String()), nil
+}
+
+func readScannedPages(ctx context.Context, call Call, conn connection, route []string, doc *pdfmodel.Context, start, end int, text *strings.Builder) error {
+	pageNumbers := make([]int, end-start)
+	for i := range pageNumbers {
+		pageNumbers[i] = start + i + 1
 	}
-	return text.String(), nil
+	batch, err := pdfcpu.ExtractPages(ctx, doc, pageNumbers, false)
+	if err != nil {
+		return fmt.Errorf("extract scanned pages %d-%d: %w", start+1, end, err)
+	}
+	var file bytes.Buffer
+	if err := api.WriteContext(ctx, batch, &file); err != nil {
+		return fmt.Errorf("write scanned pages %d-%d: %w", start+1, end, err)
+	}
+	read, err := transcribeScan(ctx, call, conn, route, "application/pdf", file.Bytes(), end-start)
+	if (errors.Is(err, errScanSize) || errors.Is(err, errScanLength)) && end-start > 1 {
+		middle := start + (end-start)/2
+		if err := readScannedPages(ctx, call, conn, route, doc, start, middle, text); err != nil {
+			return err
+		}
+		return readScannedPages(ctx, call, conn, route, doc, middle, end, text)
+	}
+	if err != nil {
+		return fmt.Errorf("read scanned pages %d-%d: %w", start+1, end, err)
+	}
+	if text.Len()+len(read)+2 > KnowledgeFileBytes {
+		return errKnowledgeTextLimit
+	}
+	text.WriteString(read)
+	text.WriteString("\n\n")
+	return nil
+}
+
+var errScanSize = errors.New("The scanned page or image exceeds the 16 MiB request limit.")
+var errScanLength = errors.New("The transcription exceeds the model's output limit.")
+
+func transcribeScan(ctx context.Context, call Call, conn connection, route []string, media string, data []byte, pages int) (string, error) {
+	if len(data) > scanBytes {
+		return "", errScanSize
+	}
+	encoded := "data:" + media + ";base64," + base64.StdEncoding.EncodeToString(data)
+	part := map[string]any{"type": "image_url", "image_url": map[string]string{"url": encoded}}
+	if media == "application/pdf" {
+		part = map[string]any{"type": "file", "file": map[string]string{"filename": "pages.pdf", "file_data": encoded}}
+	}
+	const system = "Transcribe the attached pages in order. Preserve headings, lists and table rows. Return only the transcription. If no text is visible, return " + blankScan + "."
+	read, err := multimodal(ctx, call, conn, route, system, "Transcribe this attachment.", part, int64(pages)*2000)
+	read = strings.TrimSpace(read)
+	if read == blankScan {
+		read = ""
+	}
+	return read, err
 }
 
 func RefreshKnowledge(ctx context.Context) error {

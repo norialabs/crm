@@ -37,12 +37,14 @@ import (
 )
 
 type fakeRouter struct {
-	http     *httpclienttest.Fake
-	unpriced bool
-	mu       sync.Mutex
-	replies  []any
-	requests []map[string]any
-	keys     []string
+	http          *httpclienttest.Fake
+	unpriced      bool
+	noNative      bool
+	modelRequests int
+	mu            sync.Mutex
+	replies       []any
+	requests      []map[string]any
+	keys          []string
 }
 
 const cheapest = "deepseek/deepseek-v4.1-flash-1017"
@@ -92,8 +94,12 @@ func withRouter(t *testing.T, env ...map[string]string) (*laraveltest.Client, *f
 	fake := &fakeRouter{}
 	fake.http = httpclienttest.New(client).
 		Respond("openrouter.test/api/v1/models", httpclienttest.AnswerFunc(func(*httpclienttest.Request) httpclienttest.Answer {
+			fake.modelRequests++
 			if fake.unpriced {
 				return httpclienttest.Status(503)
+			}
+			if fake.noNative {
+				return httpclienttest.JSON(map[string]any{"data": routerModels[1:2]})
 			}
 			return httpclienttest.JSON(map[string]any{"data": routerModels})
 		})).
@@ -2342,6 +2348,7 @@ type nativeProvider struct {
 	mu       sync.Mutex
 	requests []map[string]any
 	headers  []http.Header
+	paths    []string
 	replies  []string
 }
 
@@ -2355,6 +2362,7 @@ func newNativeProvider(t *testing.T, replies ...string) (*nativeProvider, string
 		defer fake.mu.Unlock()
 		fake.requests = append(fake.requests, request)
 		fake.headers = append(fake.headers, r.Header.Clone())
+		fake.paths = append(fake.paths, r.URL.Path)
 		reply := `{"error":{"type":"api_error","message":"no reply queued"}}`
 		status := http.StatusInternalServerError
 		if len(fake.replies) > 0 {
@@ -2373,13 +2381,14 @@ func TestAnthropicAnswersWithTheWorkspacesOwnKeyAndReplaysEachTurn(t *testing.T)
 		`{"id":"msg_1","type":"message","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"thinking","thinking":"","signature":"sig-one"},{"type":"tool_use","id":"toolu_1","name":"list_deals","input":{"status":"open"}}],"stop_reason":"tool_use","usage":{"input_tokens":120,"output_tokens":30}}`,
 		`{"id":"msg_2","type":"message","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"Your biggest open deal is Fleet tracking."}],"stop_reason":"end_turn","usage":{"input_tokens":180,"output_tokens":12}}`)
 	client, router := withRouter(t, map[string]string{"ANTHROPIC_BASE_URL": address})
+	router.unpriced = true
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
 	tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
 	page := tests.Path(workspace, "/settings")
 	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"provider": "anthropic"}).AssertRedirect(page)
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Biggest deal?"}).AssertInvalid("ai")
-	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"anthropic_key": "sk-ant-workspace"}).AssertRedirect(page)
+	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"anthropic_key": "sk-ant-workspace", "budget": "1"}).AssertRedirect(page)
 	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"model": "google/gemini-3.7-flash"}).AssertInvalid("model")
 	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("ai.provider", "anthropic").Equals("ai.configured", true).Equals("ai.providers.1.own_key", true).
@@ -2389,8 +2398,8 @@ func TestAnthropicAnswersWithTheWorkspacesOwnKeyAndReplaysEachTurn(t *testing.T)
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "What is our biggest open deal?"}).
 		AssertOK().AssertJSONPath("answer", "Your biggest open deal is Fleet tracking.")
 
-	if len(native.requests) != 2 || len(router.requests) != 0 {
-		t.Fatalf("Anthropic got %d requests and OpenRouter %d, want 2 and 0", len(native.requests), len(router.requests))
+	if len(native.requests) != 2 || len(router.requests) != 0 || router.modelRequests != 0 {
+		t.Fatalf("Anthropic got %d requests and OpenRouter got %d completions and %d model lookups", len(native.requests), len(router.requests), router.modelRequests)
 	}
 	if key := native.headers[0].Get("Authorization"); key != "Bearer sk-ant-workspace" {
 		t.Errorf("sent %q, want the workspace's own key", key)
@@ -2411,21 +2420,22 @@ func TestAnthropicAnswersWithTheWorkspacesOwnKeyAndReplaysEachTurn(t *testing.T)
 
 func TestOpenAIAnswersWithTheServerKeyThroughToolCalls(t *testing.T) {
 	native, address := newNativeProvider(t,
-		`{"id":"c1","object":"chat.completion","created":1,"model":"gpt-6.1-terra","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"list_deals","arguments":"{\"status\":\"open\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":90,"completion_tokens":15,"total_tokens":105}}`,
-		`{"id":"c2","object":"chat.completion","created":2,"model":"gpt-6.1-terra","choices":[{"index":0,"message":{"role":"assistant","content":"Fleet tracking is the biggest."},"finish_reason":"stop"}],"usage":{"prompt_tokens":140,"completion_tokens":8,"total_tokens":148}}`)
+		`{"id":"resp_1","object":"response","status":"completed","model":"gpt-6.1-terra","output":[{"id":"rs_1","type":"reasoning","summary":[],"encrypted_content":"encrypted-reasoning"},{"id":"fc_1","type":"function_call","status":"completed","call_id":"call_1","name":"list_deals","arguments":"{\"status\":\"open\"}"}],"usage":{"input_tokens":90,"output_tokens":15,"total_tokens":105}}`,
+		`{"id":"resp_2","object":"response","status":"completed","model":"gpt-6.1-terra","output":[{"id":"msg_1","type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Fleet tracking is the biggest.","annotations":[]}]}],"usage":{"input_tokens":140,"output_tokens":8,"total_tokens":148}}`)
 	client, router := withRouter(t, map[string]string{"OPENAI_API_KEY": "sk-server-openai", "OPENAI_BASE_URL": address + "/v1"})
+	router.noNative = true
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
 	tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
 	page := tests.Path(workspace, "/settings")
-	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"provider": "openai", "model": "openai/gpt-6.1-terra"}).
+	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"provider": "openai", "model": "openai/gpt-6.1-terra", "budget": "1"}).
 		AssertRedirect(page)
 
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Biggest deal?"}).
 		AssertOK().AssertJSONPath("answer", "Fleet tracking is the biggest.")
 
-	if len(native.requests) != 2 || len(router.requests) != 0 {
-		t.Fatalf("OpenAI got %d requests and OpenRouter %d, want 2 and 0", len(native.requests), len(router.requests))
+	if len(native.requests) != 2 || len(router.requests) != 0 || router.modelRequests != 0 {
+		t.Fatalf("OpenAI got %d requests and OpenRouter got %d completions and %d model lookups", len(native.requests), len(router.requests), router.modelRequests)
 	}
 	if auth := native.headers[0].Get("Authorization"); auth != "Bearer sk-server-openai" {
 		t.Errorf("Authorization = %q", auth)
@@ -2433,9 +2443,20 @@ func TestOpenAIAnswersWithTheServerKeyThroughToolCalls(t *testing.T) {
 	if model := native.requests[0]["model"]; model != "gpt-6.1-terra" {
 		t.Errorf("model = %v", model)
 	}
-	followUp, _ := json.Marshal(native.requests[1]["messages"])
-	if !strings.Contains(string(followUp), `"tool_call_id":"call_1"`) || !strings.Contains(string(followUp), "Fleet tracking") {
-		t.Errorf("the follow-up must carry the tool result: %s", followUp)
+	if native.paths[0] != "/v1/responses" || native.requests[0]["store"] != false {
+		t.Errorf("the request should use stateless Responses, got %q and store=%v", native.paths[0], native.requests[0]["store"])
+	}
+	followUp, _ := json.Marshal(native.requests[1]["input"])
+	for _, expected := range []string{`"type":"function_call_output"`, `"call_id":"call_1"`, "encrypted-reasoning", "Fleet tracking"} {
+		if !strings.Contains(string(followUp), expected) {
+			t.Errorf("the follow-up is missing %q: %s", expected, followUp)
+		}
+	}
+	recorded := tests.Scoped(t, client, workspace, func(ctx context.Context) (float64, error) {
+		return ai.MonthSpend(ctx, workspace, nil)
+	})
+	if recorded < 0.000344 || recorded > 0.000346 {
+		t.Errorf("direct OpenAI spend = %g, want 0.000345", recorded)
 	}
 }
 

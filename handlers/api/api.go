@@ -1248,9 +1248,6 @@ func UpdateActivity(r *web.Request) *web.Response {
 		ends := activities.LocalAt(*current.EndsAt, tenant.Timezone)
 		form.EndsAt = &ends
 	}
-	if current.DurationSeconds != nil {
-		form.CallMinutes = new(*current.DurationSeconds / 60)
-	}
 	form, _, err = merged(r, form)
 	if err != nil {
 		return web.Fail(err)

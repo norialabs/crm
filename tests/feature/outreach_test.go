@@ -2,6 +2,8 @@ package feature_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -17,6 +19,7 @@ import (
 
 	"app/ai"
 	"app/calls"
+	"app/jobs"
 	"app/models"
 	"app/prospecting"
 	"app/tests"
@@ -78,6 +81,68 @@ func TestPlacesReviewEnforcesTheWorkspaceMonthlyRequestCap(t *testing.T) {
 	client.ActingAs(&owner).PostJSON(search, map[string]string{"query": "Supplier in Nakuru"}).AssertOK().
 		AssertJSONPath("results.0.id", "sample").AssertJSONPath("results.0.existing", true)
 	client.ActingAs(&owner).PostJSON(search, map[string]string{"query": "Supplier in Nakuru"}).AssertUnprocessable()
+}
+
+func TestReachRepliesStopOutreachToACompanyWithoutAContact(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	secret := reachSecret(t, client, workspace)
+	stages := tests.Stages(t, client, workspace)
+	company := tests.Company(t, client, workspace, "Directory prospect")
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
+		return company, model.Update(ctx, &company, map[string]any{"phone": "+254711000601"})
+	})
+	page := tests.Path(workspace, "/outreach")
+	entry := client.ActingAs(&owner).PostJSON(page, map[string]any{
+		"company_id": company.ID, "channel": "whatsapp", "draft": "Would you like a quote?",
+		"first_stage_id": stages[0].ID, "reply_stage_id": stages[1].ID,
+	}).AssertCreated().JSON[models.OutreachEntry]()
+	send := page + "/" + entry.ID.String() + "/sent"
+	client.ActingAs(&owner).PostJSON(send, map[string]any{"body": entry.Draft}).AssertNoContent()
+
+	reply := func(id, phone, text string) {
+		body, _ := json.Marshal(map[string]any{
+			"id": "evt_" + id, "type": "message.received",
+			"data": map[string]any{"id": id, "channel": "whatsapp", "direction": "inbound", "from": phone, "text": text},
+		})
+		timestamp := fmt.Sprint(client.Now().Unix())
+		client.WithHeader("Reach-Signature", "t="+timestamp+",v1="+jobs.Sign(secret, timestamp, string(body))).
+			PostBody("/hooks/reach/"+workspace.ID.String(), "application/json", body).AssertNoContent()
+	}
+	readEntry := func() models.OutreachEntry {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.OutreachEntry, error) {
+			return model.Query[models.OutreachEntry]().WhereEq("workspace_id", workspace.ID).WhereEq("id", entry.ID).First(ctx)
+		})
+	}
+	client.Travel(time.Minute)
+	reply("unrelated", "+1254711000601", "Stop")
+	if readEntry().RepliedAt != nil {
+		t.Fatal("a different country code matched the outreach recipient")
+	}
+	reply("interested", "254711000601", "Yes, please send one.")
+	first := readEntry()
+	if first.RepliedAt == nil || first.FinishedAt == nil || first.DealID == nil {
+		t.Fatalf("inbound reply did not complete outreach: %+v", first)
+	}
+	deal := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+		return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).WhereEq("id", *first.DealID).First(ctx)
+	})
+	if deal.PipelineStageID != stages[1].ID {
+		t.Fatal("outreach reply did not move the associated deal")
+	}
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
+		return company, model.Update(ctx, &company, map[string]any{"phone": "+254711000602"})
+	})
+	client.Travel(time.Minute)
+	reply("opted_out", "00254 711 000 601", "STOP")
+	reply("opted_out", "00254 711 000 601", "STOP")
+	updated := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
+		return model.Query[models.Company]().WhereEq("workspace_id", workspace.ID).WhereEq("id", company.ID).First(ctx)
+	})
+	if updated.OutreachOptedOutAt == nil || !readEntry().RepliedAt.Equal(*first.RepliedAt) {
+		t.Fatal("opt-out from the original number should be recorded without rewriting the first reply")
+	}
+	client.ActingAs(&owner).PostJSON(send, map[string]any{"body": "Follow-up", "follow_up": true}).AssertUnprocessable()
 }
 
 func TestCallsAreLoggedOnceWithACallbackTaskAndFollowUp(t *testing.T) {
@@ -281,6 +346,58 @@ func TestScheduledDirectorySearchesRunOnTheirCadenceAndCanAddCompanies(t *testin
 	})
 	if ran.LastRunAt == nil || ran.LastFound != 1 || ran.LastError != nil {
 		t.Fatalf("the search did not record its run: %+v", ran)
+	}
+}
+
+func TestScheduledDiscoveryRetriesAStoredDraftWithoutRediscoveringTheCompany(t *testing.T) {
+	client, router := withRouter(t)
+	queued := queuetest.New(client, queuetest.Only(prospecting.DiscoveryOutreachJob{}))
+	results := []any{map[string]any{
+		"type": "node", "id": 44, "tags": map[string]string{"name": "Lakeview Clinic", "amenity": "clinic", "phone": "+254711000621"},
+	}}
+	router.http.Respond("overpass-api.de/api/interpreter", httpclienttest.AnswerFunc(func(*httpclienttest.Request) httpclienttest.Answer {
+		return httpclienttest.JSON(map[string]any{"elements": results})
+	}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	client.ActingAs(&owner).PostJSON("/outreach/searches", map[string]any{
+		"town": "Nakuru", "keyword": "clinic", "every_days": 1, "site_filter": "missing",
+		"auto_add": true, "auto_queue": true, "channel": "whatsapp",
+	}).AssertCreated()
+	jobs := queued.Pushed[prospecting.DiscoveryOutreachJob]()
+	if len(jobs) != 1 {
+		t.Fatalf("queued %d draft jobs, want 1", len(jobs))
+	}
+	job := jobs[0].Job
+	router.replies = []any{httpclienttest.Status(503), router.text(map[string]string{"body": "Would you like a quote?"})}
+	if attempt := client.Attempt(job).AssertFailed(); !attempt.Retryable {
+		t.Fatal("the worker should retry a failed draft")
+	}
+	pending := func() models.Discovery {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Discovery, error) {
+			return model.Query[models.Discovery]().WhereEq("workspace_id", workspace.ID).WhereEq("id", job.DiscoveryID).First(ctx)
+		})
+	}
+	failed := pending()
+	if failed.Status != models.DiscoveryAdded || failed.CompanyID == nil || !failed.OutreachPending {
+		t.Fatalf("the draft failure should leave the accepted company pending: %+v", failed)
+	}
+	results = nil
+	client.Travel(25 * time.Hour)
+	if err := prospecting.QueueDiscovery(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	queued.AssertPushedTimes[prospecting.DiscoveryOutreachJob](2)
+	client.Attempt(job).AssertSucceeded()
+	client.Attempt(job).AssertSucceeded()
+	entries := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.OutreachEntry, error) {
+		return model.Query[models.OutreachEntry]().WhereEq("workspace_id", workspace.ID).Get(ctx)
+	})
+	if len(entries) != 1 || entries[0].CompanyID != *failed.CompanyID || entries[0].Draft != "Would you like a quote?" || pending().OutreachPending {
+		t.Fatalf("expected one outreach entry for the existing company and a cleared pending step, got %+v", entries)
+	}
+	if len(router.requests) != 2 {
+		t.Errorf("the failed and successful drafts should make two model calls, got %d", len(router.requests))
 	}
 }
 

@@ -684,6 +684,7 @@ func MarkSent(r *web.Request) *web.Response {
 		if !form.FollowUp {
 			change["deal_id"] = message.DealID
 		}
+		change["recipient_phone"] = phone
 		return model.Update(ctx, &entry, change)
 	})
 	if err != nil {

@@ -194,6 +194,9 @@ func finishReply(ctx context.Context, tenant tenancy.Tenant, entry models.Outrea
 			}
 		}
 	}
+	if entry.RepliedAt != nil {
+		return nil
+	}
 	return model.Update(ctx, &entry, db.Values{"replied_at": now, "finished_at": now})
 }
 
@@ -234,19 +237,34 @@ func IncomingReply(ctx context.Context, e events.Happened) error {
 		if err != nil {
 			return err
 		}
-		if message.CompanyID == nil || message.BodyText == nil {
+		if message.FromAddress == nil || message.BodyText == nil || (message.Channel != models.ChannelSMS && message.Channel != models.ChannelWhatsApp) {
 			return nil
 		}
-		entry, err := model.Query[models.OutreachEntry]().WhereEq("workspace_id", e.WorkspaceID).
-			WhereEq("company_id", *message.CompanyID).WhereEq("channel", message.Channel).WhereNull("replied_at").
-			WhereLe("sent_at", message.SentAt).LockForUpdate().First(ctx)
-		if db.IsNotFound(err) {
+		phone, ok := models.NormalizePhone(*message.FromAddress)
+		if !ok {
+			phone, ok = models.NormalizePhone("+" + strings.TrimSpace(*message.FromAddress))
+		}
+		if !ok {
 			return nil
 		}
+		stopped, err := IsOptOut(ctx, e.WorkspaceID, *message.BodyText)
 		if err != nil {
 			return err
 		}
-		if entry.DealID != nil && (message.DealID == nil || *message.DealID != *entry.DealID) {
+		ids, err := db.Select[uuid.UUID](ctx, `SELECT e.id FROM outreach_entries e
+            JOIN companies c ON c.workspace_id = e.workspace_id AND c.id = e.company_id AND c.deleted_at IS NULL
+            WHERE e.workspace_id = ? AND e.channel = ? AND e.sent_at <= ?
+                AND (e.recipient_phone = ? OR (e.recipient_phone IS NULL
+                    AND regexp_replace(regexp_replace(c.phone, '[^0-9+]', '', 'g'), '^00', '+') = ?))
+            ORDER BY e.id LIMIT 2 FOR UPDATE OF e`, e.WorkspaceID, message.Channel, message.SentAt, phone, phone)
+		if err != nil || len(ids) != 1 {
+			return err
+		}
+		entry, err := model.Query[models.OutreachEntry]().WhereEq("workspace_id", e.WorkspaceID).WhereEq("id", ids[0]).First(ctx)
+		if err != nil {
+			return err
+		}
+		if entry.RepliedAt != nil && !stopped {
 			return nil
 		}
 		tenant, _, err := tenancy.Member(ctx, e.WorkspaceID, entry.OwnerID)
@@ -264,10 +282,6 @@ func IncomingReply(ctx context.Context, e events.Happened) error {
 			if err != nil && !db.IsNotFound(err) {
 				return err
 			}
-		}
-		stopped, err := IsOptOut(ctx, e.WorkspaceID, *message.BodyText)
-		if err != nil {
-			return err
 		}
 		return finishReply(ctx, tenant, entry, company, deal, stopped)
 	})

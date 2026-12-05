@@ -245,6 +245,7 @@ type Acceptance struct {
 	RequireProblem bool
 	FirstStageID   *uuid.UUID
 	ReplyStageID   *uuid.UUID
+	queueSearchID  *uuid.UUID
 }
 
 func AcceptDiscovery(ctx context.Context, tenant tenancy.Tenant, found models.Discovery, accept Acceptance) (models.Company, error) {
@@ -308,8 +309,11 @@ func AcceptDiscovery(ctx context.Context, tenant tenancy.Tenant, found models.Di
 		if err := events.Created(ctx, tenant.WorkspaceID, models.EntityCompany, company.ID); err != nil {
 			return company, err
 		}
-		if err := model.Update(ctx, &current, map[string]any{"status": models.DiscoveryAdded, "company_id": company.ID,
-			"decided_by": tenant.UserID, "decided_at": now}); err != nil {
+		change := map[string]any{"status": models.DiscoveryAdded, "company_id": company.ID, "decided_by": tenant.UserID, "decided_at": now}
+		if accept.queueSearchID != nil && company.Phone != nil {
+			change["outreach_pending"], change["search_id"] = true, accept.queueSearchID
+		}
+		if err := model.Update(ctx, &current, change); err != nil {
 			return company, err
 		}
 		if strings.TrimSpace(accept.Draft) != "" && found.Phone != nil {
@@ -413,36 +417,140 @@ func (j DiscoveryJob) Handle(ctx context.Context) error {
 func RunSearch(ctx context.Context, tenant tenancy.Tenant, search models.DiscoverySearch) ([]models.Discovery, error) {
 	listings, err := searchDirectory(ctx, search.Town, search.Keyword)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, queueDiscoveredOutreach(ctx, search))
 	}
 	found, err := recordListings(ctx, tenant, &search.ID, listings, search.SiteFilter)
 	if err != nil || !search.AutoAdd {
 		return found, err
 	}
 	var failures []string
+	accept := Acceptance{Channel: search.Channel, RequireProblem: search.SiteFilter == models.SitesBroken || search.SiteFilter == models.SitesMissingOrBroken}
+	if search.AutoQueue {
+		accept.queueSearchID = &search.ID
+	}
 	for _, discovery := range found {
-		requireProblem := search.SiteFilter == models.SitesBroken || search.SiteFilter == models.SitesMissingOrBroken
-		company, err := AcceptDiscovery(ctx, tenant, discovery, Acceptance{Channel: search.Channel, RequireProblem: requireProblem})
+		_, err := AcceptDiscovery(ctx, tenant, discovery, accept)
 		if err != nil {
 			failures = append(failures, discovery.Name+": "+err.Error())
-			continue
 		}
-		if !search.AutoQueue || company.Phone == nil {
-			continue
-		}
-		draft, err := Draft(ctx, tenant, company, false)
-		if err == nil && draft != "" {
-			_, err = Add(ctx, tenant, QueueInput{CompanyID: company.ID, Channel: search.Channel, Draft: draft,
-				NeedsSiteProblem: requireProblem && company.Website != nil}, nil, time.Time{})
+	}
+	err = queueDiscoveredOutreach(ctx, search)
+	if len(failures) > 0 {
+		err = errors.Join(err, errors.New(strings.Join(failures[:min(len(failures), 10)], "; ")))
+	}
+	return found, err
+}
+
+func queueDiscoveredOutreach(ctx context.Context, search models.DiscoverySearch) error {
+	if !search.AutoAdd || !search.AutoQueue {
+		return nil
+	}
+	ids, err := tenancy.RunValue(ctx, search.WorkspaceID, func(ctx context.Context) ([]uuid.UUID, error) {
+		return db.Select[uuid.UUID](ctx, `SELECT id FROM discoveries WHERE workspace_id = ? AND search_id = ? AND outreach_pending ORDER BY id`, search.WorkspaceID, search.ID)
+	})
+	if err != nil {
+		return err
+	}
+	var failures error
+	for _, id := range ids {
+		_, err := queue.Dispatch(ctx, DiscoveryOutreachJob{WorkspaceID: search.WorkspaceID, SearchID: search.ID, DiscoveryID: id})
+		failures = errors.Join(failures, err)
+	}
+	return failures
+}
+
+type DiscoveryOutreachJob struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	SearchID    uuid.UUID `json:"search_id"`
+	DiscoveryID uuid.UUID `json:"discovery_id"`
+}
+
+func (DiscoveryOutreachJob) JobName() string { return "outreach.discovery-draft" }
+
+func (DiscoveryOutreachJob) JobOptions() queue.Options {
+	return queue.Options{Tries: 4, Timeout: 5 * time.Minute, Backoff: []time.Duration{2 * time.Minute, 10 * time.Minute, time.Hour}}
+}
+
+func (j DiscoveryOutreachJob) Handle(ctx context.Context) error {
+	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
+	workspace, err := model.Find[models.Workspace](ctx, j.WorkspaceID)
+	if db.IsNotFound(err) || (err == nil && !workspace.Available()) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	search, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.DiscoverySearch, error) {
+		return model.Query[models.DiscoverySearch]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.SearchID).
+			WhereEq("auto_add", true).WhereEq("auto_queue", true).Scope(models.LiveDiscoverySearches).First(ctx)
+	})
+	if db.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	tenant, _, err := tenancy.Member(ctx, j.WorkspaceID, search.OwnerID)
+	if err != nil {
+		return err
+	}
+	return tenant.Scope(ctx, func(ctx context.Context) error {
+		pending, err := model.Query[models.Discovery]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.DiscoveryID).
+			WhereEq("search_id", j.SearchID).WhereEq("outreach_pending", true).LockForUpdate().First(ctx)
+		if db.IsNotFound(err) {
+			return nil
 		}
 		if err != nil {
-			failures = append(failures, company.Name+": "+err.Error())
+			return err
 		}
+		if pending.CompanyID != nil {
+			if err := draftDiscoveredOutreach(ctx, tenant, search, *pending.CompanyID); err != nil {
+				return fmt.Errorf("%s: %w", pending.Name, err)
+			}
+		}
+		return model.Update(ctx, &pending, db.Values{"outreach_pending": false})
+	})
+}
+
+func (j DiscoveryOutreachJob) Failed(ctx context.Context, failure error) error {
+	return tenancy.Run(tenancy.Without(ctx), j.WorkspaceID, func(ctx context.Context) error {
+		_, err := db.Exec(ctx, `UPDATE discovery_searches SET last_error = ?
+            WHERE workspace_id = ? AND id = ? AND deleted_at IS NULL AND auto_add AND auto_queue
+                AND EXISTS (SELECT 1 FROM discoveries WHERE workspace_id = ? AND search_id = ? AND id = ? AND outreach_pending)`,
+			clipText("Outreach draft: "+failure.Error(), 1024), j.WorkspaceID, j.SearchID, j.WorkspaceID, j.SearchID, j.DiscoveryID)
+		return err
+	})
+}
+
+func draftDiscoveredOutreach(ctx context.Context, tenant tenancy.Tenant, search models.DiscoverySearch, companyID uuid.UUID) error {
+	company, err := companyLocked(ctx, tenant.WorkspaceID, companyID, false)
+	if db.IsNotFound(err) {
+		return nil
 	}
-	if len(failures) > 0 {
-		return found, errors.New(strings.Join(failures[:min(len(failures), 10)], "; "))
+	if err != nil {
+		return err
 	}
-	return found, nil
+	if company.Phone == nil || company.OutreachOptedOutAt != nil {
+		return nil
+	}
+	if _, ok := models.NormalizePhone(*company.Phone); !ok {
+		return nil
+	}
+	queued, err := model.Query[models.OutreachEntry]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("company_id", companyID).Exists(ctx)
+	if err != nil || queued {
+		return err
+	}
+	draft, err := Draft(ctx, tenant, company, false)
+	if err != nil {
+		return err
+	}
+	if draft == "" {
+		return errors.New("The assistant did not return an outreach draft.")
+	}
+	requireProblem := search.SiteFilter == models.SitesBroken || search.SiteFilter == models.SitesMissingOrBroken
+	_, err = Add(ctx, tenant, QueueInput{CompanyID: companyID, Channel: search.Channel, Draft: draft,
+		NeedsSiteProblem: requireProblem && company.Website != nil}, nil, time.Time{})
+	return err
 }
 
 func clipText(text string, limit int) string {

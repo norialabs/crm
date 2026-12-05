@@ -448,6 +448,7 @@ func createCRMTables(ctx context.Context) error {
         first_stage_id uuid,
         reply_stage_id uuid,
         channel varchar(16) NOT NULL,
+        recipient_phone varchar(16),
         draft text NOT NULL,
         segment varchar(64),
         priority integer NOT NULL DEFAULT 0,
@@ -474,6 +475,7 @@ func createCRMTables(ctx context.Context) error {
             REFERENCES pipeline_stages (workspace_id, id) ON DELETE SET NULL (reply_stage_id)
     )`,
 		`CREATE UNIQUE INDEX outreach_entries_workspace_id_company_id_unique ON outreach_entries (workspace_id, company_id)`,
+		`CREATE INDEX outreach_entries_workspace_id_channel_recipient_phone_index ON outreach_entries (workspace_id, channel, recipient_phone)`,
 		`CREATE INDEX outreach_entries_workspace_id_deal_id_index ON outreach_entries (workspace_id, deal_id)`,
 		`CREATE INDEX outreach_entries_workspace_id_owner_id_due_at_index ON outreach_entries (workspace_id, owner_id, due_at) WHERE finished_at IS NULL`,
 		`CREATE POLICY outreach_entries_visible ON outreach_entries AS RESTRICTIVE FOR SELECT USING (
@@ -520,6 +522,7 @@ func createCRMTables(ctx context.Context) error {
         company_id uuid,
         decided_by uuid,
         decided_at timestamptz,
+        outreach_pending boolean NOT NULL DEFAULT false,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT discoveries_workspace_id_id_unique UNIQUE (workspace_id, id),

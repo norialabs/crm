@@ -827,13 +827,13 @@ function daysUntilMonday(timezone: string): number {
 
 function reschedule(activity: Activity, timezone: string, offsetDays: number) {
     const time = localInput(activity.due_at, timezone).slice(11) || '09:00';
+    const { call_minutes: _callMinutes, ...payload } = payloadOf(activity, timezone);
     router.put(
         `/activities/${activity.id}`,
         {
-            ...payloadOf(activity, timezone),
+            ...payload,
             due_at: `${dayIn(timezone, offsetDays)}T${time}`,
             ends_at: null,
-            call_minutes: activity.duration_seconds ? Math.round(activity.duration_seconds / 60) : null,
         },
         { preserveScroll: true },
     );
@@ -914,7 +914,8 @@ export function activityActions(activity: Activity, timezone: string, partners =
 
 function ActivityEditor({ activity, members, onDone }: { activity: Activity; members: Choice[]; onDone: () => void }) {
     const tenant = useTenant();
-    const form = useForm(payloadOf(activity, tenant.timezone));
+    const initial = payloadOf(activity, tenant.timezone);
+    const form = useForm(initial);
     const isMeeting = form.data.kind === 'meeting';
     const isCall = form.data.kind === 'call';
     const scheduled = !isCall && (form.data.kind === 'task' || isMeeting || form.data.due_at !== '');
@@ -924,14 +925,16 @@ function ActivityEditor({ activity, members, onDone }: { activity: Activity; mem
             className="space-y-3"
             onSubmit={(event) => {
                 event.preventDefault();
-                form.transform((data) => ({
+                form.transform(({ call_minutes, ...data }) => ({
                     ...data,
                     due_at: data.due_at || null,
                     ends_at: data.kind === 'meeting' ? data.ends_at || null : null,
                     invite_contact: data.kind === 'meeting' && data.invite_contact,
                     call_direction: data.kind === 'call' ? data.call_direction : null,
                     call_outcome: data.kind === 'call' ? data.call_outcome : null,
-                    call_minutes: data.kind === 'call' && data.call_minutes !== '' ? Number(data.call_minutes) : null,
+                    ...(data.kind === 'call' && call_minutes !== initial.call_minutes
+                        ? { call_minutes: call_minutes === '' ? null : Number(call_minutes) }
+                        : {}),
                 }));
                 form.put(`/activities/${activity.id}`, { preserveScroll: true, onSuccess: onDone });
             }}

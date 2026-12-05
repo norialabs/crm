@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
+	"app/calls"
 	"app/handlers/access"
 	"app/mails"
 	"app/models"
@@ -77,6 +78,23 @@ func TestTheAPIListsAndCreatesDealsWithFieldsAndTags(t *testing.T) {
 	if history[0].Source != "api" {
 		t.Errorf("source = %s, want api", history[0].Source)
 	}
+}
+
+func TestActivityPatchPreservesExactCallDurationUnlessDurationIsSent(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	call := calls.Call{Source: "provider", ExternalID: "call-duration", Direction: models.CallInbound, Outcome: models.CallConnected, Seconds: 59}
+	id, err := calls.Record(client.Context(), workspace.ID, call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/activities/" + id.String()
+	api := client.WithToken(apiToken(t, client, workspace, owner, models.AbilityWrite))
+	api.PatchJSON(path, map[string]any{"subject": "Spoke with the lead"}).AssertOK().
+		AssertJSONPath("data.subject", "Spoke with the lead").AssertJSONPath("data.duration_seconds", float64(59))
+	api.PatchJSON(path, map[string]any{"call_minutes": 2}).AssertOK().AssertJSONPath("data.duration_seconds", float64(120))
+	api.PatchJSON(path, map[string]any{"call_minutes": nil}).AssertOK().AssertJSONPath("data.duration_seconds", nil)
+	api.GetJSON(path).AssertOK().AssertJSONPath("data.duration_seconds", nil)
 }
 
 func TestReadTokensCannotWriteAndRevokedTokensStopWorking(t *testing.T) {
