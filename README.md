@@ -16,8 +16,7 @@ same name, so put `~/.laravel/bin` first on your `PATH` or call it by its full p
 
 1. Copy `.env.example` to `.env`, set `DATABASE_URL` and `REDIS_URL`, and run `laravel key:generate`.
    The database role needs `CREATEDB`, because the test suite makes its own copies. The cache and
-   its locks live in Redis: set `REDIS_DB` and `REDIS_CACHE_DB` to the same number to keep the CRM
-   in one database. `laravel cache:clear` empties that whole database.
+   its locks live in the Redis database `REDIS_DB`; `laravel cache:clear` empties that whole database.
 2. `npm install`, then `laravel migrate`.
 3. `laravel dev` starts the server on `:8600`, a queue worker and Vite.
 
@@ -134,7 +133,7 @@ Live at `https://crm.noria.co.ke` on `norialabs-vm1`. `~/docker/crm` holds:
 - `.env`: `CRM_IMAGE`, the image that is deployed, then the settings in `.env.example`'s groups.
   `DATABASE_URL` connects as `crm_svc`, the runtime role, which is not a superuser and cannot bypass
   row level security. `REDIS_URL` points at the shared `redis` container with its password, and
-  `REDIS_DB` and `REDIS_CACHE_DB` are both `4`, the CRM's one Redis database.
+  `REDIS_DB=4` is the CRM's one Redis database.
 - `.env.migrate`: only `DATABASE_URL`, as `crm_ops`, which owns `crm_core`. Only the `migrate`
   service reads it; default privileges give `crm_svc` read and write on every table `crm_ops`
   creates. Passwords come from `openssl rand -base64 24 | tr '+/' '-_' | tr -d '='`.
