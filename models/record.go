@@ -298,30 +298,35 @@ type ActionStatus string
 
 const (
 	ActionProposed  ActionStatus = "proposed"
+	ActionApplying  ActionStatus = "applying"
 	ActionApplied   ActionStatus = "applied"
 	ActionDismissed ActionStatus = "dismissed"
 	ActionFailed    ActionStatus = "failed"
+	ActionUndoing   ActionStatus = "undoing"
 	ActionUndone    ActionStatus = "undone"
 )
 
 type AgentAction struct {
-	ID          uuid.UUID                `json:"id"`
-	WorkspaceID uuid.UUID                `json:"workspace_id"`
-	RequesterID uuid.UUID                `json:"requester_id"`
-	AgentID     *uuid.UUID               `json:"agent_id"`
-	Tool        string                   `json:"tool"`
-	Arguments   db.JSON[json.RawMessage] `json:"-"`
-	Summary     string                   `json:"summary"`
-	Status      ActionStatus             `json:"status"`
-	Model       *string                  `json:"model"`
-	Entity      *Entity                  `json:"entity"`
-	RecordID    *uuid.UUID               `json:"record_id"`
-	Previous    *string                  `json:"-" db:"previous_value"`
-	Error       *string                  `json:"error"`
-	DeciderID   *uuid.UUID               `json:"decider_id"`
-	DecidedAt   *time.Time               `json:"decided_at"`
-	CreatedAt   time.Time                `json:"created_at"`
-	UpdatedAt   time.Time                `json:"updated_at"`
+	ID           uuid.UUID                `json:"id"`
+	WorkspaceID  uuid.UUID                `json:"workspace_id"`
+	RequesterID  uuid.UUID                `json:"requester_id"`
+	AgentID      *uuid.UUID               `json:"agent_id"`
+	Tool         string                   `json:"tool"`
+	Arguments    db.JSON[json.RawMessage] `json:"-"`
+	Summary      string                   `json:"summary"`
+	Status       ActionStatus             `json:"status"`
+	Model        *string                  `json:"model"`
+	Entity       *Entity                  `json:"entity"`
+	RecordID     *uuid.UUID               `json:"record_id"`
+	Previous     *string                  `json:"-" db:"previous_value"`
+	Applied      *string                  `json:"-" db:"applied_value"`
+	EnrollmentID *uuid.UUID               `json:"enrollment_id"`
+	StepPosition *int32                   `json:"step_position"`
+	Error        *string                  `json:"error"`
+	DeciderID    *uuid.UUID               `json:"decider_id"`
+	DecidedAt    *time.Time               `json:"decided_at"`
+	CreatedAt    time.Time                `json:"created_at"`
+	UpdatedAt    time.Time                `json:"updated_at"`
 }
 
 type AgentKind string

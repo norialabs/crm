@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
@@ -144,6 +145,60 @@ func TestAContactsDataIsExportedAndErasedOnRequest(t *testing.T) {
 	})
 	if len(requests) != 2 || requests[0].Kind != "access" || requests[1].Kind != "erasure" {
 		t.Errorf("requests = %+v", requests)
+	}
+}
+
+func TestErasureClearsWhatTheAssistantHeldAboutTheContact(t *testing.T) {
+	client := tests.New(t, laraveltest.FakeDisk())
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	contact := phoneContact(t, client, workspace)
+	bystander := tests.Contact(t, client, workspace, "Baraka", nil)
+	propose := func(tool, summary string, arguments map[string]any, status models.ActionStatus, about *uuid.UUID) models.AgentAction {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.AgentAction, error) {
+			encoded, _ := json.Marshal(arguments)
+			previous := `{"job_title":"Buyer"}`
+			action := models.AgentAction{WorkspaceID: workspace.ID, RequesterID: owner.ID, Tool: tool, Summary: summary,
+				Arguments: db.JSON[json.RawMessage]{V: encoded}, Status: status, Previous: &previous}
+			if about != nil {
+				entity := models.EntityContact
+				action.Entity, action.RecordID = &entity, about
+			}
+			return action, model.Create(ctx, &action)
+		})
+	}
+	updated := propose("update_contact", "Update a contact - Neema, email: neema@client.co.ke",
+		map[string]any{"contact_id": contact.ID.String(), "job_title": "CFO"}, models.ActionApplied, &contact.ID)
+	message := propose("send_message", "Send a message - Neema, body: Habari Neema",
+		map[string]any{"entity": "contact", "id": contact.ID.String(), "channel": "sms", "body": "Habari Neema"}, models.ActionProposed, nil)
+	byPhone := propose("create_task", "Create a task - Call +254733444555",
+		map[string]any{"subject": "Call +254733444555"}, models.ActionProposed, nil)
+	unrelated := propose("update_contact", "Update a contact - Baraka",
+		map[string]any{"contact_id": bystander.ID.String(), "job_title": "CEO"}, models.ActionApplied, &bystander.ID)
+
+	export := client.ActingAs(&owner).Get(tests.Path(workspace, "/contacts/"+contact.ID.String()+"/personal-data")).AssertOK()
+	if body := string(export.Body); !strings.Contains(body, "assistant_changes") || !strings.Contains(body, "Habari Neema") || strings.Contains(body, "Baraka") {
+		t.Errorf("the export must carry the assistant's changes about this contact only: %s", body)
+	}
+
+	client.ActingAs(&owner).DeleteJSON(tests.Path(workspace, "/contacts/"+contact.ID.String()+"/personal-data"), map[string]string{"confirm": "ERASE"}).
+		AssertRedirect(tests.Path(workspace, "/contacts"))
+
+	reload := func(id uuid.UUID) models.AgentAction {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.AgentAction, error) {
+			return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).WhereEq("id", id).First(ctx)
+		})
+	}
+	for _, erased := range []models.AgentAction{updated, message, byPhone} {
+		after := reload(erased.ID)
+		if after.Summary != "Erased" || string(after.Arguments.V) != "{}" || after.Previous != nil {
+			t.Errorf("%s still holds the contact's data: %q %s %v", erased.Tool, after.Summary, after.Arguments.V, after.Previous)
+		}
+		if after.Status == models.ActionProposed {
+			t.Errorf("%s can still be confirmed after the erasure", erased.Tool)
+		}
+	}
+	if kept := reload(unrelated.ID); kept.Summary != unrelated.Summary || kept.Previous == nil {
+		t.Errorf("another contact's change was erased too: %+v", kept)
 	}
 }
 

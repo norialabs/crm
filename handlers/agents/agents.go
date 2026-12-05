@@ -26,6 +26,7 @@ import (
 
 	agent "app/agents"
 	"app/ai"
+	"app/automations"
 	"app/handlers/assistant"
 	"app/handlers/lookups"
 	"app/handlers/messages"
@@ -114,8 +115,13 @@ func decide(r *web.Request, decision func(ctx context.Context, tenant tenancy.Te
 	}
 
 	action, err = decision(r, tenant, action)
-	if errors.Is(err, agent.ErrDecided) {
+	switch {
+	case errors.Is(err, agent.ErrDecided):
 		return web.Fail(lookups.Invalid("action", "This change was already dealt with."))
+	case errors.Is(err, agent.ErrChanged):
+		return web.Fail(lookups.Invalid("action", "The record changed since the assistant's change, so undoing it would overwrite newer edits."))
+	case errors.Is(err, automations.ErrMovedOn):
+		return web.Fail(lookups.Invalid("action", "This follow-up's sequence has moved on or stopped, so it was not sent."))
 	}
 	if err != nil {
 		return web.Fail(err)

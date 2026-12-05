@@ -2,11 +2,13 @@ package actions
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 	"uuid"
 
+	"go.laravel.com/cache"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -103,6 +105,30 @@ type Export struct {
 	Attachments []models.Attachment         `json:"attachments"`
 	History     []models.RecordEvent        `json:"history"`
 	Enrollments []models.SequenceEnrollment `json:"sequence_enrollments"`
+	Assistant   []AssistantChange           `json:"assistant_changes"`
+}
+
+type AssistantChange struct {
+	Tool      string          `json:"tool"`
+	Summary   string          `json:"summary"`
+	Status    string          `json:"status"`
+	Arguments json.RawMessage `json:"arguments"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+const aboutContact = `workspace_id = ? AND ((entity = 'contact' AND record_id = ?) OR strpos(arguments::text, ?) > 0
+    OR (? <> '' AND strpos(arguments::text, ?) > 0) OR (? <> '' AND strpos(arguments::text, ?) > 0))`
+
+func aboutContactArguments(workspaceID uuid.UUID, contact models.Contact) []any {
+	email, phone := "", ""
+	if contact.Email != nil {
+		email = *contact.Email
+	}
+	if contact.Phone != nil {
+		phone = *contact.Phone
+	}
+
+	return []any{workspaceID, contact.ID, contact.ID.String(), email, email, phone, phone}
 }
 
 func ExportContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UUID) (Export, error) {
@@ -158,11 +184,19 @@ func ExportContact(ctx context.Context, workspaceID, contactID, handlerID uuid.U
 		if export.Enrollments, err = model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", workspaceID).WhereEq("contact_id", contactID).Get(ctx); err != nil {
 			return export, err
 		}
+		if export.Assistant, err = db.Select[AssistantChange](ctx, "SELECT tool, summary, status, arguments, created_at FROM agent_actions WHERE "+aboutContact+
+			" ORDER BY created_at, id", aboutContactArguments(workspaceID, export.Contact)...); err != nil {
+			return export, err
+		}
 
 		request := models.DataRequest{WorkspaceID: workspaceID, ContactID: contactID, Kind: "access", HandlerID: handlerID, CompletedAt: date.Now(ctx)}
 
 		return export, model.Create(ctx, &request)
 	})
+}
+
+func AssistantEpochKey(workspaceID uuid.UUID) string {
+	return "assistant:epoch:" + workspaceID.String()
 }
 
 func EraseContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UUID, note *string) error {
@@ -201,6 +235,11 @@ func EraseContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UU
 			{workspaceID, contactID},
 			{workspaceID, contactID},
 		}
+		statements = append(statements, `UPDATE agent_actions SET arguments = '{}'::jsonb, summary = 'Erased', previous_value = NULL,
+                applied_value = NULL, error = NULL, decided_at = coalesce(decided_at, ?), updated_at = ?,
+                status = CASE WHEN status = 'proposed' THEN 'dismissed' ELSE status END
+                WHERE `+aboutContact)
+		arguments = append(arguments, append([]any{now, now}, aboutContactArguments(workspaceID, contact)...))
 		for index, statement := range statements {
 			if _, err := db.Exec(ctx, statement, arguments[index]...); err != nil {
 				return fmt.Errorf("erase contact: %w", err)
@@ -223,6 +262,9 @@ func EraseContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UU
 		return events.Record(ctx, workspaceID, models.EntityContact, contact.ID, "erased")
 	})
 	if err != nil {
+		return err
+	}
+	if err := cache.Put(ctx, AssistantEpochKey(workspaceID), uuid.NewV7().String(), 30*24*time.Hour); err != nil {
 		return err
 	}
 

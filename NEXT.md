@@ -113,13 +113,17 @@ Done when every row has worked once against the real service.
 Done so far: the tools MCP serves live in `tools/` and Ask uses the same ones, writes included,
 with update, merge and enrich tools added. A write the workspace has not allowed becomes a proposal
 (`agent_actions`) shown as a card in Ask and on Suggestions, to confirm, dismiss or undo (updates
-undo by replaying the old values); applied changes are recorded with source `ai`. Settings has the
-two approval switches, a model for quick work beside the one for reasoning, and a monthly AI budget.
+undo by replaying the old values); applied changes are recorded with source `ai`. A decision claims
+the card first, so it runs once however many confirms race, and undo refuses once the record changed
+after the assistant's change. Settings has the two approval switches, a model for quick work beside
+the one for reasoning, and a monthly AI budget, reserved before every provider request
+(`ai_reservations`) and failing closed when prices can't be read.
 Agents (`agents/`, Settings, Agents) run on a schedule (`agents:run` every five minutes) as their
 owner, each with a monthly budget and a run history: the morning brief per person, meeting prep
 thirty minutes ahead (`meetings:prep`), the hygiene agent (duplicates, enrichment, quiet deals, each
 suggested once) and custom agents from plain instructions. The follow-up writer drafts sequence
-steps marked for it per contact (sent or proposed by the approval switches) and reads replies: out
+steps marked for it per contact (sent or proposed by the approval switches; a proposed step holds
+its enrollment until approved, and stopping the sequence drops the card) and reads replies: out
 of office resumes in a week, asking to stop records the opt-out, interest and wrong-person replies
 suggest a task. Cmd-K sends a typed request straight to the assistant. Evals in
 `tests/feature/ai_evals_test.go` (build tag `evals`) check tool choice, triage and reply reading
@@ -173,7 +177,7 @@ seen in Chrome yet: both appear only with a real OpenRouter key.
 Done in code: Your account, Talk to the assistant links WhatsApp (send "LINK <code>" from the phone
 to Noria's number) and Telegram (the bot's start link). Messages from a linked number or chat go to
 the assistant as that person in their current workspace, with the last few turns remembered for a
-day; proposals come back as a numbered list confirmed with YES or dropped with NO. Telegram joins
+day per workspace and channel (an erasure forgets them); proposals come back as a numbered list confirmed with YES or dropped with NO. Telegram joins
 SMS and WhatsApp as a notification channel, so the morning brief and alerts can go there.
 
 To turn on in production: set `REACH_ASSISTANT_SECRET`, `REACH_WHATSAPP_NUMBER` (shown to people)

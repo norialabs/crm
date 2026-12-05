@@ -418,7 +418,7 @@ export interface Insight {
     created_at: Instant;
 }
 
-export type AgentActionStatus = 'proposed' | 'applied' | 'dismissed' | 'failed' | 'undone';
+export type AgentActionStatus = 'proposed' | 'applying' | 'applied' | 'dismissed' | 'failed' | 'undoing' | 'undone';
 
 export interface AgentAction {
     id: Uuid;
