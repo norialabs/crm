@@ -7,6 +7,7 @@ import { fullName, money } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import { RecordDeals, RecordPage, contactActions } from '@/components/records';
 import type { Extras, Activity, Contact, Deal, Lookups, Organization } from '@/types';
+import { PhoneLinks } from '@/components/messages';
 
 interface Props {
     extras: Extras;
@@ -89,12 +90,15 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                         </a>
                     )}
                     {organization.phone && (
-                        <a
-                            href={`tel:${organization.phone}`}
-                            className="figure flex items-center gap-1.5 hover:text-primary"
-                        >
-                            <Phone className="size-3.5" /> {organization.phone}
-                        </a>
+                        <span className="flex items-center gap-1.5">
+                            <a
+                                href={`tel:${organization.phone}`}
+                                className="figure flex items-center gap-1.5 hover:text-primary"
+                            >
+                                <Phone className="size-3.5" /> {organization.phone}
+                            </a>
+                            <PhoneLinks phone={organization.phone} />
+                        </span>
                     )}
                     {(organization.city || organization.country) && (
                         <span className="flex items-center gap-1.5">

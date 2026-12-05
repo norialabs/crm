@@ -7,6 +7,7 @@ import { date, dateTime, fullName } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import { RecordDeals, RecordPage } from '@/components/records';
 import type { Extras, Activity, Contact, Deal, Lookups } from '@/types';
+import { phoneActions, PhoneLinks } from '@/components/messages';
 
 interface Props {
     extras: Extras;
@@ -81,12 +82,7 @@ export default function ContactShow({
                                     href: `mailto:${contact.email}`,
                                     external: true,
                                 },
-                                contact.phone && {
-                                    label: 'Call',
-                                    icon: Phone,
-                                    href: `tel:${contact.phone}`,
-                                    external: true,
-                                },
+                                ...phoneActions(contact.phone),
                                 {
                                     label: 'Delete',
                                     icon: Trash2,
@@ -127,12 +123,15 @@ export default function ContactShow({
                         </a>
                     )}
                     {contact.phone && (
-                        <a
-                            href={`tel:${contact.phone}`}
-                            className="figure flex items-center gap-1.5 hover:text-primary"
-                        >
-                            <Phone className="size-3.5" /> {contact.phone}
-                        </a>
+                        <span className="flex items-center gap-1.5">
+                            <a
+                                href={`tel:${contact.phone}`}
+                                className="figure flex items-center gap-1.5 hover:text-primary"
+                            >
+                                <Phone className="size-3.5" /> {contact.phone}
+                            </a>
+                            <PhoneLinks phone={contact.phone} />
+                        </span>
                     )}
                 </div>
             </PageHeader>

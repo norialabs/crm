@@ -42,6 +42,7 @@ import { HealthBadge } from '@/components/assistant';
 import { CloseDialog, RecordPage, RetroPanel } from '@/components/records';
 import type { Extras, Activity, Commission, Deal, DealLine, Lookups, Quote, StageChange } from '@/types';
 import { quoteTone } from '@/pages/quotes/Show';
+import { PhoneLinks } from '@/components/messages';
 
 interface Props {
     extras: Extras;
@@ -373,13 +374,16 @@ function PeoplePanel({ deal }: { deal: Deal }) {
                                 </a>
                             )}
                             {contact.phone && (
-                                <a
-                                    href={`tel:${contact.phone}`}
-                                    className="figure flex items-center gap-2 text-xs text-muted-foreground hover:text-primary"
-                                >
-                                    <Phone className="size-3.5 shrink-0" />
-                                    {contact.phone}
-                                </a>
+                                <span className="flex items-center gap-1.5">
+                                    <a
+                                        href={`tel:${contact.phone}`}
+                                        className="figure flex items-center gap-2 text-xs text-muted-foreground hover:text-primary"
+                                    >
+                                        <Phone className="size-3.5 shrink-0" />
+                                        {contact.phone}
+                                    </a>
+                                    <PhoneLinks phone={contact.phone} />
+                                </span>
                             )}
                         </li>
                     )}

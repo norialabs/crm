@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Copy, ExternalLink, Globe, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, Globe, Mail, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { OrganizationForm } from '@/components/forms';
 import { BulkBar, HotToggle, ListTools, ScoreBadge, SelectBox, TagChips, useSelection } from '@/components/records';
@@ -29,6 +29,7 @@ import {
 import { ago, count } from '@/lib/format';
 import type { Choice, ListExtras, Organization, Paginated } from '@/types';
 import { useOpenOnNew } from '@/layouts';
+import { phoneActions, PhoneLinks } from '@/components/messages';
 
 interface Props {
     organizations: Paginated<Organization>;
@@ -181,7 +182,16 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                         )}
                                         {shows('contact') && (
                                             <Td className="figure text-xs text-muted-foreground">
-                                                {organization.email ?? organization.phone ?? '-'}
+                                                {organization.email ? (
+                                                    organization.email
+                                                ) : organization.phone ? (
+                                                    <span className="inline-flex items-center gap-1.5">
+                                                        {organization.phone}
+                                                        <PhoneLinks phone={organization.phone} />
+                                                    </span>
+                                                ) : (
+                                                    '-'
+                                                )}
                                             </Td>
                                         )}
                                         {shows('owner') && (
@@ -248,12 +258,7 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                                                         href: `mailto:${organization.email}`,
                                                         external: true,
                                                     },
-                                                    organization.phone && {
-                                                        label: 'Call',
-                                                        icon: Phone,
-                                                        href: `tel:${organization.phone}`,
-                                                        external: true,
-                                                    },
+                                                    ...phoneActions(organization.phone),
                                                     {
                                                         label: 'Delete',
                                                         icon: Trash2,

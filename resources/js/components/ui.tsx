@@ -1608,7 +1608,14 @@ export function RowActions({
         );
         if (action.href && !action.disabledReason && !action.confirm) {
             return action.external ? (
-                <a key={action.label} href={action.href} className={className} onClick={() => setPlace(null)}>
+                <a
+                    key={action.label}
+                    href={action.href}
+                    target={action.href.startsWith('http') ? '_blank' : undefined}
+                    rel={action.href.startsWith('http') ? 'noreferrer' : undefined}
+                    className={className}
+                    onClick={() => setPlace(null)}
+                >
                     {content}
                 </a>
             ) : (

@@ -22,7 +22,6 @@ import {
     Package,
     Paperclip,
     Pencil,
-    Phone,
     Plus,
     RotateCcw,
     Search,
@@ -60,7 +59,7 @@ import {
 } from '@/components/ui';
 import { ActivityItem, Composer, NextUp, type Links } from '@/components/activity';
 import { ActionCard, AssistantPanel } from '@/components/assistant';
-import { MessageComposer, MessageItem } from '@/components/messages';
+import { MessageComposer, MessageItem, phoneActions } from '@/components/messages';
 import { ago, currencySymbol, dateTime, fullName, money } from '@/lib/format';
 import { useShared, useTenant } from '@/layouts';
 import type {
@@ -2060,7 +2059,7 @@ export function contactActions(contact: Contact, edit?: () => void): MaybeAction
         { label: 'Open', icon: ExternalLink, href: `/contacts/${contact.id}` },
         edit && { label: 'Edit', icon: Pencil, onSelect: edit },
         contact.email && { label: 'Email', icon: Mail, href: `mailto:${contact.email}`, external: true },
-        contact.phone && { label: 'Call', icon: Phone, href: `tel:${contact.phone}`, external: true },
+        ...phoneActions(contact.phone),
         contact.email && {
             label: 'Copy email',
             icon: Copy,

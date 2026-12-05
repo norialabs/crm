@@ -5,6 +5,8 @@ import {
     CalendarClock,
     CalendarPlus,
     Check,
+    ChevronDown,
+    ChevronUp,
     ExternalLink,
     Mail,
     MessageSquareText,
@@ -490,10 +492,100 @@ function CallSummary({ activity }: { activity: Activity }) {
     );
 }
 
+function NoteParagraph({ text }: { text: string }) {
+    const lines = text.split('\n');
+    const blocks: Array<{ list: boolean; lines: string[] }> = [];
+    for (const line of lines) {
+        const list = /^\s*[-*]\s+/.test(line);
+        const last = blocks.at(-1);
+        if (last && last.list === list) last.lines.push(line);
+        else blocks.push({ list, lines: [line] });
+    }
+
+    return (
+        <>
+            {blocks.map((block, index) =>
+                block.list ? (
+                    <ul key={index} className="list-disc space-y-0.5 pl-4 marker:text-muted-foreground">
+                        {block.lines.map((line, item) => (
+                            <li key={item}>{line.replace(/^\s*[-*]\s+/, '')}</li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p key={index} className="whitespace-pre-line">
+                        <LeadIn text={block.lines.join('\n')} />
+                    </p>
+                ),
+            )}
+        </>
+    );
+}
+
+function LeadIn({ text }: { text: string }) {
+    const lead = /^([^:\n/]{2,48}):(?:[ \t]+|$)/.exec(text);
+    if (!lead) return text;
+
+    return (
+        <>
+            <span className="font-medium text-foreground">{lead[1]}</span>
+            {': '}
+            {text.slice(lead[0].length)}
+        </>
+    );
+}
+
+function NoteBody({ text }: { text: string }) {
+    const [expanded, setExpanded] = useState(false);
+    const paragraphs = text
+        .trim()
+        .split(/\n\s*\n/)
+        .filter((paragraph) => paragraph.trim());
+    const long = paragraphs.length > 1 || text.length > 320;
+    const shown = long && !expanded ? paragraphs.slice(0, 1) : paragraphs;
+
+    return (
+        <div className="space-y-2 text-[13px] leading-relaxed text-foreground/80">
+            <div className={cx('space-y-2', long && !expanded && 'line-clamp-3')}>
+                {shown.map((paragraph, index) => (
+                    <NoteParagraph key={index} text={paragraph} />
+                ))}
+            </div>
+            {long && (
+                <button
+                    type="button"
+                    onClick={() => setExpanded(!expanded)}
+                    className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                    {expanded ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                    {expanded ? 'Show less' : 'Show more'}
+                </button>
+            )}
+        </div>
+    );
+}
+
 export function ActivityItem({ activity }: { activity: Activity }) {
     const tenant = useTenant();
     const Icon = kindIcon(activity.kind);
     const open = activity.due_at !== null && activity.completed_at === null;
+    const happened =
+        activity.due_at && activity.kind !== 'task' && activity.kind !== 'meeting' && activity.completed_at;
+    const when = activity.due_at
+        ? activity.kind === 'meeting'
+            ? `${dateTime(activity.due_at, tenant.timezone)}${
+                  activity.ends_at ? ` to ${dateTime(activity.ends_at, tenant.timezone)}` : ''
+              }`
+            : happened
+              ? dateTime(activity.due_at, tenant.timezone)
+              : `Due ${dateTime(activity.due_at, tenant.timezone)}`
+        : null;
+    const notes = [
+        activity.creator?.name,
+        happened || !activity.due_at ? `logged ${ago(activity.created_at)}` : null,
+        activity.kind === 'task' && activity.assignee ? `for ${activity.assignee.name}` : null,
+        activity.kind === 'meeting' && activity.invite_contact ? 'contact invited' : null,
+        activity.completed_at && activity.kind === 'task' ? 'done' : null,
+    ].filter(Boolean);
 
     return (
         <li className="group relative flex gap-3 border-b border-rule px-4 py-3 last:border-0">
@@ -505,8 +597,8 @@ export function ActivityItem({ activity }: { activity: Activity }) {
             >
                 <Icon className="size-3.5" />
             </span>
-            <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                     <span className="text-sm font-medium">{activity.subject}</span>
                     {activity.kind === 'call' && <CallSummary activity={activity} />}
                     {activity.deal && (
@@ -514,24 +606,19 @@ export function ActivityItem({ activity }: { activity: Activity }) {
                             {activity.deal.title}
                         </Link>
                     )}
+                    {when && (
+                        <span
+                            className={cx(
+                                'figure ml-auto text-xs whitespace-nowrap',
+                                open ? 'text-warning' : 'text-muted-foreground',
+                            )}
+                        >
+                            {when}
+                        </span>
+                    )}
                 </div>
-                {activity.body && <p className="text-sm whitespace-pre-line text-muted-foreground">{activity.body}</p>}
-                <p className="figure text-[11px] text-muted-foreground">
-                    {activity.creator?.name} - {ago(activity.created_at)}
-                    {activity.due_at &&
-                        activity.kind === 'meeting' &&
-                        ` - ${dateTime(activity.due_at, tenant.timezone)}${
-                            activity.ends_at ? ` to ${dateTime(activity.ends_at, tenant.timezone)}` : ''
-                        }${activity.invite_contact ? ', contact invited' : ''}`}
-                    {activity.due_at &&
-                        activity.kind !== 'meeting' &&
-                        (activity.kind !== 'task' && activity.completed_at
-                            ? ` - happened ${dateTime(activity.due_at, tenant.timezone)}`
-                            : ` - due ${dateTime(activity.due_at, tenant.timezone)}${
-                                  activity.assignee ? ` for ${activity.assignee.name}` : ''
-                              }`)}
-                    {activity.completed_at && activity.due_at && activity.kind === 'task' && ' - done'}
-                </p>
+                {activity.body && <NoteBody text={activity.body} />}
+                {notes.length > 0 && <p className="text-xs text-muted-foreground">{notes.join(', ')}</p>}
             </div>
             <div className="flex items-start gap-1">
                 {activity.due_at && (activity.kind === 'task' || !activity.completed_at) && (

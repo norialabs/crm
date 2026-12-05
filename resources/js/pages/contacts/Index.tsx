@@ -1,5 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Copy, ExternalLink, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, Mail, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ContactForm } from '@/components/forms';
 import { BulkBar, HotToggle, ListTools, ScoreBadge, SelectBox, TagChips, useSelection } from '@/components/records';
@@ -29,6 +29,7 @@ import {
 import { useOpenOnNew, useTenant } from '@/layouts';
 import { count, date, fullName } from '@/lib/format';
 import type { Contact, ListExtras, Lookups, Paginated } from '@/types';
+import { phoneActions, PhoneLinks } from '@/components/messages';
 
 interface Props {
     contacts: Paginated<Contact>;
@@ -187,7 +188,14 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                         )}
                                         {shows('phone') && (
                                             <Td className="figure text-xs" empty={!contact.phone}>
-                                                {contact.phone ?? '-'}
+                                                {contact.phone ? (
+                                                    <span className="inline-flex items-center gap-1.5">
+                                                        {contact.phone}
+                                                        <PhoneLinks phone={contact.phone} />
+                                                    </span>
+                                                ) : (
+                                                    '-'
+                                                )}
                                             </Td>
                                         )}
                                         {shows('owner') && (
@@ -246,12 +254,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                                         href: `mailto:${contact.email}`,
                                                         external: true,
                                                     },
-                                                    contact.phone && {
-                                                        label: 'Call',
-                                                        icon: Phone,
-                                                        href: `tel:${contact.phone}`,
-                                                        external: true,
-                                                    },
+                                                    ...phoneActions(contact.phone),
                                                     {
                                                         label: 'Delete',
                                                         icon: Trash2,
