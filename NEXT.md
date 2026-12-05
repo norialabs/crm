@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-05, after adding phone calls in, follow-up out (item 14) and prospecting (item 15). Item 1 runs alongside the rest:
+Last updated 2026-12-05, after adding phone calls in, follow-up out (item 14) prospecting (item 15) and measuring load (item 16). Item 1 runs alongside the rest:
 it needs keys and a few steps only Joseph can take. Items 2 to 13 are the current build, in order.
 
 ## Direction: AI-native
@@ -373,7 +373,31 @@ Done when a workspace describes its ideal customer, the agent proposes real busi
 facts and sources, the queue shows the day's openers with working WhatsApp links, and a reply moves
 the deal, with no spreadsheet involved.
 
-### 16. Finish the UI overhaul
+### 16. Measure the load it takes, before adding capacity
+
+Nothing about performance has been measured yet; every limit is a default. Production runs one worker
+with `--concurrency 4` (0.5 CPU, 256 MB), two web containers (1 CPU, 512 MB each) and the framework's
+pool of 10 database connections per process (`DB_MAX_CONNECTIONS`). Raise any of them only when a
+measurement shows the need, never ahead of real load.
+
+- A local load test, run on demand like the other heavy checks and never in GitHub Actions: a
+  workspace seeded at realistic volume (tens of thousands of organizations, contacts, deals,
+  activities and messages, several members with owner-only visibility), then a load tool against the
+  lists with sorting and search, record pages, the board, the dashboard, reports and the API.
+- Record latency at the 50th, 95th and 99th percentile, the error rate and database time per request,
+  and check `EXPLAIN` on the slowest queries, including the restrictive visibility policies that run a
+  subquery per row on quotes, quote lines, attachments and messages.
+- The worker: queue a burst of slow jobs (AI calls against a faked slow provider, captures, webhooks)
+  and check that chat replies and webhooks still go out promptly at concurrency 4, and how memory
+  behaves with several large audio captures at once.
+- The frontend: the main bundle is 554 kB; split it by page so phones load less on first visit.
+- Write the results and the limits they justify here, and only then change worker concurrency, the
+  connection pool (keep it above worker concurrency plus the scheduler) or container counts.
+
+Done when there is a repeatable local command that produces those numbers, and every capacity setting
+in `compose.yaml` traces back to one of them.
+
+### 17. Finish the UI overhaul
 
 - Phone and tablet layouts: check every list, record page and the board at narrow widths.
 - Dashboard polish.
