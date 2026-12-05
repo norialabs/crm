@@ -943,6 +943,8 @@ func Explain(err error) error {
 		return lookups.Invalid("ai", "None of the offered models can listen to recordings right now.")
 	case errors.Is(err, ai.ErrOverBudget):
 		return lookups.Invalid("ai", "This month's AI budget is spent. A manager can raise it in settings.")
+	case errors.Is(err, ai.ErrUnpriced):
+		return lookups.Invalid("ai", "AI prices can't be read right now, so the budget can't be checked. Try again in a few minutes.")
 	}
 	var apiErr *ai.APIError
 	if errors.As(err, &apiErr) {

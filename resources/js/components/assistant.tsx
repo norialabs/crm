@@ -370,17 +370,21 @@ interface Turn {
 
 const actionTones: Record<AgentActionStatus, 'warning' | 'success' | 'neutral' | 'destructive'> = {
     proposed: 'warning',
+    applying: 'warning',
     applied: 'success',
     dismissed: 'neutral',
     failed: 'destructive',
+    undoing: 'warning',
     undone: 'neutral',
 };
 
 const actionLabels: Record<AgentActionStatus, string> = {
     proposed: 'Waiting',
+    applying: 'Working',
     applied: 'Done',
     dismissed: 'Dismissed',
     failed: 'Failed',
+    undoing: 'Undoing',
     undone: 'Undone',
 };
 

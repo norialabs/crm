@@ -125,7 +125,7 @@ composed = [
     "ai_insights",
     "notification_preferences",
 ]
-ephemeral = ["notifications", "embeddings", "oauth_codes", "oauth_clients"]
+ephemeral = ["notifications", "embeddings", "oauth_codes", "oauth_clients", "ai_reservations"]
 
 [uniqueness.exceptions]
 users_email_unique = "users are retired, never soft deleted"

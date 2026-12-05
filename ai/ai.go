@@ -41,6 +41,7 @@ var (
 	ErrDisabled      = errors.New("AI is turned off for this workspace")
 	ErrRefused       = errors.New("the assistant declined this request")
 	ErrOverBudget    = errors.New("this month's AI budget is spent")
+	ErrUnpriced      = errors.New("AI prices can't be read right now, so the budget can't be checked")
 )
 
 type APIError struct {
@@ -114,72 +115,227 @@ const (
 	pricesKey  = "ai:openrouter-prices"
 )
 
-func prices(ctx context.Context) map[string]Model {
+func prices(ctx context.Context) (map[string]Model, error) {
 	if cached, found, err := cache.Get[map[string]Model](ctx, pricesKey); err == nil && found {
-		return cached
+		return cached, nil
 	}
 	priced, err := fetchPrices(ctx)
 	if err != nil {
-		return map[string]Model{}
+		return nil, err
 	}
 	_ = cache.Put(ctx, pricesKey, priced, 6*time.Hour)
 
-	return priced
+	return priced, nil
 }
 
-func MonthSpend(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID) (float64, error) {
+type spend struct {
+	Model  string `json:"model"`
+	Input  int64  `json:"input"`
+	Output int64  `json:"output"`
+}
+
+func monthStart(ctx context.Context, workspace models.Workspace) time.Time {
 	zone, err := time.LoadLocation(workspace.Timezone)
 	if err != nil {
 		zone = time.UTC
 	}
 	now := date.Now(ctx).In(zone)
-	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, zone)
 
-	type row struct {
-		Model  string `json:"model"`
-		Input  int64  `json:"input"`
-		Output int64  `json:"output"`
-	}
-	sql := `SELECT model, sum(input_tokens)::bigint AS input, sum(output_tokens)::bigint AS output FROM ai_usage
-        WHERE workspace_id = ? AND created_at >= ?`
-	args := []any{workspace.ID, start}
+	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, zone)
+}
+
+func spends(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID, held bool) ([]spend, error) {
+	sql := `SELECT model, input_tokens AS input, output_tokens AS output FROM ai_usage WHERE workspace_id = ? AND created_at >= ?`
+	args := []any{workspace.ID, monthStart(ctx, workspace)}
 	if agentID != nil {
 		sql += " AND agent_id = ?"
 		args = append(args, *agentID)
 	}
-	sql += " GROUP BY model"
-
-	rows, err := tenancy.RunValue(tenancy.Without(ctx), workspace.ID, func(ctx context.Context) ([]row, error) {
-		return db.Select[row](ctx, sql, args...)
-	})
-	if err != nil || len(rows) == 0 {
-		return 0, err
-	}
-
-	priced := prices(ctx)
-	spent := 0.0
-	for _, used := range rows {
-		if price, ok := priced[used.Model]; ok && price.Priced {
-			spent += (float64(used.Input)*price.InputPrice + float64(used.Output)*price.OutputPrice) / 1e6
+	if held {
+		sql += ` UNION ALL SELECT model, input_tokens, output_tokens FROM ai_reservations WHERE workspace_id = ? AND expires_at > ?`
+		args = append(args, workspace.ID, date.Now(ctx))
+		if agentID != nil {
+			sql += " AND agent_id = ?"
+			args = append(args, *agentID)
 		}
 	}
 
-	return spent, nil
+	return db.Select[spend](ctx, `SELECT model, sum(input)::bigint AS input, sum(output)::bigint AS output FROM (`+sql+`) used GROUP BY model`, args...)
 }
 
-func overBudget(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID, budgetMinor *int64, currency string) error {
-	if budgetMinor == nil {
-		return nil
+func costOf(priced map[string]Model, used []spend, strict bool) (float64, error) {
+	total := 0.0
+	for _, row := range used {
+		price, ok := priced[row.Model]
+		if !ok || !price.Priced {
+			if strict {
+				return 0, ErrUnpriced
+			}
+			continue
+		}
+		total += (float64(row.Input)*price.InputPrice + float64(row.Output)*price.OutputPrice) / 1e6
 	}
-	spent, err := MonthSpend(ctx, workspace, agentID)
+
+	return total, nil
+}
+
+func MonthSpend(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID) (float64, error) {
+	used, err := tenancy.RunValue(tenancy.Without(ctx), workspace.ID, func(ctx context.Context) ([]spend, error) {
+		return spends(ctx, workspace, agentID, false)
+	})
+	if err != nil || len(used) == 0 {
+		return 0, err
+	}
+	priced, err := prices(ctx)
 	if err != nil {
-		return err
+		return 0, nil
 	}
-	if spent*float64(unitOf(currency)) >= float64(*budgetMinor) {
-		return ErrOverBudget
+
+	return costOf(priced, used, false)
+}
+
+type budget struct {
+	agentID *uuid.UUID
+	minor   int64
+	unit    int64
+}
+
+func budgetsFor(workspace models.Workspace, agentID *uuid.UUID, agentMinor *int64, agentCurrency string) []budget {
+	var limits []budget
+	if workspace.AIBudgetMinor != nil {
+		limits = append(limits, budget{minor: *workspace.AIBudgetMinor, unit: unitOf(workspace.AIBudgetCurrency)})
+	}
+	if agentID != nil && agentMinor != nil {
+		limits = append(limits, budget{agentID: agentID, minor: *agentMinor, unit: unitOf(agentCurrency)})
+	}
+
+	return limits
+}
+
+func withinBudgets(ctx context.Context, workspace models.Workspace, limits []budget, priced map[string]Model, extra float64) error {
+	for _, limit := range limits {
+		used, err := spends(ctx, workspace, limit.agentID, true)
+		if err != nil {
+			return err
+		}
+		spent, err := costOf(priced, used, true)
+		if err != nil {
+			return err
+		}
+		if spent*float64(limit.unit) >= float64(limit.minor) || (spent+extra)*float64(limit.unit) > float64(limit.minor) {
+			return ErrOverBudget
+		}
 	}
 
 	return nil
+}
+
+func overBudget(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID, budgetMinor *int64, currency string) error {
+	var limits []budget
+	if budgetMinor != nil {
+		limits = []budget{{agentID: agentID, minor: *budgetMinor, unit: unitOf(currency)}}
+	}
+	if len(limits) == 0 {
+		return nil
+	}
+	priced, err := prices(ctx)
+	if err != nil {
+		return ErrUnpriced
+	}
+
+	return tenancy.Run(tenancy.Without(ctx), workspace.ID, func(ctx context.Context) error {
+		return withinBudgets(ctx, workspace, limits, priced, 0)
+	})
+}
+
+const reservationLifetime = 10 * time.Minute
+
+type hold struct {
+	id     *uuid.UUID
+	model  string
+	input  int64
+	output int64
+}
+
+func reserve(ctx context.Context, call Call, route []string, input, output int64) (hold, error) {
+	estimate := hold{model: route[0], input: input, output: output}
+	workspace, err := model.Find[models.Workspace](tenancy.Without(ctx), call.WorkspaceID)
+	if err != nil {
+		return estimate, err
+	}
+	if !workspace.AIEnabled {
+		return estimate, ErrDisabled
+	}
+	limits := budgetsFor(workspace, call.AgentID, call.AgentBudgetMinor, call.AgentBudgetCurrency)
+	if len(limits) == 0 {
+		return estimate, nil
+	}
+
+	priced, err := prices(ctx)
+	if err != nil {
+		return estimate, ErrUnpriced
+	}
+	most := -1.0
+	for _, candidate := range route {
+		price, ok := priced[candidate]
+		if !ok || !price.Priced {
+			return estimate, ErrUnpriced
+		}
+		if cost := (float64(input)*price.InputPrice + float64(output)*price.OutputPrice) / 1e6; cost > most {
+			most, estimate.model = cost, candidate
+		}
+	}
+
+	id := uuid.NewV7()
+	err = tenancy.Run(tenancy.Without(ctx), workspace.ID, func(ctx context.Context) error {
+		if _, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "ai-budget:"+workspace.ID.String()); err != nil {
+			return err
+		}
+		if err := withinBudgets(ctx, workspace, limits, priced, most); err != nil {
+			return err
+		}
+		now := date.Now(ctx)
+		_, err := db.Exec(ctx, `INSERT INTO ai_reservations (id, workspace_id, agent_id, model, input_tokens, output_tokens, expires_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, workspace.ID, call.AgentID, estimate.model, clamp(input), clamp(output), now.Add(reservationLifetime), now)
+		return err
+	})
+	if err != nil {
+		return estimate, err
+	}
+	estimate.id = &id
+
+	return estimate, nil
+}
+
+func clamp(tokens int64) int64 {
+	return min(tokens, 1<<31-1)
+}
+
+func settle(ctx context.Context, call Call, held hold, usedModel string, input, output int64, charged bool) {
+	err := tenancy.Run(tenancy.Without(ctx), call.WorkspaceID, func(ctx context.Context) error {
+		if held.id != nil {
+			if _, err := db.Exec(ctx, "DELETE FROM ai_reservations WHERE workspace_id = ? AND id = ?", call.WorkspaceID, *held.id); err != nil {
+				return err
+			}
+		}
+		if !charged {
+			return nil
+		}
+		row := models.AIUsage{
+			WorkspaceID:  call.WorkspaceID,
+			UserID:       call.UserID,
+			AgentID:      call.AgentID,
+			Feature:      call.Feature,
+			Model:        cmp.Or(usedModel, held.model),
+			InputTokens:  int32(clamp(input)),
+			OutputTokens: int32(clamp(output)),
+			CreatedAt:    date.Now(ctx),
+		}
+		return model.Create(ctx, &row)
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "AI usage was not recorded", "workspace_id", call.WorkspaceID, "feature", call.Feature, "error", err)
+	}
 }
 
 func unitOf(currency string) int64 {
@@ -481,6 +637,15 @@ func (c Call) request(route []string, messages []message) completionRequest {
 func send(ctx context.Context, call Call, body completionRequest) (completion, error) {
 	var answer completion
 
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return answer, err
+	}
+	held, err := reserve(ctx, call, body.Models, int64(len(encoded)), int64(body.MaxTokens))
+	if err != nil {
+		return answer, err
+	}
+
 	response, err := httpclient.TotalTimeout(3*time.Minute).
 		Token(services.From(ctx).AI.APIKey).
 		Header("X-Title", "Noria CRM").
@@ -488,17 +653,20 @@ func send(ctx context.Context, call Call, body completionRequest) (completion, e
 		JSON(body).
 		Post(ctx, endpoint(ctx, "/chat/completions"))
 	if err != nil {
+		settle(ctx, call, held, "", held.input, held.output, true)
 		return answer, fmt.Errorf("ask the assistant: %w", err)
 	}
 	if !response.Successful() {
+		settle(ctx, call, held, "", 0, 0, false)
 		failure, _ := response.JSON[apiFailure]()
 		return answer, &APIError{Status: response.Status, Message: cmp.Or(failure.Error.Message, http.StatusText(response.Status))}
 	}
 
 	if answer, err = response.JSON[completion](); err != nil {
+		settle(ctx, call, held, "", held.input, held.output, true)
 		return answer, fmt.Errorf("read the assistant's answer: %w", err)
 	}
-	record(ctx, call, answer)
+	settle(ctx, call, held, answer.Model, int64(answer.Usage.PromptTokens), int64(answer.Usage.CompletionTokens), true)
 	if len(answer.Choices) == 0 {
 		return answer, &APIError{Status: http.StatusBadGateway, Message: "the model returned no answer"}
 	}
@@ -574,23 +742,6 @@ func schemaFor[T any]() map[string]any {
 	}
 
 	return schema
-}
-
-func record(ctx context.Context, call Call, answer completion) {
-	_ = tenancy.Run(tenancy.Without(ctx), call.WorkspaceID, func(ctx context.Context) error {
-		row := models.AIUsage{
-			WorkspaceID:  call.WorkspaceID,
-			UserID:       call.UserID,
-			AgentID:      call.AgentID,
-			Feature:      call.Feature,
-			Model:        answer.Model,
-			InputTokens:  int32(answer.Usage.PromptTokens),
-			OutputTokens: int32(answer.Usage.CompletionTokens),
-			CreatedAt:    date.Now(ctx),
-		}
-
-		return model.Create(ctx, &row)
-	})
 }
 
 type SetupPlan struct {
@@ -712,6 +863,11 @@ func Transcribe(ctx context.Context, workspaceID uuid.UUID, userID *uuid.UUID, a
 		"max_tokens": 16000,
 		"provider":   map[string]any{"data_collection": "deny"},
 	}
+	call := Call{WorkspaceID: workspaceID, UserID: userID, Feature: "transcribe"}
+	held, err := reserve(ctx, call, route, int64(len(audio))*2, 16000)
+	if err != nil {
+		return "", err
+	}
 
 	response, err := httpclient.TotalTimeout(5*time.Minute).
 		Token(services.From(ctx).AI.APIKey).
@@ -720,17 +876,20 @@ func Transcribe(ctx context.Context, workspaceID uuid.UUID, userID *uuid.UUID, a
 		JSON(body).
 		Post(ctx, endpoint(ctx, "/chat/completions"))
 	if err != nil {
+		settle(ctx, call, held, "", held.input, held.output, true)
 		return "", fmt.Errorf("send the recording: %w", err)
 	}
 	if !response.Successful() {
+		settle(ctx, call, held, "", 0, 0, false)
 		failure, _ := response.JSON[apiFailure]()
 		return "", &APIError{Status: response.Status, Message: cmp.Or(failure.Error.Message, http.StatusText(response.Status))}
 	}
 	answer, err := response.JSON[completion]()
 	if err != nil {
+		settle(ctx, call, held, "", held.input, held.output, true)
 		return "", fmt.Errorf("read the transcript: %w", err)
 	}
-	record(ctx, Call{WorkspaceID: workspaceID, UserID: userID, Feature: "transcribe"}, answer)
+	settle(ctx, call, held, answer.Model, int64(answer.Usage.PromptTokens), int64(answer.Usage.CompletionTokens), true)
 	if len(answer.Choices) == 0 || contentOf(answer.Choices[0].Message) == "" {
 		return "", &APIError{Status: http.StatusBadGateway, Message: "the model returned no transcript"}
 	}
@@ -1567,6 +1726,15 @@ func Embed(ctx context.Context, workspaceID uuid.UUID, userID *uuid.UUID, inputs
 	if _, err := ready(ctx, workspaceID); err != nil {
 		return nil, err
 	}
+	call := Call{WorkspaceID: workspaceID, UserID: userID, Feature: "embeddings"}
+	size := 0
+	for _, input := range inputs {
+		size += len(input)
+	}
+	held, err := reserve(ctx, call, []string{EmbeddingModel}, int64(size), 0)
+	if err != nil {
+		return nil, err
+	}
 
 	response, err := httpclient.TotalTimeout(time.Minute).
 		Token(services.From(ctx).AI.APIKey).
@@ -1575,24 +1743,23 @@ func Embed(ctx context.Context, workspaceID uuid.UUID, userID *uuid.UUID, inputs
 		JSON(map[string]any{"model": EmbeddingModel, "input": inputs, "provider": map[string]any{"data_collection": "deny"}}).
 		Post(ctx, endpoint(ctx, "/embeddings"))
 	if err != nil {
+		settle(ctx, call, held, "", held.input, 0, true)
 		return nil, fmt.Errorf("embed text: %w", err)
 	}
 	if !response.Successful() {
+		settle(ctx, call, held, "", 0, 0, false)
 		failure, _ := response.JSON[apiFailure]()
 		return nil, &APIError{Status: response.Status, Message: cmp.Or(failure.Error.Message, http.StatusText(response.Status))}
 	}
 	answer, err := response.JSON[embeddingAnswer]()
 	if err != nil {
+		settle(ctx, call, held, "", held.input, 0, true)
 		return nil, fmt.Errorf("read the embeddings: %w", err)
 	}
+	settle(ctx, call, held, cmp.Or(answer.Model, EmbeddingModel), int64(answer.Usage.PromptTokens), 0, true)
 	if len(answer.Data) != len(inputs) {
 		return nil, fmt.Errorf("asked for %d embeddings, got %d", len(inputs), len(answer.Data))
 	}
-
-	var usage completion
-	usage.Model = cmp.Or(answer.Model, EmbeddingModel)
-	usage.Usage.PromptTokens = answer.Usage.PromptTokens
-	record(ctx, Call{WorkspaceID: workspaceID, UserID: userID, Feature: "embeddings"}, usage)
 
 	vectors := make([][]float32, len(inputs))
 	for _, item := range answer.Data {

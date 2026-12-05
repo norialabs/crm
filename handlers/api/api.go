@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -1470,7 +1471,7 @@ func SendMessage(entity models.Entity) func(*web.Request) *web.Response {
 		}
 
 		message, err := messages.Send(r, tenant, entity, id, form)
-		if err != nil {
+		if _, undelivered := errors.AsType[*messages.Undelivered](err); err != nil && !undelivered {
 			return web.Fail(err)
 		}
 

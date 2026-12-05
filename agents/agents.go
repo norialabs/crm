@@ -23,10 +23,12 @@ import (
 
 	"app/actions"
 	"app/ai"
+	"app/automations"
 	"app/events"
 	"app/handlers/accounts"
 	"app/handlers/activities"
 	"app/handlers/deals"
+	"app/handlers/messages"
 	"app/handlers/records"
 	"app/models"
 	"app/notifications"
@@ -36,7 +38,10 @@ import (
 	"app/tools"
 )
 
-var ErrDecided = errors.New("this change was already dealt with")
+var (
+	ErrDecided = errors.New("this change was already dealt with")
+	ErrChanged = errors.New("the record changed after the assistant's change, so undoing it would overwrite newer edits")
+)
 
 type Reply struct {
 	Answer  string   `json:"answer"`
@@ -58,7 +63,7 @@ func View(action models.AgentAction) Action {
 	view := Action{
 		ID: action.ID, Tool: action.Tool, Summary: action.Summary, Status: action.Status,
 		Error: action.Error, Created: action.CreatedAt,
-		Undoable: action.Status == models.ActionApplied && undoable(action),
+		Undoable: action.Status == models.ActionApplied && undoable(action) && action.Applied != nil,
 	}
 	if action.Entity != nil && action.RecordID != nil && action.Status != models.ActionUndone && action.Entity.Attachable() {
 		path := "/" + action.Entity.Table() + "/" + action.RecordID.String()
@@ -132,10 +137,12 @@ func stamp(ctx context.Context, tenant tenancy.Tenant, taken []models.AgentActio
 }
 
 type policy struct {
-	changes    bool
-	sends      bool
-	agentID    *uuid.UUID
-	noOutreach bool
+	changes      bool
+	sends        bool
+	agentID      *uuid.UUID
+	noOutreach   bool
+	enrollmentID *uuid.UUID
+	stepPosition *int32
 }
 
 func (p policy) allows(effect tools.Effect) bool {
@@ -163,7 +170,7 @@ func toolbox(tenant tenancy.Tenant, rules policy, taken *[]models.AgentAction) [
 					return tools.Run(ctx, tenant, entry.Name, arguments)
 				}
 
-				action, err := propose(ctx, tenant, entry, arguments, rules.agentID)
+				action, err := propose(ctx, tenant, entry, arguments, rules)
 				if err != nil {
 					return nil, err
 				}
@@ -199,7 +206,7 @@ func outcome(action models.AgentAction) map[string]any {
 	return result
 }
 
-func propose(ctx context.Context, tenant tenancy.Tenant, entry tools.Tool, arguments json.RawMessage, agentID *uuid.UUID) (models.AgentAction, error) {
+func propose(ctx context.Context, tenant tenancy.Tenant, entry tools.Tool, arguments json.RawMessage, rules policy) (models.AgentAction, error) {
 	if len(arguments) == 0 || string(arguments) == "null" {
 		arguments = json.RawMessage("{}")
 	}
@@ -210,13 +217,15 @@ func propose(ctx context.Context, tenant tenancy.Tenant, entry tools.Tool, argum
 
 	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.AgentAction, error) {
 		action := models.AgentAction{
-			WorkspaceID: tenant.WorkspaceID,
-			RequesterID: tenant.UserID,
-			AgentID:     agentID,
-			Tool:        entry.Name,
-			Arguments:   db.JSON[json.RawMessage]{V: arguments},
-			Summary:     summarize(ctx, tenant, entry, fields),
-			Status:      models.ActionProposed,
+			WorkspaceID:  tenant.WorkspaceID,
+			RequesterID:  tenant.UserID,
+			AgentID:      rules.agentID,
+			EnrollmentID: rules.enrollmentID,
+			StepPosition: rules.stepPosition,
+			Tool:         entry.Name,
+			Arguments:    db.JSON[json.RawMessage]{V: arguments},
+			Summary:      summarize(ctx, tenant, entry, fields),
+			Status:       models.ActionProposed,
 		}
 		entity, recordID := subject(entry.Name, fields)
 		action.Entity, action.RecordID = entity, recordID
@@ -253,63 +262,126 @@ func Pending(ctx context.Context, tenant tenancy.Tenant) ([]models.AgentAction, 
 }
 
 func Apply(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction) (models.AgentAction, error) {
-	if action.Status != models.ActionProposed {
-		return action, ErrDecided
-	}
-
 	return apply(ctx, tenant, action, tenant.UserID)
 }
 
+func move(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction, from models.ActionStatus, values db.Values) error {
+	moved, err := model.Query[models.AgentAction]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", action.ID).
+		WhereEq("status", from).
+		Update(ctx, values)
+	if err != nil {
+		return err
+	}
+	if moved == 0 {
+		return ErrDecided
+	}
+
+	return nil
+}
+
+func moveScoped(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction, from models.ActionStatus, values db.Values) error {
+	return tenant.Scope(ctx, func(ctx context.Context) error {
+		return move(ctx, tenant, action, from, values)
+	})
+}
+
+func reload(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.AgentAction, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.AgentAction, error) {
+		return model.Query[models.AgentAction]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).First(ctx)
+	})
+}
+
 func apply(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction, deciderID uuid.UUID) (models.AgentAction, error) {
-	acting := events.As(ctx, &tenant.UserID, events.SourceAI)
+	now := date.Now(ctx)
+	claimed := db.Values{"status": models.ActionApplying, "decider_id": deciderID, "decided_at": now}
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
+		if action.EnrollmentID != nil && action.StepPosition != nil {
+			if err := automations.Awaiting(ctx, tenant.WorkspaceID, *action.EnrollmentID, *action.StepPosition); err != nil {
+				return err
+			}
+		}
+		return move(ctx, tenant, action, models.ActionProposed, claimed)
+	})
+	if errors.Is(err, automations.ErrMovedOn) {
+		dismissed := db.Values{"status": models.ActionDismissed, "decider_id": deciderID, "decided_at": now, "error": clip("This was not sent: "+err.Error()+".", 1024)}
+		if moveErr := moveScoped(ctx, tenant, action, models.ActionProposed, dismissed); moveErr != nil && !errors.Is(moveErr, ErrDecided) {
+			return action, moveErr
+		}
+		return action, err
+	}
+	if err != nil {
+		return action, err
+	}
+
+	acting := messages.WithDeliveryKey(events.As(ctx, &tenant.UserID, events.SourceAI), "agent-action-"+action.ID.String())
 	previous := before(acting, tenant, action)
 
 	result, runErr := tools.Run(acting, tenant, action.Tool, action.Arguments.V)
 
-	now := date.Now(ctx)
-	values := db.Values{"decider_id": deciderID, "decided_at": now}
+	values := db.Values{}
+	failure := ""
 	if runErr != nil {
-		message := tools.Describe(runErr)
-		values["status"], values["error"] = models.ActionFailed, clip(message, 1024)
+		failure = clip(tools.Describe(runErr), 1024)
+		values["status"], values["error"] = models.ActionFailed, failure
 	} else {
 		values["status"] = models.ActionApplied
-		if entity, recordID := created(action.Tool, result); recordID != nil {
-			values["entity"], values["record_id"] = entity, *recordID
+		entity, recordID := action.Entity, action.RecordID
+		if madeEntity, madeID := created(action.Tool, result); madeID != nil {
+			entity, recordID = madeEntity, madeID
+			values["entity"], values["record_id"] = *madeEntity, *madeID
 		}
 		if previous != nil {
 			values["previous_value"] = *previous
 		}
+		if undoable(models.AgentAction{Tool: action.Tool, RecordID: recordID, Previous: previous}) {
+			if left, err := fingerprint(ctx, tenant, entity, recordID); err == nil {
+				values["applied_value"] = left
+			}
+		}
 	}
 
-	err := tenant.Scope(ctx, func(ctx context.Context) error {
-		return model.Update(ctx, &action, values)
-	})
+	err = moveScoped(ctx, tenant, action, models.ActionApplying, values)
+	if action.EnrollmentID != nil && action.StepPosition != nil {
+		err = errors.Join(err, automations.Delivered(ctx, tenant.WorkspaceID, *action.EnrollmentID, *action.StepPosition, failure))
+	}
+	if err != nil {
+		return action, err
+	}
 
-	return action, err
+	return reload(ctx, tenant, action.ID)
 }
 
 func Dismiss(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction) (models.AgentAction, error) {
-	if action.Status != models.ActionProposed {
-		return action, ErrDecided
+	err := moveScoped(ctx, tenant, action, models.ActionProposed, db.Values{
+		"status": models.ActionDismissed, "decider_id": tenant.UserID, "decided_at": date.Now(ctx),
+	})
+	if err != nil {
+		return action, err
 	}
 
-	err := tenant.Scope(ctx, func(ctx context.Context) error {
-		return model.Update(ctx, &action, db.Values{
-			"status": models.ActionDismissed, "decider_id": tenant.UserID, "decided_at": date.Now(ctx),
-		})
-	})
-
-	return action, err
+	return reload(ctx, tenant, action.ID)
 }
 
 func Undo(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction) (models.AgentAction, error) {
-	if action.Status != models.ActionApplied || !undoable(action) {
+	if !undoable(action) {
 		return action, ErrDecided
+	}
+	if err := moveScoped(ctx, tenant, action, models.ActionApplied, db.Values{"status": models.ActionUndoing}); err != nil {
+		return action, err
+	}
+	putBack := func(cause error) (models.AgentAction, error) {
+		return action, errors.Join(cause, moveScoped(ctx, tenant, action, models.ActionUndoing, db.Values{"status": models.ActionApplied}))
+	}
+
+	current, err := fingerprint(ctx, tenant, action.Entity, action.RecordID)
+	if err != nil || action.Applied == nil || current != *action.Applied {
+		return putBack(ErrChanged)
 	}
 
 	acting := events.As(ctx, &tenant.UserID, events.SourceAI)
 	id := *action.RecordID
-	var err error
 	switch action.Tool {
 	case "create_deal":
 		err = deals.Remove(acting, tenant, id)
@@ -330,14 +402,37 @@ func Undo(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction)
 		_, err = tools.Run(acting, tenant, action.Tool, json.RawMessage(*action.Previous))
 	}
 	if err != nil {
+		return putBack(err)
+	}
+
+	if err := moveScoped(ctx, tenant, action, models.ActionUndoing, db.Values{"status": models.ActionUndone}); err != nil {
 		return action, err
 	}
 
-	err = tenant.Scope(ctx, func(ctx context.Context) error {
-		return model.Update(ctx, &action, db.Values{"status": models.ActionUndone})
-	})
+	return reload(ctx, tenant, action.ID)
+}
 
-	return action, err
+var watched = map[models.Entity]string{
+	models.EntityDeal: "pipeline_stage_id, title, organization_id, contact_id, partner_id, owner_id, value_minor, currency, expected_close_on, " +
+		"status, closed_at, lost_reason, won_reason, description, deleted_at",
+	models.EntityOrganization: "name, website, email, phone, city, country, owner_id, notes, deleted_at",
+	models.EntityContact:      "organization_id, partner_id, first_name, last_name, job_title, email, phone, owner_id, notes, deleted_at",
+	models.EntityActivity:     "kind, subject, body, due_at, ends_at, completed_at, assignee_id, deal_id, organization_id, contact_id, partner_id, deleted_at",
+}
+
+func fingerprint(ctx context.Context, tenant tenancy.Tenant, entity *models.Entity, id *uuid.UUID) (string, error) {
+	if entity == nil || id == nil {
+		return "", errors.New("the change names no record")
+	}
+	columns, ok := watched[*entity]
+	if !ok {
+		return "", errors.New("changes to " + string(*entity) + " cannot be compared")
+	}
+
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (string, error) {
+		return db.SelectOne[string](ctx, "SELECT row_to_json(r)::text FROM (SELECT "+columns+" FROM "+entity.Table()+
+			" WHERE workspace_id = ? AND id = ?) r", tenant.WorkspaceID, *id)
+	})
 }
 
 func undoable(action models.AgentAction) bool {
@@ -1091,7 +1186,7 @@ func suggest(ctx context.Context, tenant tenancy.Tenant, name string, arguments 
 		return err
 	}
 
-	action, err := propose(ctx, tenant, entry, encoded, rules.agentID)
+	action, err := propose(ctx, tenant, entry, encoded, rules)
 	if err != nil {
 		return err
 	}
@@ -1240,29 +1335,32 @@ type Written struct {
 	Body    string `json:"body" jsonschema:"description=The message itself\\, plain text\\, ready to send"`
 }
 
-func WriteStep(ctx context.Context, enrollment models.SequenceEnrollment, sequence models.Sequence, step models.SequenceStep) (string, error) {
+func WriteStep(ctx context.Context, enrollment models.SequenceEnrollment, sequence models.Sequence, step models.SequenceStep) (automations.Written, error) {
 	ctx = tenancy.Without(ctx)
+	stop := func(reason string) (automations.Written, error) {
+		return automations.Written{Stop: reason}, nil
+	}
 	agent, on, err := followUpAgent(ctx, enrollment.WorkspaceID)
 	if err != nil {
-		return "", err
+		return automations.Written{}, err
 	}
 	if !on {
-		return "The follow-up writer is off, and this step is written by it.", nil
+		return stop("The follow-up writer is off, and this step is written by it.")
 	}
 	workspace, err := model.Find[models.Workspace](ctx, enrollment.WorkspaceID)
 	if err != nil {
-		return "", err
+		return automations.Written{}, err
 	}
 	started := date.Now(ctx)
 	tenant, user, err := tenancy.Member(ctx, workspace.ID, enrollment.EnrollerID)
 	if err != nil {
-		return "The person who enrolled them left the workspace.", nil
+		return stop("The person who enrolled them left the workspace.")
 	}
 	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
 
 	about, err := ai.Brief(acting, tenant, models.EntityContact, enrollment.ContactID)
 	if err != nil {
-		return "The contact is gone.", nil
+		return stop("The contact is gone.")
 	}
 	if enrollment.DealID != nil {
 		if deal, err := ai.Brief(acting, tenant, models.EntityDeal, *enrollment.DealID); err == nil {
@@ -1283,39 +1381,51 @@ Write as %s would: short, warm and specific to this contact's history, with no p
 		AgentBudgetCurrency: agent.Currency,
 	})
 	if errors.Is(err, ai.ErrOverBudget) {
-		return "The follow-up writer's budget is spent for the month.", finish(ctx, workspace, agent, &user.ID, models.RunSkipped, "", err, 0, 0, started)
+		return automations.Written{Stop: "The follow-up writer's budget is spent for the month."}, finish(ctx, workspace, agent, &user.ID, models.RunSkipped, "", err, 0, 0, started)
 	}
 	if err != nil {
-		return "", err
+		return automations.Written{}, err
 	}
 	if strings.TrimSpace(written.Body) == "" {
-		return "The follow-up writer returned an empty message.", nil
+		return stop("The follow-up writer returned an empty message.")
 	}
 
 	arguments := map[string]any{"entity": models.EntityContact, "id": enrollment.ContactID, "channel": step.Channel, "body": written.Body}
 	if step.Channel == string(models.ChannelEmail) {
 		arguments["subject"] = cmp.Or(strings.TrimSpace(written.Subject), sequence.Name)
 	}
-	var taken []models.AgentAction
-	rules := policy{sends: workspace.AISendsMessages && agent.AppliesChanges, agentID: &agent.ID}
-	if err := suggest(acting, tenant, "send_message", arguments, rules, &taken); err != nil {
-		return "", err
+	entry, ok := tools.Find(tenant, "send_message")
+	if !ok {
+		return stop("Messages cannot be sent from this workspace.")
 	}
-	proposed, applied := counted(taken)
-	if len(taken) == 1 && taken[0].Status == models.ActionFailed {
-		return clip(cmp.Or(valueOf(taken[0].Error), "The message could not be sent."), 256), nil
+	encoded, err := json.Marshal(arguments)
+	if err != nil {
+		return automations.Written{}, err
+	}
+	position := enrollment.StepPosition
+	rules := policy{sends: workspace.AISendsMessages && agent.AppliesChanges, agentID: &agent.ID, enrollmentID: &enrollment.ID, stepPosition: &position}
+	action, err := propose(acting, tenant, entry, encoded, rules)
+	if err != nil {
+		return automations.Written{}, err
+	}
+	handed := automations.Written{HandedOff: true}
+	if rules.allows(entry.Effect) {
+		if action, err = apply(acting, tenant, action, tenant.UserID); err != nil {
+			return handed, err
+		}
 	}
 
+	proposed, applied := counted([]models.AgentAction{action})
 	summary := fmt.Sprintf("Wrote step %d of %s.", step.Position+1, sequence.Name)
 	if err := finish(ctx, workspace, agent, &user.ID, models.RunDone, summary, nil, proposed, applied, started); err != nil {
-		return "", err
+		return handed, err
 	}
 	if proposed == 0 {
-		return "", nil
+		return handed, nil
 	}
 
-	return "", notifications.Deliver(ctx, workspace, user, notifications.KindAgentReport, notifications.Notice{
-		Title: "A follow-up waits for you", Body: taken[0].Summary, Path: "/suggestions",
+	return handed, notifications.Deliver(ctx, workspace, user, notifications.KindAgentReport, notifications.Notice{
+		Title: "A follow-up waits for you", Body: action.Summary, Path: "/suggestions",
 	})
 }
 
@@ -1721,12 +1831,27 @@ func (ChatJob) JobName() string { return "agents.chat" }
 
 func (j ChatJob) Handle(ctx context.Context) error {
 	ctx = tenancy.Without(ctx)
-	answer, err := Chat(ctx, j.UserID, j.Text)
+	linked, err := StillLinked(ctx, j.UserID, j.Channel, j.To)
+	if err != nil || !linked {
+		return err
+	}
+	answer, err := Chat(ctx, j.UserID, j.Channel, j.To, j.Text)
 	if err != nil {
 		answer = "Something went wrong on my side: " + err.Error()
 	}
 
 	return Respond(ctx, j.Channel, j.To, answer)
+}
+
+var linkColumns = map[string]string{"telegram": "telegram_chat", string(models.ChannelWhatsApp): "whatsapp_phone"}
+
+func StillLinked(ctx context.Context, userID uuid.UUID, channel, address string) (bool, error) {
+	column, ok := linkColumns[channel]
+	if !ok || address == "" {
+		return false, nil
+	}
+
+	return db.SelectOne[bool](ctx, "SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND retired_at IS NULL AND "+column+" = ?)", userID, address)
 }
 
 func Respond(ctx context.Context, channel, to, text string) error {
@@ -1744,7 +1869,7 @@ var (
 	linkText = regexp.MustCompile(`\[([^\]]+)\]\((/[^)\s]*)\)`)
 )
 
-func Chat(ctx context.Context, userID uuid.UUID, text string) (string, error) {
+func Chat(ctx context.Context, userID uuid.UUID, channel, address, text string) (string, error) {
 	chosen, err := tenancy.Chosen(ctx, userID)
 	if err != nil {
 		return "", err
@@ -1757,8 +1882,10 @@ func Chat(ctx context.Context, userID uuid.UUID, text string) (string, error) {
 		return "You are no longer a member of the workspace you last used. Open the CRM to pick another.", nil
 	}
 	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
-	pendingKey := "assistant:pending:" + userID.String()
-	historyKey := "assistant:history:" + userID.String()
+	conversation := tenant.WorkspaceID.String() + ":" + userID.String() + ":" + channel + ":" + address
+	epoch, _, _ := cache.Get[string](ctx, actions.AssistantEpochKey(tenant.WorkspaceID))
+	pendingKey := "assistant:pending:" + conversation
+	historyKey := "assistant:history:" + conversation + ":" + epoch
 
 	word := strings.ToLower(strings.Trim(strings.TrimSpace(text), ".!"))
 	if pending, found, _ := cache.Get[[]uuid.UUID](ctx, pendingKey); found && len(pending) > 0 && (slices.Contains(yesWords, word) || slices.Contains(noWords, word)) {
@@ -1808,12 +1935,19 @@ func decideAll(ctx context.Context, tenant tenancy.Tenant, ids []uuid.UUID, conf
 			continue
 		}
 		if !confirm {
-			if _, err := Dismiss(ctx, tenant, action); err != nil {
+			if _, err := Dismiss(ctx, tenant, action); err != nil && !errors.Is(err, ErrDecided) {
 				return "", err
 			}
 			continue
 		}
 		decided, err := Apply(ctx, tenant, action)
+		if errors.Is(err, ErrDecided) {
+			continue
+		}
+		if errors.Is(err, automations.ErrMovedOn) {
+			lines = append(lines, "Could not: "+action.Summary+" ("+err.Error()+")")
+			continue
+		}
 		if err != nil {
 			return "", err
 		}

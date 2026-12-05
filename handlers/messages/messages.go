@@ -176,18 +176,40 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	message, err := Send(r, tenant, entity, id, form)
+	_, err = Send(r, tenant, entity, id, form)
+	if undelivered, ok := errors.AsType[*Undelivered](err); ok {
+		inertia.Flash(r, "toast", "The message could not be sent: "+undelivered.Reason)
+		return web.Back()
+	}
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	if message.Status == models.MessageFailed {
-		inertia.Flash(r, "toast", "The message could not be sent: "+valueOr(message.Error))
-	} else {
-		inertia.Flash(r, "toast", "Message sent.")
-	}
+	inertia.Flash(r, "toast", "Message sent.")
 
 	return web.Back()
+}
+
+type Undelivered struct {
+	Reason string
+}
+
+func (e *Undelivered) Error() string {
+	return "the message could not be sent: " + e.Reason
+}
+
+type deliveryKey struct{}
+
+func WithDeliveryKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, deliveryKey{}, key)
+}
+
+func keyFor(ctx context.Context, message models.Message) string {
+	if key, ok := ctx.Value(deliveryKey{}).(string); ok && key != "" {
+		return key
+	}
+
+	return "crm-message-" + message.ID.String()
 }
 
 func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, form Outgoing) (models.Message, error) {
@@ -298,6 +320,9 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 
 		return model.Update(ctx, &message, change)
 	})
+	if err == nil && failure != nil {
+		err = &Undelivered{Reason: *failure}
+	}
 
 	return message, err
 }
@@ -307,10 +332,10 @@ func deliver(ctx context.Context, tenant tenancy.Tenant, sender models.User, mes
 
 	switch message.Channel {
 	case models.ChannelWhatsApp:
-		accepted, err := reach.Send(ctx, reach.WhatsAppText(ctx, to, valueOr(message.BodyText), "crm-message-"+message.ID.String()).Reference(message.ID.String()))
+		accepted, err := reach.Send(ctx, reach.WhatsAppText(ctx, to, valueOr(message.BodyText), keyFor(ctx, message)).Reference(message.ID.String()))
 		return accepted.ID, err
 	case models.ChannelSMS:
-		accepted, err := reach.Send(ctx, reach.SMS(ctx, to, valueOr(message.BodyText), "crm-message-"+message.ID.String()).Reference(message.ID.String()))
+		accepted, err := reach.Send(ctx, reach.SMS(ctx, to, valueOr(message.BodyText), keyFor(ctx, message)).Reference(message.ID.String()))
 		return accepted.ID, err
 	}
 

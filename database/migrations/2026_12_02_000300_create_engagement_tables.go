@@ -330,6 +330,7 @@ func createEngagementTables(ctx context.Context) error {
         stopped_reason varchar(256),
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
+        CONSTRAINT sequence_enrollments_workspace_id_id_unique UNIQUE (workspace_id, id),
         CONSTRAINT sequence_enrollments_sequence_id_foreign FOREIGN KEY (workspace_id, sequence_id)
             REFERENCES sequences (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT sequence_enrollments_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
@@ -640,14 +641,42 @@ func createEngagementTables(ctx context.Context) error {
         entity varchar(32),
         record_id uuid,
         previous_value text,
+        applied_value text,
+        enrollment_id uuid,
+        step_position integer,
         error varchar(1024),
         decider_id uuid REFERENCES users (id) ON DELETE RESTRICT,
         decided_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT agent_actions_workspace_id_id_unique UNIQUE (workspace_id, id),
-        CONSTRAINT agent_actions_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id)
+        CONSTRAINT agent_actions_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id),
+        CONSTRAINT agent_actions_enrollment_id_foreign FOREIGN KEY (workspace_id, enrollment_id)
+            REFERENCES sequence_enrollments (workspace_id, id) ON DELETE RESTRICT
     )`,
+		`CREATE INDEX agent_actions_workspace_id_enrollment_id_index ON agent_actions (workspace_id, enrollment_id) WHERE enrollment_id IS NOT NULL`,
+		`CREATE FUNCTION dismiss_enrollment_proposals() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            UPDATE agent_actions SET status = 'dismissed', decided_at = NEW.updated_at, updated_at = NEW.updated_at
+            WHERE workspace_id = NEW.workspace_id AND enrollment_id = NEW.id AND status = 'proposed';
+            RETURN NEW;
+        END
+    $$`,
+		`CREATE TRIGGER sequence_enrollments_dismiss_proposals AFTER UPDATE OF status ON sequence_enrollments
+        FOR EACH ROW WHEN (OLD.status = 'active' AND NEW.status <> 'active') EXECUTE FUNCTION dismiss_enrollment_proposals()`,
+		`CREATE TABLE ai_reservations (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        agent_id uuid,
+        model varchar(64) NOT NULL,
+        input_tokens integer NOT NULL,
+        output_tokens integer NOT NULL,
+        expires_at timestamptz NOT NULL,
+        created_at timestamptz NOT NULL,
+        CONSTRAINT ai_reservations_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT ai_reservations_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id)
+    )`,
+		`CREATE INDEX ai_reservations_workspace_id_expires_at_index ON ai_reservations (workspace_id, expires_at)`,
 		`CREATE INDEX agent_actions_workspace_id_agent_id_index ON agent_actions (workspace_id, agent_id)`,
 		`CREATE INDEX agent_actions_workspace_id_requester_id_status_index ON agent_actions (workspace_id, requester_id, status)`,
 		`CREATE INDEX agent_actions_workspace_id_decider_id_index ON agent_actions (workspace_id, decider_id)`,
@@ -728,6 +757,6 @@ func createEngagementTables(ctx context.Context) error {
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
 		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
-		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "knowledge_sources", "knowledge_chunks", "message_templates", "forms", "form_fields", "form_submissions", "reports", "agent_actions", "notifications", "notification_preferences", "embeddings", "booking_connections",
+		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "knowledge_sources", "knowledge_chunks", "message_templates", "forms", "form_fields", "form_submissions", "reports", "agent_actions", "ai_reservations", "notifications", "notification_preferences", "embeddings", "booking_connections",
 	)
 }

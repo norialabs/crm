@@ -400,10 +400,7 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 		if !consented(ctx, subject.WorkspaceID, *subject.ContactID, channel) {
 			return fmt.Errorf("the contact has opted out of %s", channel)
 		}
-		message, err := messages.Send(ctx, tenant, models.EntityContact, *subject.ContactID, form)
-		if err == nil && message.Status == models.MessageFailed && message.Error != nil {
-			return errors.New(*message.Error)
-		}
+		_, err = messages.Send(ctx, tenant, models.EntityContact, *subject.ContactID, form)
 		return err
 	case "notify_owner":
 		if subject.OwnerID == nil {
@@ -500,8 +497,13 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 	return fmt.Errorf("unknown action %s", action.Kind)
 }
 
-var WriteStep = func(ctx context.Context, enrollment models.SequenceEnrollment, sequence models.Sequence, step models.SequenceStep) (string, error) {
-	return "The follow-up writer is off, and this step is written by it.", nil
+type Written struct {
+	Stop      string
+	HandedOff bool
+}
+
+var WriteStep = func(ctx context.Context, enrollment models.SequenceEnrollment, sequence models.Sequence, step models.SequenceStep) (Written, error) {
+	return Written{Stop: "The follow-up writer is off, and this step is written by it."}, nil
 }
 
 var Assist = func(ctx context.Context, automation models.Automation, action models.AutomationAction, subject Subject) error {
@@ -624,21 +626,18 @@ func AdvanceSequences(ctx context.Context) error {
 func advance(ctx context.Context, enrollment models.SequenceEnrollment) error {
 	workspaceID := enrollment.WorkspaceID
 
-	sequence, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.Sequence, error) {
-		return model.Query[models.Sequence]().
-			WithQuery("steps", func(q *model.Builder[models.SequenceStep]) *model.Builder[models.SequenceStep] {
-				return q.OrderBy("position").OrderBy("id")
-			}).
-			WhereEq("workspace_id", workspaceID).WhereEq("id", enrollment.SequenceID).First(ctx)
-	})
+	sequence, err := sequenceOf(ctx, enrollment)
 	if err != nil {
 		return err
 	}
 
+	due := enrollment.NextRunAt
+	held, err := hold(ctx, enrollment)
+	if err != nil || !held {
+		return err
+	}
 	finish := func(status, reason string) error {
-		return tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
-			return model.Update(ctx, &enrollment, db.Values{"status": status, "next_run_at": nil, "stopped_reason": optional(reason)})
-		})
+		return end(ctx, enrollment, status, reason)
 	}
 
 	if sequence.DeletedAt != nil || !sequence.Active {
@@ -662,12 +661,14 @@ func advance(ctx context.Context, enrollment models.SequenceEnrollment) error {
 		if !consented(ctx, workspaceID, enrollment.ContactID, models.Channel(step.Channel)) {
 			return finish("stopped", "The contact opted out of "+step.Channel+".")
 		}
-		reason, err := WriteStep(ctx, enrollment, sequence, step)
-		if err != nil {
+		written, err := WriteStep(ctx, enrollment, sequence, step)
+		switch {
+		case written.HandedOff:
 			return err
-		}
-		if reason != "" {
-			return finish("stopped", reason)
+		case err != nil:
+			return errors.Join(err, release(ctx, enrollment, due))
+		case written.Stop != "":
+			return finish("stopped", written.Stop)
 		}
 	} else if step.Channel == "task" {
 		stepErr = tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
@@ -698,18 +699,104 @@ func advance(ctx context.Context, enrollment models.SequenceEnrollment) error {
 		return finish("stopped", clipped(stepErr.Error(), 256))
 	}
 
+	return moveOn(ctx, enrollment, sequence)
+}
+
+func sequenceOf(ctx context.Context, enrollment models.SequenceEnrollment) (models.Sequence, error) {
+	return tenancy.RunValue(ctx, enrollment.WorkspaceID, func(ctx context.Context) (models.Sequence, error) {
+		return model.Query[models.Sequence]().
+			WithQuery("steps", func(q *model.Builder[models.SequenceStep]) *model.Builder[models.SequenceStep] {
+				return q.OrderBy("position").OrderBy("id")
+			}).
+			WhereEq("workspace_id", enrollment.WorkspaceID).WhereEq("id", enrollment.SequenceID).First(ctx)
+	})
+}
+
+func hold(ctx context.Context, enrollment models.SequenceEnrollment) (bool, error) {
+	return tenancy.RunValue(ctx, enrollment.WorkspaceID, func(ctx context.Context) (bool, error) {
+		held, err := model.Query[models.SequenceEnrollment]().
+			WhereEq("workspace_id", enrollment.WorkspaceID).WhereEq("id", enrollment.ID).
+			WhereEq("status", "active").WhereEq("step_position", enrollment.StepPosition).
+			WhereNotNull("next_run_at").WhereLe("next_run_at", date.Now(ctx)).
+			Update(ctx, db.Values{"next_run_at": nil})
+		return held == 1, err
+	})
+}
+
+func release(ctx context.Context, enrollment models.SequenceEnrollment, due *time.Time) error {
+	return tenancy.Run(ctx, enrollment.WorkspaceID, func(ctx context.Context) error {
+		_, err := model.Query[models.SequenceEnrollment]().
+			WhereEq("workspace_id", enrollment.WorkspaceID).WhereEq("id", enrollment.ID).
+			WhereEq("status", "active").WhereEq("step_position", enrollment.StepPosition).WhereNull("next_run_at").
+			Update(ctx, db.Values{"next_run_at": due})
+		return err
+	})
+}
+
+func end(ctx context.Context, enrollment models.SequenceEnrollment, status, reason string) error {
+	return tenancy.Run(ctx, enrollment.WorkspaceID, func(ctx context.Context) error {
+		return model.Update(ctx, &enrollment, db.Values{"status": status, "next_run_at": nil, "stopped_reason": optional(reason)})
+	})
+}
+
+func moveOn(ctx context.Context, enrollment models.SequenceEnrollment, sequence models.Sequence) error {
 	nextPosition := enrollment.StepPosition + 1
-	if int(nextPosition) >= len(sequence.Steps) {
-		return tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
-			return model.Update(ctx, &enrollment, db.Values{"status": "completed", "step_position": nextPosition, "next_run_at": nil})
-		})
+	values := db.Values{"step_position": nextPosition, "status": "completed", "next_run_at": nil}
+	if int(nextPosition) < len(sequence.Steps) {
+		values["status"] = "active"
+		values["next_run_at"] = date.Now(ctx).Add(time.Duration(sequence.Steps[nextPosition].WaitDays) * 24 * time.Hour)
 	}
 
-	next := date.Now(ctx).Add(time.Duration(sequence.Steps[nextPosition].WaitDays) * 24 * time.Hour)
-
-	return tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
-		return model.Update(ctx, &enrollment, db.Values{"step_position": nextPosition, "next_run_at": next})
+	return tenancy.Run(ctx, enrollment.WorkspaceID, func(ctx context.Context) error {
+		_, err := model.Query[models.SequenceEnrollment]().
+			WhereEq("workspace_id", enrollment.WorkspaceID).WhereEq("id", enrollment.ID).
+			WhereEq("status", "active").WhereEq("step_position", enrollment.StepPosition).
+			Update(ctx, values)
+		return err
 	})
+}
+
+var ErrMovedOn = errors.New("the sequence has moved on or stopped since this step was written")
+
+func Awaiting(ctx context.Context, workspaceID, enrollmentID uuid.UUID, position int32) error {
+	held, err := model.Query[models.SequenceEnrollment]().
+		WhereEq("workspace_id", workspaceID).WhereEq("id", enrollmentID).
+		WhereEq("status", "active").WhereEq("step_position", position).WhereNull("next_run_at").
+		LockForUpdate().
+		Exists(ctx)
+	if err != nil {
+		return err
+	}
+	if !held {
+		return ErrMovedOn
+	}
+
+	return nil
+}
+
+func Delivered(ctx context.Context, workspaceID, enrollmentID uuid.UUID, position int32, failure string) error {
+	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
+	enrollment, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.SequenceEnrollment, error) {
+		return model.Query[models.SequenceEnrollment]().
+			WhereEq("workspace_id", workspaceID).WhereEq("id", enrollmentID).
+			WhereEq("status", "active").WhereEq("step_position", position).WhereNull("next_run_at").
+			First(ctx)
+	})
+	if db.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if failure != "" {
+		return end(ctx, enrollment, "stopped", clipped(failure, 256))
+	}
+	sequence, err := sequenceOf(ctx, enrollment)
+	if err != nil {
+		return err
+	}
+
+	return moveOn(ctx, enrollment, sequence)
 }
 
 func DetectStalled(ctx context.Context) error {
