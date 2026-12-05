@@ -72,6 +72,39 @@ approved template, because Meta only lets a business write first with one: set i
 parameters in this order: the workspace and title, the details, and the link. Until it is set, the
 WhatsApp switch stays off.
 
+## AI providers
+
+AI runs through OpenRouter by default, which reaches every offered model with one key. A workspace
+can instead connect to Anthropic or OpenAI directly, through their official Go SDKs. Server keys go
+in `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`; each `*_BASE_URL` defaults to the
+provider's own address. A workspace can also save its own key for any of the three in Settings; it
+is stored encrypted and used instead of the server's. Search by meaning uses OpenRouter embeddings
+when a key is available and falls back to matching words. Transcription and scanned pages use the
+workspace's provider when it can read them, and OpenRouter otherwise.
+
+## Outreach and inbound calls
+
+Outreach turns a reviewed opener into a phone link, tracks replies and opt-outs, and can queue the
+open tasks of any import, keeping their due dates. Follow-up and close delays, whether an unanswered
+outreach loses its deal, and the replies that count as an opt-out are workspace settings in
+Outreach.
+
+Set `GOOGLE_MAPS_API_KEY` to enable Google Places search, with an optional monthly request cap per
+workspace. The public directory search and scheduled searches use OpenStreetMap: the keyword matches
+business names and categories, businesses without a website are kept, and results wait in
+Discovered with their source link until someone adds or dismisses them. A scheduled search can keep
+only businesses without a website or with a broken one, add them automatically, and queue a drafted
+opener for review. Archive and site checks show where and when a detail was found.
+
+### Inbound calls
+
+No phone provider is chosen yet, so calls are not visible anywhere in the app. The provider-neutral
+logic lives in `calls/`: `calls.Record` logs a call once per provider call id, matches or creates the
+caller, emits `call.ended` and `call.missed`, opens a callback task and queues the WhatsApp
+follow-up; `calls.SaveRecording` stores a recording and queues its transcription. Per-workspace
+behavior lives in `call_settings`. Plugging in a provider means adding its signed webhook, mapping
+its payload to `calls.Call`, and adding the settings screen.
+
 ## Checks
 
 Everything runs locally before a push:

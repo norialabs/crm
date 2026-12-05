@@ -4,8 +4,19 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-05, after adding phone calls in, follow-up out (item 14) prospecting (item 15) and measuring load (item 16). Item 1 runs alongside the rest:
-it needs keys and a few steps only Joseph can take. Items 2 to 13 are the current build, in order.
+Last updated 2026-12-05.
+
+## Current build
+
+The six feature workstreams are implemented; inbound calls wait for a phone provider (item 14). The
+remaining rollout checks are real Google Places and OpenRouter requests, live Reach messaging and linking, and
+real Claude and ChatGPT connector sign-in. Queue Noria's imported opener tasks in production
+before retiring the existing script. Live integration checks (item 1) run as access becomes
+available.
+
+Next independent build is the remaining phone and tablet layouts and dashboard work (item 16).
+Quote payments depend on access to Noria Pay (item 12). Merchant SMS and WhatsApp rollout depends on
+workspace-specific Reach senders.
 
 ## Direction: AI-native
 
@@ -85,7 +96,7 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
 - Every route in `routes/web.go` is called by a feature test, and every page renders in
   `TestEveryScreenRendersForAFreshWorkspace`.
 
-## Next, in order
+## Roadmap details
 
 ### 1. Turn on the real integrations and try each one
 
@@ -129,25 +140,10 @@ suggest a task. Cmd-K sends a typed request straight to the assistant. Evals in
 `tests/feature/ai_evals_test.go` (build tag `evals`) check tool choice, triage and reply reading
 against live OpenRouter; they have not run yet, as no key is set locally.
 
-One agent runtime, used everywhere. An agent has instructions, tools, a trigger (asked, an event,
-a schedule) and an approval mode per kind of action (suggest, ask, do). Its tools are the typed
-tools the REST API and MCP use, run inside `tenancy.Run` as the person it acts for.
-
-- Ask gains write tools with confirm cards: create and update deals, contacts, companies and
-  tasks, move a stage, log a call or note, enroll in a sequence, draft a message or quote for the
-  person to send. A command bar (Cmd-K) takes the same requests anywhere. MCP gains the same tools.
-- A model per kind of task: cheap for triage and extraction, stronger for drafts and assessments,
-  each overridable per workspace.
-- Evals: recorded real cases with checked answers, run locally, so a prompt or model change cannot
-  quietly make answers worse.
-- A spend cap per agent beside the workspace's monthly ceiling.
-- Built-in agents a workspace switches on and edits, in this order: the daily brief and meeting
-  prep (each morning, per person, ranked: who to call, what is overdue, deals slipping, replies
-  waiting, with drafts; a brief thirty minutes before each meeting); the follow-up writer (sequence
-  steps written per contact from their history, replies classified as interested, not now, wrong
-  person or unsubscribe, and the enrollment paused, ended or branched on it); the hygiene agent
-  (nightly duplicates, missing fields from enrichment, bounced addresses and dead numbers, records
-  nobody has touched). Workspaces write their own too.
+Custom agents can run on workspace events as well as schedules. Their record-change and message
+approval modes are set independently: suggest in the report, ask for approval, or apply within
+workspace permissions. Hygiene also surfaces invalid phone numbers and recent email bounces. The
+live evals still need an OpenRouter key.
 
 ### 3. Capture without typing
 
@@ -185,8 +181,9 @@ To turn on in production: set `REACH_ASSISTANT_SECRET`, `REACH_WHATSAPP_NUMBER` 
 and `REACH_TELEGRAM_BOT` (the bot's @username); in Reach, turn on `receive_updates` for the CRM's
 Telegram sender and add a webhook to `https://crm.noria.co.ke/hooks/assistant` for
 `message.received` and `telegram.chat_linked`, with its secret as `REACH_ASSISTANT_SECRET`. The
-field names read from Reach's Telegram events (`chat_id`, `start_param`) are assumed from its README;
-check them against a real event. Voice notes sent on WhatsApp are not transcribed yet.
+payloads match Reach's event implementation. The assistant downloads WhatsApp audio via Reach's
+media endpoint and transcribes it in the linked person's workspace. The live webhook and voice-note
+round trip remain to be checked.
 
 ### 6. Custom objects
 
@@ -196,7 +193,9 @@ a record page with owner, links to a company, contact or deal, notes, custom fie
 files and history, deletion with Undo and Settings, Deleted, and the `list_records`,
 `create_record` and `update_record` tools for Ask, agents and MCP (field values by label). The
 schema keeps kinds as workspace data: `object_types`, `objects`, and `object_id` beside the other
-record parents. Still to add: tasks and notes logged on a custom record, imports and the REST API.
+record parents. Custom records have a timeline and activity composer, and support the normal
+review-and-undo import flow with custom field values. The REST API exposes record types, record CRUD
+and restoration, and activities filtered by custom record.
 
 ### 7. Reports you ask for, and a report builder
 
@@ -238,11 +237,18 @@ open pixel (Gmail mail is plain text, so opens count only there); opens show as 
 
 ### 11. Workspace knowledge
 
-Done: Settings, Knowledge takes pasted text, a web page or a text, Markdown, CSV, HTML or JSON file.
-A queued job reads it, splits it into passages and embeds them beside records. Ask and agents have a
-`search_knowledge` tool and are told to name the document; drafts add the closest passages above a
-similarity floor. Without the assistant, passages are still found by their words.
-Later: PDF and Word files, and refreshing web pages on a schedule.
+Done: Settings, Knowledge takes pasted text, a web page, or a file up to 50 MB: PDF, Word, Excel,
+PowerPoint, OpenDocument, RTF, images, text, Markdown, CSV, HTML or JSON. A queued job reads all of
+it, splits it into passages and embeds them beside records. Scanned PDFs and images are read by a
+vision model through OpenRouter, 20 pages at a time. Ask and agents have a `search_knowledge` tool
+and are told to name the document; drafts add the closest passages above a similarity floor. Without
+the assistant, passages are still found by their words. Web sources refresh on demand or on a
+schedule up to yearly and keep the last successful text when a refresh fails. Old .doc, .xls and
+.ppt files are refused with an instruction to save them in the newer format.
+
+AI providers: OpenRouter is the default; a workspace can switch to native Anthropic or OpenAI
+(official Go SDKs), and can save its own key for any of the three. Validate a real Anthropic and
+OpenAI key once available, including a scanned PDF on each.
 
 ### 12. Sales depth
 
@@ -277,137 +283,46 @@ workspace and read-only or read-and-change access. Access tokens are API tokens 
 with rotating refresh tokens that last 60 days. Each connection shows as a "connected app" under
 Settings, Access and integrations, where revoking it ends the refresh too. Unauthenticated MCP
 calls answer with `WWW-Authenticate` pointing at the metadata.
-Not yet tried against the live Claude and ChatGPT connector flows: that needs the app on a public
-https address. Client ID metadata documents (the newer alternative to registration) are not
-supported yet.
+Client-hosted metadata documents work alongside dynamic registration. Live Claude and ChatGPT
+connector validation remains to be done against the public deployment.
 
 ### 14. Phone calls in, follow-up out
 
-Seen 2026-12-05 in a buyer's public request: a business answering a growing number of calls by hand
-keeps missing the WhatsApp follow-up it means to send after each one, and wants a ready-made answer,
-not a project. Calls arrive, the person handling them is busy, and the message that should follow
-never goes. This is a feature of the CRM, not a product of its own: the call log, contact matching,
-WhatsApp through Reach, templates with merge fields, automations and sequences already exist. What is
-missing is the call reaching the CRM without anyone typing it in.
+The provider-neutral logic is built in `calls/` and hidden until a provider is chosen: logging each
+call once per provider call id, matching or creating the caller, `call.ended` and `call.missed` with
+direction, outcome, minutes and whether the contact was new, a callback task routed to the chosen
+member after the chosen delay, the approved WhatsApp template within local sending hours, and
+transcription of recordings, split into parts for long calls.
 
-- Call events in: a webhook per phone provider (start with the one a first customer uses, such as
-  Africa's Talking or Twilio) logs each inbound and outbound call as a call activity with direction,
-  outcome and minutes, matches the caller to a contact by number, and creates one when nobody
-  matches. Signed like the Reach hook, and idempotent on the provider's call id.
-- Triggers: `call.ended` and `call.missed` in `AutomationTriggers`, with direction, outcome, minutes
-  and whether the caller was new available as conditions.
-- Ready-made recipes a workspace turns on in one step: a missed call sends a WhatsApp template within
-  a minute and opens a call-back task; an answered call sends a thank-you or next-step message. Both
-  honor consent and quiet hours, and both go through the existing approval rules.
-- WhatsApp only allows free text within 24 hours of the customer's last message, so a message to a
-  caller who has not written first must be an approved template. The recipe picks the template and
-  says so when none is approved.
-- If the provider sends a recording, it goes through capture (item 3) to become the call's notes and
-  next steps.
-
-Out of scope: being the phone system. Numbers, routing callers to agents, call menus, queues and a
-browser softphone belong to a dedicated product; the CRM connects to whichever one a workspace
-already uses.
-
-Done when a missed call on a real provider number produces a logged call, a matched or new contact,
-a WhatsApp template within a minute and a call-back task, with no one touching the CRM.
+To finish: choose the provider (Joseph decides), add its signed webhook mapping to `calls.Call`,
+add the call settings screen, and validate a missed call and a recording on a real number.
 
 ### 15. Prospecting: find, research and reach new customers
 
-Today Noria prospects outside the CRM (`~/automate/job-hunt/clients`, `scripts/leads.js`): businesses
-with strong Google ratings but a broken website are found by hand, researched (phone, an email from
-the live or archived site, industry, the product that fits, a priority), re-checked just before
-contact, sent a personal WhatsApp or SMS opener from Joseph's phone through `wa.me` links in daily
-batches by segment, nudged after 3 days and given up after 7. The CRM should do all of it for any
-workspace. "Broken website" is Noria's angle, not the feature: the ideal-customer description, the
-signals that matter and the opener's angle live in workspace data, so a hardware supplier prospects
-with the same tools.
+Outreach lists every due message for existing companies and queues the open tasks of any import,
+keeping their due dates, on WhatsApp or SMS. It drafts messages, rechecks required website problems
+before opening WhatsApp or SMS, logs sends, and schedules the follow-up and the close after the
+workspace's own delays; losing the untouched outreach deal is a workspace choice. A pasted or
+matching connected-channel reply stops the follow-up and can move the deal. Replies matching the
+workspace's opt-out list suppress future outreach to the company.
 
-Already there: companies, pipelines and deals, `enrich_company` (fills a record from its
-website), the fit check against the workspace's description of a good customer, templates with merge
-fields, sequences with wait days and stop-on-reply, the follow-up writer (drafts each step, reads
-replies), scheduled custom agents with approval cards, capture of pasted replies, consent records.
+Google Places search in Outreach pages through every result, with an optional monthly request cap.
+The OpenStreetMap directory search matches names and categories, keeps businesses without a website,
+and stores results in Discovered with their source until someone adds or dismisses them. Scheduled
+searches run every few days, can keep only businesses without a working website, and can add them
+and queue a drafted opener for review. Website checks are dated on the company and groupable in
+reports. People can add a phone or email visible in the Internet Archive with its original source.
 
-Done: companies can be listed with No deal yet; an open task with details, or the message composer,
-offers Send from phone, which opens WhatsApp or SMS on the person's own phone (`wa.me` and `sms:` links)
-with the text filled in, then Mark sent logs the message (provider `phone`), completes the task and can
-open a deal at a chosen stage or link the message to the open deal already there. Noria's own 135
-uncontacted leads with a phone and a still-broken site went in as dated opener tasks
-(`crm-import/4-openers.csv`, 20 a weekday).
+Validate paid Google Places requests once a key is available. Queue Noria's existing opener import
+(135 tasks out of the original 207 leads), run a first real batch through Outreach, and retire
+`leads.js` after reconciling it with the CRM. Places results stay on the review screen and are not
+stored, as Google's terms require; stored prospects come from OpenStreetMap.
 
-To build:
-
-- Place search: a `search_places` tool on the Google Places API (official API, never scraping Maps):
-  by type, keyword and town, returning name, rating, review count, phone, website and address.
-  Needs a Google Maps Platform key; each request is paid, so it counts against a monthly ceiling
-  shown in Settings like the AI budget. Results that already exist in the workspace (by name, phone
-  or website) are marked, never duplicated.
-- Website check: a `check_website` tool, ported from `checkSite` in `leads.js`: whether the domain
-  resolves, the certificate is valid for it, the page answers or errors, it redirects to another
-  host, or it shows an error or parked page. Stored on the company as a status with the date
-  checked, and usable as a report field and an automation condition.
-- Archived pages: a `read_archived_site` tool on the Wayback Machine's availability API, to recover
-  an email or phone from a site that no longer loads, recording where each came from.
-- Where each fact came from: every researched field keeps its source (Google listing, live site,
-  archived copy) and date, shown on the record, because direct marketing under the Data Protection
-  Act needs it.
-- Prospect records: researched businesses land as companies tagged as prospects with their
-  rating, review count and website status, so the CRM stays the single list; nothing about
-  prospecting is a new enum or table name.
-- The opener: the follow-up writer drafts a first message from what research found (the reviews, the
-  problem, the product that fits), in the workspace's own voice and templates, plus the message for
-  after a reply and the offer.
-- Outreach queue: a daily page that picks a batch per segment (by fit, priority and review count),
-  re-checks each signal first and drops what no longer applies, and shows each pick with its drafted
-  message and an Open in WhatsApp (or SMS) button using `wa.me` and `sms:` links, so sending stays
-  manual from the person's own phone. Mark sent logs the message on the record, moves the deal to the
-  first outreach stage and schedules the nudge; no reply in 7 days closes it as lost with a reason.
-  Cold first messages never go through the WhatsApp Business API: they need approved templates and
-  risk the number. Once a workspace has its own Reach number, warm follow-ups can send from the CRM.
-- Replies: replies that reach the person's own phone are pasted into capture, which matches the
-  business, logs the reply and moves the deal; replies that reach a Reach number are read by the
-  follow-up writer as now.
-- Prospecting agent: a scheduled agent from a plain brief ("20 construction firms in Nakuru and
-  Eldoret with a strong Google rating and a website that no longer works, every Monday") that
-  searches, skips what the workspace already has, checks each site, judges fit and proposes each find
-  as a card; accepted cards become prospect records with their opener drafted.
-- Opting out: the second message offers an opt-out, the first "no" or "stop" records it, and no
-  prospect is contacted twice from a fresh search once they have said no.
-- Moving Noria over: the 207 existing leads import through the prepared files in
-  `~/automate/job-hunt/clients/crm-import` (checked and rehearsed by its `check.py` and
-  `rehearse/run`); after that the CRM is the record and `leads.js` retires.
-
-Done when a workspace describes its ideal customer, the agent proposes real businesses with their
-facts and sources, the queue shows the day's openers with working WhatsApp links, and a reply moves
-the deal, with no spreadsheet involved.
-
-### 16. Measure the load it takes, before adding capacity
-
-Nothing about performance has been measured yet; every limit is a default. Production runs one worker
-with `--concurrency 4` (0.5 CPU, 256 MB), two web containers (1 CPU, 512 MB each) and the framework's
-pool of 10 database connections per process (`DB_MAX_CONNECTIONS`). Raise any of them only when a
-measurement shows the need, never ahead of real load.
-
-- A local load test, run on demand like the other heavy checks and never in GitHub Actions: a
-  workspace seeded at realistic volume (tens of thousands of companies, contacts, deals,
-  activities and messages, several members with owner-only visibility), then a load tool against the
-  lists with sorting and search, record pages, the board, the dashboard, reports and the API.
-- Record latency at the 50th, 95th and 99th percentile, the error rate and database time per request,
-  and check `EXPLAIN` on the slowest queries, including the restrictive visibility policies that run a
-  subquery per row on quotes, quote lines, attachments and messages.
-- The worker: queue a burst of slow jobs (AI calls against a faked slow provider, captures, webhooks)
-  and check that chat replies and webhooks still go out promptly at concurrency 4, and how memory
-  behaves with several large audio captures at once.
-- The frontend: the main bundle is 554 kB; split it by page so phones load less on first visit.
-- Write the results and the limits they justify here, and only then change worker concurrency, the
-  connection pool (keep it above worker concurrency plus the scheduler) or container counts.
-
-Done when there is a repeatable local command that produces those numbers, and every capacity setting
-in `compose.yaml` traces back to one of them.
-
-### 17. Finish the UI overhaul
+### 16. Finish the UI overhaul
 
 - Phone and tablet layouts: check every list, record page and the board at narrow widths.
+- Reduce the JavaScript phones download on the first visit by moving page-specific code out of the
+  main bundle.
 - Dashboard polish.
 - Done: the deals list edits value and expected close in place through a single-field
   `PATCH /deals/{deal}`; a deal whose value comes from its products refuses a typed value.

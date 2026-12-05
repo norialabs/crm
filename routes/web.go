@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/ai"
 	"app/events"
 	"app/handlers/access"
 	"app/handlers/accounts"
@@ -35,6 +36,7 @@ import (
 	"app/handlers/portal"
 	"app/handlers/privacy"
 	"app/handlers/products"
+	"app/handlers/prospects"
 	"app/handlers/quotes"
 	"app/handlers/records"
 	"app/handlers/reports"
@@ -159,6 +161,26 @@ func workspaceRoutes(route *routing.Router) {
 	route.Get("/forecast", forecast.Show)
 	route.Put("/quotas", forecast.UpdateQuota)
 
+	route.Get("/outreach", prospects.Index)
+	route.Put("/outreach/settings", prospects.Settings)
+	route.Post("/outreach/places", prospects.Search)
+	route.Post("/outreach/directory", prospects.Directory)
+	route.Post("/outreach/discoveries/{discovery}/accept", prospects.AcceptFound)
+	route.Delete("/outreach/discoveries/{discovery}", prospects.DismissFound)
+	route.Post("/outreach/searches", prospects.StoreSearch)
+	route.Put("/outreach/searches/{search}", prospects.UpdateSearch)
+	route.Post("/outreach/searches/{search}/run", prospects.RunSearchNow)
+	route.Delete("/outreach/searches/{search}", prospects.DestroySearch)
+	route.Post("/outreach/imported", prospects.Adopt)
+	route.Post("/outreach", prospects.Store)
+	route.Post("/outreach/{outreach}/prepare", prospects.Prepare)
+	route.Post("/outreach/{outreach}/sent", prospects.MarkSent)
+	route.Post("/outreach/{outreach}/reply", prospects.RecordReply)
+	route.Delete("/outreach/{outreach}", prospects.Dismiss)
+	route.Post("/companies/{company}/website-check", prospects.Check)
+	route.Post("/companies/{company}/website-archive", prospects.Archive)
+	route.Post("/companies/{company}/website-archive/contact", prospects.SaveArchiveContact)
+	route.Post("/companies/{company}/outreach-draft", prospects.Draft)
 	route.Get("/companies", accounts.IndexCompanies)
 	route.Get("/companies/export", accounts.ExportCompanies)
 	route.Post("/companies", accounts.StoreCompany)
@@ -270,7 +292,9 @@ func workspaceRoutes(route *routing.Router) {
 	route.Get("/settings/forms", forms.Index)
 	route.Get("/settings/templates", messages.Templates)
 	route.Get("/settings/knowledge", assistant.Knowledge)
-	route.Post("/knowledge", assistant.StoreKnowledge).Timeout(2 * time.Minute)
+	route.Post("/knowledge", assistant.StoreKnowledge).Timeout(5 * time.Minute).
+		Limits(web.Limits{Body: ai.KnowledgeFileBytes + 1<<20, Uploads: ai.KnowledgeFileBytes + 1<<20})
+	route.Put("/knowledge/{source}/refresh", assistant.ScheduleKnowledge)
 	route.Delete("/knowledge/{source}", assistant.DestroyKnowledge)
 	route.Post("/message-templates", messages.StoreTemplate)
 	route.Put("/message-templates/{template}", messages.UpdateTemplate)

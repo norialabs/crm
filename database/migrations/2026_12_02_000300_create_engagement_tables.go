@@ -461,6 +461,9 @@ func createEngagementTables(ctx context.Context) error {
         run_hour smallint NOT NULL DEFAULT 7,
         run_weekday smallint,
         applies_changes boolean NOT NULL DEFAULT false,
+        change_mode varchar(8),
+        message_mode varchar(8),
+        event_trigger varchar(32),
         enabled boolean NOT NULL DEFAULT false,
         budget_minor bigint,
         currency varchar(3) NOT NULL DEFAULT 'USD',
@@ -475,6 +478,7 @@ func createEngagementTables(ctx context.Context) error {
     )`,
 		`CREATE UNIQUE INDEX agents_workspace_id_kind_unique ON agents (workspace_id, kind) WHERE kind <> 'custom' AND deleted_at IS NULL`,
 		`CREATE INDEX agents_workspace_id_owner_id_index ON agents (workspace_id, owner_id)`,
+		`CREATE INDEX agents_workspace_id_event_trigger_index ON agents (workspace_id, event_trigger) WHERE enabled AND deleted_at IS NULL AND event_trigger IS NOT NULL`,
 		`CREATE INDEX agents_due_index ON agents (workspace_id, next_run_at) WHERE enabled AND deleted_at IS NULL`,
 		`CREATE TABLE agent_runs (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -516,6 +520,10 @@ func createEngagementTables(ctx context.Context) error {
         status varchar(16) NOT NULL DEFAULT 'pending',
         error varchar(1024),
         chunks integer NOT NULL DEFAULT 0,
+        refresh_days integer NOT NULL DEFAULT 0,
+        next_refresh_at timestamptz,
+        last_read_at timestamptz,
+        content_hash varchar(64),
         creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
@@ -523,6 +531,7 @@ func createEngagementTables(ctx context.Context) error {
         CONSTRAINT knowledge_sources_workspace_id_id_unique UNIQUE (workspace_id, id)
     )`,
 		`CREATE INDEX knowledge_sources_workspace_id_creator_id_index ON knowledge_sources (workspace_id, creator_id)`,
+		`CREATE INDEX knowledge_sources_workspace_id_next_refresh_at_index ON knowledge_sources (workspace_id, next_refresh_at) WHERE deleted_at IS NULL AND refresh_days > 0`,
 		`CREATE TABLE knowledge_chunks (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -715,6 +724,27 @@ func createEngagementTables(ctx context.Context) error {
     )`,
 		`CREATE UNIQUE INDEX booking_connections_workspace_id_user_id_provider_live_unique
         ON booking_connections (workspace_id, user_id, provider) WHERE deleted_at IS NULL`,
+		`CREATE TABLE call_settings (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        assignee_id uuid,
+        callback_tasks boolean NOT NULL DEFAULT true,
+        callback_minutes integer NOT NULL DEFAULT 15,
+        missed_template varchar(128),
+        answered_template varchar(128),
+        template_language varchar(16) NOT NULL DEFAULT 'en',
+        start_hour smallint NOT NULL DEFAULT 8,
+        end_hour smallint NOT NULL DEFAULT 20,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT call_settings_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT call_settings_workspace_id_unique UNIQUE (workspace_id),
+        CONSTRAINT call_settings_hours_range CHECK (start_hour BETWEEN 0 AND 23 AND end_hour BETWEEN 1 AND 24 AND start_hour < end_hour),
+        CONSTRAINT call_settings_callback_minutes_range CHECK (callback_minutes BETWEEN 0 AND 10080),
+        CONSTRAINT call_settings_assignee_id_foreign FOREIGN KEY (workspace_id, assignee_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (assignee_id)
+    )`,
+		`CREATE INDEX call_settings_workspace_id_assignee_id_index ON call_settings (workspace_id, assignee_id)`,
 		`CREATE EXTENSION IF NOT EXISTS vector`,
 		`CREATE TABLE embeddings (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -768,6 +798,6 @@ func createEngagementTables(ctx context.Context) error {
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
 		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
-		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "knowledge_sources", "knowledge_chunks", "message_templates", "forms", "form_fields", "form_submissions", "reports", "agent_actions", "ai_reservations", "notifications", "notification_preferences", "embeddings", "booking_connections",
+		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "knowledge_sources", "knowledge_chunks", "message_templates", "forms", "form_fields", "form_submissions", "reports", "agent_actions", "ai_reservations", "notifications", "notification_preferences", "embeddings", "booking_connections", "call_settings",
 	)
 }

@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -39,6 +42,7 @@ type fakeRouter struct {
 	mu       sync.Mutex
 	replies  []any
 	requests []map[string]any
+	keys     []string
 }
 
 const cheapest = "deepseek/deepseek-v4.1-flash-1017"
@@ -51,7 +55,7 @@ var routerModels = []map[string]any{
 	{"id": "deepseek/deepseek-v3.2", "name": "DeepSeek: DeepSeek V3.2", "pricing": map[string]string{"prompt": "0.00000001", "completion": "0.0000001"}},
 	{"id": "openai/gpt-5-nano", "name": "OpenAI: GPT-5 Nano", "pricing": map[string]string{"prompt": "0.000000005", "completion": "0.00000004"}},
 	{"id": "google/gemini-3.7-flash", "name": "Google: Gemini 3.7 Flash", "pricing": map[string]string{"prompt": "0.00001", "completion": "0.00004"},
-		"architecture": map[string]any{"input_modalities": []string{"text", "audio"}}},
+		"architecture": map[string]any{"input_modalities": []string{"text", "audio", "image", "file"}}},
 }
 
 func (f *fakeRouter) reply(content string, calls ...map[string]any) map[string]any {
@@ -100,6 +104,7 @@ func withRouter(t *testing.T, env ...map[string]string) (*laraveltest.Client, *f
 			fake.mu.Lock()
 			defer fake.mu.Unlock()
 			fake.requests = append(fake.requests, request)
+			fake.keys = append(fake.keys, req.Header.Get("Authorization"))
 			var reply any = fake.reply("{}")
 			if len(fake.replies) > 0 {
 				reply, fake.replies = fake.replies[0], fake.replies[1:]
@@ -982,6 +987,48 @@ func TestAMeetingIsPreparedOnceShortlyBeforeItStarts(t *testing.T) {
 	prepared := notificationsOf(t, client, workspace, owner, "meeting_prep")
 	if len(prepared) != 1 || prepared[0].Body == nil || !strings.Contains(*prepared[0].Body, "Offer annual billing") {
 		t.Fatalf("prep = %+v", prepared)
+	}
+}
+
+func TestTheHygieneAgentFlagsEveryUndeliverableNumber(t *testing.T) {
+	client, _ := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
+		for i := range 12 {
+			contact := models.Contact{WorkspaceID: workspace.ID, FirstName: fmt.Sprintf("Caller %d", i), Phone: new(fmt.Sprintf("0711 %06d", i))}
+			if err := model.Create(ctx, &contact); err != nil {
+				return nil, err
+			}
+		}
+		return db.Exec(ctx, "SELECT 1")
+	})
+	company := tests.Company(t, client, workspace, "Local Number Ltd")
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
+		return company, model.Update(ctx, &company, map[string]any{"phone": "0711000999"})
+	})
+	page := tests.Path(workspace, "/settings/agents")
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/agents"), map[string]any{
+		"kind": "hygiene", "name": "Data hygiene", "owner_id": owner.ID, "cadence": "daily", "run_hour": 2, "enabled": true,
+	}).AssertRedirect(page)
+	if err := agents.Run(client.Context(), workspace.ID, agentNamed(t, client, workspace, models.AgentHygiene).ID); err != nil {
+		t.Fatal(err)
+	}
+	checks := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AgentAction, error) {
+		return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).WhereEq("tool", "create_task").Get(ctx)
+	})
+	companies := 0
+	for _, check := range checks {
+		var arguments map[string]any
+		if err := json.Unmarshal(check.Arguments.V, &arguments); err != nil {
+			t.Fatal(err)
+		}
+		if arguments["entity"] == "company" {
+			companies++
+		}
+	}
+	if len(checks) != 13 || companies != 1 {
+		t.Fatalf("expected a check for all 12 contacts and the company, got %d (%d companies)", len(checks), companies)
 	}
 }
 
@@ -2234,4 +2281,177 @@ func TestTheAssistantCanCreateAFormThatStartsSwitchedOff(t *testing.T) {
 		t.Errorf("form = %+v", form)
 	}
 	client.NewBrowser().Get("/f/" + form.Token).AssertNotFound()
+}
+
+func TestAnEventAgentRunsOnceAndCanSuggestWithoutWriting(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	fake.replies = []any{fake.reply("Suggest calling the contact.")}
+	page := tests.Path(workspace, "/settings/agents")
+	client.ActingAs(&owner).From(page).PostJSON("/agents", map[string]any{
+		"kind": "custom", "name": "New contacts", "instructions": "Recommend a first step for the new contact.",
+		"owner_id": owner.ID, "cadence": "daily", "run_hour": 8, "enabled": true,
+		"event_trigger": "contact.created", "change_mode": "suggest", "message_mode": "suggest",
+	}).AssertRedirect(page)
+	agent := agentNamed(t, client, workspace, models.AgentCustom)
+	contact := tests.Contact(t, client, workspace, "Event contact", nil)
+	runs := agentRuns(t, client, workspace, agent)
+	if len(runs) != 1 || runs[0].Proposed != 0 || runs[0].Applied != 0 || runs[0].Status != models.RunDone {
+		t.Fatalf("expected one suggest-only run: %+v", runs)
+	}
+	prompt := fmt.Sprint(fake.requests[0]["messages"])
+	if !strings.Contains(prompt, contact.ID.String()) || strings.Contains(fmt.Sprint(fake.requests[0]["tools"]), "create_task") {
+		t.Fatalf("wrong tool or event context: %s", prompt)
+	}
+}
+
+func TestTheWhatsAppAssistantTranscribesTheReachAudioPayload(t *testing.T) {
+	client, fake := withRouter(t, map[string]string{
+		"REACH_ASSISTANT_SECRET": "whsec_assistant", "REACH_WHATSAPP_NUMBER": "+254700000100",
+		"REACH_URL": "https://reach.example.test", "REACH_KEY": "reach-test-key",
+	})
+	queued := queuetest.New(client, queuetest.Only(agents.ChatJob{}))
+	fake.http.Respond("reach.example.test/v1/whatsapp/media/123456*", httpclienttest.Text("voice").WithHeader("Content-Type", "audio/ogg"))
+	fake.http.Respond("reach.example.test/v1/messages", httpclienttest.JSON(map[string]string{"id": "sent", "status": "queued"}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	client.ActingAs(&owner).Get("/").AssertOK()
+	if err := model.Update(client.Context(), &owner, db.Values{"whatsapp_phone": "+254711000700"}); err != nil {
+		t.Fatal(err)
+	}
+	fake.replies = []any{fake.reply("What is in my pipeline?"), fake.reply("There are no open deals.")}
+	assistantHook(t, client, map[string]any{"id": "audio_1", "type": "message.received", "data": map[string]any{
+		"id": "msg_audio", "channel": "whatsapp", "kind": "audio", "from": "+254711000700",
+		"sender_id": "whatsapp_sender", "text": "[audio]", "content": map[string]any{"audio": map[string]string{"id": "123456", "mime_type": "audio/ogg"}},
+	}}).AssertNoContent()
+	voice := queued.Pushed[agents.ChatJob]()
+	if len(voice) != 1 {
+		t.Fatalf("voice jobs = %d", len(voice))
+	}
+	if err := voice[0].Job.Handle(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.requests) != 2 || !strings.Contains(fmt.Sprint(fake.requests[0]["messages"]), "format:ogg") ||
+		!strings.Contains(fmt.Sprint(fake.requests[1]["messages"]), "Voice note: What is in my pipeline?") {
+		t.Fatalf("voice note did not reach transcription and chat: %+v", fake.requests)
+	}
+}
+
+type nativeProvider struct {
+	mu       sync.Mutex
+	requests []map[string]any
+	headers  []http.Header
+	replies  []string
+}
+
+func newNativeProvider(t *testing.T, replies ...string) (*nativeProvider, string) {
+	t.Helper()
+	fake := &nativeProvider{replies: replies}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		fake.requests = append(fake.requests, request)
+		fake.headers = append(fake.headers, r.Header.Clone())
+		reply := `{"error":{"type":"api_error","message":"no reply queued"}}`
+		status := http.StatusInternalServerError
+		if len(fake.replies) > 0 {
+			reply, fake.replies, status = fake.replies[0], fake.replies[1:], http.StatusOK
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, reply)
+	}))
+	t.Cleanup(server.Close)
+	return fake, server.URL
+}
+
+func TestAnthropicAnswersWithTheWorkspacesOwnKeyAndReplaysEachTurn(t *testing.T) {
+	native, address := newNativeProvider(t,
+		`{"id":"msg_1","type":"message","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"thinking","thinking":"","signature":"sig-one"},{"type":"tool_use","id":"toolu_1","name":"list_deals","input":{"status":"open"}}],"stop_reason":"tool_use","usage":{"input_tokens":120,"output_tokens":30}}`,
+		`{"id":"msg_2","type":"message","role":"assistant","model":"claude-haiku-5-5","content":[{"type":"text","text":"Your biggest open deal is Fleet tracking."}],"stop_reason":"end_turn","usage":{"input_tokens":180,"output_tokens":12}}`)
+	client, router := withRouter(t, map[string]string{"ANTHROPIC_BASE_URL": address})
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
+	page := tests.Path(workspace, "/settings")
+	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"provider": "anthropic"}).AssertRedirect(page)
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Biggest deal?"}).AssertInvalid("ai")
+	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"anthropic_key": "sk-ant-workspace"}).AssertRedirect(page)
+	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"model": "google/gemini-3.7-flash"}).AssertInvalid("model")
+	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("ai.provider", "anthropic").Equals("ai.configured", true).Equals("ai.providers.1.own_key", true).
+			Where("ai.models.0.provider", func(vendor string) bool { return vendor == "anthropic" })
+	})
+
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "What is our biggest open deal?"}).
+		AssertOK().AssertJSONPath("answer", "Your biggest open deal is Fleet tracking.")
+
+	if len(native.requests) != 2 || len(router.requests) != 0 {
+		t.Fatalf("Anthropic got %d requests and OpenRouter %d, want 2 and 0", len(native.requests), len(router.requests))
+	}
+	if key := native.headers[0].Get("Authorization"); key != "Bearer sk-ant-workspace" {
+		t.Errorf("sent %q, want the workspace's own key", key)
+	}
+	if model := native.requests[0]["model"]; model != "claude-haiku-5-5" {
+		t.Errorf("model = %v, want the native id", model)
+	}
+	if system := fmt.Sprint(native.requests[0]["system"]); !strings.Contains(system, "CRM for sales teams") {
+		t.Errorf("system = %s", system)
+	}
+	followUp, _ := json.Marshal(native.requests[1]["messages"])
+	for _, expected := range []string{`"signature":"sig-one"`, `"id":"toolu_1"`, `"tool_use_id":"toolu_1"`, "Fleet tracking"} {
+		if !strings.Contains(string(followUp), expected) {
+			t.Errorf("the follow-up must replay the turn and carry the tool result, missing %s: %s", expected, followUp)
+		}
+	}
+}
+
+func TestOpenAIAnswersWithTheServerKeyThroughToolCalls(t *testing.T) {
+	native, address := newNativeProvider(t,
+		`{"id":"c1","object":"chat.completion","created":1,"model":"gpt-6.1-terra","choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"list_deals","arguments":"{\"status\":\"open\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":90,"completion_tokens":15,"total_tokens":105}}`,
+		`{"id":"c2","object":"chat.completion","created":2,"model":"gpt-6.1-terra","choices":[{"index":0,"message":{"role":"assistant","content":"Fleet tracking is the biggest."},"finish_reason":"stop"}],"usage":{"prompt_tokens":140,"completion_tokens":8,"total_tokens":148}}`)
+	client, router := withRouter(t, map[string]string{"OPENAI_API_KEY": "sk-server-openai", "OPENAI_BASE_URL": address + "/v1"})
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
+	page := tests.Path(workspace, "/settings")
+	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"provider": "openai", "model": "openai/gpt-6.1-terra"}).
+		AssertRedirect(page)
+
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Biggest deal?"}).
+		AssertOK().AssertJSONPath("answer", "Fleet tracking is the biggest.")
+
+	if len(native.requests) != 2 || len(router.requests) != 0 {
+		t.Fatalf("OpenAI got %d requests and OpenRouter %d, want 2 and 0", len(native.requests), len(router.requests))
+	}
+	if auth := native.headers[0].Get("Authorization"); auth != "Bearer sk-server-openai" {
+		t.Errorf("Authorization = %q", auth)
+	}
+	if model := native.requests[0]["model"]; model != "gpt-6.1-terra" {
+		t.Errorf("model = %v", model)
+	}
+	followUp, _ := json.Marshal(native.requests[1]["messages"])
+	if !strings.Contains(string(followUp), `"tool_call_id":"call_1"`) || !strings.Contains(string(followUp), "Fleet tracking") {
+		t.Errorf("the follow-up must carry the tool result: %s", followUp)
+	}
+}
+
+func TestAWorkspaceCanBringItsOwnOpenRouterKey(t *testing.T) {
+	client, fake := withRouter(t, map[string]string{"OPENROUTER_API_KEY": ""})
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	page := tests.Path(workspace, "/settings")
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Hello?"}).AssertInvalid("ai")
+	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"openrouter_key": "sk-or-workspace"}).AssertRedirect(page)
+	fake.replies = []any{fake.reply("Hello from your own key.")}
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Hello?"}).
+		AssertOK().AssertJSONPath("answer", "Hello from your own key.")
+	if len(fake.keys) != 1 || fake.keys[0] != "Bearer sk-or-workspace" {
+		t.Fatalf("OpenRouter was called with %v, want the workspace's own key", fake.keys)
+	}
+	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"openrouter_key": nil}).AssertRedirect(page)
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Hello?"}).AssertInvalid("ai")
 }

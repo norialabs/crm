@@ -1,13 +1,16 @@
 package reach
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -129,6 +132,45 @@ func WhatsAppTemplate(ctx context.Context, to, template, language string, parame
 	}
 
 	return newOutgoing(ctx, ChannelWhatsApp, key, to).set("template", definition)
+}
+
+func DownloadWhatsAppAudio(ctx context.Context, senderID, mediaID string) ([]byte, string, error) {
+	config := services.From(ctx).Reach
+	if config.Key == "" || len(mediaID) > 64 || mediaID == "" ||
+		strings.ContainsFunc(mediaID, func(r rune) bool { return r < '0' || r > '9' }) {
+		return nil, "", errors.New("The voice note could not be found.")
+	}
+	senderID = cmp.Or(senderID, config.WhatsAppSender)
+	query := url.Values{"sender_id": {senderID}}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	response, err := httpclient.Token(config.Key).
+		CheckRedirect(func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }).
+		Stream(ctx, http.MethodGet, strings.TrimRight(config.URL, "/")+"/v1/whatsapp/media/"+mediaID+"?"+query.Encode())
+	if err != nil {
+		return nil, "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("Reach returned %d for the voice note", response.StatusCode)
+	}
+	mime, _, _ := strings.Cut(response.Header.Get("Content-Type"), ";")
+	format := map[string]string{
+		"audio/ogg": "ogg", "application/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a",
+		"audio/aac": "aac", "audio/wav": "wav", "audio/flac": "flac", "audio/webm": "webm",
+	}[mime]
+	if format == "" {
+		return nil, "", errors.New("This voice note has an unsupported audio format.")
+	}
+	const limit = 20 << 20
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(body) == 0 || len(body) > limit {
+		return nil, "", errors.New("This voice note is empty or exceeds 20 MB.")
+	}
+	return body, format, nil
 }
 
 func Emails(ctx context.Context, email *mail.Email) ([]Outgoing, error) {

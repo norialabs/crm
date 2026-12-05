@@ -423,6 +423,7 @@ func listPath(tenant tenancy.Tenant, kind models.TransferKind) string {
 		models.TransferProducts:    "/products",
 		models.TransferDeals:       "/deals?view=list",
 		models.TransferActivities:  "/activities?whose=everyone",
+		models.TransferObjects:     "/settings/imports",
 		models.TransferCommissions: "/commissions",
 	}
 

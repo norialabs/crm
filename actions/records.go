@@ -343,7 +343,7 @@ var restoreParents = map[models.Entity][]models.Entity{
 	models.EntityDeal:     {models.EntityCompany, models.EntityContact, models.EntityPartner},
 	models.EntityObject:   {models.EntityCompany, models.EntityContact, models.EntityDeal},
 	models.EntityContact:  {models.EntityCompany, models.EntityPartner},
-	models.EntityActivity: {models.EntityDeal, models.EntityCompany, models.EntityContact, models.EntityPartner},
+	models.EntityActivity: {models.EntityDeal, models.EntityCompany, models.EntityContact, models.EntityPartner, models.EntityObject},
 }
 
 var gonePermanently = []string{"merged_into", "erased"}

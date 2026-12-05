@@ -11,6 +11,7 @@ import (
 	"app/automations"
 	"app/jobs"
 	"app/notifications"
+	"app/prospecting"
 )
 
 func Schedule(ctx context.Context, s *schedule.Schedule) {
@@ -22,6 +23,9 @@ func Schedule(ctx context.Context, s *schedule.Schedule) {
 	s.Call("deals:health", ai.ScoreDeals).DailyAt("04:30").WithoutOverlapping()
 	s.Call("records:score", actions.ScoreRecords).DailyAt("04:00").WithoutOverlapping()
 	s.Call("search:embed", ai.EmbedChanged).EveryFiveMinutes().WithoutOverlapping()
+	s.Call("outreach:expire", prospecting.QueueExpiry).Hourly().WithoutOverlapping()
+	s.Call("outreach:discover", prospecting.QueueDiscovery).Hourly().WithoutOverlapping()
+	s.Call("knowledge:refresh", ai.RefreshKnowledge).EveryFifteenMinutes().WithoutOverlapping()
 	s.Call("agents:run", agents.RunDue).EveryFiveMinutes().WithoutOverlapping()
 	s.Call("meetings:prep", agents.PrepareMeetings).EveryFiveMinutes().WithoutOverlapping()
 	s.Call("messages:retention", actions.PurgeMessages).DailyAt("03:30").WithoutOverlapping()

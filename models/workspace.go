@@ -27,18 +27,29 @@ type Workspace struct {
 	TaxBps               int32                    `json:"tax_bps" db:",default"`
 	ReachSigningSecret   *crypt.Encrypted[string] `json:"-"`
 	AIEnabled            bool                     `json:"ai_enabled" db:"ai_enabled,default"`
+	AIProvider           AIProvider               `json:"ai_provider" db:"ai_provider,default"`
+	AIOpenRouterKey      *crypt.Encrypted[string] `json:"-" db:"ai_openrouter_key"`
+	AIAnthropicKey       *crypt.Encrypted[string] `json:"-" db:"ai_anthropic_key"`
+	AIOpenAIKey          *crypt.Encrypted[string] `json:"-" db:"ai_openai_key"`
 	AIModel              *string                  `json:"ai_model" db:"ai_model"`
 	AIQuickModel         *string                  `json:"ai_quick_model" db:"ai_quick_model"`
 	AIAppliesChanges     bool                     `json:"ai_applies_changes" db:"ai_applies_changes,default"`
 	AISendsMessages      bool                     `json:"ai_sends_messages" db:"ai_sends_messages,default"`
 	AIBudgetMinor        *int64                   `json:"ai_budget_minor" db:"ai_budget_minor"`
 	AIBudgetCurrency     string                   `json:"ai_budget_currency" db:"ai_budget_currency,default"`
+	PlacesMonthlyLimit   *int32                   `json:"places_monthly_limit"`
+	PlacesUsed           int32                    `json:"places_used" db:",default"`
+	PlacesMonth          *string                  `json:"places_month"`
 	IdealCustomer        *string                  `json:"ideal_customer"`
 	QuoteApprovalBps     *int32                   `json:"quote_approval_bps"`
 	BrandColor           *string                  `json:"brand_color"`
 	LogoPath             *string                  `json:"-"`
 	MessageRetentionDays *int32                   `json:"message_retention_days"`
 	OutreachNeedsConsent bool                     `json:"outreach_needs_consent" db:",default"`
+	OutreachFollowUpDays int32                    `json:"outreach_follow_up_days" db:",default"`
+	OutreachCloseDays    int32                    `json:"outreach_close_days" db:",default"`
+	OutreachLoseDeals    bool                     `json:"outreach_lose_deals" db:",default"`
+	OutreachOptOutWords  *string                  `json:"outreach_opt_out_words"`
 	PartnersEnabled      bool                     `json:"partners_enabled" db:"partners_enabled,default"`
 	SMSAlerts            bool                     `json:"sms_alerts" db:"sms_alerts,default"`
 	WhatsAppAlerts       bool                     `json:"whatsapp_alerts" db:"whatsapp_alerts,default"`
@@ -47,6 +58,16 @@ type Workspace struct {
 	CreatedAt            time.Time                `json:"created_at"`
 	UpdatedAt            time.Time                `json:"updated_at"`
 }
+
+type AIProvider string
+
+const (
+	ProviderOpenRouter AIProvider = "openrouter"
+	ProviderAnthropic  AIProvider = "anthropic"
+	ProviderOpenAI     AIProvider = "openai"
+)
+
+var AIProviders = []AIProvider{ProviderOpenRouter, ProviderAnthropic, ProviderOpenAI}
 
 func (w Workspace) Closing() bool {
 	return w.DeletionRequestedAt != nil

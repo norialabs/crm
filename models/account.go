@@ -8,22 +8,32 @@ import (
 )
 
 type Company struct {
-	ID          uuid.UUID  `json:"id"`
-	WorkspaceID uuid.UUID  `json:"workspace_id"`
-	Name        string     `json:"name"`
-	Website     *string    `json:"website"`
-	Email       *string    `json:"email"`
-	Phone       *string    `json:"phone"`
-	City        *string    `json:"city"`
-	Country     *string    `json:"country"`
-	OwnerID     *uuid.UUID `json:"owner_id"`
-	Notes       *string    `json:"notes"`
-	Score       *int16     `json:"score"`
-	ScoreWhy    *string    `json:"score_reasons" db:"score_reasons"`
-	ImportID    *uuid.UUID `json:"import_id"`
-	DeletedAt   *time.Time `json:"deleted_at"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	DiscoverySourceURL *string    `json:"discovery_source_url"`
+	DiscoveredAt       *time.Time `json:"discovered_at"`
+	PhoneSourceURL     *string    `json:"phone_source_url"`
+	PhoneSourceAt      *time.Time `json:"phone_source_at"`
+	EmailSourceURL     *string    `json:"email_source_url"`
+	EmailSourceAt      *time.Time `json:"email_source_at"`
+	ID                 uuid.UUID  `json:"id"`
+	WorkspaceID        uuid.UUID  `json:"workspace_id"`
+	Name               string     `json:"name"`
+	Website            *string    `json:"website"`
+	WebsiteStatus      *string    `json:"website_status"`
+	WebsiteCheckedAt   *time.Time `json:"website_checked_at"`
+	WebsiteCheckedURL  *string    `json:"website_checked_url"`
+	OutreachOptedOutAt *time.Time `json:"outreach_opted_out_at"`
+	Email              *string    `json:"email"`
+	Phone              *string    `json:"phone"`
+	City               *string    `json:"city"`
+	Country            *string    `json:"country"`
+	OwnerID            *uuid.UUID `json:"owner_id"`
+	Notes              *string    `json:"notes"`
+	Score              *int16     `json:"score"`
+	ScoreWhy           *string    `json:"score_reasons" db:"score_reasons"`
+	ImportID           *uuid.UUID `json:"import_id"`
+	DeletedAt          *time.Time `json:"deleted_at"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 
 	Owner *User `json:"owner,omitzero" model:"belongs_to,foreign_key=owner_id"`
 }

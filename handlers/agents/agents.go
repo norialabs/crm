@@ -142,16 +142,19 @@ var builtIns = map[models.AgentKind]struct {
 }
 
 type AgentForm struct {
-	Kind           models.AgentKind `json:"kind"`
-	Name           string           `json:"name"`
-	Instructions   string           `json:"instructions"`
-	OwnerID        *uuid.UUID       `json:"owner_id"`
-	Cadence        models.Cadence   `json:"cadence"`
-	RunHour        int16            `json:"run_hour"`
-	RunWeekday     *int16           `json:"run_weekday"`
-	AppliesChanges bool             `json:"applies_changes"`
-	Enabled        bool             `json:"enabled"`
-	Budget         *numeric.Decimal `json:"budget"`
+	ChangeMode     *models.ApprovalMode `json:"change_mode"`
+	MessageMode    *models.ApprovalMode `json:"message_mode"`
+	EventTrigger   *string              `json:"event_trigger"`
+	Kind           models.AgentKind     `json:"kind"`
+	Name           string               `json:"name"`
+	Instructions   string               `json:"instructions"`
+	OwnerID        *uuid.UUID           `json:"owner_id"`
+	Cadence        models.Cadence       `json:"cadence"`
+	RunHour        int16                `json:"run_hour"`
+	RunWeekday     *int16               `json:"run_weekday"`
+	AppliesChanges bool                 `json:"applies_changes"`
+	Enabled        bool                 `json:"enabled"`
+	Budget         *numeric.Decimal     `json:"budget"`
 }
 
 func (f *AgentForm) Rules() validation.Rules {
@@ -164,6 +167,9 @@ func (f *AgentForm) Rules() validation.Rules {
 		rule.Field(&f.RunHour, rule.Min(0), rule.Max(23)),
 		rule.Field(&f.RunWeekday, rule.Min(1), rule.Max(7)),
 		rule.Field(&f.Budget, rule.Min(0)),
+		rule.Field(&f.ChangeMode, rule.In(models.ApprovalModes...)),
+		rule.Field(&f.MessageMode, rule.In(models.ApprovalModes...)),
+		rule.Field(&f.EventTrigger, rule.In(models.AgentEventTriggers...)),
 	}
 	if f.Kind == models.AgentCustom {
 		fields = append(fields, rule.Field(&f.Instructions, rule.Required), rule.Field(&f.OwnerID, rule.Required))
@@ -239,13 +245,14 @@ func Agents(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("agents/Index", inertia.Props{
-		"agents":    views,
-		"available": available,
-		"runs":      found.runs,
-		"members":   found.members,
-		"cadences":  models.Cadences,
+		"agents":         views,
+		"available":      available,
+		"runs":           found.runs,
+		"members":        found.members,
+		"cadences":       models.Cadences,
+		"event_triggers": models.AgentEventTriggers,
 		"ai": map[string]any{
-			"enabled": workspace.AIEnabled, "configured": ai.Configured(r), "spent": spent,
+			"enabled": workspace.AIEnabled, "configured": ai.Connected(r, workspace), "spent": spent,
 			"budget_minor": workspace.AIBudgetMinor, "currency": workspace.AIBudgetCurrency,
 			"applies_changes": workspace.AIAppliesChanges, "sends_messages": workspace.AISendsMessages,
 		},
@@ -401,6 +408,9 @@ func agentValues(ctx context.Context, tenant tenancy.Tenant, form AgentForm) (db
 			return nil, err
 		}
 	}
+	if form.EventTrigger != nil && form.Kind != models.AgentCustom {
+		return nil, lookups.Invalid("event_trigger", "Choose event triggers for custom agents.")
+	}
 	if (form.Kind == models.AgentHygiene || form.Kind == models.AgentCapture) && form.OwnerID == nil {
 		return nil, lookups.Invalid("owner_id", "Pick who the agent works for; its suggestions wait for them.")
 	}
@@ -408,6 +418,7 @@ func agentValues(ctx context.Context, tenant tenancy.Tenant, form AgentForm) (db
 	values := db.Values{
 		"name": form.Name, "instructions": form.Instructions, "owner_id": form.OwnerID, "cadence": form.Cadence,
 		"run_hour": form.RunHour, "run_weekday": form.RunWeekday, "applies_changes": form.AppliesChanges,
+		"change_mode": form.ChangeMode, "message_mode": form.MessageMode, "event_trigger": form.EventTrigger,
 		"enabled": form.Enabled, "budget_minor": nil, "next_run_at": nil,
 	}
 	if form.Budget != nil {
@@ -431,6 +442,13 @@ type assistantEvent struct {
 		Text       string `json:"text"`
 		ChatID     string `json:"chat_id"`
 		StartParam string `json:"start_param"`
+		Kind       string `json:"kind"`
+		SenderID   string `json:"sender_id"`
+		Content    struct {
+			Audio struct {
+				ID string `json:"id"`
+			} `json:"audio"`
+		} `json:"content"`
 	} `json:"data"`
 }
 
@@ -450,11 +468,25 @@ func AssistantHook(r *web.Request) *web.Response {
 	if err := json.Unmarshal(body, &event); err != nil {
 		return web.Abort(http.StatusBadRequest)
 	}
-	if fresh, err := cache.Add(r, "assistant:event:"+event.ID, true, 24*time.Hour); err != nil || !fresh {
+	if event.ID == "" {
+		return web.Abort(http.StatusBadRequest)
+	}
+	key := "assistant:event:" + event.ID
+	fresh, err := cache.Add(r, key, true, 24*time.Hour)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !fresh {
 		return web.NoContent()
 	}
+	response := receiveAssistantEvent(tenancy.Without(r), event)
+	if response.Status >= 500 {
+		_ = cache.Forget(r, key)
+	}
+	return response
+}
 
-	ctx := tenancy.Without(r)
+func receiveAssistantEvent(ctx context.Context, event assistantEvent) *web.Response {
 	data := event.Data
 	switch {
 	case event.Type == "telegram.chat_linked":
@@ -475,13 +507,20 @@ func AssistantHook(r *web.Request) *web.Response {
 	}
 	sender := cmp.Or(data.ChatID, data.From)
 	user, err := model.Query[models.User]().WhereEq(column, sender).WhereNull("retired_at").First(ctx)
-	if db.IsNotFound(err) || strings.TrimSpace(data.Text) == "" {
+	mediaID := ""
+	if data.Channel == "whatsapp" && data.Kind == "audio" {
+		mediaID = data.Content.Audio.ID
+		if mediaID == "" {
+			return web.NoContent()
+		}
+	}
+	if db.IsNotFound(err) || (mediaID == "" && strings.TrimSpace(data.Text) == "") {
 		return web.NoContent()
 	}
 	if err != nil {
 		return web.Fail(err)
 	}
-	if _, err := queue.Dispatch(ctx, agent.ChatJob{UserID: user.ID, Channel: data.Channel, To: sender, Text: data.Text}); err != nil {
+	if _, err := queue.Dispatch(ctx, agent.ChatJob{UserID: user.ID, Channel: data.Channel, To: sender, Text: data.Text, MediaID: mediaID, SenderID: data.SenderID}); err != nil {
 		return web.Fail(err)
 	}
 

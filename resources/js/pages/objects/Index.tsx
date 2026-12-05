@@ -1,3 +1,4 @@
+import { ImportButton } from '@/components/transfer';
 import { Head, Link, router } from '@inertiajs/react';
 import { Plus, Settings2 } from 'lucide-react';
 import { useState } from 'react';
@@ -42,6 +43,7 @@ export default function ObjectIndex({
                 title={type.plural}
                 actions={
                     <>
+                        <ImportButton kind="objects" />
                         {tenant.role !== 'member' && (
                             <ButtonLink href="/settings/objects" icon={<Settings2 />}>
                                 Fields

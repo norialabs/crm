@@ -41,6 +41,14 @@ func API(route *routing.Router, cfg *config.Config) {
 			route.Patch("/contacts/{contact}", api.UpdateContact)
 			route.Delete("/contacts/{contact}", api.DeleteContact)
 
+			route.Get("/object-types", api.ListObjectTypes)
+			route.Get("/objects", api.ListObjects)
+			route.Post("/objects", api.CreateObject)
+			route.Get("/objects/{object}", api.ShowObject)
+			route.Patch("/objects/{object}", api.UpdateObject)
+			route.Delete("/objects/{object}", api.DeleteObject)
+			route.Post("/objects/{record}/restoration", api.Restore(models.EntityObject))
+
 			route.Get("/products", api.ListProducts)
 			route.Post("/products", api.CreateProduct)
 			route.Get("/products/{product}", api.ShowProduct)

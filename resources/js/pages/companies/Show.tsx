@@ -2,8 +2,18 @@ import { Head, Link, router } from '@inertiajs/react';
 import { Globe, Mail, MapPin, Pencil, Phone, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ContactForm, DealForm, CompanyForm } from '@/components/forms';
-import { Button, Dialog, Empty, PageHeader, Panel, Readout, ReadoutGrid, RowActions } from '@/components/ui';
-import { fullName, money } from '@/lib/format';
+import {
+    Button,
+    ButtonLink,
+    Dialog,
+    Empty,
+    PageHeader,
+    Panel,
+    Readout,
+    ReadoutGrid,
+    RowActions,
+} from '@/components/ui';
+import { dateTime, fullName, money } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import { RecordDeals, RecordPage, contactActions } from '@/components/records';
 import type { Extras, Activity, Contact, Deal, Lookups, Company } from '@/types';
@@ -32,6 +42,7 @@ export default function Companieshow({ company, contacts, deals, activities, loo
                 title={company.name}
                 actions={
                     <>
+                        <ButtonLink href={`/outreach?company=${company.id}`}>Outreach</ButtonLink>
                         <Button tone="primary" icon={<Plus />} onClick={() => setSheet('deal')}>
                             New deal
                         </Button>
@@ -112,6 +123,38 @@ export default function Companieshow({ company, contacts, deals, activities, loo
                 links={{ company_id: company.id }}
                 side={
                     <>
+                        {(company.discovery_source_url || company.phone_source_url || company.email_source_url) && (
+                            <Panel title="Research sources">
+                                <ul className="space-y-2 text-sm">
+                                    {[
+                                        ['Business listing', company.discovery_source_url, company.discovered_at],
+                                        ['Phone', company.phone_source_url, company.phone_source_at],
+                                        ['Email', company.email_source_url, company.email_source_at],
+                                    ].map(
+                                        ([label, source, checkedAt]) =>
+                                            source && (
+                                                <li key={label} className="flex flex-wrap justify-between gap-1">
+                                                    <a
+                                                        href={source}
+                                                        className="text-primary underline"
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                    >
+                                                        {label}
+                                                        {source.startsWith('https://www.openstreetmap.org/') &&
+                                                            ' - OpenStreetMap contributors'}
+                                                    </a>
+                                                    {checkedAt && (
+                                                        <span className="text-xs text-muted-foreground">
+                                                            {dateTime(checkedAt)}
+                                                        </span>
+                                                    )}
+                                                </li>
+                                            ),
+                                    )}
+                                </ul>
+                            </Panel>
+                        )}
                         <Panel
                             title="People"
                             flush

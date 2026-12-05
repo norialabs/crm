@@ -27,6 +27,7 @@ import (
 	"app/handlers/deals"
 	"app/handlers/lookups"
 	"app/handlers/messages"
+	"app/handlers/objects"
 	"app/handlers/partners"
 	"app/handlers/products"
 	"app/handlers/quotes"
@@ -147,6 +148,8 @@ type Page struct {
 	Status        *string    `json:"status"`
 	Pipeline      *uuid.UUID `json:"pipeline_id"`
 	Company       *uuid.UUID `json:"company_id"`
+	ObjectType    *uuid.UUID `json:"object_type_id"`
+	Object        *uuid.UUID `json:"object_id"`
 	Contact       *uuid.UUID `json:"contact_id"`
 	Partner       *uuid.UUID `json:"partner_id"`
 	Deal          *uuid.UUID `json:"deal_id"`
@@ -781,6 +784,126 @@ func UpdateProduct(r *web.Request) *web.Response {
 	return web.JSON(map[string]any{"data": product})
 }
 
+func ListObjectTypes(r *web.Request) *web.Response {
+	tenant, query, err := page(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
+		return since(model.Query[models.ObjectType]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.ActiveObjectTypes), query).
+			OrderBy("position").OrderBy("id").Paginate(ctx, r.Page(query.PerPage))
+	})
+}
+
+func ListObjects(r *web.Request) *web.Response {
+	tenant, query, err := page(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
+		list := since(model.Query[models.Object]().With("type").WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveObjects), query)
+		if query.ObjectType != nil {
+			list = list.WhereEq("object_type_id", *query.ObjectType)
+		}
+		if query.Q != nil && *query.Q != "" {
+			list = list.Scope(lookups.MatchingEveryWord[models.Object](*query.Q, "objects.name", "objects.notes"))
+		}
+		return list.OrderByDesc("updated_at").OrderBy("id").Paginate(ctx, r.Page(query.PerPage))
+	})
+}
+
+type ObjectInput struct {
+	objects.ObjectForm
+	Fields map[string][]string `json:"fields"`
+	Tags   []string            `json:"tags"`
+}
+
+func (f *ObjectInput) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Fields, rule.Max(200)), rule.Field(&f.Tags, rule.Max(50), rule.Each(rule.Max(64))))
+}
+
+func CreateObject(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[ObjectInput]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	object, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Object, error) {
+		object, err := objects.Create(ctx, tenant, form.ObjectForm)
+		if err != nil {
+			return object, err
+		}
+		return object, decorate(ctx, tenant, models.EntityObject, object.ID, form.Fields, form.Tags)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	return withExtras(r, tenant, models.EntityObject, object.ID, object, http.StatusCreated)
+}
+
+func ShowObject(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "object")
+	if err != nil {
+		return web.Fail(err)
+	}
+	object, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Object, error) {
+		return objects.Find(ctx, tenant, id)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	return withExtras(r, tenant, models.EntityObject, id, object, http.StatusOK)
+}
+
+func UpdateObject(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "object")
+	if err != nil {
+		return web.Fail(err)
+	}
+	object, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Object, error) {
+		current, err := objects.Find(ctx, tenant, id)
+		if err != nil {
+			return current, err
+		}
+		form, sentTags, err := merged(r, ObjectInput{ObjectForm: objects.ObjectForm{
+			ObjectTypeID: current.ObjectTypeID, Name: current.Name, OwnerID: current.OwnerID, CompanyID: current.CompanyID,
+			ContactID: current.ContactID, DealID: current.DealID, Notes: current.Notes,
+		}})
+		if err != nil {
+			return current, err
+		}
+		if form.ObjectTypeID != current.ObjectTypeID {
+			return current, lookups.Invalid("object_type_id", "The kind of an existing record cannot change.")
+		}
+		if !sentTags {
+			form.Tags = nil
+		}
+		object, err := objects.Edit(ctx, tenant, id, form.ObjectForm)
+		if err != nil {
+			return object, err
+		}
+		return object, decorate(ctx, tenant, models.EntityObject, id, form.Fields, form.Tags)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	return withExtras(r, tenant, models.EntityObject, id, object, http.StatusOK)
+}
+
+func DeleteObject(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "object")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if _, err := objects.Remove(r, tenant, id); err != nil {
+		return web.Fail(err)
+	}
+	return web.NoContent()
+}
+
 func ListActivities(r *web.Request) *web.Response {
 	tenant, query, err := page(r)
 	if err != nil {
@@ -1039,7 +1162,7 @@ func decorate(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, 
 
 	return tenant.Scope(ctx, func(ctx context.Context) error {
 		if len(fields) > 0 {
-			keyed, err := fieldIDs(ctx, tenant, entity, fields)
+			keyed, err := fieldIDs(ctx, tenant, entity, id, fields)
 			if err != nil {
 				return err
 			}
@@ -1067,8 +1190,18 @@ func decorate(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, 
 	})
 }
 
-func fieldIDs(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, fields map[string][]string) (map[string][]string, error) {
-	active, err := records.ActiveFields(ctx, tenant, entity)
+func fieldIDs(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, fields map[string][]string) (map[string][]string, error) {
+	var active []models.CustomField
+	var err error
+	if entity == models.EntityObject {
+		object, findErr := objects.Find(ctx, tenant, id)
+		if findErr != nil {
+			return nil, findErr
+		}
+		active, err = records.ObjectFields(ctx, tenant, object.ObjectTypeID)
+	} else {
+		active, err = records.ActiveFields(ctx, tenant, entity)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1104,11 +1237,19 @@ func UpdateActivity(r *web.Request) *web.Response {
 	form := activities.ActivityForm{
 		Kind: current.Kind, Subject: current.Subject, Body: current.Body, AssigneeID: current.AssigneeID,
 		DealID: current.DealID, CompanyID: current.CompanyID, ContactID: current.ContactID, PartnerID: current.PartnerID,
-		Done: current.CompletedAt != nil,
+		Done: current.CompletedAt != nil, ObjectID: current.ObjectID,
+		CallDirection: current.CallDirection, CallOutcome: current.CallOutcome, InviteContact: current.InviteContact,
 	}
 	if current.DueAt != nil {
 		due := activities.LocalAt(*current.DueAt, tenant.Timezone)
 		form.DueAt = &due
+	}
+	if current.EndsAt != nil {
+		ends := activities.LocalAt(*current.EndsAt, tenant.Timezone)
+		form.EndsAt = &ends
+	}
+	if current.DurationSeconds != nil {
+		form.CallMinutes = new(*current.DurationSeconds / 60)
 	}
 	form, _, err = merged(r, form)
 	if err != nil {

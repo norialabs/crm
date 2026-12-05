@@ -20,6 +20,7 @@ import { ago, currencySymbol } from '@/lib/format';
 import { SettingsTabs, useTenant } from '@/layouts';
 
 type AgentKind = 'custom' | 'brief' | 'hygiene' | 'followup';
+type ApprovalMode = 'suggest' | 'ask' | 'do';
 type Cadence = 'hourly' | 'daily' | 'weekdays' | 'weekly';
 
 interface Agent {
@@ -34,6 +35,9 @@ interface Agent {
     run_hour: number;
     run_weekday: number | null;
     applies_changes: boolean;
+    change_mode?: ApprovalMode | null;
+    message_mode?: ApprovalMode | null;
+    event_trigger?: string | null;
     enabled: boolean;
     budget_minor: number | null;
     spent: number;
@@ -67,6 +71,7 @@ interface Props {
     runs: Run[];
     members: Array<{ id: string; label: string }>;
     cadences: Cadence[];
+    event_triggers: string[];
     ai: {
         enabled: boolean;
         configured: boolean;
@@ -115,7 +120,7 @@ function draftOf(agent: Agent | Available): Draft {
     };
 }
 
-export default function Agents({ agents, available, runs, members, cadences, ai }: Props) {
+export default function Agents({ agents, available, runs, members, cadences, event_triggers, ai }: Props) {
     const tenant = useTenant();
     const [editing, setEditing] = useState<Draft | null>(null);
     const named = Object.fromEntries(agents.map((agent) => [agent.id, agent.name]));
@@ -131,7 +136,7 @@ export default function Agents({ agents, available, runs, members, cadences, ai 
                     <p className="rounded-md border border-warning/30 bg-warning/5 px-3 py-2 text-sm">
                         {ai.configured
                             ? 'AI is off for this workspace, so no agent runs. Turn it on in '
-                            : "AI isn't set up on this server yet, so no agent runs. "}
+                            : "AI has no key for this workspace's provider yet, so no agent runs. "}
                         {ai.configured && (
                             <Link href="/settings" className="text-primary hover:underline">
                                 Workspace and team
@@ -172,6 +177,35 @@ export default function Agents({ agents, available, runs, members, cadences, ai 
                                 </Button>
                             </div>
                         ))}
+                        <div className="flex flex-col gap-2 rounded-md border border-dashed p-3">
+                            <p className="text-sm font-medium">Prospecting agent</p>
+                            <p className="flex-1 text-xs text-muted-foreground">
+                                Finds companies in a public directory, checks their sites and proposes prospects with an
+                                opener.
+                            </p>
+                            <Button
+                                size="sm"
+                                icon={<Plus />}
+                                className="self-start"
+                                onClick={() =>
+                                    setEditing({
+                                        kind: 'custom',
+                                        name: 'Prospecting',
+                                        owner_id: null,
+                                        cadence: 'weekly',
+                                        run_hour: 8,
+                                        run_weekday: 1,
+                                        applies_changes: false,
+                                        enabled: true,
+                                        budget_minor: null,
+                                        instructions:
+                                            'Edit this brief with your target town, business keywords and what makes a good prospect. Each week find up to five companies from the public directory, check their websites, and propose the best matches with a short opener grounded in verified details. Cite their sources.',
+                                    })
+                                }
+                            >
+                                Set up prospecting
+                            </Button>
+                        </div>
                         <div className="flex flex-col gap-2 rounded-md border border-dashed p-3">
                             <p className="text-sm font-medium">Your own agent</p>
                             <p className="flex-1 text-xs text-muted-foreground">
@@ -267,7 +301,13 @@ export default function Agents({ agents, available, runs, members, cadences, ai 
                 </Panel>
             </div>
             {editing && (
-                <AgentForm draft={editing} members={members} cadences={cadences} onClose={() => setEditing(null)} />
+                <AgentForm
+                    draft={editing}
+                    members={members}
+                    cadences={cadences}
+                    eventTriggers={event_triggers}
+                    onClose={() => setEditing(null)}
+                />
             )}
         </>
     );
@@ -338,11 +378,13 @@ function AgentForm({
     draft,
     members,
     cadences,
+    eventTriggers,
     onClose,
 }: {
     draft: Draft;
     members: Props['members'];
     cadences: Cadence[];
+    eventTriggers: string[];
     onClose: () => void;
 }) {
     const form = useForm({
@@ -354,6 +396,9 @@ function AgentForm({
         run_hour: draft.run_hour,
         run_weekday: draft.run_weekday ?? 1,
         applies_changes: draft.applies_changes,
+        change_mode: draft.change_mode ?? (draft.applies_changes ? 'do' : 'ask'),
+        message_mode: draft.message_mode ?? (draft.applies_changes ? 'do' : 'ask'),
+        event_trigger: draft.event_trigger ?? '',
         enabled: draft.enabled,
         budget: draft.budget_minor === null ? '' : (draft.budget_minor / 100).toFixed(2),
     });
@@ -368,6 +413,7 @@ function AgentForm({
             run_weekday: data.cadence === 'weekly' ? Number(data.run_weekday) : null,
             run_hour: Number(data.run_hour),
             budget: data.budget || null,
+            event_trigger: data.event_trigger || null,
         }));
         const options = { preserveScroll: true, onSuccess: onClose };
         if (draft.id) form.put(`/agents/${draft.id}`, options);
@@ -429,7 +475,22 @@ function AgentForm({
                         </Select>
                     </Field>
                 )}
-                {scheduled && (
+                {custom && (
+                    <Field label="Run when" error={form.errors.event_trigger}>
+                        <Select
+                            value={form.data.event_trigger}
+                            onChange={(event) => form.setData('event_trigger', event.target.value)}
+                        >
+                            <option value="">On a schedule</option>
+                            {eventTriggers.map((trigger) => (
+                                <option key={trigger} value={trigger}>
+                                    {trigger.replaceAll('.', ' ').replaceAll('_', ' ')}
+                                </option>
+                            ))}
+                        </Select>
+                    </Field>
+                )}
+                {scheduled && !form.data.event_trigger && (
                     <div className="grid gap-3 sm:grid-cols-3">
                         <Field label="Runs" error={form.errors.cadence}>
                             <Select
@@ -486,20 +547,24 @@ function AgentForm({
                     />
                 </Field>
                 {draft.kind !== 'brief' && (
-                    <label className="flex items-start gap-2 text-sm">
-                        <input
-                            type="checkbox"
-                            className="mt-1"
-                            checked={form.data.applies_changes}
-                            onChange={(event) => form.setData('applies_changes', event.target.checked)}
-                        />
-                        <span>
-                            Make changes without waiting for a confirm
-                            <span className="block text-xs text-muted-foreground">
-                                Only where the workspace allows it too. Merges always wait.
-                            </span>
-                        </span>
-                    </label>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        {(['change_mode', 'message_mode'] as const).map((key) => (
+                            <Field
+                                key={key}
+                                label={key === 'change_mode' ? 'Record changes' : 'Messages'}
+                                error={form.errors[key]}
+                            >
+                                <Select
+                                    value={form.data[key]}
+                                    onChange={(event) => form.setData(key, event.target.value as ApprovalMode)}
+                                >
+                                    <option value="suggest">Suggest in the report</option>
+                                    <option value="ask">Ask for approval</option>
+                                    <option value="do">Apply when workspace allows</option>
+                                </Select>
+                            </Field>
+                        ))}
+                    </div>
                 )}
                 <label className="flex items-center gap-2 text-sm">
                     <input

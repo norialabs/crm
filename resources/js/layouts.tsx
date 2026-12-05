@@ -4,6 +4,7 @@ import {
     Bell,
     Boxes,
     Building2,
+    Send,
     CalendarClock,
     ChartColumn,
     ArrowLeftRight,
@@ -70,6 +71,7 @@ const navigation = [
         group: 'Customers',
         items: [
             { label: 'Companies', path: '/companies', icon: Building2 },
+            { label: 'Outreach', path: '/outreach', icon: Send },
             { label: 'Contacts', path: '/contacts', icon: Users },
         ],
     },

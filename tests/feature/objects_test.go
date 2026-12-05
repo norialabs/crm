@@ -138,3 +138,32 @@ func TestTheAssistantAddsCustomRecordsWithTheirFields(t *testing.T) {
 		props.Equals("extras.fields.0.display", "Petrol")
 	})
 }
+
+func TestCustomRecordsAcceptActivitiesAPIChangesAndImports(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	otherOwner, other := tests.OwnerWithWorkspace(t, client, "Elsewhere")
+	vehicles := objectType(t, client, owner, workspace, "Vehicle", "Vehicles")
+	token := apiToken(t, client, workspace, owner, models.AbilityWrite)
+	foreign := apiToken(t, client, other, otherOwner, models.AbilityWrite)
+	client.WithToken(token).Get("/api/v1/object-types").AssertOK().AssertJSONPath("data.0.key", vehicles.Key)
+	response := client.WithToken(token).PostJSON("/api/v1/objects", map[string]any{"name": "Van", "object_type_id": vehicles.ID}).AssertCreated()
+	id := response.JSON[map[string]any]()["data"].(map[string]any)["id"].(string)
+	client.WithToken(foreign).Get("/api/v1/objects/" + id).AssertNotFound()
+	client.WithToken(token).PatchJSON("/api/v1/objects/"+id, map[string]string{"name": "Delivery van"}).AssertOK().AssertJSONPath("data.name", "Delivery van")
+	client.WithToken(token).PostJSON("/api/v1/activities", map[string]string{
+		"kind": "note", "subject": "Repairs booked", "object_id": id,
+	}).AssertCreated().AssertJSONPath("data.object_id", id)
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/objects/"+id)).AssertOK().
+		AssertInertiaMatches(func(props *webtest.JSON) { props.Equals("activities.0.subject", "Repairs booked") })
+
+	review := upload(t, client, owner, workspace, "objects", "fleet.csv", []byte("Record type,Name\nVehicles,Truck\n"))
+	client.ActingAs(&owner).PostJSON(review+"/check", map[string]any{"rows": rows(cells{"type": "Vehicles", "name": "Truck"})}).
+		AssertOK().AssertJSONPath("counts.new", 1)
+	client.ActingAs(&owner).PostJSON(review, map[string]any{"rows": rows(cells{"type": "Vehicles", "name": "Truck"})}).
+		AssertRedirect(tests.Path(workspace, "/settings/imports"))
+	imported := objectNamed(t, client, workspace, "Truck")
+	if imported.ObjectTypeID != vehicles.ID || imported.ImportID == nil {
+		t.Fatalf("wrong imported record: %+v", imported)
+	}
+}

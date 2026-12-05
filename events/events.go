@@ -75,10 +75,14 @@ func Actor(ctx context.Context) (*uuid.UUID, Source) {
 }
 
 func Record(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, recordID uuid.UUID, kind string, changes ...Change) error {
+	return RecordType(ctx, workspaceID, entity, recordID, string(entity)+"."+kind, changes...)
+}
+
+func RecordType(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, recordID uuid.UUID, eventType string, changes ...Change) error {
 	actorID, source := Actor(ctx)
 	happened := Happened{
 		WorkspaceID: workspaceID,
-		Type:        string(entity) + "." + kind,
+		Type:        eventType,
 		Entity:      entity,
 		RecordID:    recordID,
 		ActorID:     actorID,

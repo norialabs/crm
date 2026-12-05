@@ -91,6 +91,14 @@ export interface Company {
     score_reasons?: string | null;
     website: string | null;
     email: string | null;
+    discovery_source_url?: string | null;
+    discovered_at?: string | null;
+    phone_source_url?: string | null;
+    phone_source_at?: string | null;
+    email_source_url?: string | null;
+    email_source_at?: string | null;
+    website_checked_at?: string | null;
+    website_status?: string | null;
     phone: string | null;
     city: string | null;
     country: string | null;
@@ -203,7 +211,14 @@ export interface StageChange {
 
 export type CallDirection = 'outbound' | 'inbound';
 
-export type CallOutcome = 'connected' | 'no_answer' | 'left_voicemail' | 'busy' | 'wrong_number';
+export type CallOutcome =
+    | 'connected'
+    | 'no_answer'
+    | 'left_voicemail'
+    | 'busy'
+    | 'wrong_number'
+    | 'failed'
+    | 'canceled';
 
 export interface Activity {
     id: Uuid;
@@ -218,6 +233,8 @@ export interface Activity {
     duration_seconds?: number | null;
     completed_at: Instant | null;
     assignee_id: Uuid | null;
+    object_id?: Uuid | null;
+    object?: ObjectRecord | null;
     creator_id: Uuid;
     deal_id: Uuid | null;
     company_id: Uuid | null;
@@ -581,6 +598,9 @@ export interface KnowledgeSource {
     status: 'pending' | 'ready' | 'failed';
     error: string | null;
     chunks: number;
+    refresh_days: number;
+    next_refresh_at: string | null;
+    last_read_at: string | null;
     creator_id: Uuid;
     created_at: string;
     creator?: { name: string };

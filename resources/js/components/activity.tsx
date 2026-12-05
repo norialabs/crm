@@ -174,6 +174,7 @@ export interface Links {
     company_id?: string | null;
     contact_id?: string | null;
     partner_id?: string | null;
+    object_id?: string | null;
 }
 
 export const callOutcomes: Array<{
@@ -186,6 +187,8 @@ export const callOutcomes: Array<{
     { value: 'left_voicemail', label: 'Left voicemail', tone: 'neutral' },
     { value: 'busy', label: 'Busy', tone: 'warning' },
     { value: 'wrong_number', label: 'Wrong number', tone: 'destructive' },
+    { value: 'failed', label: 'Failed', tone: 'destructive' },
+    { value: 'canceled', label: 'Canceled', tone: 'neutral' },
 ];
 
 function nowLocal(timezone: string): string {
@@ -319,6 +322,7 @@ export function Composer({
         company_id: links.company_id ?? null,
         contact_id: links.contact_id ?? null,
         partner_id: links.partner_id ?? null,
+        object_id: links.object_id ?? null,
     });
 
     const isTask = form.data.kind === 'task';
@@ -692,7 +696,8 @@ export function ScheduleNext() {
 
 export function CompleteToggle({ activity }: { activity: Activity }) {
     const done = activity.completed_at !== null;
-    const linked = activity.deal_id || activity.contact_id || activity.company_id || activity.partner_id;
+    const linked =
+        activity.deal_id || activity.contact_id || activity.company_id || activity.partner_id || activity.object_id;
     const complete = () => {
         const url = `/activities/${activity.id}/completion`;
         if (done) {
@@ -713,6 +718,7 @@ export function CompleteToggle({ activity }: { activity: Activity }) {
                                 contact_id: activity.contact_id,
                                 company_id: activity.company_id,
                                 partner_id: activity.partner_id,
+                                object_id: activity.object_id,
                             },
                         }),
                     );
@@ -802,6 +808,7 @@ function payloadOf(activity: Activity, timezone: string) {
         company_id: activity.company_id,
         contact_id: activity.contact_id,
         partner_id: activity.partner_id,
+        object_id: activity.object_id,
     };
 }
 
@@ -836,6 +843,7 @@ function recordOf(activity: Activity, partners: boolean): { label: string; href:
     if (activity.deal) return { label: 'Open deal', href: `/deals/${activity.deal.id}` };
     if (activity.company) return { label: 'Open company', href: `/companies/${activity.company.id}` };
     if (activity.contact) return { label: 'Open contact', href: `/contacts/${activity.contact.id}` };
+    if (activity.object_id) return { label: 'Open record', href: `/objects/${activity.object_id}` };
     if (activity.partner && partners) return { label: 'Open partner', href: `/partners/${activity.partner.id}` };
     return null;
 }

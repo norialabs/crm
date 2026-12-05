@@ -14,12 +14,13 @@ const (
 	TransferProducts    TransferKind = "products"
 	TransferDeals       TransferKind = "deals"
 	TransferActivities  TransferKind = "activities"
+	TransferObjects     TransferKind = "objects"
 	TransferCommissions TransferKind = "commissions"
 )
 
 var TransferKinds = []TransferKind{
 	TransferCompanies, TransferContacts, TransferPartners, TransferProducts,
-	TransferDeals, TransferActivities, TransferCommissions,
+	TransferDeals, TransferActivities, TransferObjects, TransferCommissions,
 }
 
 func (kind TransferKind) Importable() bool {

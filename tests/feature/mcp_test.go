@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.laravel.com/db"
+	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
@@ -383,4 +384,23 @@ func TestAConnectorGetsOnlyTheScopeAndResourceItAskedFor(t *testing.T) {
 		return db.Exec(ctx, "UPDATE memberships SET deleted_at = now() WHERE workspace_id = ? AND user_id = ?", workspace.ID, owner.ID)
 	})
 	refresh(omitted["refresh_token"].(string), resource).AssertBadRequest().AssertJSONPath("error", "invalid_grant")
+}
+
+func TestOAuthAcceptsClientHostedMetadataAndRejectsUnlistedCallbacks(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"APP_URL": "https://crm.example.com"}))
+	owner, _ := tests.OwnerWithWorkspace(t, client, "Acme")
+	id := "https://connector.example.test/oauth/client.json"
+	callback := "https://connector.example.test/callback"
+	fake := httpclienttest.New(client)
+	fake.Respond("connector.example.test/oauth/client.json", httpclienttest.JSON(map[string]any{
+		"client_id": id, "client_name": "Example connector", "redirect_uris": []string{callback}, "token_endpoint_auth_method": "none",
+	}))
+	client.Get("/.well-known/oauth-authorization-server").AssertJSONPath("client_id_metadata_document_supported", true)
+	query := url.Values{"response_type": {"code"}, "client_id": {id}, "redirect_uri": {callback},
+		"code_challenge": {strings.Repeat("S", 43)}, "code_challenge_method": {"S256"}, "resource": {"https://crm.example.com/mcp"}}
+	client.ActingAs(&owner).Get("/oauth/authorize?" + query.Encode()).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("client.name", "Example connector").Equals("client.host", "connector.example.test")
+	})
+	query.Set("redirect_uri", "https://elsewhere.example.test/callback")
+	client.ActingAs(&owner).Get("/oauth/authorize?" + query.Encode()).AssertPropMissing("client")
 }

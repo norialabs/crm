@@ -1,19 +1,22 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { Composer, NextUp } from '@/components/activity';
 import { DetailsPanel, FilesPanel, ObjectForm, RecordHistory, TagsPanel } from '@/components/records';
 import { Button, Dialog, PageHeader, Panel } from '@/components/ui';
 import { dateTime, fullName } from '@/lib/format';
-import type { Extras, Lookups, ObjectRecord } from '@/types';
+import type { Activity, Extras, Lookups, ObjectRecord } from '@/types';
 
 export default function ObjectShow({
     object,
     extras,
     lookups,
+    activities,
 }: {
     object: ObjectRecord;
     extras: Extras;
     lookups: Lookups;
+    activities: Activity[];
 }) {
     const [editing, setEditing] = useState(false);
     const type = object.type!;
@@ -72,11 +75,15 @@ export default function ObjectShow({
                     <FilesPanel entity="object" id={object.id} attachments={extras.attachments} />
                 </aside>
                 <div className="min-w-0 space-y-4">
+                    <Panel title="Log activity">
+                        <Composer links={{ object_id: object.id }} members={lookups.members} />
+                    </Panel>
+                    <NextUp activities={activities} />
                     <Panel title="Notes">
                         <p className="text-sm whitespace-pre-line">{object.notes || 'No notes yet.'}</p>
                     </Panel>
                     <RecordHistory
-                        activities={[]}
+                        activities={activities}
                         messages={[]}
                         events={extras.history}
                         fields={extras.fields}

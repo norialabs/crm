@@ -35,6 +35,7 @@ import (
 	"app/handlers/records"
 	"app/models"
 	"app/money"
+	"app/prospecting"
 	"app/reports"
 	"app/tenancy"
 )
@@ -119,7 +120,7 @@ var all = []Tool{
 			"unhealthy": map[string]any{"type": "boolean"}, "limit": map[string]any{"type": "integer", "maximum": 100},
 		})},
 	{Name: "get_record", Title: "Read a record", Description: "Read a deal, company, contact or partner in full, with recent activity and messages.",
-		InputSchema: object([]string{"entity", "id"}, map[string]any{"entity": choice("", "deal", "company", "contact", "partner"), "id": text("The record's id")})},
+		InputSchema: object([]string{"entity", "id"}, map[string]any{"entity": choice("", "deal", "company", "contact", "partner", "object"), "id": text("The record's id")})},
 	{Name: "pipeline_summary", Title: "Pipeline summary", Description: "Open deals by stage: count, value and weighted value.", InputSchema: object(nil, map[string]any{})},
 	{Name: "forecast", Title: "Forecast", Description: "Quota, wins, commit, best case and pipeline per person for a month.",
 		InputSchema: object(nil, map[string]any{"month": text("YYYY-MM, defaults to this month")})},
@@ -162,13 +163,33 @@ var all = []Tool{
 		})},
 	{Name: "enrich_company", Title: "Fill in a company from its website", Effect: Change, Description: "Read the company's own website and fill in its empty city, country, phone, email and a short description.",
 		InputSchema: object([]string{"company_id"}, map[string]any{"company_id": text("")})},
+	{Name: "discover_companies", Title: "Find companies in a public directory", Description: "Search OpenStreetMap for businesses by town and keyword. The keyword matches business names and categories, and businesses without a website are included. Results carry their source and stay in the workspace's discovered list until added or dismissed. No ratings are available from this directory.",
+		InputSchema: object([]string{"town", "keyword"}, map[string]any{"town": text("Name of the town"), "keyword": text("Business keyword")})},
+	{Name: "check_discovered_website", Title: "Verify a discovered business website", Description: "Check the website of a business returned by discover_companies. Supply its exact source link.",
+		InputSchema: object([]string{"source"}, map[string]any{"source": text("")})},
+	{Name: "add_discovered_company", Title: "Add a researched company", Effect: Change, Description: "Propose a company from discover_companies and optionally queue its drafted opener. Use the source link from the directory result.",
+		InputSchema: object([]string{"source"}, map[string]any{"source": text("Exact source link"), "draft": text("Optional personalized opener"),
+			"needs_site_problem": map[string]any{"type": "boolean"}})},
+	{Name: "outreach_candidates", Title: "Find companies to research", Description: "List companies from this workspace that have a phone number and have not been queued or opted out, 50 per page. Filter by company name, notes or city, and pass the next page number to keep going.",
+		InputSchema: object(nil, map[string]any{"query": text("Optional company, city or segment"), "page": map[string]any{"type": "integer", "minimum": 1}})},
+	{Name: "check_website", Title: "Check a company's public website", Description: "Check whether the site works, redirects, is parked, or has a DNS, certificate or HTTP problem. Include the check date and address in your findings.",
+		InputSchema: object([]string{"company_id"}, map[string]any{"company_id": text("")})},
+	{Name: "read_archived_site", Title: "Find an archived company page", Description: "Find publicly listed contact details on a company's archived website, with the page link and date.",
+		InputSchema: object([]string{"company_id"}, map[string]any{"company_id": text("")})},
+	{Name: "queue_outreach", Title: "Queue a reviewed opener", Effect: Change, Description: "Add a proposed phone opener to the person's outreach queue after approval. The person sends it from their phone.",
+		InputSchema: object([]string{"company_id", "channel", "draft"}, map[string]any{
+			"company_id": text("Company ID from outreach_candidates or search_crm"), "channel": choice("", "whatsapp", "sms"),
+			"draft": text("The opener a person will review"), "segment": text("Optional workspace segment"),
+			"first_stage_id": text("Optional outreach pipeline stage"), "reply_stage_id": text("Optional reply stage in the same pipeline"),
+			"needs_site_problem": map[string]any{"type": "boolean"},
+		})},
 	{Name: "search_knowledge", Title: "Search the workspace's documents", Description: "Search the product sheets, price lists, FAQs and pages the workspace uploaded. Use it for questions about products, prices, terms and policies, and name the source in your answer.",
 		InputSchema: object([]string{"query"}, map[string]any{"query": text("What to look for")})},
 	{Name: "run_report", Title: "Run a report", Description: "Count or total deals, contacts, companies, activities or messages, grouped and over a period. Use it for questions like win rate by owner this quarter, or deals won by month.",
 		InputSchema: object([]string{"object"}, map[string]any{
 			"object":      choice("", "deals", "contacts", "companies", "activities", "messages"),
 			"measure":     choice("value and the ones after it are for deals only", "count", "value", "average_value", "weighted_value", "win_rate"),
-			"group_by":    choice("", "none", "stage", "pipeline", "owner", "status", "month", "week", "company", "forecast", "kind", "channel", "direction", "city", "country"),
+			"group_by":    choice("", "none", "stage", "pipeline", "owner", "status", "month", "week", "company", "forecast", "kind", "channel", "direction", "city", "country", "website_status"),
 			"date_field":  choice("Which date the period and month or week grouping use", "created", "closed", "expected_close", "due", "completed", "sent"),
 			"period":      choice("", "all", "this_month", "last_month", "this_quarter", "last_quarter", "this_year", "last_year", "last_30_days", "last_90_days", "last_12_months"),
 			"status":      choice("Deals only", "any", "open", "won", "lost"),
@@ -191,12 +212,12 @@ var all = []Tool{
 	{Name: "log_activity", Title: "Log an activity", Effect: Change, Description: "Record a note, call, meeting or email on a deal, company, contact or partner.",
 		InputSchema: object([]string{"kind", "subject", "entity", "id"}, map[string]any{
 			"kind": choice("", "note", "call", "meeting", "email"), "subject": text(""), "body": text(""),
-			"entity": choice("", "deal", "company", "contact", "partner"), "id": text("The record's id"),
+			"entity": choice("", "deal", "company", "contact", "partner", "object"), "id": text("The record's id"),
 		})},
 	{Name: "create_task", Title: "Create a task", Effect: Change, Description: "Schedule a follow-up task, optionally on a record.",
 		InputSchema: object([]string{"subject", "due"}, map[string]any{
 			"subject": text(""), "body": text(""), "due": text("Workspace local time, YYYY-MM-DDTHH:MM"),
-			"entity": choice("", "deal", "company", "contact", "partner"), "id": text("The record's id"),
+			"entity": choice("", "deal", "company", "contact", "partner", "object"), "id": text("The record's id"),
 		})},
 	{Name: "complete_task", Title: "Complete a task", Effect: Change, Description: "Mark a task done.",
 		InputSchema: object([]string{"task_id"}, map[string]any{"task_id": text("")})},
@@ -217,7 +238,7 @@ var all = []Tool{
 		InputSchema: object([]string{"commission_id", "status"}, map[string]any{"commission_id": text(""), "status": choice("", "approved", "paid", "void"), "reference": text("Payment reference")})},
 	{Name: "send_message", Title: "Send a message", Effect: External, Description: "Send an email, WhatsApp or SMS to a deal, company, contact or partner.",
 		InputSchema: object([]string{"entity", "id", "channel", "body"}, map[string]any{
-			"entity": choice("", "deal", "company", "contact", "partner"), "id": text("The record's id"),
+			"entity": choice("", "deal", "company", "contact", "partner", "object"), "id": text("The record's id"),
 			"channel": choice("", "email", "whatsapp", "sms"), "subject": text("Email subject"), "body": text(""),
 		})},
 	{Name: "archive_product", Title: "Archive or restore a product", Effect: Change, Description: "Take a product out of the catalog, or put it back. Deals that sold it keep it. Managers only.",
@@ -470,6 +491,85 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		}
 		filled, err := assistant.EnrichCompany(ctx, tenant, input.CompanyID)
 		return map[string]any{"id": input.CompanyID, "filled": filled, "path": tenant.Path("/companies/" + input.CompanyID.String())}, err
+	case "discover_companies":
+		var input struct {
+			Town    string `json:"town"`
+			Keyword string `json:"keyword"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		return prospecting.Discover(ctx, tenant, input.Town, input.Keyword)
+	case "check_discovered_website", "add_discovered_company":
+		var input struct {
+			Source           string `json:"source"`
+			Draft            string `json:"draft"`
+			NeedsSiteProblem bool   `json:"needs_site_problem"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		found, err := prospecting.Discovered(ctx, tenant, input.Source)
+		if err != nil {
+			return nil, err
+		}
+		if name == "check_discovered_website" {
+			if found.Website == nil {
+				return map[string]string{"status": "no_website", "detail": "The directory lists no website for this business."}, nil
+			}
+			return prospecting.Check(ctx, *found.Website)
+		}
+		company, err := prospecting.AcceptDiscovery(ctx, tenant, found, prospecting.Acceptance{Draft: input.Draft, RequireProblem: input.NeedsSiteProblem})
+		return map[string]any{"id": company.ID, "path": "/companies/" + company.ID.String(), "name": company.Name}, err
+	case "outreach_candidates":
+		var input struct {
+			Query string `json:"query"`
+			Page  int    `json:"page"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		page := max(input.Page, 1)
+		return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (map[string]any, error) {
+			found, err := model.Query[models.Company]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveCompanies).
+				WhereNotNull("phone").WhereNull("outreach_opted_out_at").
+				WhereRaw("NOT EXISTS (SELECT 1 FROM outreach_entries e WHERE e.workspace_id = companies.workspace_id AND e.company_id = companies.id)").
+				When(input.Query != "", lookups.MatchingEveryWord[models.Company](input.Query, "companies.name", "companies.city", "companies.notes")).
+				OrderByDesc("score").OrderBy("id").Offset((page - 1) * 50).Limit(51).Get(ctx)
+			if err != nil {
+				return nil, err
+			}
+			result := map[string]any{"companies": found[:min(len(found), 50)]}
+			if len(found) > 50 {
+				result["next_page"] = page + 1
+			}
+			return result, nil
+		})
+	case "check_website", "read_archived_site":
+		var input struct {
+			CompanyID uuid.UUID `json:"company_id"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		company, err := prospecting.Company(ctx, tenant, input.CompanyID)
+		if err != nil {
+			return nil, err
+		}
+		if company.Website == nil {
+			return nil, errors.New("add a company website first")
+		}
+		if name == "read_archived_site" {
+			return prospecting.Archived(ctx, *company.Website)
+		}
+		return prospecting.Check(ctx, *company.Website)
+	case "queue_outreach":
+		var input prospecting.QueueInput
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		entry, err := prospecting.Add(ctx, tenant, input, nil, time.Time{})
+		return map[string]any{"id": entry.ID, "path": "/outreach", "queued": err == nil}, err
 	case "search_knowledge":
 		var input struct {
 			Query string `json:"query"`
@@ -532,7 +632,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 			payload["due_at"] = input.Due
 		}
 		if input.ID != nil {
-			if !offered(tenant, input.Entity) {
+			if !offered(tenant, input.Entity) && input.Entity != models.EntityObject {
 				return nil, errors.New("say which kind of record the id belongs to")
 			}
 			payload[input.Entity.Column()] = input.ID

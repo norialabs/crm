@@ -88,9 +88,10 @@ var shapes = map[string]shape{
 		defaultDate: "created",
 		measures:    []string{"count"},
 		groups: map[string]group{
-			"owner":   {key: "coalesce(u.id::text, '')", label: "coalesce(u.name, 'No owner')", join: "LEFT JOIN users u ON u.id = t.owner_id"},
-			"city":    {key: "coalesce(lower(t.city), '')", label: "coalesce(min(t.city), 'No city')"},
-			"country": {key: "coalesce(t.country, '')", label: "coalesce(t.country, 'No country')"},
+			"owner":          {key: "coalesce(u.id::text, '')", label: "coalesce(u.name, 'No owner')", join: "LEFT JOIN users u ON u.id = t.owner_id"},
+			"city":           {key: "coalesce(lower(t.city), '')", label: "coalesce(min(t.city), 'No city')"},
+			"country":        {key: "coalesce(t.country, '')", label: "coalesce(t.country, 'No country')"},
+			"website_status": {key: "coalesce(t.website_status, '')", label: "coalesce(initcap(replace(t.website_status, '_', ' ')), 'Unchecked')"},
 		},
 	},
 	"activities": {

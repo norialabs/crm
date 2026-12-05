@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/json/jsontext"
 	"encoding/xml"
 	"errors"
@@ -38,6 +39,7 @@ import (
 	"golang.org/x/text/language"
 
 	"app/actions"
+	"app/handlers/records"
 	"app/models"
 	"app/money"
 	"app/tenancy"
@@ -3518,6 +3520,17 @@ var activityFields = []Field{
 	field("partner", "Partner", "reseller").hinted("Existing partner name"),
 }
 
+var objectFields = []Field{
+	required("type", "Record type", "type", "kind", "object type").hinted("Existing record type name or key"),
+	required("name", "Name", "title", "record name"),
+	field("owner", "Owner", "owner email", "assigned to"),
+	field("company", "Company", "company name"),
+	field("contact", "Contact", "contact email", "contact name"),
+	field("deal", "Deal", "deal title"),
+	field("notes", "Notes", "description", "details"),
+	field("fields", "Custom fields", "fields", "custom fields").hinted(`JSON with field keys and lists of values, like {"registration":["KAA 123A"]}`),
+}
+
 func Fields(kind models.TransferKind) []Field {
 	switch kind {
 	case models.TransferCompanies:
@@ -3530,6 +3543,8 @@ func Fields(kind models.TransferKind) []Field {
 		return productFields
 	case models.TransferDeals:
 		return dealFields
+	case models.TransferObjects:
+		return objectFields
 	case models.TransferActivities:
 		return activityFields
 	}
@@ -3673,16 +3688,16 @@ type pipelineNames struct {
 }
 
 type directory struct {
-	members, companies, partners, contacts, deals, products names
-	pipelines                                               map[string]int
-	pipelineList                                            []pipelineNames
+	members, companies, partners, contacts, deals, products, objectTypes names
+	pipelines                                                            map[string]int
+	pipelineList                                                         []pipelineNames
 }
 
 func loadDirectory(ctx context.Context, tenant tenancy.Tenant) (directory, error) {
 	workspaceID := tenant.WorkspaceID
 	found := directory{
 		members: names{}, companies: names{}, partners: names{}, contacts: names{}, deals: names{}, products: names{},
-		pipelines: map[string]int{},
+		pipelines: map[string]int{}, objectTypes: names{},
 	}
 
 	memberships, err := model.Query[models.Membership]().With("user").
@@ -3772,6 +3787,15 @@ func loadDirectory(ctx context.Context, tenant tenancy.Tenant) (directory, error
 		found.pipelineList = append(found.pipelineList, listed)
 	}
 
+	types, err := model.Query[models.ObjectType]().WhereEq("workspace_id", workspaceID).Scope(models.ActiveObjectTypes).Get(ctx)
+	if err != nil {
+		return found, err
+	}
+	for _, kind := range types {
+		found.objectTypes.add(kind.Key, kind.ID)
+		found.objectTypes.add(kind.Singular, kind.ID)
+		found.objectTypes.add(kind.Plural, kind.ID)
+	}
 	return found, nil
 }
 
@@ -4138,6 +4162,8 @@ var activityKinds = []option[models.ActivityKind]{
 }
 
 type draft struct {
+	objectTypeID                          *uuid.UUID
+	objectValues                          map[string][]string
 	name, code, title, subject, firstName string
 
 	website, email, phone, city, country, notes *string
@@ -4258,6 +4284,20 @@ func makeDraft(kind models.TransferKind, row Row, tenant tenancy.Tenant, locatio
 		d.partnerID = c.reference("partner", known.partners, "partner")
 		d.ownerID = c.reference("owner", known.members, "member")
 		d.description = c.text("description", 10_000)
+	case models.TransferObjects:
+		_ = c.requiredText("type", 64)
+		d.objectTypeID = c.reference("type", known.objectTypes, "record type")
+		d.name = c.requiredText("name", 256)
+		d.ownerID = c.reference("owner", known.members, "member")
+		d.companyID = c.reference("company", known.companies, "company")
+		d.contactID = c.reference("contact", known.contacts, "contact")
+		d.dealID = c.reference("deal", known.deals, "deal")
+		d.notes = c.text("notes", 20000)
+		if raw := c.text("fields", 20000); raw != nil {
+			if err := json.Unmarshal([]byte(*raw), &d.objectValues); err != nil || len(d.objectValues) > 100 {
+				c.flag("fields", "Use JSON with field keys and arrays of text values.")
+			}
+		}
 	case models.TransferActivities:
 		activityKind, hasKind := choose(c, "kind", activityKinds, "note, call, meeting, email or task")
 		if _, ok := c.raw("kind"); !ok {
@@ -4360,6 +4400,8 @@ func plan(ctx context.Context, kind models.TransferKind, rows []Row, mode MatchM
 		}
 	}
 
+	fieldsByType := map[uuid.UUID][]models.CustomField{}
+
 	location, err := time.LoadLocation(tenant.Timezone)
 	if err != nil || tenant.Timezone == "" || tenant.Timezone == "Local" {
 		location = nil
@@ -4375,6 +4417,23 @@ func plan(ctx context.Context, kind models.TransferKind, rows []Row, mode MatchM
 		}
 
 		d, issues := makeDraft(kind, row, tenant, location, &known)
+		if d != nil && d.objectTypeID != nil && len(d.objectValues) > 0 {
+			fieldType := *d.objectTypeID
+			fields, known := fieldsByType[fieldType]
+			if !known {
+				fields, err = records.ObjectFields(ctx, tenant, fieldType)
+				if err != nil {
+					return nil, err
+				}
+				fieldsByType[fieldType] = fields
+			}
+			values, problem := resolveObjectFields(tenant, fields, d.objectValues)
+			if problem != "" {
+				issues["fields"] = problem
+			} else {
+				d.objectValues = values
+			}
+		}
 		key, hasKey := matchKey(kind, row)
 		if hasKey && matches {
 			if first, seen := firstSeen[key]; seen {
@@ -4425,6 +4484,24 @@ func countOutcomes(steps []planned) Counts {
 	}
 
 	return counts
+}
+
+func resolveObjectFields(tenant tenancy.Tenant, fields []models.CustomField, values map[string][]string) (map[string][]string, string) {
+	keyed := make(map[string][]string, len(values))
+	for key, submitted := range values {
+		index := slices.IndexFunc(fields, func(field models.CustomField) bool {
+			return field.Key == key || field.ID.String() == key
+		})
+		if index < 0 {
+			return nil, fmt.Sprintf("No field with key %q on this record type.", key)
+		}
+		field := fields[index]
+		if err := records.CheckValue(tenant, field, submitted); err != nil {
+			return nil, field.Label + ": " + err.Error()
+		}
+		keyed[field.ID.String()] = submitted
+	}
+	return keyed, ""
 }
 
 func Check(ctx context.Context, kind models.TransferKind, rows []Row, mode MatchMode, tenant tenancy.Tenant) (Review, error) {
@@ -4540,6 +4617,20 @@ func insert(ctx context.Context, kind models.TransferKind, d *draft, tenant tena
 		})
 	case models.TransferDeals:
 		return insertDeal(ctx, d, tenant, importID)
+	case models.TransferObjects:
+		owner := d.ownerID
+		if owner == nil {
+			owner = &tenant.UserID
+		}
+		object := models.Object{WorkspaceID: workspaceID, ObjectTypeID: *d.objectTypeID, Name: d.name, OwnerID: owner, CompanyID: d.companyID,
+			ContactID: d.contactID, DealID: d.dealID, Notes: d.notes, ImportID: &importID}
+		if err := model.Create(ctx, &object); err != nil {
+			return err
+		}
+		if len(d.objectValues) != 0 {
+			return records.SaveValues(ctx, tenant, models.EntityObject, object.ID, d.objectValues)
+		}
+		return nil
 	case models.TransferActivities:
 		isTask := d.activityKind == models.ActivityTask || d.dueAt != nil
 		assigneeID := d.assigneeID
@@ -4691,6 +4782,29 @@ func Undo(ctx context.Context, imported models.Import, tenant tenancy.Tenant) (U
 	workspaceID := tenant.WorkspaceID
 	var undone Undone
 	now := func() db.Values { return db.Values{"deleted_at": date.Now(ctx)} }
+
+	if imported.Kind == models.TransferObjects {
+		objects, err := model.Query[models.Object]().WhereEq("workspace_id", workspaceID).
+			WhereEq("import_id", imported.ID).Scope(models.LiveObjects).Get(ctx)
+		if err != nil {
+			return undone, err
+		}
+		for _, object := range objects {
+			inUse, err := model.Query[models.Activity]().WhereEq("workspace_id", workspaceID).
+				WhereEq("object_id", object.ID).Scope(models.LiveActivities).Exists(ctx)
+			if err != nil {
+				return undone, err
+			}
+			if inUse {
+				undone.Kept++
+				continue
+			}
+			if err := model.Update(ctx, &object, now()); err != nil {
+				return undone, err
+			}
+			undone.Removed++
+		}
+	}
 
 	activities, err := model.Query[models.Activity]().
 		WhereEq("workspace_id", workspaceID).WhereEq("import_id", imported.ID).Scope(models.LiveActivities).Get(ctx)

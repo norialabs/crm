@@ -266,8 +266,14 @@ func Show(r *web.Request) *web.Response {
 		if err != nil {
 			return nil, err
 		}
+		activities, err := model.Query[models.Activity]().With("assignee", "creator").
+			WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("object_id", id).Scope(models.LiveActivities).
+			Latest("created_at").OrderByDesc("id").Get(ctx)
+		if err != nil {
+			return nil, err
+		}
 		choices, err := lookups.Load(ctx, tenant)
-		return inertia.Props{"object": object, "extras": extras, "lookups": choices}, err
+		return inertia.Props{"object": object, "extras": extras, "lookups": choices, "activities": activities}, err
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -389,8 +395,17 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	kind, err := Remove(r, tenant, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+	lookups.Deleted(r, models.EntityObject, id, kind.Singular+" deleted.")
+	return web.Redirect(tenant.Path("/objects?type=" + kind.Key))
+}
+
+func Remove(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.ObjectType, error) {
 	var kind models.ObjectType
-	err = tenant.Scope(r, func(ctx context.Context) error {
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
 		object, err := Find(ctx, tenant, id)
 		if err != nil {
 			return err
@@ -401,13 +416,7 @@ func Destroy(r *web.Request) *web.Response {
 		}
 		return events.Deleted(ctx, tenant.WorkspaceID, models.EntityObject, object.ID)
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	lookups.Deleted(r, models.EntityObject, id, kind.Singular+" deleted.")
-
-	return web.Redirect(tenant.Path("/objects?type=" + kind.Key))
+	return kind, err
 }
 
 func Find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Object, error) {

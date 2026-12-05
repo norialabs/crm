@@ -159,6 +159,7 @@ type ActivityForm struct {
 	DealID        *uuid.UUID            `json:"deal_id"`
 	CompanyID     *uuid.UUID            `json:"company_id"`
 	ContactID     *uuid.UUID            `json:"contact_id"`
+	ObjectID      *uuid.UUID            `json:"object_id"`
 	PartnerID     *uuid.UUID            `json:"partner_id"`
 	Done          bool                  `json:"done"`
 
@@ -439,6 +440,7 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 			CompanyID:       form.CompanyID,
 			ContactID:       form.ContactID,
 			PartnerID:       form.PartnerID,
+			ObjectID:        form.ObjectID,
 		}
 		if form.captureID != nil {
 			source := "capture"
@@ -514,6 +516,7 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 			"company_id":       form.CompanyID,
 			"contact_id":       form.ContactID,
 			"partner_id":       form.PartnerID,
+			"object_id":        form.ObjectID,
 		})
 		if err != nil {
 			return activity, err
@@ -723,6 +726,17 @@ func ensureLinks(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) 
 	}
 	if err := lookups.EnsurePartner(ctx, tenant, form.PartnerID); err != nil {
 		return err
+	}
+
+	if form.ObjectID != nil {
+		found, err := model.Query[models.Object]().WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("id", *form.ObjectID).Scope(models.LiveObjects).Exists(ctx)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return lookups.Invalid("object_id", "Pick a record in this workspace.")
+		}
 	}
 
 	if form.DealID != nil {

@@ -3,7 +3,7 @@ import { ChevronDown, Download, FileJson, FileSpreadsheet, FileText, Upload } fr
 import { useEffect, useRef, useState } from 'react';
 import { ButtonLink, cx, MenuHeader } from '@/components/ui';
 
-export type TransferKind = 'companies' | 'contacts' | 'partners' | 'products' | 'deals' | 'activities';
+export type TransferKind = 'companies' | 'contacts' | 'partners' | 'products' | 'deals' | 'activities' | 'objects';
 
 export const kindLabels: Record<TransferKind | 'commissions', string> = {
     companies: 'companies',
@@ -12,6 +12,7 @@ export const kindLabels: Record<TransferKind | 'commissions', string> = {
     products: 'products',
     deals: 'deals',
     activities: 'tasks and activities',
+    objects: 'custom records',
     commissions: 'commissions',
 };
 

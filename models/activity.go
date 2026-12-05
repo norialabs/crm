@@ -36,9 +36,11 @@ const (
 	CallVoicemail   CallOutcome = "left_voicemail"
 	CallBusy        CallOutcome = "busy"
 	CallWrongNumber CallOutcome = "wrong_number"
+	CallFailed      CallOutcome = "failed"
+	CallCanceled    CallOutcome = "canceled"
 )
 
-var CallOutcomes = []CallOutcome{CallConnected, CallNoAnswer, CallVoicemail, CallBusy, CallWrongNumber}
+var CallOutcomes = []CallOutcome{CallConnected, CallNoAnswer, CallVoicemail, CallBusy, CallWrongNumber, CallFailed, CallCanceled}
 
 type Activity struct {
 	ID               uuid.UUID      `json:"id"`
@@ -58,6 +60,7 @@ type Activity struct {
 	DealID           *uuid.UUID     `json:"deal_id"`
 	CompanyID        *uuid.UUID     `json:"company_id"`
 	ContactID        *uuid.UUID     `json:"contact_id"`
+	ObjectID         *uuid.UUID     `json:"object_id"`
 	PartnerID        *uuid.UUID     `json:"partner_id"`
 	ImportID         *uuid.UUID     `json:"import_id"`
 	Source           *string        `json:"source"`
@@ -72,6 +75,7 @@ type Activity struct {
 	Deal     *Deal    `json:"deal,omitzero" model:"belongs_to"`
 	Company  *Company `json:"company,omitzero" model:"belongs_to"`
 	Contact  *Contact `json:"contact,omitzero" model:"belongs_to"`
+	Object   *Object  `json:"object,omitzero" model:"belongs_to"`
 	Partner  *Partner `json:"partner,omitzero" model:"belongs_to"`
 }
 
@@ -85,4 +89,19 @@ func LiveActivities(q *model.Builder[Activity]) *model.Builder[Activity] {
 
 func OpenTasks(q *model.Builder[Activity]) *model.Builder[Activity] {
 	return q.WhereNull("deleted_at").WhereNull("completed_at").WhereNotNull("due_at")
+}
+
+type CallSettings struct {
+	ID               uuid.UUID  `json:"id"`
+	WorkspaceID      uuid.UUID  `json:"workspace_id"`
+	AssigneeID       *uuid.UUID `json:"assignee_id"`
+	CallbackTasks    bool       `json:"callback_tasks" db:",default"`
+	CallbackMinutes  int32      `json:"callback_minutes" db:",default"`
+	MissedTemplate   *string    `json:"missed_template"`
+	AnsweredTemplate *string    `json:"answered_template"`
+	TemplateLanguage string     `json:"template_language" db:",default"`
+	StartHour        int16      `json:"start_hour" db:",default"`
+	EndHour          int16      `json:"end_hour" db:",default"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
