@@ -308,6 +308,7 @@ type AIUsage struct {
 	Model        string     `json:"model"`
 	InputTokens  int32      `json:"input_tokens"`
 	OutputTokens int32      `json:"output_tokens"`
+	CostUSD      *float64   `json:"cost_usd"`
 	CreatedAt    time.Time  `json:"created_at"`
 }
 

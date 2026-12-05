@@ -4911,6 +4911,19 @@ func (e Exporter) Organizations(records []models.Organization) Table {
 	return table
 }
 
+func (e Exporter) partnered(table Table) Table {
+	column := slices.Index(table.Headers, "Partner")
+	if e.tenant.Partners || column < 0 {
+		return table
+	}
+	table.Headers = slices.Delete(slices.Clone(table.Headers), column, column+1)
+	for index, row := range table.Rows {
+		table.Rows[index] = slices.Delete(row, column, column+1)
+	}
+
+	return table
+}
+
 func (e Exporter) Contacts(records []models.Contact) Table {
 	table := Table{Headers: []string{"ID", "First name", "Last name", "Job title", "Email", "Phone", "Organization", "Partner", "Owner", "Notes", "Created"}}
 	for _, record := range records {
@@ -4921,7 +4934,7 @@ func (e Exporter) Contacts(records []models.Contact) Table {
 		})
 	}
 
-	return table
+	return e.partnered(table)
 }
 
 func (e Exporter) Partners(records []models.Partner) Table {
@@ -4970,7 +4983,7 @@ func (e Exporter) Deals(records []models.Deal) Table {
 		})
 	}
 
-	return table
+	return e.partnered(table)
 }
 
 func (e Exporter) Activities(records []models.Activity) Table {
@@ -4987,7 +5000,7 @@ func (e Exporter) Activities(records []models.Activity) Table {
 		})
 	}
 
-	return table
+	return e.partnered(table)
 }
 
 func (e Exporter) Commissions(records []models.Commission) Table {

@@ -252,6 +252,11 @@ func Show(r *web.Request) *web.Response {
 		if err != nil {
 			return nil, err
 		}
+		if !tenant.Partners {
+			for index := range myTasks {
+				myTasks[index].ForgetPartner()
+			}
+		}
 
 		staleIDs, err := db.Select[uuid.UUID](ctx,
 			`SELECT d.id FROM deals d

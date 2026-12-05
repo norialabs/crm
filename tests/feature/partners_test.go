@@ -333,6 +333,18 @@ func TestATurnedOffPartnerFeatureShowsNothingOfItsHistory(t *testing.T) {
 	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("deal.partner_id", partner.ID.String()).Count("commissions", 1).Count("lookups.partners", 1)
 	})
+	contact := tests.Contact(t, client, workspace, "Amani", new("amani@client.co.ke"))
+	task := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		if _, err := db.Exec(ctx, "UPDATE contacts SET partner_id = ? WHERE workspace_id = ? AND id = ?", partner.ID, workspace.ID, contact.ID); err != nil {
+			return models.Activity{}, err
+		}
+		due := client.Now()
+		task := models.Activity{
+			WorkspaceID: workspace.ID, Kind: models.ActivityTask, Subject: "Call the reseller", DueAt: &due,
+			AssigneeID: &owner.ID, CreatorID: owner.ID, PartnerID: &partner.ID, CreatedAt: client.Now(), UpdatedAt: client.Now(),
+		}
+		return task, model.Create(ctx, &task)
+	})
 
 	client.ActingAs(&owner).From("/settings").PutJSON("/features", map[string]bool{"partners": false}).AssertRedirect("/settings")
 	token := client.WithToken(apiToken(t, client, workspace, owner, models.AbilityRead))
@@ -354,6 +366,15 @@ func TestATurnedOffPartnerFeatureShowsNothingOfItsHistory(t *testing.T) {
 		"quote page":      client.ActingAs(&owner).Get("/quotes/" + quote.ID.String()).AssertOK().Body,
 		"api deal":        token.GetJSON("/api/v1/deals/" + deal.ID.String()).AssertOK().Body,
 		"api deals":       token.GetJSON("/api/v1/deals").AssertOK().Body,
+		"contacts":        client.ActingAs(&owner).Get("/contacts").AssertOK().Body,
+		"contact page":    client.ActingAs(&owner).Get("/contacts/" + contact.ID.String()).AssertOK().Body,
+		"contact export":  client.ActingAs(&owner).Get("/contacts/export").AssertOK().Body,
+		"activity export": client.ActingAs(&owner).Get("/activities/export").AssertOK().Body,
+		"dashboard":       client.ActingAs(&owner).Get("/").AssertOK().Body,
+		"api contacts":    token.GetJSON("/api/v1/contacts").AssertOK().Body,
+		"api contact":     token.GetJSON("/api/v1/contacts/" + contact.ID.String()).AssertOK().Body,
+		"api activities":  token.GetJSON("/api/v1/activities").AssertOK().Body,
+		"api activity":    token.GetJSON("/api/v1/activities/" + task.ID.String()).AssertOK().Body,
 	}
 	for name, body := range responses {
 		if strings.Contains(body, partner.ID.String()) || strings.Contains(body, "Savannah") {

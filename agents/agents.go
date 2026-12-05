@@ -360,6 +360,11 @@ func Dismiss(ctx context.Context, tenant tenancy.Tenant, action models.AgentActi
 	if err != nil {
 		return action, err
 	}
+	if action.EnrollmentID != nil && action.StepPosition != nil {
+		if err := automations.Dismissed(ctx, tenant.WorkspaceID, *action.EnrollmentID, *action.StepPosition); err != nil {
+			return action, err
+		}
+	}
 
 	return reload(ctx, tenant, action.ID)
 }

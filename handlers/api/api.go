@@ -498,11 +498,17 @@ func ListContacts(r *web.Request) *web.Response {
 	filters := accounts.AccountFilters{Q: query.Q, Owner: query.Owner, Tag: query.Tag}
 
 	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
-		return since(accounts.ContactListing(tenant, filters), query).
+		found, err := since(accounts.ContactListing(tenant, filters), query).
 			When(query.Organization != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
 				return q.WhereEq("organization_id", *query.Organization)
 			}).
 			Paginate(ctx, r.Page(query.PerPage))
+		if err != nil {
+			return nil, err
+		}
+		accounts.HideContactPartners(tenant, found.Items())
+
+		return found, nil
 	})
 }
 
@@ -781,7 +787,7 @@ func ListActivities(r *web.Request) *web.Response {
 	}
 
 	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
-		return since(model.Query[models.Activity]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveActivities), query).
+		found, err := since(model.Query[models.Activity]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveActivities), query).
 			When(query.Deal != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
 				return q.WhereEq("deal_id", *query.Deal)
 			}).
@@ -791,7 +797,7 @@ func ListActivities(r *web.Request) *web.Response {
 			When(query.Contact != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
 				return q.WhereEq("contact_id", *query.Contact)
 			}).
-			When(query.Partner != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+			When(query.Partner != nil && tenant.Partners, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
 				return q.WhereEq("partner_id", *query.Partner)
 			}).
 			When(query.Owner != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
@@ -803,6 +809,16 @@ func ListActivities(r *web.Request) *web.Response {
 			OrderByDesc("created_at").
 			OrderByDesc("id").
 			Paginate(ctx, r.Page(query.PerPage))
+		if err != nil {
+			return nil, err
+		}
+		if !tenant.Partners {
+			for index := range found.Items() {
+				found.Items()[index].ForgetPartner()
+			}
+		}
+
+		return found, nil
 	})
 }
 
@@ -834,6 +850,9 @@ func ShowActivity(r *web.Request) *web.Response {
 	activity, err := activities.Find(r, tenant, id)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if !tenant.Partners {
+		activity.ForgetPartner()
 	}
 
 	return web.JSON(map[string]any{"data": activity})

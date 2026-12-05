@@ -60,6 +60,10 @@ func LiveContacts(q *model.Builder[Contact]) *model.Builder[Contact] {
 	return q.WhereNull("deleted_at")
 }
 
+func (c *Contact) ForgetPartner() {
+	c.PartnerID, c.Partner = nil, nil
+}
+
 func (c Contact) FullName() string {
 	if c.LastName == nil {
 		return c.FirstName

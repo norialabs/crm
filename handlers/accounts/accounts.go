@@ -474,6 +474,7 @@ func IndexContacts(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
+		HideContactPartners(tenant, page.Items())
 		contacts = page.Appends(filters.appended())
 
 		if choices, err = lookups.Load(ctx, tenant); err != nil {
@@ -516,6 +517,7 @@ func ExportContacts(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	HideContactPartners(tenant, records)
 
 	return transfer.Download(r, tenant, models.TransferContacts, export.Format, transfer.NewExporter(tenant).Contacts(records))
 }
@@ -539,6 +541,9 @@ func ShowContact(r *web.Request) *web.Response {
 		}
 		if err := model.Load(ctx, &contact, "organization", "partner", "owner"); err != nil {
 			return err
+		}
+		if !tenant.Partners {
+			contact.ForgetPartner()
 		}
 
 		deals, err := model.Query[models.Deal]().
@@ -705,8 +710,24 @@ func FindContact(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (mode
 			return contact, err
 		}
 
-		return contact, model.Load(ctx, &contact, "organization", "partner", "owner")
+		if err := model.Load(ctx, &contact, "organization", "partner", "owner"); err != nil {
+			return contact, err
+		}
+		if !tenant.Partners {
+			contact.ForgetPartner()
+		}
+
+		return contact, nil
 	})
+}
+
+func HideContactPartners(tenant tenancy.Tenant, contacts []models.Contact) {
+	if tenant.Partners {
+		return
+	}
+	for index := range contacts {
+		contacts[index].ForgetPartner()
+	}
 }
 
 func ContactListing(tenant tenancy.Tenant, filters AccountFilters) *model.Builder[models.Contact] {

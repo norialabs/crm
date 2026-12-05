@@ -129,9 +129,10 @@ func prices(ctx context.Context) (map[string]Model, error) {
 }
 
 type spend struct {
-	Model  string `json:"model"`
-	Input  int64  `json:"input"`
-	Output int64  `json:"output"`
+	Model    string  `json:"model"`
+	Input    int64   `json:"input"`
+	Output   int64   `json:"output"`
+	Recorded float64 `json:"recorded"`
 }
 
 func monthStart(ctx context.Context, workspace models.Workspace) time.Time {
@@ -145,14 +146,14 @@ func monthStart(ctx context.Context, workspace models.Workspace) time.Time {
 }
 
 func spends(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID, held bool) ([]spend, error) {
-	sql := `SELECT model, input_tokens AS input, output_tokens AS output FROM ai_usage WHERE workspace_id = ? AND created_at >= ?`
+	sql := `SELECT model, input_tokens AS input, output_tokens AS output, cost_usd FROM ai_usage WHERE workspace_id = ? AND created_at >= ?`
 	args := []any{workspace.ID, monthStart(ctx, workspace)}
 	if agentID != nil {
 		sql += " AND agent_id = ?"
 		args = append(args, *agentID)
 	}
 	if held {
-		sql += ` UNION ALL SELECT model, input_tokens, output_tokens FROM ai_reservations WHERE workspace_id = ? AND expires_at > ?`
+		sql += ` UNION ALL SELECT model, input_tokens, output_tokens, cost_usd FROM ai_reservations WHERE workspace_id = ? AND expires_at > ?`
 		args = append(args, workspace.ID, date.Now(ctx))
 		if agentID != nil {
 			sql += " AND agent_id = ?"
@@ -160,23 +161,27 @@ func spends(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID,
 		}
 	}
 
-	return db.Select[spend](ctx, `SELECT model, sum(input)::bigint AS input, sum(output)::bigint AS output FROM (`+sql+`) used GROUP BY model`, args...)
+	return db.Select[spend](ctx, `SELECT model,
+            coalesce(sum(input) FILTER (WHERE cost_usd IS NULL), 0)::bigint AS input,
+            coalesce(sum(output) FILTER (WHERE cost_usd IS NULL), 0)::bigint AS output,
+            coalesce(sum(cost_usd), 0)::float8 AS recorded
+        FROM (`+sql+`) used GROUP BY model`, args...)
 }
 
-func costOf(priced map[string]Model, used []spend, strict bool) (float64, error) {
+func costOf(priced map[string]Model, used []spend) float64 {
 	total := 0.0
 	for _, row := range used {
-		price, ok := priced[row.Model]
-		if !ok || !price.Priced {
-			if strict {
-				return 0, ErrUnpriced
-			}
-			continue
+		total += row.Recorded
+		if price, ok := priced[row.Model]; ok && price.Priced {
+			total += price.cost(row.Input, row.Output)
 		}
-		total += (float64(row.Input)*price.InputPrice + float64(row.Output)*price.OutputPrice) / 1e6
 	}
 
-	return total, nil
+	return total
+}
+
+func (m Model) cost(input, output int64) float64 {
+	return (float64(input)*m.InputPrice + float64(output)*m.OutputPrice) / 1e6
 }
 
 func MonthSpend(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID) (float64, error) {
@@ -188,10 +193,10 @@ func MonthSpend(ctx context.Context, workspace models.Workspace, agentID *uuid.U
 	}
 	priced, err := prices(ctx)
 	if err != nil {
-		return 0, nil
+		priced = nil
 	}
 
-	return costOf(priced, used, false)
+	return costOf(priced, used), nil
 }
 
 type budget struct {
@@ -218,10 +223,7 @@ func withinBudgets(ctx context.Context, workspace models.Workspace, limits []bud
 		if err != nil {
 			return err
 		}
-		spent, err := costOf(priced, used, true)
-		if err != nil {
-			return err
-		}
+		spent := costOf(priced, used)
 		if spent*float64(limit.unit) >= float64(limit.minor) || (spent+extra)*float64(limit.unit) > float64(limit.minor) {
 			return ErrOverBudget
 		}
@@ -281,7 +283,7 @@ func reserve(ctx context.Context, call Call, route []string, input, output int64
 		if !ok || !price.Priced {
 			return estimate, ErrUnpriced
 		}
-		if cost := (float64(input)*price.InputPrice + float64(output)*price.OutputPrice) / 1e6; cost > most {
+		if cost := price.cost(input, output); cost > most {
 			most, estimate.model = cost, candidate
 		}
 	}
@@ -295,8 +297,8 @@ func reserve(ctx context.Context, call Call, route []string, input, output int64
 			return err
 		}
 		now := date.Now(ctx)
-		_, err := db.Exec(ctx, `INSERT INTO ai_reservations (id, workspace_id, agent_id, model, input_tokens, output_tokens, expires_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, workspace.ID, call.AgentID, estimate.model, clamp(input), clamp(output), now.Add(reservationLifetime), now)
+		_, err := db.Exec(ctx, `INSERT INTO ai_reservations (id, workspace_id, agent_id, model, input_tokens, output_tokens, cost_usd, expires_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, workspace.ID, call.AgentID, estimate.model, clamp(input), clamp(output), most, now.Add(reservationLifetime), now)
 		return err
 	})
 	if err != nil {
@@ -312,6 +314,16 @@ func clamp(tokens int64) int64 {
 }
 
 func settle(ctx context.Context, call Call, held hold, usedModel string, input, output int64, charged bool) {
+	used := cmp.Or(usedModel, held.model)
+	var cost *float64
+	if priced, err := prices(ctx); err == nil {
+		for _, name := range []string{used, held.model} {
+			if price, ok := priced[name]; ok && price.Priced {
+				cost = new(price.cost(input, output))
+				break
+			}
+		}
+	}
 	err := tenancy.Run(tenancy.Without(ctx), call.WorkspaceID, func(ctx context.Context) error {
 		if held.id != nil {
 			if _, err := db.Exec(ctx, "DELETE FROM ai_reservations WHERE workspace_id = ? AND id = ?", call.WorkspaceID, *held.id); err != nil {
@@ -326,9 +338,10 @@ func settle(ctx context.Context, call Call, held hold, usedModel string, input, 
 			UserID:       call.UserID,
 			AgentID:      call.AgentID,
 			Feature:      call.Feature,
-			Model:        cmp.Or(usedModel, held.model),
+			Model:        used,
 			InputTokens:  int32(clamp(input)),
 			OutputTokens: int32(clamp(output)),
+			CostUSD:      cost,
 			CreatedAt:    date.Now(ctx),
 		}
 		return model.Create(ctx, &row)

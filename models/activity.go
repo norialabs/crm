@@ -75,6 +75,10 @@ type Activity struct {
 	Partner      *Partner      `json:"partner,omitzero" model:"belongs_to"`
 }
 
+func (a *Activity) ForgetPartner() {
+	a.PartnerID, a.Partner = nil, nil
+}
+
 func LiveActivities(q *model.Builder[Activity]) *model.Builder[Activity] {
 	return q.WhereNull("deleted_at")
 }

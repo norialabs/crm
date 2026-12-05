@@ -792,6 +792,13 @@ func TestTheBudgetIsCheckedBeforeEveryRoundAndFailsClosedWithoutPrices(t *testin
 		t.Errorf("%d reservations outlived their requests", held)
 	}
 
+	recorded := tests.Scoped(t, client, workspace, func(ctx context.Context) (float64, error) {
+		return db.SelectOne[float64](ctx, "SELECT coalesce(sum(cost_usd), 0)::float8 FROM ai_usage WHERE workspace_id = ?", workspace.ID)
+	})
+	if recorded < 1 {
+		t.Errorf("recorded cost = %v, want the round priced when it was used", recorded)
+	}
+
 	unpriced, unpricedFake := withRouter(t)
 	unpricedFake.unpriced = true
 	manager, closed := tests.OwnerWithWorkspace(t, unpriced, "Globex")
@@ -805,6 +812,20 @@ func TestTheBudgetIsCheckedBeforeEveryRoundAndFailsClosedWithoutPrices(t *testin
 	unpriced.ActingAs(&manager).From(page).PutJSON(tests.Path(closed, "/ai"), map[string]any{"budget": ""}).AssertRedirectBack()
 	unpricedFake.replies = []any{unpricedFake.reply("All quiet.")}
 	unpriced.ActingAs(&manager).PostJSON(tests.Path(closed, "/ask"), map[string]any{"question": "Anything?"}).AssertOK()
+}
+
+func TestUsageOfAModelNoLongerPricedDoesNotBlockTheBudget(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
+		return db.Exec(ctx, `INSERT INTO ai_usage (workspace_id, user_id, feature, model, input_tokens, output_tokens, created_at)
+            VALUES (?, ?, 'ask', 'retired/model', 50000, 5000, ?)`, workspace.ID, owner.ID, client.Now())
+	})
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "100"}).AssertRedirectBack()
+
+	fake.replies = []any{fake.reply("All quiet.")}
+	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Anything?"}).AssertOK()
 }
 
 func TestTheSchedulerRunsAgentsWhenTheyAreDue(t *testing.T) {
@@ -1239,6 +1260,69 @@ func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
 	if sent := enrollmentOf(t, client, workspace, chiku); sent.StepPosition != 1 || sent.Status != "active" {
 		t.Errorf("an auto-sent step moves on: %s at %d", sent.Status, sent.StepPosition)
 	}
+}
+
+func TestADismissedOrInterruptedFollowUpStopsItsEnrollment(t *testing.T) {
+	client, fake := withRouter(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	page := tests.Path(workspace, "/settings/agents")
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/agents"), map[string]any{
+		"kind": "followup", "name": "Follow-up writer", "cadence": "daily", "enabled": true,
+	}).AssertRedirect(page)
+	client.ActingAs(&owner).From(tests.Path(workspace, "/automations")).PostJSON(tests.Path(workspace, "/sequences"), map[string]any{
+		"name": "Demo follow-up", "active": true,
+		"steps": []map[string]any{
+			{"wait_days": 0, "channel": "email", "body": "Ask which date suits them for a demo", "written_by_ai": true},
+			{"wait_days": 0, "channel": "task", "subject": "Call them", "body": "See where they stand"},
+		},
+	}).AssertRedirectBack()
+	sequence := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Sequence, error) {
+		return model.Query[models.Sequence]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+
+	amani := sequenceContact(t, client, workspace, "Amani", "+254711000301")
+	enrollIn(t, client, owner, workspace, sequence, amani)
+	fake.replies = []any{fake.text(map[string]any{"subject": "Thanks, Amani", "body": "Hi Amani, which day suits you?"})}
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	card := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.AgentAction, error) {
+		return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).WhereEq("tool", "send_message").First(ctx)
+	})
+	client.Travel(2 * time.Hour)
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if waiting := enrollmentOf(t, client, workspace, amani); waiting.Status != "active" {
+		t.Fatalf("an enrollment waiting on its card is not interrupted: %s", waiting.Status)
+	}
+	client.ActingAs(&owner).Delete(tests.Path(workspace, "/agent-actions/"+card.ID.String())).AssertOK()
+	if stopped := enrollmentOf(t, client, workspace, amani); stopped.Status != "stopped" || stopped.StoppedReason == nil || !strings.Contains(*stopped.StoppedReason, "dismissed") {
+		t.Errorf("dismissing the card stops the enrollment instead of holding it forever: %s %v", stopped.Status, stopped.StoppedReason)
+	}
+
+	baraka := sequenceContact(t, client, workspace, "Baraka", "+254711000302")
+	held := enrollIn(t, client, owner, workspace, sequence, baraka)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
+		return db.Exec(ctx, "UPDATE sequence_enrollments SET next_run_at = NULL, updated_at = ? WHERE workspace_id = ? AND id = ?", client.Now(), workspace.ID, held.ID)
+	})
+	client.Travel(30 * time.Minute)
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if running := enrollmentOf(t, client, workspace, baraka); running.Status != "active" {
+		t.Fatalf("a step still within its hour is left alone: %s", running.Status)
+	}
+	client.Travel(time.Hour)
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if stopped := enrollmentOf(t, client, workspace, baraka); stopped.Status != "stopped" || stopped.StoppedReason == nil || !strings.Contains(*stopped.StoppedReason, "interrupted") {
+		t.Errorf("an interrupted step is stopped for a person to check: %s %v", stopped.Status, stopped.StoppedReason)
+	}
+	emails.AssertQueuedTimes[mails.MessageEmail](0)
 }
 
 func TestAFollowUpThatFailsToSendStopsTheSequenceAtThatStep(t *testing.T) {

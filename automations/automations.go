@@ -601,6 +601,9 @@ func AdvanceSequences(ctx context.Context) error {
 	}
 
 	for _, workspaceID := range workspaces {
+		if err := stopInterrupted(ctx, workspaceID); err != nil {
+			return err
+		}
 		due, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) ([]models.SequenceEnrollment, error) {
 			return model.Query[models.SequenceEnrollment]().
 				WhereEq("workspace_id", workspaceID).
@@ -772,6 +775,30 @@ func Awaiting(ctx context.Context, workspaceID, enrollmentID uuid.UUID, position
 	}
 
 	return nil
+}
+
+const interruptedAfter = time.Hour
+
+// A held step may already have gone out, so an interrupted one is stopped for a person to check, never run again.
+func stopInterrupted(ctx context.Context, workspaceID uuid.UUID) error {
+	return tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
+		now := date.Now(ctx)
+		_, err := db.Exec(ctx, `UPDATE sequence_enrollments e SET status = 'stopped', stopped_reason = ?, updated_at = ?
+            WHERE e.workspace_id = ? AND e.status = 'active' AND e.next_run_at IS NULL AND e.updated_at < ?
+              AND NOT EXISTS (SELECT 1 FROM agent_actions a WHERE a.workspace_id = e.workspace_id AND a.enrollment_id = e.id AND a.status = ?)`,
+			"A step was interrupted. Check whether its message went out before enrolling them again.", now, workspaceID, now.Add(-interruptedAfter), models.ActionProposed)
+		return err
+	})
+}
+
+func Dismissed(ctx context.Context, workspaceID, enrollmentID uuid.UUID, position int32) error {
+	return tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
+		_, err := model.Query[models.SequenceEnrollment]().
+			WhereEq("workspace_id", workspaceID).WhereEq("id", enrollmentID).
+			WhereEq("status", "active").WhereEq("step_position", position).WhereNull("next_run_at").
+			Update(ctx, db.Values{"status": "stopped", "stopped_reason": fmt.Sprintf("The message drafted for step %d was dismissed.", position+1)})
+		return err
+	})
 }
 
 func Delivered(ctx context.Context, workspaceID, enrollmentID uuid.UUID, position int32, failure string) error {

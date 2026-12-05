@@ -494,6 +494,7 @@ func createEngagementTables(ctx context.Context) error {
         model varchar(64) NOT NULL,
         input_tokens integer NOT NULL,
         output_tokens integer NOT NULL,
+        cost_usd numeric(24, 12),
         created_at timestamptz NOT NULL,
         CONSTRAINT ai_usage_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id)
     )`,
@@ -671,6 +672,7 @@ func createEngagementTables(ctx context.Context) error {
         model varchar(64) NOT NULL,
         input_tokens integer NOT NULL,
         output_tokens integer NOT NULL,
+        cost_usd numeric(24, 12) NOT NULL,
         expires_at timestamptz NOT NULL,
         created_at timestamptz NOT NULL,
         CONSTRAINT ai_reservations_workspace_id_id_unique UNIQUE (workspace_id, id),
