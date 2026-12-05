@@ -51,11 +51,11 @@ const navigation = [
     {
         group: null,
         items: [
-            { label: 'Dashboard', path: '', icon: LayoutDashboard },
+            { label: 'Home', path: '', icon: LayoutDashboard },
             { label: 'Inbox', path: '/inbox', icon: Inbox },
             { label: 'Notifications', path: '/notifications', icon: Bell },
             { label: 'Suggestions', path: '/suggestions', icon: Lightbulb },
-            { label: 'Tasks', path: '/activities', icon: ListChecks },
+            { label: 'Tasks', path: '/tasks', icon: ListChecks },
         ],
     },
     {
@@ -87,7 +87,7 @@ const navigation = [
         group: 'Admin',
         items: [
             { label: 'Automations', path: '/automations', icon: Zap },
-            { label: 'Settings', path: '/settings', icon: Settings },
+            { label: 'Settings', path: '/settings/workspace', icon: Settings },
         ],
     },
 ];
@@ -99,7 +99,7 @@ function useNavigation() {
     const records = {
         group: 'Records',
         partners: false,
-        items: kinds.map((kind) => ({ label: kind.plural, path: `/objects?type=${kind.key}`, icon: Boxes })),
+        items: kinds.map((kind) => ({ label: kind.plural, path: `/records?type=${kind.key}`, icon: Boxes })),
     };
     const at = navigation.findIndex((section) => section.group === 'Customers') + 1;
 
@@ -122,9 +122,9 @@ export function useOpenOnNew(open: () => void) {
 
 const quickAdds = [
     { key: 'd', label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
-    { key: 'p', label: 'Person', href: '/contacts?new=1', icon: Users },
+    { key: 'p', label: 'Contact', href: '/contacts?new=1', icon: Users },
     { key: 'o', label: 'Company', href: '/companies?new=1', icon: Building2 },
-    { key: 't', label: 'Task', href: '/activities', icon: ListChecks },
+    { key: 't', label: 'Task', href: '/tasks', icon: ListChecks },
 ];
 
 function typing(target: EventTarget | null): boolean {
@@ -216,7 +216,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     const isActive = (path: string) => {
         if (path.includes('?')) return url === path || url.startsWith(`${path}&`);
         if (path === '') return current === '/' || current === '';
-        if (path === '/settings') return current.startsWith('/settings');
+        if (path === '/settings/workspace') return current.startsWith('/settings');
         return current === path || current.startsWith(`${path}/`);
     };
 
@@ -384,9 +384,9 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
 
 const quickCreates = [
     { label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
-    { label: 'Person', href: '/contacts?new=1', icon: Users },
+    { label: 'Contact', href: '/contacts?new=1', icon: Users },
     { label: 'Company', href: '/companies?new=1', icon: Building2 },
-    { label: 'Task', href: '/activities?view=table', icon: ListChecks },
+    { label: 'Task', href: '/tasks?view=table', icon: ListChecks },
 ];
 
 function BottomSheet({
@@ -552,7 +552,7 @@ function MobileNav({
         { label: 'Home', href: '/', icon: House, active: on('') },
         { label: 'Deals', href: '/deals', icon: KanbanSquare, active: on('/deals') },
         null,
-        { label: 'Tasks', href: '/activities', icon: ListChecks, active: on('/activities') },
+        { label: 'Tasks', href: '/tasks', icon: ListChecks, active: on('/tasks') },
     ];
     const menuActive = !tabs.some((tab) => tab?.active) || open === 'menu';
     const tab =
@@ -1019,7 +1019,7 @@ function AccountMenu({ placement, compact }: { placement: 'up' | 'down'; compact
                             <ArrowLeftRight className="size-4 text-muted-foreground" /> Your workspaces
                         </Link>
                         {user.platform_role && (
-                            <Link href="/platform" className={item} role="menuitem">
+                            <Link href="/platform/workspaces" className={item} role="menuitem">
                                 <ShieldCheck className="size-4 text-muted-foreground" /> Platform
                             </Link>
                         )}
@@ -1365,7 +1365,7 @@ export function PlatformLayout({ children }: { children: ReactNode }) {
     const totals = props.totals as PlatformTotals | undefined;
     const current = url.split('?')[0] ?? '';
     const tabs = [
-        { label: 'Workspaces', href: '/platform' },
+        { label: 'Workspaces', href: '/platform/workspaces' },
         { label: 'People', href: '/platform/people' },
     ];
 
@@ -1489,17 +1489,17 @@ export function PortalGuestLayout({ children }: { children: ReactNode }) {
 
 export function SettingsTabs({ current }: { current: string }) {
     const tabs = [
-        { key: 'workspace', label: 'Workspace and team', href: '/settings' },
+        { key: 'workspace', label: 'Workspace', href: '/settings/workspace' },
         { key: 'pipelines', label: 'Pipelines', href: '/settings/pipelines' },
-        { key: 'fields', label: 'Fields and tags', href: '/settings/fields' },
-        { key: 'objects', label: 'Records', href: '/settings/objects' },
-        { key: 'access', label: 'Access and integrations', href: '/settings/access' },
+        { key: 'fields', label: 'Fields', href: '/settings/fields' },
+        { key: 'objects', label: 'Records', href: '/settings/records' },
+        { key: 'access', label: 'Access', href: '/settings/access' },
         { key: 'templates', label: 'Templates', href: '/settings/templates' },
         { key: 'forms', label: 'Forms', href: '/settings/forms' },
         { key: 'agents', label: 'Agents', href: '/settings/agents' },
         { key: 'knowledge', label: 'Knowledge', href: '/settings/knowledge' },
         { key: 'imports', label: 'Imports', href: '/settings/imports' },
-        { key: 'trash', label: 'Deleted', href: '/settings/trash' },
+        { key: 'trash', label: 'Deleted', href: '/settings/deleted' },
     ];
 
     return (

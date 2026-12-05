@@ -76,7 +76,7 @@ func Types(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("settings/Objects", inertia.Props{"types": views, "kinds": models.FieldKinds})
+	return inertia.Render("settings/Records", inertia.Props{"types": views, "kinds": models.FieldKinds})
 }
 
 var keyCleaner = regexp.MustCompile(`[^a-z0-9]+`)
@@ -242,7 +242,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("objects/Index", inertia.Props{
+	return inertia.Render("records/Index", inertia.Props{
 		"type": found.kind, "objects": found.objects, "filters": filters, "fields": found.fields, "lookups": found.lookups,
 	})
 }
@@ -279,7 +279,7 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("objects/Show", props)
+	return inertia.Render("records/Show", props)
 }
 
 type ObjectForm struct {
@@ -317,7 +317,7 @@ func Store(r *web.Request) *web.Response {
 
 	inertia.Flash(r, "toast", object.Name+" added.")
 
-	return web.Redirect(tenant.Path("/objects/" + object.ID.String()))
+	return web.Redirect(tenant.Path("/records/" + object.ID.String()))
 }
 
 func Create(ctx context.Context, tenant tenancy.Tenant, form ObjectForm) (models.Object, error) {
@@ -400,7 +400,7 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	lookups.Deleted(r, models.EntityObject, id, kind.Singular+" deleted.")
-	return web.Redirect(tenant.Path("/objects?type=" + kind.Key))
+	return web.Redirect(tenant.Path("/records?type=" + kind.Key))
 }
 
 func Remove(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.ObjectType, error) {

@@ -372,10 +372,10 @@ func TestBigDiscountsWaitForAManagersApproval(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	member := tests.MemberOf(t, client, workspace, models.RoleMember)
-	client.ActingAs(&owner).From("/settings").PutJSON("/settings", map[string]any{"name": "Acme", "timezone": "Africa/Nairobi", "quote_approval_percent": "150"}).
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/settings/workspace", map[string]any{"name": "Acme", "timezone": "Africa/Nairobi", "quote_approval_percent": "150"}).
 		AssertInvalid("quote_approval_percent")
-	client.ActingAs(&owner).From("/settings").PutJSON("/settings", map[string]any{"name": "Acme", "timezone": "Africa/Nairobi", "quote_approval_percent": "10"}).
-		AssertRedirect("/settings")
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/settings/workspace", map[string]any{"name": "Acme", "timezone": "Africa/Nairobi", "quote_approval_percent": "10"}).
+		AssertRedirect("/settings/workspace")
 
 	deal := tests.Deal(t, client, workspace, member, "Payroll", 10_000, nil)
 	quote := draftQuote(t, client, member, workspace, deal)

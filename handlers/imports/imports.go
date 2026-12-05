@@ -365,8 +365,8 @@ func importable(r *web.Request) (tenancy.Tenant, models.TransferKind, *web.Respo
 }
 
 func routeKind(r *web.Request) (models.TransferKind, *web.Response) {
-	kind := models.TransferKind(r.PathValue("kind"))
-	if !slices.Contains(models.TransferKinds, kind) {
+	kind, ok := models.TransferKindLabelled(r.PathValue("kind"))
+	if !ok {
 		return kind, web.Abort(http.StatusNotFound)
 	}
 
@@ -422,7 +422,7 @@ func listPath(tenant tenancy.Tenant, kind models.TransferKind) string {
 		models.TransferPartners:    "/partners",
 		models.TransferProducts:    "/products",
 		models.TransferDeals:       "/deals?view=list",
-		models.TransferActivities:  "/activities?whose=everyone",
+		models.TransferActivities:  "/tasks?whose=everyone",
 		models.TransferObjects:     "/settings/imports",
 		models.TransferCommissions: "/commissions",
 	}

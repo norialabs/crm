@@ -66,6 +66,16 @@ func (e Entity) Table() string {
 	return string(e) + "s"
 }
 
+func (e Entity) Path() string {
+	switch e {
+	case EntityObject:
+		return "records"
+	case EntityActivity:
+		return "tasks"
+	}
+	return e.Table()
+}
+
 type RecordLink struct {
 	DealID    *uuid.UUID `json:"deal_id"`
 	CompanyID *uuid.UUID `json:"company_id"`

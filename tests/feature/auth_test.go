@@ -834,7 +834,7 @@ func TestDeletingYourAccountRemovesYouFromEveryWorkspace(t *testing.T) {
 	if handed.OwnerID != owner.ID {
 		t.Errorf("their deal belongs to %s, want the owner", handed.OwnerID)
 	}
-	client.ActingAs(&owner).Get("/settings").AssertInertiaMatches(func(props *webtest.JSON) { props.Count("members", 1) })
+	client.ActingAs(&owner).Get("/settings/workspace").AssertInertiaMatches(func(props *webtest.JSON) { props.Count("members", 1) })
 
 	client.NewBrowser().Post("/login", url.Values{"email": {seller.Email}, "password": {"password"}}).AssertGuest()
 	code := sendCode(t, client, emails, seller.Email)

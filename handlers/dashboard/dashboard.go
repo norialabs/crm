@@ -362,7 +362,7 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("Dashboard", props)
+	return inertia.Render("Home", props)
 }
 
 // time.Date can land either side of a DST gap or fold at midnight, and a period starts at the day's first instant...

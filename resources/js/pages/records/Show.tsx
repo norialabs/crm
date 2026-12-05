@@ -30,7 +30,7 @@ export default function ObjectShow({
         <>
             <Head title={object.name} />
             <PageHeader
-                eyebrow={<Link href={`/objects?type=${type.key}`}>{type.plural}</Link>}
+                eyebrow={<Link href={`/records?type=${type.key}`}>{type.plural}</Link>}
                 title={object.name}
                 actions={
                     <>
@@ -41,7 +41,7 @@ export default function ObjectShow({
                             tone="ghost"
                             icon={<Trash2 />}
                             aria-label={`Delete ${object.name}`}
-                            onClick={() => router.delete(`/objects/${object.id}`)}
+                            onClick={() => router.delete(`/records/${object.id}`)}
                         />
                     </>
                 }
@@ -75,7 +75,7 @@ export default function ObjectShow({
                     <FilesPanel entity="object" id={object.id} attachments={extras.attachments} />
                 </aside>
                 <div className="min-w-0 space-y-4">
-                    <Panel title="Log activity">
+                    <Panel title="Log to timeline">
                         <Composer links={{ object_id: object.id }} members={lookups.members} />
                     </Panel>
                     <NextUp activities={activities} />

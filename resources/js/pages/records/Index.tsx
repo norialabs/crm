@@ -45,7 +45,7 @@ export default function ObjectIndex({
                     <>
                         <ImportButton kind="objects" />
                         {tenant.role !== 'member' && (
-                            <ButtonLink href="/settings/objects" icon={<Settings2 />}>
+                            <ButtonLink href="/settings/records" icon={<Settings2 />}>
                                 Fields
                             </ButtonLink>
                         )}
@@ -80,11 +80,11 @@ export default function ObjectIndex({
                                     <tr
                                         key={object.id}
                                         className="cursor-pointer hover:bg-accent/60"
-                                        onClick={() => router.visit(`/objects/${object.id}`)}
+                                        onClick={() => router.visit(`/records/${object.id}`)}
                                     >
                                         <Td>
                                             <Link
-                                                href={`/objects/${object.id}`}
+                                                href={`/records/${object.id}`}
                                                 className="font-medium hover:underline"
                                             >
                                                 {object.name}

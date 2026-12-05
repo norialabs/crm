@@ -298,7 +298,7 @@ func TestContactsAndDealsLinkToExistingRecordsByName(t *testing.T) {
 func TestTasksNeedADueDateAndGetAnAssignee(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	review := upload(t, client, owner, workspace, "activities", "t.csv", []byte("Type\nx\ny\n"))
+	review := upload(t, client, owner, workspace, "timeline", "t.csv", []byte("Type\nx\ny\n"))
 
 	client.ActingAs(&owner).
 		PostJSON(review+"/check", map[string]any{"rows": rows(cells{"kind": "Task", "subject": "Call back"})}).
@@ -526,7 +526,7 @@ func TestListsExportAsCSVExcelOrJSONWithTheirFilters(t *testing.T) {
 		t.Error("the Excel export is not a zip file")
 	}
 
-	for _, list := range []string{"contacts", "partners", "products", "activities", "commissions"} {
+	for _, list := range []string{"contacts", "partners", "products", "tasks", "commissions"} {
 		client.ActingAs(&owner).Get(tests.Path(workspace, "/"+list+"/export?format=csv")).AssertOK()
 	}
 }

@@ -1,7 +1,7 @@
 $kind: http-request
 name: Create a custom record
 method: POST
-url: '{{baseUrl}}/api/v1/objects'
+url: '{{baseUrl}}/api/v1/records'
 headers:
     Authorization: 'Bearer {{crmToken}}'
     Content-Type: 'application/json'

@@ -1,7 +1,7 @@
 $kind: http-request
 name: Edit note without losing its parent
 method: PATCH
-url: '{{baseUrl}}/api/v1/activities/{{activityId}}'
+url: '{{baseUrl}}/api/v1/timeline/{{activityId}}'
 headers:
     Authorization: 'Bearer {{crmToken}}'
     Content-Type: 'application/json'

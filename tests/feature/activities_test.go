@@ -20,7 +20,7 @@ func TestATaskNeedsADueDate(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 
 	client.ActingAs(&owner).
-		Post(tests.Path(workspace, "/activities"), url.Values{
+		Post(tests.Path(workspace, "/timeline"), url.Values{
 			"kind":    {"task"},
 			"subject": {"Send the proposal"},
 		}).
@@ -31,11 +31,11 @@ func TestDueTimesAreReadInTheWorkspaceTimezone(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	sold := tests.Deal(t, client, workspace, owner, "Payroll", 1_000, nil)
-	page := tests.Path(workspace, "/activities")
+	page := tests.Path(workspace, "/tasks")
 
 	client.ActingAs(&owner).
 		From(page).
-		Post(page, url.Values{
+		Post(tests.Path(workspace, "/timeline"), url.Values{
 			"kind":    {"task"},
 			"subject": {"Call the finance lead"},
 			"due_at":  {"2026-12-10T09:00"},
@@ -61,16 +61,16 @@ func TestDueTimesAreReadInTheWorkspaceTimezone(t *testing.T) {
 func TestLoggedCallsAreCompleteAndTasksCanBeTickedOff(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	page := tests.Path(workspace, "/activities")
+	page := tests.Path(workspace, "/tasks")
 
 	client.ActingAs(&owner).
 		From(page).
-		Post(page, url.Values{"kind": {"call"}, "subject": {"Intro call"}}).
+		Post(tests.Path(workspace, "/timeline"), url.Values{"kind": {"call"}, "subject": {"Intro call"}}).
 		AssertRedirectBackWithoutErrors()
 
 	client.ActingAs(&owner).
 		From(page).
-		Post(page, url.Values{
+		Post(tests.Path(workspace, "/timeline"), url.Values{
 			"kind":    {"task"},
 			"subject": {"Follow up"},
 			"due_at":  {"2020-01-01T09:00"},
@@ -90,19 +90,19 @@ func TestLoggedCallsAreCompleteAndTasksCanBeTickedOff(t *testing.T) {
 
 	client.ActingAs(&owner).
 		Get(page).
-		AssertInertia("activities/Index").
+		AssertInertia("tasks/Index").
 		AssertInertiaMatches(func(props *webtest.JSON) {
 			props.Count("agenda.overdue", 1)
 		})
 
 	client.ActingAs(&owner).
 		From(page).
-		Post(tests.Path(workspace, "/activities/"+task.ID.String()+"/completion"), nil).
+		Post(tests.Path(workspace, "/timeline/"+task.ID.String()+"/completion"), nil).
 		AssertRedirectBackWithoutErrors()
 
 	client.ActingAs(&owner).
 		Get(page).
-		AssertInertia("activities/Index").
+		AssertInertia("tasks/Index").
 		AssertInertiaMatches(func(props *webtest.JSON) {
 			props.Count("agenda.overdue", 0).Count("agenda.done", 1)
 		})
@@ -164,16 +164,16 @@ func TestTheWeekShowsEveryTaskDueInItWithoutACap(t *testing.T) {
 	plan("Sent the proposal", time.Date(2026, 12, 6, 23, 30, 0, 0, nairobi), true)
 	plan("Next week", time.Date(2026, 12, 7, 0, 30, 0, 0, nairobi), false)
 
-	client.ActingAs(&owner).Get("/activities?view=week").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&owner).Get("/tasks?view=week").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("calendar.start", "2026-11-30").Count("calendar.activities", 106)
 	})
-	client.ActingAs(&owner).Get("/activities?view=week&week=2026-12-09").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&owner).Get("/tasks?view=week&week=2026-12-09").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("calendar.start", "2026-12-07").Count("calendar.activities", 1)
 	})
-	client.ActingAs(&owner).Get("/activities").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&owner).Get("/tasks").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("calendar", nil)
 	})
-	client.ActingAs(&owner).Get("/activities?view=month").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&owner).Get("/tasks?view=month").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("calendar", nil)
 	})
 }
@@ -208,7 +208,7 @@ func TestTheTaskTableFiltersSortsAndPages(t *testing.T) {
 	plan("Signed contract", models.ActivityTask, yesterday, true, nil)
 
 	table := func(query string, check func(props *webtest.JSON)) {
-		client.ActingAs(&owner).Get("/activities?view=table&" + query).AssertOK().AssertInertiaMatches(check)
+		client.ActingAs(&owner).Get("/tasks?view=table&" + query).AssertOK().AssertInertiaMatches(check)
 	}
 	table("", func(props *webtest.JSON) {
 		props.Count("table.data", 3).Equals("table.data.0.subject", "Chase the invoice")
@@ -226,9 +226,9 @@ func TestTheTaskTableFiltersSortsAndPages(t *testing.T) {
 	})
 	table("per_page=10&sort=assignee&dir=desc", func(props *webtest.JSON) { props.Count("table.data", 3) })
 	for _, column := range []string{"subject", "kind", "due", "assignee", "done", "created"} {
-		client.ActingAs(&owner).Get("/activities?view=table&status=all&sort=" + column).AssertOK()
+		client.ActingAs(&owner).Get("/tasks?view=table&status=all&sort=" + column).AssertOK()
 	}
-	client.ActingAs(&owner).Get("/activities?q=invoice").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&owner).Get("/tasks?q=invoice").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("agenda.overdue", 1).Count("agenda.upcoming", 0).Equals("table", nil)
 	})
 }
@@ -246,10 +246,10 @@ func TestATaskCanBeRescheduledAndReassigned(t *testing.T) {
 		return task, model.Create(ctx, &task)
 	})
 
-	client.ActingAs(&owner).From("/activities").Put("/activities/"+task.ID.String(), url.Values{
+	client.ActingAs(&owner).From("/tasks").Put("/timeline/"+task.ID.String(), url.Values{
 		"kind": {"task"}, "subject": {"Chase the invoice again"}, "due_at": {"2027-01-04T09:00"},
 		"assignee_id": {colleague.ID.String()},
-	}).AssertRedirect("/activities")
+	}).AssertRedirect("/tasks")
 
 	moved := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
 		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("id", task.ID).First(ctx)
@@ -271,7 +271,7 @@ func TestACallIsLoggedWithItsOutcomeOrScheduledForLater(t *testing.T) {
 	deal := tests.Deal(t, client, workspace, owner, "Branch laptops", 50_000, nil)
 	log := func(values url.Values) *webtest.Response {
 		values.Set("deal_id", deal.ID.String())
-		return client.ActingAs(&owner).From("/deals/"+deal.ID.String()).Post("/activities", values)
+		return client.ActingAs(&owner).From("/deals/"+deal.ID.String()).Post("/timeline", values)
 	}
 	find := func(subject string) models.Activity {
 		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
@@ -297,7 +297,7 @@ func TestACallIsLoggedWithItsOutcomeOrScheduledForLater(t *testing.T) {
 	if later.CompletedAt != nil || later.CallOutcome != nil || later.DurationSeconds != nil || later.DueAt == nil {
 		t.Fatalf("scheduled call = %+v", later)
 	}
-	client.ActingAs(&owner).Get("/activities").AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&owner).Get("/tasks").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("agenda.upcoming", 1).Equals("agenda.upcoming.0.subject", "Call to close")
 	})
 

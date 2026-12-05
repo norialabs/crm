@@ -1,7 +1,7 @@
 $kind: http-request
 name: Log a note on a custom record
 method: POST
-url: '{{baseUrl}}/api/v1/activities'
+url: '{{baseUrl}}/api/v1/timeline'
 headers:
     Authorization: 'Bearer {{crmToken}}'
     Content-Type: 'application/json'

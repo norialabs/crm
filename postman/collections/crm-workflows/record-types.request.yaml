@@ -1,7 +1,7 @@
 $kind: http-request
 name: List custom record types
 method: GET
-url: '{{baseUrl}}/api/v1/object-types'
+url: '{{baseUrl}}/api/v1/record-types'
 headers:
     Authorization: 'Bearer {{crmToken}}'
 order: 2000

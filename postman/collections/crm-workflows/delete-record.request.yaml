@@ -1,7 +1,7 @@
 $kind: http-request
 name: Delete the fixture
 method: DELETE
-url: '{{baseUrl}}/api/v1/objects/{{objectId}}'
+url: '{{baseUrl}}/api/v1/records/{{objectId}}'
 headers:
     Authorization: 'Bearer {{crmToken}}'
 order: 6000

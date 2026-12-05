@@ -88,7 +88,7 @@ func TestActivityPatchPreservesExactCallDurationUnlessDurationIsSent(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := "/api/v1/activities/" + id.String()
+	path := "/api/v1/timeline/" + id.String()
 	api := client.WithToken(apiToken(t, client, workspace, owner, models.AbilityWrite))
 	api.PatchJSON(path, map[string]any{"subject": "Spoke with the lead"}).AssertOK().
 		AssertJSONPath("data.subject", "Spoke with the lead").AssertJSONPath("data.duration_seconds", float64(59))
@@ -205,8 +205,8 @@ func TestTheAPIEditsTasksSendsMessagesAndRestores(t *testing.T) {
 	contact := tests.Contact(t, client, workspace, "Achieng", new("achieng@client.co.ke"))
 	api := client.WithToken(apiToken(t, client, workspace, owner, models.AbilityWrite))
 
-	task := dataID(api.PostJSON("/api/v1/activities", map[string]any{"kind": "task", "subject": "Call", "due_at": "2026-12-10T09:00"}).AssertCreated())
-	api.PatchJSON("/api/v1/activities/"+task, map[string]any{"subject": "Call the finance lead"}).AssertOK().
+	task := dataID(api.PostJSON("/api/v1/timeline", map[string]any{"kind": "task", "subject": "Call", "due_at": "2026-12-10T09:00"}).AssertCreated())
+	api.PatchJSON("/api/v1/timeline/"+task, map[string]any{"subject": "Call the finance lead"}).AssertOK().
 		AssertJSONPath("data.subject", "Call the finance lead").
 		AssertJSONPath("data.due_at", "2026-12-10T09:00:00+03:00")
 

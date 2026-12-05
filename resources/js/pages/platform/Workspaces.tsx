@@ -54,7 +54,7 @@ export default function PlatformWorkspaces({ workspaces, totals }: Props) {
 
     return (
         <>
-            <Head title="Platform" />
+            <Head title="Platform workspaces" />
             <Panel title="Workspaces" note={`${totals.workspaces} in total`} flush>
                 {workspaces.length === 0 ? (
                     <Empty title="No workspaces yet" />

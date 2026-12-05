@@ -345,7 +345,7 @@ export function Composer({
                     call_outcome: data.kind === 'call' ? data.call_outcome : null,
                     call_minutes: data.kind === 'call' && data.call_minutes !== '' ? Number(data.call_minutes) : null,
                 }));
-                form.post('/activities', {
+                form.post('/timeline', {
                     preserveScroll: true,
                     onSuccess: () => {
                         form.reset(
@@ -699,7 +699,7 @@ export function CompleteToggle({ activity }: { activity: Activity }) {
     const linked =
         activity.deal_id || activity.contact_id || activity.company_id || activity.partner_id || activity.object_id;
     const complete = () => {
-        const url = `/activities/${activity.id}/completion`;
+        const url = `/timeline/${activity.id}/completion`;
         if (done) {
             router.delete(url, { preserveScroll: true });
             return;
@@ -829,7 +829,7 @@ function reschedule(activity: Activity, timezone: string, offsetDays: number) {
     const time = localInput(activity.due_at, timezone).slice(11) || '09:00';
     const { call_minutes: _callMinutes, ...payload } = payloadOf(activity, timezone);
     router.put(
-        `/activities/${activity.id}`,
+        `/timeline/${activity.id}`,
         {
             ...payload,
             due_at: `${dayIn(timezone, offsetDays)}T${time}`,
@@ -843,7 +843,7 @@ function recordOf(activity: Activity, partners: boolean): { label: string; href:
     if (activity.deal) return { label: 'Open deal', href: `/deals/${activity.deal.id}` };
     if (activity.company) return { label: 'Open company', href: `/companies/${activity.company.id}` };
     if (activity.contact) return { label: 'Open contact', href: `/contacts/${activity.contact.id}` };
-    if (activity.object_id) return { label: 'Open record', href: `/objects/${activity.object_id}` };
+    if (activity.object_id) return { label: 'Open record', href: `/records/${activity.object_id}` };
     if (activity.partner && partners) return { label: 'Open partner', href: `/partners/${activity.partner.id}` };
     return null;
 }
@@ -863,7 +863,7 @@ export function activityActions(activity: Activity, timezone: string, partners =
     const movable = scheduled && !done && activity.kind !== 'meeting';
     const record = recordOf(activity, partners);
     const target = phoneTarget(activity);
-    const completion = `/activities/${activity.id}/completion`;
+    const completion = `/timeline/${activity.id}/completion`;
 
     return [
         { label: 'Edit', icon: Pencil, onSelect: () => editActivity(activity) },
@@ -902,7 +902,7 @@ export function activityActions(activity: Activity, timezone: string, partners =
             label: 'Delete',
             icon: Trash2,
             destructive: true,
-            onSelect: () => router.delete(`/activities/${activity.id}`, { preserveScroll: true }),
+            onSelect: () => router.delete(`/timeline/${activity.id}`, { preserveScroll: true }),
             confirm: {
                 title: `Delete "${activity.subject}"?`,
                 description: 'It moves to Settings, Deleted, where you can restore it.',
@@ -936,7 +936,7 @@ function ActivityEditor({ activity, members, onDone }: { activity: Activity; mem
                         ? { call_minutes: call_minutes === '' ? null : Number(call_minutes) }
                         : {}),
                 }));
-                form.put(`/activities/${activity.id}`, { preserveScroll: true, onSuccess: onDone });
+                form.put(`/timeline/${activity.id}`, { preserveScroll: true, onSuccess: onDone });
             }}
         >
             <div className="grid grid-cols-5 gap-1">

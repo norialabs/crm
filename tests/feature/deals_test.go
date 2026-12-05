@@ -626,11 +626,11 @@ func TestDealsInOtherCurrenciesTotalInTheWorkspaceCurrency(t *testing.T) {
 	}
 
 	client.ActingAs(&owner).From(deals).PostJSON(deals, map[string]any{"title": "Too soon", "pipeline_stage_id": stage.ID, "value": "10", "currency": "USD"}).AssertInvalid("currency")
-	client.ActingAs(&member).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "129.5"}).AssertForbidden()
-	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "KES", "rate": "1"}).AssertInvalid("currency")
-	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "0"}).AssertInvalid("rate")
-	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "129.5"}).AssertRedirect("/settings")
-	client.ActingAs(&owner).Get("/settings").AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&member).From("/settings/workspace").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "129.5"}).AssertForbidden()
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/exchange-rates", map[string]any{"currency": "KES", "rate": "1"}).AssertInvalid("currency")
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "0"}).AssertInvalid("rate")
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "129.5"}).AssertRedirect("/settings/workspace")
+	client.ActingAs(&owner).Get("/settings/workspace").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("rates.0.currency", "USD").Equals("rates.0.rate", "129.5")
 	})
 
@@ -643,7 +643,7 @@ func TestDealsInOtherCurrenciesTotalInTheWorkspaceCurrency(t *testing.T) {
 	wonPage := tests.Path(workspace, "/deals/"+won.ID.String())
 	client.ActingAs(&owner).From(wonPage).PostJSON(wonPage+"/outcome", map[string]any{"outcome": "won"}).AssertRedirect(wonPage)
 
-	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "130"}).AssertRedirect("/settings")
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "130"}).AssertRedirect("/settings/workspace")
 	reload := func(deal models.Deal) models.Deal {
 		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
 			return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).WhereEq("id", deal.ID).First(ctx)
@@ -671,7 +671,7 @@ func TestDealsInOtherCurrenciesTotalInTheWorkspaceCurrency(t *testing.T) {
 	}
 	client.ActingAs(&owner).From(openPage).PutJSON(openPage, map[string]any{"title": "Open in dollars", "owner_id": owner.ID, "currency": "KES"}).AssertInvalid("currency")
 
-	client.ActingAs(&owner).From("/settings").Delete("/exchange-rates/USD").AssertInvalid("currency")
+	client.ActingAs(&owner).From("/settings/workspace").Delete("/exchange-rates/USD").AssertInvalid("currency")
 }
 
 func TestOneFieldOfADealChangesInPlace(t *testing.T) {

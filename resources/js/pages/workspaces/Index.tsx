@@ -31,7 +31,7 @@ export default function Workspaces({ workspaces }: Props) {
                         Each workspace keeps its own pipeline, partners and team.
                     </p>
                     {auth.user?.platform_role && (
-                        <ButtonLink href="/platform" size="sm" icon={<ShieldCheck />}>
+                        <ButtonLink href="/platform/workspaces" size="sm" icon={<ShieldCheck />}>
                             Platform
                         </ButtonLink>
                     )}

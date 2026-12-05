@@ -11,9 +11,19 @@ export const kindLabels: Record<TransferKind | 'commissions', string> = {
     partners: 'partners',
     products: 'products',
     deals: 'deals',
-    activities: 'tasks and activities',
-    objects: 'custom records',
+    activities: 'timeline entries',
+    objects: 'records',
     commissions: 'commissions',
+};
+
+export const kindPaths: Record<TransferKind, string> = {
+    companies: 'companies',
+    contacts: 'contacts',
+    partners: 'partners',
+    products: 'products',
+    deals: 'deals',
+    activities: 'timeline',
+    objects: 'records',
 };
 
 export const formats = [
@@ -24,7 +34,7 @@ export const formats = [
 
 export function ImportButton({ kind }: { kind: TransferKind }) {
     return (
-        <ButtonLink href={`/import/${kind}`} icon={<Upload />} className="max-sm:hidden">
+        <ButtonLink href={`/import/${kindPaths[kind]}`} icon={<Upload />} className="max-sm:hidden">
             Import
         </ButtonLink>
     );

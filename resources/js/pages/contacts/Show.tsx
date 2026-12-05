@@ -90,7 +90,7 @@ export default function ContactShow({
                                     onSelect: () => router.delete(`/contacts/${contact.id}`),
                                     confirm: {
                                         title: `Delete ${fullName(contact)}?`,
-                                        description: 'They moves to Settings, Deleted, where you can restore them.',
+                                        description: 'They move to Settings, Deleted, where you can restore them.',
                                         confirmLabel: 'Delete',
                                     },
                                 },

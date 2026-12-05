@@ -1,7 +1,7 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import { ArrowLeft, FileUp, LoaderCircle } from 'lucide-react';
 import { type DragEvent, useState } from 'react';
-import { formats, kindLabels, type TransferKind } from '@/components/transfer';
+import { formats, kindLabels, kindPaths, type TransferKind } from '@/components/transfer';
 import { Badge, cx, PageHeader, Panel } from '@/components/ui';
 import { count } from '@/lib/format';
 
@@ -29,7 +29,7 @@ export default function NewImport({ kind, fields, matches_on, max_rows, back }: 
     const send = (file: File | undefined) => {
         if (!file) return;
         form.transform(() => ({ file }));
-        form.post(`/import/${kind}`, { forceFormData: true });
+        form.post(`/import/${kindPaths[kind]}`, { forceFormData: true });
     };
 
     const drop = (event: DragEvent<HTMLLabelElement>) => {
@@ -116,7 +116,7 @@ export default function NewImport({ kind, fields, matches_on, max_rows, back }: 
                                 .map(({ value, label: name, icon: Icon }) => (
                                     <a
                                         key={value}
-                                        href={`/import/${kind}/template?format=${value}`}
+                                        href={`/import/${kindPaths[kind]}/template?format=${value}`}
                                         className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-card px-2.5 text-xs font-medium hover:bg-accent [&_svg]:size-3.5"
                                     >
                                         <Icon />

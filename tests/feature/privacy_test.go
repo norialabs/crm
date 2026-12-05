@@ -73,7 +73,7 @@ func TestOutreachCanRequireRecordedConsent(t *testing.T) {
 	emails := mailtest.New(client)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	contact := phoneContact(t, client, workspace)
-	client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).Put(tests.Path(workspace, "/privacy"), url.Values{"outreach_needs_consent": {"1"}}).AssertRedirectBack()
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings/workspace")).Put(tests.Path(workspace, "/privacy"), url.Values{"outreach_needs_consent": {"1"}}).AssertRedirectBack()
 
 	client.ActingAs(&owner).From(tests.Path(workspace, "/automations")).PostJSON(tests.Path(workspace, "/sequences"), map[string]any{
 		"name": "Nurture", "active": true, "stop_on_reply": true,

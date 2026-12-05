@@ -27,7 +27,7 @@ export default function ObjectSettings({ types, kinds }: { types: TypeView[]; ki
                         className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-start"
                         onSubmit={(event) => {
                             event.preventDefault();
-                            create.post('/object-types', { preserveScroll: true, onSuccess: () => create.reset() });
+                            create.post('/record-types', { preserveScroll: true, onSuccess: () => create.reset() });
                         }}
                     >
                         <Field label="One of them is called" error={create.errors.singular}>
@@ -77,7 +77,7 @@ function TypeCard({ type, kinds }: { type: TypeView; kinds: FieldKind[] }) {
             note={`${type.records} ${type.records === 1 ? 'record' : 'records'}`}
             actions={
                 <>
-                    <Link href={`/objects?type=${type.key}`} className="text-xs text-primary hover:underline">
+                    <Link href={`/records?type=${type.key}`} className="text-xs text-primary hover:underline">
                         Open list
                     </Link>
                     <Button
@@ -92,7 +92,7 @@ function TypeCard({ type, kinds }: { type: TypeView; kinds: FieldKind[] }) {
                         tone="ghost"
                         icon={<Archive />}
                         aria-label={`Archive ${type.plural}`}
-                        onClick={() => router.delete(`/object-types/${type.id}`, { preserveScroll: true })}
+                        onClick={() => router.delete(`/record-types/${type.id}`, { preserveScroll: true })}
                     />
                 </>
             }
@@ -103,7 +103,7 @@ function TypeCard({ type, kinds }: { type: TypeView; kinds: FieldKind[] }) {
                         className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-start"
                         onSubmit={(event) => {
                             event.preventDefault();
-                            rename.put(`/object-types/${type.id}`, {
+                            rename.put(`/record-types/${type.id}`, {
                                 preserveScroll: true,
                                 onSuccess: () => setRenaming(false),
                             });

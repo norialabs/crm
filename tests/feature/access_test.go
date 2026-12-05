@@ -298,7 +298,7 @@ func TestARemovedMemberLeavesTheirTeams(t *testing.T) {
 		return model.Query[models.Membership]().WhereEq("workspace_id", workspace.ID).WhereEq("user_id", member.ID).First(ctx)
 	})
 
-	client.WithoutRedirects().ActingAs(&owner).From("/settings").Delete("/members/" + seat.ID.String()).AssertRedirectBack()
+	client.WithoutRedirects().ActingAs(&owner).From("/settings/workspace").Delete("/members/" + seat.ID.String()).AssertRedirectBack()
 
 	if got := teamMembers(t, client, workspace, "North"); len(got) != 1 || got[0] != mate.ID {
 		t.Errorf("after removing the member, North has %v", got)

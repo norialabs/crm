@@ -217,7 +217,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                                     {
                                                         label: 'View their tasks',
                                                         icon: ListChecks,
-                                                        href: `/activities?whose=everyone&assignee=${row.user_id}`,
+                                                        href: `/tasks?whose=everyone&assignee=${row.user_id}`,
                                                     },
                                                 ]}
                                             />

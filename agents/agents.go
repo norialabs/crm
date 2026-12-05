@@ -66,7 +66,7 @@ func View(action models.AgentAction) Action {
 		Undoable: action.Status == models.ActionApplied && undoable(action) && action.Applied != nil,
 	}
 	if action.Entity != nil && action.RecordID != nil && action.Status != models.ActionUndone && action.Entity.Attachable() {
-		path := "/" + action.Entity.Table() + "/" + action.RecordID.String()
+		path := "/" + action.Entity.Path() + "/" + action.RecordID.String()
 		view.Path = &path
 	}
 
@@ -321,7 +321,7 @@ func reload(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Ag
 
 func apply(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction, deciderID uuid.UUID) (models.AgentAction, error) {
 	switch action.Tool {
-	case "create_deal", "create_company", "create_contact", "log_activity", "create_task",
+	case "create_deal", "create_company", "create_contact", "log_to_timeline", "create_task",
 		"close_deal", "move_deal", "update_deal", "update_company", "update_contact":
 		return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.AgentAction, error) {
 			if action.RecordID != nil {
@@ -466,7 +466,7 @@ func undo(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction)
 		err = accounts.RemoveCompany(acting, tenant, id)
 	case "create_contact":
 		err = accounts.RemoveContact(acting, tenant, id)
-	case "log_activity", "create_task":
+	case "log_to_timeline", "create_task":
 		err = activities.Remove(acting, tenant, id)
 	case "close_deal":
 		_, err = deals.Reopen(acting, tenant, id)
@@ -518,7 +518,7 @@ func undoable(action models.AgentAction) bool {
 		return false
 	}
 	switch action.Tool {
-	case "create_deal", "create_company", "create_contact", "log_activity", "create_task", "close_deal":
+	case "create_deal", "create_company", "create_contact", "log_to_timeline", "create_task", "close_deal":
 		return true
 	case "move_deal", "update_deal", "update_company", "update_contact":
 		return action.Previous != nil
@@ -545,12 +545,12 @@ func before(ctx context.Context, tenant tenancy.Tenant, action models.AgentActio
 }
 
 var creates = map[string]models.Entity{
-	"create_deal":    models.EntityDeal,
-	"create_company": models.EntityCompany,
-	"create_contact": models.EntityContact,
-	"log_activity":   models.EntityActivity,
-	"create_task":    models.EntityActivity,
-	"create_record":  models.EntityObject,
+	"create_deal":     models.EntityDeal,
+	"create_company":  models.EntityCompany,
+	"create_contact":  models.EntityContact,
+	"log_to_timeline": models.EntityActivity,
+	"create_task":     models.EntityActivity,
+	"create_record":   models.EntityObject,
 }
 
 func created(tool string, result any) (*models.Entity, *uuid.UUID) {
@@ -1003,7 +1003,7 @@ func dayOf(ctx context.Context, tenant tenancy.Tenant, user models.User) (string
             SELECT CASE WHEN a.kind = 'meeting' THEN 'meeting' WHEN a.due_at < ? THEN 'overdue' ELSE 'today' END AS kind,
                 a.subject AS label, coalesce(d.title, o.name, c.first_name || coalesce(' ' || c.last_name, ''), '') AS detail, a.due_at AS at,
                 CASE WHEN a.deal_id IS NOT NULL THEN '/deals/' || a.deal_id WHEN a.company_id IS NOT NULL THEN '/companies/' || a.company_id
-                     WHEN a.contact_id IS NOT NULL THEN '/contacts/' || a.contact_id ELSE '/activities' END AS path
+                     WHEN a.contact_id IS NOT NULL THEN '/contacts/' || a.contact_id ELSE '/tasks' END AS path
             FROM activities a
             LEFT JOIN deals d ON d.workspace_id = a.workspace_id AND d.id = a.deal_id
             LEFT JOIN companies o ON o.workspace_id = a.workspace_id AND o.id = a.company_id
@@ -1163,12 +1163,12 @@ func Prepare(ctx context.Context, workspaceID, agentID, activityID uuid.UUID) er
 
 	entity, recordID := meetingRecord(found.activity)
 	about := "No record is linked to this meeting."
-	path := "/activities"
+	path := "/tasks"
 	if recordID != nil {
 		if about, err = ai.Brief(acting, tenant, entity, *recordID); err != nil {
 			return err
 		}
-		path = "/" + entity.Table() + "/" + recordID.String()
+		path = "/" + entity.Path() + "/" + recordID.String()
 	}
 	notes := ""
 	if found.activity.Body != nil {

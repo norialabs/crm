@@ -317,7 +317,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("activities/Index", inertia.Props{
+	return inertia.Render("tasks/Index", inertia.Props{
 		"agenda":   tasks,
 		"calendar": week,
 		"table":    table,

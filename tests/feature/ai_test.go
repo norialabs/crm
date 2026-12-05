@@ -144,7 +144,7 @@ func TestAIStaysOffUntilAManagerTurnsItOn(t *testing.T) {
 	}
 
 	client.ActingAs(&member).Put(tests.Path(workspace, "/ai"), url.Values{"enabled": {"1"}}).AssertForbidden()
-	client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).Put(tests.Path(workspace, "/ai"), url.Values{"enabled": {"1"}}).AssertRedirectBack()
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings/workspace")).Put(tests.Path(workspace, "/ai"), url.Values{"enabled": {"1"}}).AssertRedirectBack()
 
 	updated, _ := model.Find[models.Workspace](client.Context(), workspace.ID)
 	if !updated.AIEnabled {
@@ -340,7 +340,7 @@ func TestQuickWorkAndReasoningEachUseTheirOwnModel(t *testing.T) {
 	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
-	settings := tests.Path(workspace, "/settings")
+	settings := tests.Path(workspace, "/settings/workspace")
 	secret := reachSecret(t, client, workspace)
 
 	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]string{"quick_model": "openai/gpt-5-nano"}).AssertUnprocessable()
@@ -406,7 +406,7 @@ func TestTheCheapestOfferedModelLeadsAndAManagerCanPickAnother(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	member := tests.MemberOf(t, client, workspace, models.RoleMember)
 	enableAI(t, client, workspace)
-	settings := tests.Path(workspace, "/settings")
+	settings := tests.Path(workspace, "/settings/workspace")
 
 	client.ActingAs(&owner).Get(settings).AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("ai.models", 5).
@@ -515,7 +515,7 @@ func TestTheNightlyPassAssessesOnlyDealsThatChanged(t *testing.T) {
 	}
 
 	client.Travel(24 * time.Hour)
-	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+	client.ActingAs(&owner).From("/tasks").Post("/timeline", url.Values{
 		"kind": {"note"}, "subject": {"Called them"}, "deal_id": {busy.ID.String()},
 	}).AssertRedirectBackWithoutErrors()
 	fake.replies = []any{healthReply(fake, 70, "Moving again.")}
@@ -606,7 +606,7 @@ func TestAWorkspaceDecidesWhatTheAssistantDoesWithoutAsking(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
 	contact := tests.Contact(t, client, workspace, "Achieng", new("achieng@example.com"))
-	settings := tests.Path(workspace, "/settings")
+	settings := tests.Path(workspace, "/settings/workspace")
 
 	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"applies_changes": true}).AssertRedirect(settings)
 
@@ -773,7 +773,7 @@ func TestAnAgentStopsAtItsBudgetAndTheWorkspaceAtItsOwn(t *testing.T) {
 		t.Fatal("nothing may reach the provider once the budget is spent")
 	}
 
-	settings := tests.Path(workspace, "/settings")
+	settings := tests.Path(workspace, "/settings/workspace")
 	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "ten"}).AssertInvalid("budget")
 	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "0"}).AssertRedirectBack()
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Anything?"}).AssertInvalid("ai")
@@ -786,7 +786,7 @@ func TestTheBudgetIsCheckedBeforeEveryRoundAndFailsClosedWithoutPrices(t *testin
 	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
-	settings := tests.Path(workspace, "/settings")
+	settings := tests.Path(workspace, "/settings/workspace")
 	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "1"}).AssertRedirectBack()
 
 	expensive := fake.reply("", fake.call("call_1", "search_crm", map[string]any{"query": "fleet"}))
@@ -814,7 +814,7 @@ func TestTheBudgetIsCheckedBeforeEveryRoundAndFailsClosedWithoutPrices(t *testin
 	unpricedFake.unpriced = true
 	manager, closed := tests.OwnerWithWorkspace(t, unpriced, "Globex")
 	enableAI(t, unpriced, closed)
-	page := tests.Path(closed, "/settings")
+	page := tests.Path(closed, "/settings/workspace")
 	unpriced.ActingAs(&manager).From(page).PutJSON(tests.Path(closed, "/ai"), map[string]any{"budget": "100"}).AssertRedirectBack()
 	unpriced.ActingAs(&manager).PostJSON(tests.Path(closed, "/ask"), map[string]any{"question": "Anything?"}).AssertInvalid("ai")
 	if len(unpricedFake.requests) != 0 {
@@ -833,7 +833,7 @@ func TestUsageOfAModelNoLongerPricedDoesNotBlockTheBudget(t *testing.T) {
 		return db.Exec(ctx, `INSERT INTO ai_usage (workspace_id, user_id, feature, model, input_tokens, output_tokens, created_at)
             VALUES (?, ?, 'ask', 'retired/model', 50000, 5000, ?)`, workspace.ID, owner.ID, client.Now())
 	})
-	client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "100"}).AssertRedirectBack()
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings/workspace")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "100"}).AssertRedirectBack()
 
 	fake.replies = []any{fake.reply("All quiet.")}
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Anything?"}).AssertOK()
@@ -843,7 +843,7 @@ func TestCanceledAIRequestStillSettlesItsReservation(t *testing.T) {
 	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
-	client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "100"}).AssertRedirectBack()
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings/workspace")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "100"}).AssertRedirectBack()
 
 	ctx, cancel := context.WithCancel(client.Context())
 	defer cancel()
@@ -1329,7 +1329,7 @@ func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
 	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/agents/"+writer.ID.String()), map[string]any{
 		"kind": "followup", "name": "Follow-up writer", "cadence": "daily", "enabled": true, "applies_changes": true,
 	}).AssertRedirect(page)
-	client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"sends_messages": true}).AssertRedirectBack()
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings/workspace")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"sends_messages": true}).AssertRedirectBack()
 	chiku := sequenceContact(t, client, workspace, "Chiku", "+254711000303")
 	enrollIn(t, client, owner, workspace, sequence, chiku)
 	fake.replies = []any{fake.text(map[string]any{"subject": "Thanks, Chiku", "body": "Hi Chiku, which day suits you for the demo?"})}
@@ -1343,7 +1343,7 @@ func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
 		t.Errorf("an auto-sent step moves on: %s at %d", sent.Status, sent.StepPosition)
 	}
 
-	client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"sends_messages": false}).AssertRedirectBack()
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings/workspace")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"sends_messages": false}).AssertRedirectBack()
 	sequencePage := tests.Path(workspace, "/automations")
 	for _, changed := range []struct {
 		contact string
@@ -1448,7 +1448,7 @@ func TestAFollowUpThatFailsToSendStopsTheSequenceAtThatStep(t *testing.T) {
 	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/agents"), map[string]any{
 		"kind": "followup", "name": "Follow-up writer", "cadence": "daily", "enabled": true, "applies_changes": true,
 	}).AssertRedirect(page)
-	client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"sends_messages": true}).AssertRedirectBack()
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings/workspace")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"sends_messages": true}).AssertRedirectBack()
 	client.ActingAs(&owner).From(tests.Path(workspace, "/automations")).PostJSON(tests.Path(workspace, "/sequences"), map[string]any{
 		"name": "Demo follow-up", "active": true, "stop_on_reply": true,
 		"steps": []map[string]any{
@@ -1642,7 +1642,7 @@ func TestCaptureReadsNotesPeopleLogAndRecordPagesShowWhatWaits(t *testing.T) {
 		fake.reply("", fake.call("call_1", "update_deal", map[string]any{"deal_id": deal.ID.String(), "expected_close_on": "2027-01-31"})),
 		fake.reply("Proposed moving the close date."),
 	}
-	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/activities"), map[string]any{
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/timeline"), map[string]any{
 		"kind": "note", "subject": "Spoke to their CFO", "body": "They will sign at the end of January once the budget is approved.", "deal_id": deal.ID,
 	}).AssertRedirect(page)
 
@@ -2385,7 +2385,7 @@ func TestAnthropicAnswersWithTheWorkspacesOwnKeyAndReplaysEachTurn(t *testing.T)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
 	tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
-	page := tests.Path(workspace, "/settings")
+	page := tests.Path(workspace, "/settings/workspace")
 	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"provider": "anthropic"}).AssertRedirect(page)
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Biggest deal?"}).AssertInvalid("ai")
 	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"anthropic_key": "sk-ant-workspace", "budget": "1"}).AssertRedirect(page)
@@ -2427,7 +2427,7 @@ func TestOpenAIAnswersWithTheServerKeyThroughToolCalls(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
 	tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
-	page := tests.Path(workspace, "/settings")
+	page := tests.Path(workspace, "/settings/workspace")
 	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"provider": "openai", "model": "openai/gpt-6.1-terra", "budget": "1"}).
 		AssertRedirect(page)
 
@@ -2464,7 +2464,7 @@ func TestAWorkspaceCanBringItsOwnOpenRouterKey(t *testing.T) {
 	client, fake := withRouter(t, map[string]string{"OPENROUTER_API_KEY": ""})
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
-	page := tests.Path(workspace, "/settings")
+	page := tests.Path(workspace, "/settings/workspace")
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Hello?"}).AssertInvalid("ai")
 	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"openrouter_key": "sk-or-workspace"}).AssertRedirect(page)
 	fake.replies = []any{fake.reply("Hello from your own key.")}

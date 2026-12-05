@@ -91,8 +91,8 @@ export default function AccessSettings(props: Props) {
 
     return (
         <>
-            <Head title="Access and integrations" />
-            <PageHeader eyebrow="Settings" title="Access and integrations">
+            <Head title="Access" />
+            <PageHeader eyebrow="Settings" title="Access">
                 <SettingsTabs current="access" />
             </PageHeader>
             <div className="grid max-w-5xl gap-4 p-4 sm:p-6">

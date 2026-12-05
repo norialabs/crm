@@ -35,8 +35,8 @@ func TestOnlyPlatformOwnersCanOpenThePlatform(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	suspension := "/platform/workspaces/" + workspace.ID.String() + "/suspension"
 
-	client.Get("/platform").AssertRedirect("/login")
-	client.ActingAs(&owner).Get("/platform").AssertNotFound()
+	client.Get("/platform/workspaces").AssertRedirect("/login")
+	client.ActingAs(&owner).Get("/platform/workspaces").AssertNotFound()
 	client.ActingAs(&owner).Get("/platform/people").AssertNotFound()
 	client.ActingAs(&owner).PostJSON(suspension, nil).AssertNotFound()
 	client.ActingAs(&owner).PutJSON("/platform/people/"+owner.ID.String()+"/role", map[string]string{"role": "owner"}).AssertNotFound()
@@ -52,7 +52,7 @@ func TestThePlatformSeesEveryWorkspaceAndEveryPerson(t *testing.T) {
 	tests.MemberOf(t, client, acme, models.RoleMember)
 	tests.OwnerWithWorkspace(t, client, "Globex")
 
-	client.ActingAs(&operator).Get("/platform").AssertOK().AssertInertia("platform/Workspaces").
+	client.ActingAs(&operator).Get("/platform/workspaces").AssertOK().AssertInertia("platform/Workspaces").
 		AssertInertiaMatches(func(props *webtest.JSON) {
 			props.Count("workspaces", 3).
 				Equals("totals.workspaces", float64(3)).
@@ -111,7 +111,7 @@ func TestASuspendedWorkspaceLocksEveryoneOutUntilItIsRestored(t *testing.T) {
 	token := apiToken(t, client, acme, owner, models.AbilityRead)
 	suspension := "/platform/workspaces/" + acme.ID.String() + "/suspension"
 
-	client.ActingAs(&operator).From("/platform").Post(suspension, nil).AssertRedirect("/platform")
+	client.ActingAs(&operator).From("/platform/workspaces").Post(suspension, nil).AssertRedirect("/platform/workspaces")
 
 	client.ActingAs(&member).Get("/deals").AssertInertia("workspaces/Index").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("workspaces", 1).Equals("workspaces.0.suspended", true)
@@ -122,7 +122,7 @@ func TestASuspendedWorkspaceLocksEveryoneOutUntilItIsRestored(t *testing.T) {
 	client.ActingAs(&owner).Post("/workspaces/"+acme.ID.String()+"/switch", nil).AssertNotFound()
 	client.WithToken(token).GetJSON("/api/v1/me").AssertUnauthorized()
 
-	client.ActingAs(&operator).From("/platform").Delete(suspension).AssertRedirect("/platform")
+	client.ActingAs(&operator).From("/platform/workspaces").Delete(suspension).AssertRedirect("/platform/workspaces")
 
 	client.ActingAs(&member).Get("/deals").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("tenant.name", "Acme")
@@ -138,16 +138,16 @@ func TestThePlatformSchedulesADeletionAndCanKeepTheWorkspace(t *testing.T) {
 	owner, acme := tests.OwnerWithWorkspace(t, client, "Acme")
 	deletion := "/platform/workspaces/" + acme.ID.String() + "/deletion"
 
-	client.ActingAs(&operator).From("/platform").PostJSON(deletion, map[string]string{"confirm": "acme"}).AssertInvalid("confirm")
+	client.ActingAs(&operator).From("/platform/workspaces").PostJSON(deletion, map[string]string{"confirm": "acme"}).AssertInvalid("confirm")
 	client.AssertDatabaseHas("workspaces", db.Values{"id": acme.ID, "deletion_requested_at": nil})
 
-	client.ActingAs(&operator).From("/platform").PostJSON(deletion, map[string]string{"confirm": "Acme"}).AssertRedirect("/platform")
+	client.ActingAs(&operator).From("/platform/workspaces").PostJSON(deletion, map[string]string{"confirm": "Acme"}).AssertRedirect("/platform/workspaces")
 	emails.AssertQueued(func(m mails.WorkspaceClosingEmail, email mail.QueuedEmail) bool {
 		return email.HasTo(owner.Email) && m.Requester == operator.Name
 	})
 	client.AssertDatabaseMissing("workspaces", db.Values{"id": acme.ID, "deletion_requested_at": nil})
 
-	client.ActingAs(&operator).From("/platform").Delete(deletion).AssertRedirect("/platform")
+	client.ActingAs(&operator).From("/platform/workspaces").Delete(deletion).AssertRedirect("/platform/workspaces")
 	client.AssertDatabaseHas("workspaces", db.Values{"id": acme.ID, "deletion_requested_at": nil})
 }
 
@@ -166,13 +166,13 @@ func TestThePlatformMakesAMemberAnOwner(t *testing.T) {
 		})
 	}
 
-	client.ActingAs(&operator).From("/platform").
+	client.ActingAs(&operator).From("/platform/workspaces").
 		PostJSON(owners, map[string]string{"membership_id": seatOf(globex, stranger).ID.String()}).
 		AssertInvalid("membership_id")
 
-	client.ActingAs(&operator).From("/platform").
+	client.ActingAs(&operator).From("/platform/workspaces").
 		PostJSON(owners, map[string]string{"membership_id": seatOf(acme, member).ID.String()}).
-		AssertRedirect("/platform")
+		AssertRedirect("/platform/workspaces")
 	if seat := seatOf(acme, member); seat.Role != models.RoleOwner {
 		t.Errorf("the member is %s, want owner", seat.Role)
 	}
@@ -198,11 +198,11 @@ func TestPlatformOwnershipGoesOnlyToVerifiedPeopleAndIsNeverLeftEmpty(t *testing
 
 	client.ActingAs(&operator).From("/platform/people").PutJSON(role(colleague), map[string]string{"role": "owner"}).AssertRedirect("/platform/people")
 	colleague = findUser(t, client, colleague)
-	client.ActingAs(&colleague).Get("/platform").AssertOK()
+	client.ActingAs(&colleague).Get("/platform/workspaces").AssertOK()
 
 	client.ActingAs(&colleague).From("/platform/people").PutJSON(role(operator), map[string]any{"role": nil}).AssertRedirect("/platform/people")
 	operator = findUser(t, client, operator)
-	client.ActingAs(&operator).Get("/platform").AssertNotFound()
+	client.ActingAs(&operator).Get("/platform/workspaces").AssertNotFound()
 	client.AssertDatabaseHas("users", db.Values{"id": unverified.ID, "platform_role": nil})
 }
 
@@ -265,7 +265,7 @@ func TestSettingUpThePlatformOwnerLeavesThemReadyAndCanRunAgain(t *testing.T) {
 	client.ActingAs(&again).Get("/").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("tenant.name", "Noria Technologies").Equals("tenant.role", "owner").Equals("auth.user.platform_role", "owner")
 	})
-	client.ActingAs(&again).Get("/platform").AssertOK()
+	client.ActingAs(&again).Get("/platform/workspaces").AssertOK()
 
 	for _, broken := range []actions.PlatformOwnerSetup{
 		{Name: "Joseph Gitonga", Email: "joseph@noria.co.ke", Phone: "0729 448 449", Workspace: "Noria Technologies", Currency: "KES"},

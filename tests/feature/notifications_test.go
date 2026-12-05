@@ -604,11 +604,11 @@ func TestTheTelegramTestPostsToTheSavedChat(t *testing.T) {
 	member := tests.MemberOf(t, client, workspace, models.RoleMember)
 
 	client.ActingAs(&member).Post("/telegram-test", nil).AssertForbidden()
-	client.ActingAs(&owner).From("/settings").Post("/telegram-test", nil).AssertInvalid("telegram_chat")
+	client.ActingAs(&owner).From("/settings/workspace").Post("/telegram-test", nil).AssertInvalid("telegram_chat")
 	http.AssertNothingSent()
 
 	connectTelegram(t, client, workspace)
-	client.ActingAs(&owner).From("/settings").Post("/telegram-test", nil).AssertRedirectBack().AssertValid()
+	client.ActingAs(&owner).From("/settings/workspace").Post("/telegram-test", nil).AssertRedirectBack().AssertValid()
 	http.AssertSent(func(req *httpclienttest.Request) bool {
 		var body map[string]any
 		_ = json.Unmarshal(req.Body, &body)
@@ -616,7 +616,7 @@ func TestTheTelegramTestPostsToTheSavedChat(t *testing.T) {
 		return req.URL == "https://api.telegram.org/bot123:secret-token/sendMessage" && body["chat_id"] == "-1001234567890"
 	})
 
-	client.ActingAs(&owner).From("/settings").Post("/telegram-test", nil).AssertInvalid("telegram_chat")
+	client.ActingAs(&owner).From("/settings/workspace").Post("/telegram-test", nil).AssertInvalid("telegram_chat")
 }
 
 func TestEveryEmailPreviewRendersAndNoneInProduction(t *testing.T) {
@@ -660,20 +660,20 @@ func TestAHandedOverDealArrivesInTheAppAndOpensWhereItPoints(t *testing.T) {
 	if len(notices) != 1 || notices[0].Kind != "deal_assigned" || !strings.Contains(notices[0].Title, "Fleet tracking") {
 		t.Fatalf("notices = %+v", notices)
 	}
-	client.ActingAs(&member).Get("/activities").AssertProp("unread", float64(1))
+	client.ActingAs(&member).Get("/tasks").AssertProp("unread", float64(1))
 	client.ActingAs(&member).Get("/notifications").AssertInertia("notifications/Index").
 		AssertInertiaMatches(func(props *webtest.JSON) { props.Count("notifications", 1) })
 	client.ActingAs(&owner).Post("/notifications/"+notices[0].ID.String()+"/reading", nil).AssertNotFound()
 
 	client.WithoutRedirects().ActingAs(&member).Post("/notifications/"+notices[0].ID.String()+"/reading", nil).
 		AssertRedirectContains("/workspaces/" + workspace.ID.String() + "/open?to=%2Fdeals%2F")
-	client.ActingAs(&member).Get("/activities").AssertProp("unread", float64(0))
+	client.ActingAs(&member).Get("/tasks").AssertProp("unread", float64(0))
 	client.ActingAs(&member).GetJSON("/notifications/latest").AssertOK().AssertJSONCount("notifications", 1)
 	client.ActingAs(&owner).GetJSON("/notifications/latest").AssertOK().AssertJSONCount("notifications", 0)
 
 	client.ActingAs(&owner).From("/notifications").Delete("/notifications/" + notices[0].ID.String() + "/reading").AssertNotFound()
 	client.ActingAs(&member).From("/notifications").Delete("/notifications/" + notices[0].ID.String() + "/reading").AssertRedirectBack()
-	client.ActingAs(&member).Get("/activities").AssertProp("unread", float64(1))
+	client.ActingAs(&member).Get("/tasks").AssertProp("unread", float64(1))
 }
 
 func TestEachPersonChoosesHowTheyHearAboutEachKind(t *testing.T) {
@@ -733,7 +733,7 @@ func TestStalledDealsOverdueTasksAndDeclinedQuotesReachTheirPeople(t *testing.T)
 		return stage, model.Update(ctx, &stage, db.Values{"rot_days": int16(3)})
 	})
 	deal := tests.Deal(t, client, workspace, member, "Quiet deal", 5_000, nil)
-	client.ActingAs(&member).From("/activities").Post("/activities", url.Values{
+	client.ActingAs(&member).From("/tasks").Post("/timeline", url.Values{
 		"kind": {"task"}, "subject": {"Send the proposal"}, "due_at": {client.Now().Add(24 * time.Hour).Format("2006-01-02T15:04")},
 	}).AssertRedirectBackWithoutErrors()
 
@@ -783,7 +783,7 @@ func TestMentionsInANoteTellThePersonOnce(t *testing.T) {
 	deal := tests.Deal(t, client, workspace, owner, "Payroll", 1_000, nil)
 	note := url.Values{"kind": {"note"}, "subject": {"Pricing"}, "body": {"@achieng can you call them? @baraka too."}, "deal_id": {deal.ID.String()}}
 
-	client.ActingAs(&owner).From("/deals/"+deal.ID.String()).Post("/activities", note).AssertRedirectBackWithoutErrors()
+	client.ActingAs(&owner).From("/deals/"+deal.ID.String()).Post("/timeline", note).AssertRedirectBackWithoutErrors()
 	notices := inAppNotices(t, client, workspace, achieng)
 	if len(notices) != 1 || notices[0].Kind != "mention" || !strings.Contains(notices[0].Title, owner.Name) {
 		t.Fatalf("achieng got %+v", notices)
@@ -797,7 +797,7 @@ func TestMentionsInANoteTellThePersonOnce(t *testing.T) {
 		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("subject", "Pricing").First(ctx)
 	})
 	note.Set("body", "@achieng can you call them? Adding @baraka.otieno.")
-	client.ActingAs(&owner).From("/deals/"+deal.ID.String()).Put("/activities/"+activity.ID.String(), note).AssertRedirectBackWithoutErrors()
+	client.ActingAs(&owner).From("/deals/"+deal.ID.String()).Put("/timeline/"+activity.ID.String(), note).AssertRedirectBackWithoutErrors()
 	if got := inAppNotices(t, client, workspace, achieng); len(got) != 1 {
 		t.Errorf("editing the note told achieng again: %d notices", len(got))
 	}
@@ -847,20 +847,20 @@ func TestNotificationsFromEveryWorkspaceReachThePersonWhereverTheyAre(t *testing
 		return acme, tenancy.SwitchTo(ctx, owner.ID, acme.ID)
 	})
 
-	client.ActingAs(&owner).Get("/activities").AssertProp("tenant.name", "Acme").AssertProp("unread", float64(1))
+	client.ActingAs(&owner).Get("/tasks").AssertProp("tenant.name", "Acme").AssertProp("unread", float64(1))
 	client.ActingAs(&owner).Get("/notifications").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("notifications", 1).Equals("notifications.0.workspace", "Globex").Equals("workspaces", float64(2))
 	})
 	notice := inAppNotices(t, client, globex, owner)[0]
 	client.WithoutRedirects().ActingAs(&owner).Post("/notifications/"+notice.ID.String()+"/reading", nil).
 		AssertRedirectContains("/workspaces/" + globex.ID.String() + "/open")
-	client.ActingAs(&owner).Get("/activities").AssertProp("unread", float64(0))
+	client.ActingAs(&owner).Get("/tasks").AssertProp("unread", float64(0))
 
 	client.ActingAs(&boss).Post("/deals", url.Values{
 		"title": {"Globex trucks"}, "pipeline_stage_id": {stage.ID.String()}, "owner_id": {owner.ID.String()},
 	}).AssertRedirectContains("/deals/")
 	client.ActingAs(&owner).From("/notifications").Post("/notifications/reading", nil).AssertRedirectBack()
-	client.ActingAs(&owner).Get("/activities").AssertProp("unread", float64(0))
+	client.ActingAs(&owner).Get("/tasks").AssertProp("unread", float64(0))
 }
 
 func TestAMentionHandleDropsPunctuationFromTheName(t *testing.T) {
@@ -871,7 +871,7 @@ func TestAMentionHandleDropsPunctuationFromTheName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+	client.ActingAs(&owner).From("/tasks").Post("/timeline", url.Values{
 		"kind": {"note"}, "subject": {"Renewal"}, "body": {"Over to @brian.oneill for the renewal."},
 	}).AssertRedirectBackWithoutErrors()
 
@@ -923,7 +923,7 @@ func TestTopicsAreSavedFromALinkOrANumberAndKeptByOtherForms(t *testing.T) {
 			form[key] = value
 		}
 
-		return client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).Put(tests.Path(workspace, "/settings"), form)
+		return client.ActingAs(&owner).From(tests.Path(workspace, "/settings/workspace")).Put(tests.Path(workspace, "/settings/workspace"), form)
 	}
 	topics := func() []string {
 		saved, err := model.Find[models.Workspace](client.Context(), workspace.ID)
@@ -996,12 +996,12 @@ func TestTheTelegramTestPostsIntoGeneralAndEveryMappedTopic(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	routeTopics(t, client, connectTelegram(t, client, workspace), db.Values{"telegram_deals_topic": int32(4)})
 
-	client.ActingAs(&owner).From("/settings").Post("/telegram-test", nil).AssertRedirectBack().AssertValid()
+	client.ActingAs(&owner).From("/settings/workspace").Post("/telegram-test", nil).AssertRedirectBack().AssertValid()
 	if got := strings.Join(sentThreads(t, http), ","); got != "-1001234567890#<nil>,-1001234567890#4" {
 		t.Fatalf("test messages went to %s, want General then topic 4", got)
 	}
 
-	client.ActingAs(&owner).From("/settings").Post("/telegram-test", nil).AssertInvalid("telegram_deals_topic")
+	client.ActingAs(&owner).From("/settings/workspace").Post("/telegram-test", nil).AssertInvalid("telegram_deals_topic")
 }
 
 func TestCrashAlertsGoToTheOpsTopic(t *testing.T) {
@@ -1062,8 +1062,8 @@ func TestTextAlertsStayOffUntilTheWorkspaceAndThePersonTurnThemOn(t *testing.T) 
 		props.Equals("text_channels.sms", false).Equals("text_channels.whatsapp", false)
 	})
 
-	client.ActingAs(&member).From("/settings").PutJSON("/text-alerts", map[string]bool{"sms": true}).AssertForbidden()
-	client.ActingAs(&owner).From("/settings").PutJSON("/text-alerts", map[string]bool{"sms": true, "whatsapp": true}).AssertRedirect("/settings")
+	client.ActingAs(&member).From("/settings/workspace").PutJSON("/text-alerts", map[string]bool{"sms": true}).AssertForbidden()
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/text-alerts", map[string]bool{"sms": true, "whatsapp": true}).AssertRedirect("/settings/workspace")
 	client.AssertDatabaseHas("workspaces", db.Values{"id": workspace.ID, "sms_alerts": true, "whatsapp_alerts": true})
 
 	handOver(member, "Fleet tracking")
@@ -1089,7 +1089,7 @@ func TestTextAlertsStayOffUntilTheWorkspaceAndThePersonTurnThemOn(t *testing.T) 
 		props.Equals("text_channels.sms", false)
 	})
 
-	client.ActingAs(&owner).From("/settings").PutJSON("/text-alerts", map[string]bool{"sms": false}).AssertRedirect("/settings")
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/text-alerts", map[string]bool{"sms": false}).AssertRedirect("/settings/workspace")
 	client.AssertDatabaseHas("workspaces", db.Values{"id": workspace.ID, "sms_alerts": false, "whatsapp_alerts": true})
 }
 
@@ -1097,9 +1097,9 @@ func TestWhatsAppAlertsWaitForAnApprovedTemplate(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 
-	client.ActingAs(&owner).From("/settings").PutJSON("/text-alerts", map[string]bool{"whatsapp": true}).AssertInvalid("whatsapp")
+	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/text-alerts", map[string]bool{"whatsapp": true}).AssertInvalid("whatsapp")
 	client.AssertDatabaseHas("workspaces", db.Values{"id": workspace.ID, "whatsapp_alerts": false})
-	client.ActingAs(&owner).Get("/settings").AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&owner).Get("/settings/workspace").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("messaging.whatsapp_ready", false).Equals("workspace.sms_alerts", false)
 	})
 }

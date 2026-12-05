@@ -283,7 +283,7 @@ protected resource and authorization server metadata, lets clients register them
 the code flow with PKCE (S256) and resource checks. A consent screen lets the person pick the
 workspace and read-only or read-and-change access. Access tokens are API tokens that last an hour,
 with rotating refresh tokens that last 60 days. Each connection shows as a "connected app" under
-Settings, Access and integrations, where revoking it ends the refresh too. Unauthenticated MCP
+Settings, Access, where revoking it ends the refresh too. Unauthenticated MCP
 calls answer with `WWW-Authenticate` pointing at the metadata.
 Client-hosted metadata documents work alongside dynamic registration. Live Claude and ChatGPT
 connector validation remains to be done against the public deployment.

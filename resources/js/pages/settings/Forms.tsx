@@ -433,7 +433,7 @@ function FormEditor({ form, props, onDone }: { form: LeadForm | null; props: Pro
                 </Select>
             </Field>
             {editor.data.assignment === 'fixed' ? (
-                <Field label="Person" error={editor.errors.owner_id}>
+                <Field label="Owner" error={editor.errors.owner_id}>
                     <Select
                         value={editor.data.owner_id}
                         onChange={(event) => editor.setData('owner_id', event.target.value)}

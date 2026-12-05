@@ -138,8 +138,8 @@ export default function Agents({ agents, available, runs, members, cadences, eve
                             ? 'AI is off for this workspace, so no agent runs. Turn it on in '
                             : "AI has no key for this workspace's provider yet, so no agent runs. "}
                         {ai.configured && (
-                            <Link href="/settings" className="text-primary hover:underline">
-                                Workspace and team
+                            <Link href="/settings/workspace" className="text-primary hover:underline">
+                                Workspace
                             </Link>
                         )}
                     </p>
@@ -239,7 +239,7 @@ export default function Agents({ agents, available, runs, members, cadences, eve
                         The assistant {ai.applies_changes ? 'may make changes without asking' : 'asks before changes'}{' '}
                         and {ai.sends_messages ? 'may send without asking' : 'asks before sending anything'} in this
                         workspace. An agent can be stricter, never looser.{' '}
-                        <Link href="/settings" className="text-primary hover:underline">
+                        <Link href="/settings/workspace" className="text-primary hover:underline">
                             Change the switches
                         </Link>
                     </p>

@@ -80,8 +80,8 @@ export default function Dashboard(props: Props) {
 
     return (
         <>
-            <Head title="Dashboard" />
-            <PageHeader eyebrow={tenant.name} title="Dashboard" />
+            <Head title="Home" />
+            <PageHeader eyebrow={tenant.name} title="Home" />
             <div className="space-y-4 p-4 sm:p-6">
                 <ReadoutGrid columns={tenant.partners ? 6 : 5}>
                     <Readout
@@ -276,7 +276,7 @@ export default function Dashboard(props: Props) {
                         actions={
                             <Link
                                 className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
-                                href={'/activities'}
+                                href={'/tasks'}
                             >
                                 All tasks
                                 <ArrowRight />

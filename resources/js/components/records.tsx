@@ -390,7 +390,7 @@ type HistoryFilter = 'all' | 'activity' | 'message' | 'change';
 
 const historyFilters: Array<{ value: HistoryFilter; label: string }> = [
     { value: 'all', label: 'All' },
-    { value: 'activity', label: 'Activities' },
+    { value: 'activity', label: 'Logged' },
     { value: 'message', label: 'Messages' },
     { value: 'change', label: 'Changes' },
 ];
@@ -443,7 +443,7 @@ export function RecordHistory({
 
     return (
         <Panel
-            title="History"
+            title="Timeline"
             note={`${shown.length} ${shown.length === 1 ? 'entry' : 'entries'}`}
             actions={
                 <span className="flex gap-0.5">
@@ -497,7 +497,7 @@ export function DetailsPanel({ entity, id, fields }: { entity: Entity; id: strin
                 <p className="text-sm text-muted-foreground">
                     Track what matters to your business with{' '}
                     <Link
-                        href={entity === 'object' ? '/settings/objects' : '/settings/fields'}
+                        href={entity === 'object' ? '/settings/records' : '/settings/fields'}
                         className="text-primary hover:underline"
                     >
                         custom fields
@@ -1503,7 +1503,7 @@ function useCommands(): PaletteItem[] {
             hint: 'N T',
             icon: Plus,
             keywords: 'add create todo follow up',
-            run: go('/activities'),
+            run: go('/tasks'),
         },
         managing && {
             id: 'new-product',
@@ -1527,7 +1527,7 @@ function useCommands(): PaletteItem[] {
             label: 'Overdue tasks',
             icon: AlarmClock,
             keywords: 'late follow ups',
-            run: go('/activities?view=table&status=overdue'),
+            run: go('/tasks?view=table&status=overdue'),
         },
         {
             id: 'week',
@@ -1536,7 +1536,7 @@ function useCommands(): PaletteItem[] {
             detail: 'Tasks and meetings',
             icon: CalendarDays,
             keywords: 'calendar schedule',
-            run: go('/activities?view=week'),
+            run: go('/tasks?view=week'),
         },
         {
             id: 'unread',
@@ -1557,7 +1557,7 @@ function useCommands(): PaletteItem[] {
         {
             id: 'go-dashboard',
             group: 'Go to',
-            label: 'Dashboard',
+            label: 'Home',
             icon: LayoutDashboard,
             keywords: 'home',
             run: go('/'),
@@ -1575,13 +1575,13 @@ function useCommands(): PaletteItem[] {
             group: 'Go to',
             label: 'Tasks',
             icon: ListChecks,
-            keywords: 'activities agenda',
-            run: go('/activities'),
+            keywords: 'tasks agenda',
+            run: go('/tasks'),
         },
         {
             id: 'go-deals',
             group: 'Go to',
-            label: 'Deals board',
+            label: 'Deals',
             icon: KanbanSquare,
             keywords: 'pipeline kanban',
             run: go('/deals?view=board'),
@@ -1648,12 +1648,12 @@ function useCommands(): PaletteItem[] {
             label: 'Settings',
             icon: Settings,
             keywords: 'workspace team members',
-            run: go('/settings'),
+            run: go('/settings/workspace'),
         },
         {
             id: 'go-pipelines',
             group: 'Go to',
-            label: 'Pipelines and stages',
+            label: 'Pipelines',
             icon: Settings,
             keywords: 'settings stages',
             run: go('/settings/pipelines'),
@@ -1661,7 +1661,7 @@ function useCommands(): PaletteItem[] {
         {
             id: 'go-fields',
             group: 'Go to',
-            label: 'Fields and tags',
+            label: 'Fields',
             icon: Settings,
             keywords: 'settings custom',
             run: go('/settings/fields'),
@@ -1677,7 +1677,7 @@ function useCommands(): PaletteItem[] {
         {
             id: 'go-suggestions',
             group: 'Go to',
-            label: 'Suggestions waiting for you',
+            label: 'Suggestions',
             icon: Sparkles,
             keywords: 'ai assistant proposals confirm',
             run: go('/suggestions'),
@@ -1693,10 +1693,10 @@ function useCommands(): PaletteItem[] {
         {
             id: 'go-trash',
             group: 'Go to',
-            label: 'Deleted records',
+            label: 'Deleted',
             icon: Trash2,
             keywords: 'trash restore undo',
-            run: go('/settings/trash'),
+            run: go('/settings/deleted'),
         },
         {
             id: 'go-account',
@@ -2106,8 +2106,8 @@ export function ObjectForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (object) form.put(`/objects/${object.id}`, options);
-                else form.post('/objects', options);
+                if (object) form.put(`/records/${object.id}`, options);
+                else form.post('/records', options);
             }}
         >
             <Field label="Name" error={form.errors.name}>

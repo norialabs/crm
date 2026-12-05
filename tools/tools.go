@@ -209,7 +209,7 @@ var all = []Tool{
 			"record_id": text(""), "name": text(""), "notes": text(""), "company_id": text(""), "contact_id": text(""), "deal_id": text(""),
 			"fields": map[string]any{"type": "object", "description": "Custom field values keyed by field label", "additionalProperties": map[string]any{"type": "string"}},
 		})},
-	{Name: "log_activity", Title: "Log an activity", Effect: Change, Description: "Record a note, call, meeting or email on a deal, company, contact or partner.",
+	{Name: "log_to_timeline", Title: "Log to the timeline", Effect: Change, Description: "Record a note, call, meeting or email on the timeline of a deal, company, contact or partner.",
 		InputSchema: object([]string{"kind", "subject", "entity", "id"}, map[string]any{
 			"kind": choice("", "note", "call", "meeting", "email"), "subject": text(""), "body": text(""),
 			"entity": choice("", "deal", "company", "contact", "partner", "object"), "id": text("The record's id"),
@@ -287,7 +287,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 			return nil, errors.New("give an entity and the record's id")
 		}
 		brief, err := ai.Brief(ctx, tenant, input.Entity, id)
-		return map[string]string{"path": tenant.Path("/" + input.Entity.Table() + "/" + id.String()), "record": brief}, err
+		return map[string]string{"path": tenant.Path("/" + input.Entity.Path() + "/" + id.String()), "record": brief}, err
 	case "pipeline_summary":
 		return PipelineSummary(ctx, tenant)
 	case "forecast":
@@ -481,7 +481,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		err := tenant.Scope(ctx, func(ctx context.Context) error {
 			return actions.Merge(ctx, tenant.WorkspaceID, input.Entity, input.SurvivorID, input.DuplicateID)
 		})
-		return map[string]any{"id": input.SurvivorID, "merged": err == nil, "path": tenant.Path("/" + input.Entity.Table() + "/" + input.SurvivorID.String())}, err
+		return map[string]any{"id": input.SurvivorID, "merged": err == nil, "path": tenant.Path("/" + input.Entity.Path() + "/" + input.SurvivorID.String())}, err
 	case "enrich_company":
 		var input struct {
 			CompanyID uuid.UUID `json:"company_id"`
@@ -614,7 +614,7 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		return listRecords(ctx, tenant, input.Kind, input.Query)
 	case "create_record", "update_record":
 		return saveRecord(ctx, tenant, name == "create_record", arguments)
-	case "log_activity", "create_task":
+	case "log_to_timeline", "create_task":
 		var input struct {
 			Kind    models.ActivityKind `json:"kind"`
 			Subject string              `json:"subject"`
@@ -891,7 +891,7 @@ func listRecords(ctx context.Context, tenant tenancy.Tenant, kindName, query str
 		}
 		listed := make([]map[string]any, 0, len(rows))
 		for _, row := range rows {
-			listed = append(listed, map[string]any{"id": row.ID, "name": row.Name, "kind": kind.Singular, "path": tenant.Path("/objects/" + row.ID.String())})
+			listed = append(listed, map[string]any{"id": row.ID, "name": row.Name, "kind": kind.Singular, "path": tenant.Path("/records/" + row.ID.String())})
 		}
 		return listed, nil
 	})
@@ -976,7 +976,7 @@ func saveRecord(ctx context.Context, tenant tenancy.Tenant, creating bool, argum
 		return records.SaveValues(ctx, tenant, models.EntityObject, saved.ID, submitted)
 	})
 
-	return map[string]any{"id": saved.ID, "name": saved.Name, "path": tenant.Path("/objects/" + saved.ID.String())}, err
+	return map[string]any{"id": saved.ID, "name": saved.Name, "path": tenant.Path("/records/" + saved.ID.String())}, err
 }
 
 func overlay(current map[string]any, arguments json.RawMessage, key string, into any) error {

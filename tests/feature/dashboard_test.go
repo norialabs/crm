@@ -31,7 +31,7 @@ func TestTheDashboardAddsUpThePipeline(t *testing.T) {
 	client.ActingAs(&owner).
 		Get(tests.Path(workspace, "")).
 		AssertOK().
-		AssertInertia("Dashboard").
+		AssertInertia("Home").
 		AssertProp("pipeline.open_deals", 1).
 		AssertProp("pipeline.open_value_minor", 10_000).
 		AssertProp("pipeline.weighted_value_minor", 1_000).
@@ -55,7 +55,7 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 	quote := draftQuote(t, client, owner, workspace, sold)
 
 	screens := []struct{ rest, component string }{
-		{"", "Dashboard"},
+		{"", "Home"},
 		{"/deals", "deals/Index"},
 		{"/deals?view=list", "deals/Index"},
 		{"/deals/" + sold.ID.String(), "deals/Show"},
@@ -65,8 +65,8 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 		{"/partners/" + reseller.ID.String(), "partners/Show"},
 		{"/commissions", "commissions/Index"},
 		{"/products", "products/Index"},
-		{"/activities", "activities/Index"},
-		{"/settings", "settings/Workspace"},
+		{"/tasks", "tasks/Index"},
+		{"/settings/workspace", "settings/Workspace"},
 		{"/settings/pipelines", "settings/Pipelines"},
 		{"/settings/access", "settings/Access"},
 		{"/settings/fields", "settings/Fields"},
@@ -81,11 +81,11 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 		{"/duplicates", "records/Duplicates"},
 		{"/import/deals", "imports/New"},
 		{"/account", "account/Show"},
-		{"/settings/trash", "settings/Trash"},
+		{"/settings/deleted", "settings/Deleted"},
 		{"/notifications", "notifications/Index"},
 		{"/suggestions", "suggestions/Index"},
 		{"/settings/agents", "agents/Index"},
-		{"/settings/objects", "settings/Objects"},
+		{"/settings/records", "settings/Records"},
 		{"/reports", "reports/Index"},
 		{"/settings/forms", "settings/Forms"},
 		{"/settings/templates", "settings/Templates"},

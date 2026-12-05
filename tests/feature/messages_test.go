@@ -301,7 +301,7 @@ func TestTheReachSecretIsSetByManagersAndStoredEncrypted(t *testing.T) {
 	member := tests.MemberOf(t, client, workspace, models.RoleMember)
 
 	client.ActingAs(&member).Put("/messaging", url.Values{"reach_signing_secret": {"whsec_new"}}).AssertForbidden()
-	client.ActingAs(&owner).From("/settings").Put("/messaging", url.Values{"reach_signing_secret": {" whsec_new "}}).AssertRedirectBack()
+	client.ActingAs(&owner).From("/settings/workspace").Put("/messaging", url.Values{"reach_signing_secret": {" whsec_new "}}).AssertRedirectBack()
 
 	saved, _ := model.Find[models.Workspace](client.Context(), workspace.ID)
 	if saved.ReachSigningSecret == nil || saved.ReachSigningSecret.Value != "whsec_new" {
@@ -311,7 +311,7 @@ func TestTheReachSecretIsSetByManagersAndStoredEncrypted(t *testing.T) {
 	if err != nil || strings.Contains(raw, "whsec_new") {
 		t.Errorf("the stored secret is readable: %q, %v", raw, err)
 	}
-	client.ActingAs(&owner).Get("/settings").AssertInertiaMatches(func(props *webtest.JSON) {
+	client.ActingAs(&owner).Get("/settings/workspace").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("messaging.has_reach_secret", true).Missing("messaging.reach_signing_secret")
 	})
 }
@@ -433,14 +433,14 @@ func TestAMeetingLoggedInTheCRMLandsOnTheCalendarOnce(t *testing.T) {
 		})
 	}
 
-	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{"kind": {"task"}, "subject": {"Send deck"}, "due_at": {"2026-12-10T09:00"}}).
+	client.ActingAs(&owner).From("/tasks").Post("/timeline", url.Values{"kind": {"task"}, "subject": {"Send deck"}, "due_at": {"2026-12-10T09:00"}}).
 		AssertRedirectBackWithoutErrors()
 	http.AssertNothingSent()
-	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+	client.ActingAs(&owner).From("/tasks").Post("/timeline", url.Values{
 		"kind": {"meeting"}, "subject": {"Backwards"}, "due_at": {"2026-12-10T09:00"}, "ends_at": {"2026-12-10T08:00"},
 	}).AssertInvalid("ends_at")
 
-	client.ActingAs(&owner).From("/activities").Post("/activities", meeting).AssertRedirectBackWithoutErrors()
+	client.ActingAs(&owner).From("/tasks").Post("/timeline", meeting).AssertRedirectBackWithoutErrors()
 	sent("POST", func(body map[string]any, query string) bool {
 		start, _ := body["start"].(map[string]any)
 		end, _ := body["end"].(map[string]any)
@@ -456,7 +456,7 @@ func TestAMeetingLoggedInTheCRMLandsOnTheCalendarOnce(t *testing.T) {
 	}
 
 	meeting.Set("subject", "Pricing call, moved")
-	client.ActingAs(&owner).From("/activities").Put("/activities/"+activity.ID.String(), meeting).AssertRedirectBackWithoutErrors()
+	client.ActingAs(&owner).From("/tasks").Put("/timeline/"+activity.ID.String(), meeting).AssertRedirectBackWithoutErrors()
 	sent("PATCH", func(body map[string]any, query string) bool { return body["summary"] == "Pricing call, moved" })
 
 	if err := jobs.SyncConnection(client.Context(), connection); err != nil {
@@ -469,7 +469,7 @@ func TestAMeetingLoggedInTheCRMLandsOnTheCalendarOnce(t *testing.T) {
 		t.Errorf("after the next import there are %d meetings, ending %v", len(meetings), meetings)
 	}
 
-	client.ActingAs(&owner).From("/activities").Delete("/activities/" + activity.ID.String()).AssertRedirectBack()
+	client.ActingAs(&owner).From("/tasks").Delete("/timeline/" + activity.ID.String()).AssertRedirectBack()
 	sent("DELETE", func(body map[string]any, query string) bool { return query == "sendUpdates=all" })
 }
 
@@ -478,7 +478,7 @@ func TestAMeetingThatAlreadyHappenedIsLoggedAsDone(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	yesterday := client.Now().Add(-24 * time.Hour).In(time.FixedZone("EAT", 3*3600))
 
-	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+	client.ActingAs(&owner).From("/tasks").Post("/timeline", url.Values{
 		"kind": {"meeting"}, "subject": {"Met the buyer"}, "due_at": {yesterday.Format("2006-01-02T15:04")},
 		"ends_at": {yesterday.Add(time.Hour).Format("2006-01-02T15:04")},
 	}).AssertRedirectBackWithoutErrors()
@@ -497,7 +497,7 @@ func TestACalendarThatRefusesWritesAsksForAReconnect(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	connection := connectedMailbox(t, client, workspace, owner, "google")
 
-	client.ActingAs(&owner).From("/activities").Post("/activities", url.Values{
+	client.ActingAs(&owner).From("/tasks").Post("/timeline", url.Values{
 		"kind": {"meeting"}, "subject": {"Board review"}, "due_at": {"2026-12-10T09:00"},
 	}).AssertRedirectBackWithoutErrors()
 

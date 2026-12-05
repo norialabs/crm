@@ -425,7 +425,7 @@ func Sample(ctx context.Context, name string) mail.Mailable {
 			Title:     "Baraka Otieno mentioned you",
 			Body:      "@wanjiku can you join the pricing call on Thursday?",
 			Workspace: "Acme",
-			URL:       urls.To(ctx, "/activities"),
+			URL:       urls.To(ctx, "/tasks"),
 		}
 	case "workspace-closing":
 		return WorkspaceClosingEmail{
@@ -442,7 +442,7 @@ func Sample(ctx context.Context, name string) mail.Mailable {
 			MemberEmail: "baraka@noria.co.ke",
 			Role:        "admin",
 			Workspace:   "Noria Technologies",
-			URL:         url + "/settings",
+			URL:         url + "/settings/workspace",
 		}
 	case "deal-assigned":
 		return DealAssignedEmail{
@@ -505,7 +505,7 @@ func Sample(ctx context.Context, name string) mail.Mailable {
 				{Subject: "Call the finance lead", About: "NoriaPOS for 12 branches", Due: "2 Dec, 11:30", URL: dealURL},
 				{Subject: "Demo for the branch managers", About: "Umoja Sacco", Due: "2 Dec, 15:00", URL: dealURL},
 			},
-			URL: url + "/activities",
+			URL: url + "/tasks",
 		}
 	}
 

@@ -90,7 +90,7 @@ export function AssistantPanel({
         );
 
     const add = (suggestion: AISuggestion) => {
-        createTask('/activities', entity, id, suggestion, tenant.user_id);
+        createTask('/timeline', entity, id, suggestion, tenant.user_id);
         setCreated((current) => [...current, suggestion.subject]);
     };
 

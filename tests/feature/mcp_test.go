@@ -119,11 +119,11 @@ func TestMCPToolsReadAndWriteOnlyThisWorkspace(t *testing.T) {
 		t.Errorf("value = %d", deal.ValueMinor)
 	}
 
-	logged, failed := toolText(t, mcpCall(t, client, write, "tools/call", map[string]any{"name": "log_activity", "arguments": map[string]any{
+	logged, failed := toolText(t, mcpCall(t, client, write, "tools/call", map[string]any{"name": "log_to_timeline", "arguments": map[string]any{
 		"kind": "call", "subject": "Intro call", "entity": "deal", "id": deal.ID,
 	}}))
 	if failed {
-		t.Fatalf("log_activity = %s", logged)
+		t.Fatalf("log_to_timeline = %s", logged)
 	}
 
 	invalid, failed := toolText(t, mcpCall(t, client, write, "tools/call", map[string]any{"name": "create_contact", "arguments": map[string]any{"first_name": "", "surprise": 1}}))

@@ -179,7 +179,7 @@ const objects: Record<string, { label: string; measures: string[]; groups: strin
             owner: 'Owner',
         },
         activities: {
-            label: 'Activities and tasks',
+            label: 'Timeline entries',
             measures: ['count'],
             groups: ['none', 'owner', 'kind', 'month', 'week'],
             dates: ['created', 'due', 'completed'],
@@ -203,7 +203,7 @@ const words: Record<string, string> = {
     none: 'Nothing, one figure',
     stage: 'Stage',
     pipeline: 'Pipeline',
-    owner: 'Person',
+    owner: 'Owner',
     status: 'Status',
     month: 'Month',
     week: 'Week',

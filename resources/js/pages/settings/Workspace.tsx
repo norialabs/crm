@@ -155,7 +155,7 @@ export default function WorkspaceSettings({
 
     return (
         <>
-            <Head title="Settings" />
+            <Head title="Workspace" />
             <PageHeader eyebrow={tenant.name} title="Settings">
                 <SettingsTabs current="workspace" />
             </PageHeader>
@@ -165,7 +165,7 @@ export default function WorkspaceSettings({
                         className="grid gap-4 sm:grid-cols-[1fr_16rem_auto] sm:items-start"
                         onSubmit={(event) => {
                             event.preventDefault();
-                            general.put('/settings', { preserveScroll: true });
+                            general.put('/settings/workspace', { preserveScroll: true });
                         }}
                     >
                         <Field label="Name" error={general.errors.name}>
@@ -223,7 +223,7 @@ export default function WorkspaceSettings({
                         onSubmit={(event) => {
                             event.preventDefault();
                             general.transform((data) => ({ ...data, telegram_chat: data.telegram_chat || null }));
-                            general.put('/settings', { preserveScroll: true });
+                            general.put('/settings/workspace', { preserveScroll: true });
                         }}
                     >
                         <Field
@@ -921,7 +921,7 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
                         quote_terms: data.quote_terms || null,
                         quote_approval_percent: data.quote_approval_percent.trim() || null,
                     }));
-                    form.put('/settings', { preserveScroll: true });
+                    form.put('/settings/workspace', { preserveScroll: true });
                 }}
             >
                 <Field label="Tax %" error={form.errors.tax_percent}>
@@ -1094,7 +1094,7 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                     checked={ai.applies_changes}
                     disabled={!ai.configured}
                     label="Let the assistant make changes without asking"
-                    note="Creating and updating deals, contacts, companies and tasks, moving stages and logging activity. Each change is recorded in the record's history as made by the assistant, and can be undone."
+                    note="Creating and updating deals, contacts, companies and tasks, moving stages and logging to the timeline. Each change is recorded on the record's timeline as made by the assistant, and can be undone."
                 />
                 <Autonomy
                     field="sends_messages"
