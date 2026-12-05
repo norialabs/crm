@@ -316,9 +316,7 @@ function AnswerForm({
         >
             {decision === 'accept' ? (
                 <>
-                    <p className="text-sm text-muted-foreground">
-                        Type your name to accept on behalf of your organization.
-                    </p>
+                    <p className="text-sm text-muted-foreground">Type your name to accept on behalf of your company.</p>
                     <label className="flex flex-col gap-1.5">
                         <span className="text-sm font-medium">Full name</span>
                         <input
@@ -359,7 +357,7 @@ function AnswerForm({
                             checked={form.data.agree}
                             onChange={(event) => form.setData('agree', event.target.checked)}
                         />
-                        <span>I accept this quote and its terms on behalf of my organization.</span>
+                        <span>I accept this quote and its terms on behalf of my company.</span>
                     </label>
                     {form.errors.agree && <p className="text-xs text-destructive">{form.errors.agree}</p>}
                 </>

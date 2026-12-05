@@ -60,7 +60,7 @@ func StoreFit(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if entity != models.EntityContact && entity != models.EntityOrganization {
+	if entity != models.EntityContact && entity != models.EntityCompany {
 		return web.Abort(http.StatusNotFound)
 	}
 
@@ -204,7 +204,7 @@ func Notes(r *web.Request) *web.Response {
 		activity := models.Activity{
 			WorkspaceID: tenant.WorkspaceID, Kind: models.ActivityMeeting, Subject: "Meeting notes",
 			Body: &body, CompletedAt: &now, CreatorID: tenant.UserID,
-			DealID: link.DealID, OrganizationID: link.OrganizationID, ContactID: link.ContactID, PartnerID: link.PartnerID,
+			DealID: link.DealID, CompanyID: link.CompanyID, ContactID: link.ContactID, PartnerID: link.PartnerID,
 		}
 
 		return activity, model.Create(ctx, &activity)
@@ -265,7 +265,7 @@ func StoreRecording(r *web.Request) *web.Response {
 		activity := models.Activity{
 			WorkspaceID: tenant.WorkspaceID, Kind: models.ActivityCall, Subject: "Call recording",
 			Body: &body, CompletedAt: &now, CreatorID: tenant.UserID,
-			DealID: link.DealID, OrganizationID: link.OrganizationID, ContactID: link.ContactID, PartnerID: link.PartnerID,
+			DealID: link.DealID, CompanyID: link.CompanyID, ContactID: link.ContactID, PartnerID: link.PartnerID,
 		}
 		return model.Create(ctx, &activity)
 	})
@@ -467,7 +467,7 @@ func applyFields(ctx context.Context, tenant tenancy.Tenant, planned []ai.Planne
 		entity := models.Entity(plan.Entity)
 		kind := models.FieldKind(plan.Kind)
 		label := strings.TrimSpace(plan.Label)
-		usable := entity == models.EntityDeal || entity == models.EntityContact || entity == models.EntityOrganization
+		usable := entity == models.EntityDeal || entity == models.EntityContact || entity == models.EntityCompany
 		if !usable || !slices.Contains(models.FieldKinds, kind) || label == "" || len([]rune(label)) > 128 || made == 12 {
 			continue
 		}
@@ -625,12 +625,12 @@ func Enrich(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	id, err := lookups.RouteID(r, "organization")
+	id, err := lookups.RouteID(r, "company")
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	filled, err := EnrichOrganization(r, tenant, id)
+	filled, err := EnrichCompany(r, tenant, id)
 	if err != nil {
 		return web.Fail(Explain(err))
 	}
@@ -644,15 +644,15 @@ func Enrich(r *web.Request) *web.Response {
 	return web.Back()
 }
 
-func EnrichOrganization(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (int, error) {
-	organization, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Organization, error) {
-		return model.Query[models.Organization]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveOrganizations).First(ctx)
+func EnrichCompany(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (int, error) {
+	company, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Company, error) {
+		return model.Query[models.Company]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveCompanies).First(ctx)
 	})
 	if err != nil {
 		return 0, err
 	}
 
-	profile, err := ai.Enrich(ctx, tenant, organization)
+	profile, err := ai.Enrich(ctx, tenant, company)
 	if err != nil {
 		return 0, err
 	}
@@ -667,21 +667,21 @@ func EnrichOrganization(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID
 				filled++
 			}
 		}
-		fill("city", organization.City, profile.City, 128)
-		fill("phone", organization.Phone, strings.ReplaceAll(profile.Phone, " ", ""), 16)
-		fill("email", organization.Email, strings.ToLower(profile.Email), 256)
+		fill("city", company.City, profile.City, 128)
+		fill("phone", company.Phone, strings.ReplaceAll(profile.Phone, " ", ""), 16)
+		fill("email", company.Email, strings.ToLower(profile.Email), 256)
 		if len(profile.Country) == 2 {
-			fill("country", organization.Country, strings.ToUpper(profile.Country), 2)
+			fill("country", company.Country, strings.ToUpper(profile.Country), 2)
 		}
 		if profile.Description != "" {
 			about := "About: " + profile.Description
 			if profile.Size != "" {
 				about += " Size: " + profile.Size + "."
 			}
-			if organization.Notes == nil || !strings.Contains(*organization.Notes, "About: ") {
+			if company.Notes == nil || !strings.Contains(*company.Notes, "About: ") {
 				notes := about
-				if organization.Notes != nil && *organization.Notes != "" {
-					notes = about + "\n\n" + *organization.Notes
+				if company.Notes != nil && *company.Notes != "" {
+					notes = about + "\n\n" + *company.Notes
 				}
 				change["notes"] = notes
 				filled++
@@ -691,7 +691,7 @@ func EnrichOrganization(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID
 			return nil
 		}
 
-		return model.Update(ctx, &organization, change)
+		return model.Update(ctx, &company, change)
 	})
 
 	return filled, err
@@ -879,7 +879,7 @@ func Assist(ctx context.Context, automation models.Automation, action models.Aut
 		activity := models.Activity{
 			WorkspaceID: subject.WorkspaceID, Kind: models.ActivityNote, Subject: subjectLine, Body: &body,
 			CreatorID: automation.CreatorID, DealID: link.DealID, ContactID: link.ContactID,
-			OrganizationID: link.OrganizationID, PartnerID: link.PartnerID,
+			CompanyID: link.CompanyID, PartnerID: link.PartnerID,
 		}
 		if due != nil {
 			activity.Kind, activity.DueAt, activity.AssigneeID = models.ActivityTask, due, &actor

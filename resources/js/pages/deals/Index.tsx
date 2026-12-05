@@ -353,7 +353,7 @@ function Board({
                                                             onSelect: () =>
                                                                 scheduleTask({
                                                                     deal_id: deal.id,
-                                                                    organization_id: deal.organization_id,
+                                                                    company_id: deal.company_id,
                                                                     contact_id: deal.contact_id,
                                                                 }),
                                                         },
@@ -363,7 +363,7 @@ function Board({
                                             </span>
                                         </div>
                                         <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                                            {deal.organization?.name ?? deal.contact?.first_name ?? 'No organization'}
+                                            {deal.company?.name ?? deal.contact?.first_name ?? 'No company'}
                                         </p>
                                         <TagChips tags={tags[deal.id]} />
                                         {deal.health_score !== null &&
@@ -597,7 +597,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                         {deal.title}
                                     </Link>
                                     <span className="block text-xs text-muted-foreground">
-                                        {deal.organization?.name ?? 'No organization'}
+                                        {deal.company?.name ?? 'No company'}
                                         {tenant.partners && deal.partner && ` via ${deal.partner.name}`}
                                     </span>
                                     <TagChips tags={extras.row_tags[deal.id]} />

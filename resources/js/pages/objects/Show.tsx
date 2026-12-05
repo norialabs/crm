@@ -18,7 +18,7 @@ export default function ObjectShow({
     const [editing, setEditing] = useState(false);
     const type = object.type!;
     const links = [
-        object.organization && { label: object.organization.name, href: `/organizations/${object.organization.id}` },
+        object.company && { label: object.company.name, href: `/companies/${object.company.id}` },
         object.contact && { label: fullName(object.contact), href: `/contacts/${object.contact.id}` },
         object.deal && { label: object.deal.title, href: `/deals/${object.deal.id}` },
     ].filter(Boolean) as Array<{ label: string; href: string }>;

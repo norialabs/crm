@@ -189,16 +189,16 @@ func (j RunAction) Handle(ctx context.Context) error {
 }
 
 type Subject struct {
-	WorkspaceID    uuid.UUID
-	Entity         models.Entity
-	RecordID       uuid.UUID
-	Fields         map[string]string
-	DealID         *uuid.UUID
-	ContactID      *uuid.UUID
-	OrganizationID *uuid.UUID
-	PartnerID      *uuid.UUID
-	OwnerID        *uuid.UUID
-	Values         map[string]string
+	WorkspaceID uuid.UUID
+	Entity      models.Entity
+	RecordID    uuid.UUID
+	Fields      map[string]string
+	DealID      *uuid.UUID
+	ContactID   *uuid.UUID
+	CompanyID   *uuid.UUID
+	PartnerID   *uuid.UUID
+	OwnerID     *uuid.UUID
+	Values      map[string]string
 }
 
 func Resolve(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, id uuid.UUID) (Subject, error) {
@@ -224,18 +224,18 @@ func Resolve(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, i
 		switch entity {
 		case models.EntityDeal:
 			subject.DealID = &id
-			subject.ContactID, subject.OrganizationID, subject.PartnerID, subject.OwnerID = pick("contact_id"), pick("organization_id"), pick("partner_id"), pick("owner_id")
+			subject.ContactID, subject.CompanyID, subject.PartnerID, subject.OwnerID = pick("contact_id"), pick("company_id"), pick("partner_id"), pick("owner_id")
 		case models.EntityContact:
-			subject.ContactID, subject.OrganizationID, subject.PartnerID, subject.OwnerID = &id, pick("organization_id"), pick("partner_id"), pick("owner_id")
-		case models.EntityOrganization:
-			subject.OrganizationID, subject.OwnerID = &id, pick("owner_id")
+			subject.ContactID, subject.CompanyID, subject.PartnerID, subject.OwnerID = &id, pick("company_id"), pick("partner_id"), pick("owner_id")
+		case models.EntityCompany:
+			subject.CompanyID, subject.OwnerID = &id, pick("owner_id")
 		case models.EntityPartner:
 			subject.PartnerID, subject.OwnerID = &id, pick("owner_id")
 		case models.EntityActivity:
-			subject.DealID, subject.ContactID, subject.OrganizationID, subject.PartnerID = pick("deal_id"), pick("contact_id"), pick("organization_id"), pick("partner_id")
+			subject.DealID, subject.ContactID, subject.CompanyID, subject.PartnerID = pick("deal_id"), pick("contact_id"), pick("company_id"), pick("partner_id")
 			subject.OwnerID = pick("assignee_id")
 		case models.EntityMessage, models.EntityQuote:
-			subject.DealID, subject.ContactID, subject.OrganizationID, subject.PartnerID = pick("deal_id"), pick("contact_id"), pick("organization_id"), pick("partner_id")
+			subject.DealID, subject.ContactID, subject.CompanyID, subject.PartnerID = pick("deal_id"), pick("contact_id"), pick("company_id"), pick("partner_id")
 		}
 
 		if subject.DealID != nil && entity != models.EntityDeal {
@@ -244,8 +244,8 @@ func Resolve(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, i
 				if subject.ContactID == nil {
 					subject.ContactID = deal.ContactID
 				}
-				if subject.OrganizationID == nil {
-					subject.OrganizationID = deal.OrganizationID
+				if subject.CompanyID == nil {
+					subject.CompanyID = deal.CompanyID
 				}
 				if subject.OwnerID == nil {
 					subject.OwnerID = &deal.OwnerID
@@ -264,10 +264,10 @@ func Resolve(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, i
 				}
 			}
 		}
-		if subject.OrganizationID != nil {
-			organization, err := model.Query[models.Organization]().WhereEq("workspace_id", workspaceID).WhereEq("id", *subject.OrganizationID).First(ctx)
+		if subject.CompanyID != nil {
+			company, err := model.Query[models.Company]().WhereEq("workspace_id", workspaceID).WhereEq("id", *subject.CompanyID).First(ctx)
 			if err == nil {
-				subject.Values["organization.name"] = organization.Name
+				subject.Values["company.name"] = company.Name
 			}
 		}
 		if subject.OwnerID != nil {
@@ -388,7 +388,7 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 			task := models.Activity{
 				WorkspaceID: subject.WorkspaceID, Kind: models.ActivityTask, Subject: subjectLine, Body: optional(text(action.Body)),
 				DueAt: &due, AssigneeID: assignee, CreatorID: automation.CreatorID,
-				DealID: subject.DealID, OrganizationID: subject.OrganizationID, ContactID: subject.ContactID, PartnerID: subject.PartnerID,
+				DealID: subject.DealID, CompanyID: subject.CompanyID, ContactID: subject.ContactID, PartnerID: subject.PartnerID,
 			}
 			return model.Create(ctx, &task)
 		})
@@ -431,7 +431,7 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 		return assign(ctx, subject, action)
 	case "add_tag":
 		if action.TagID == nil || !subject.Entity.Linkable() {
-			return errors.New("pick a tag, on a deal, contact, organization or partner")
+			return errors.New("pick a tag, on a deal, contact, company or partner")
 		}
 		tenant := creator
 		return tenant.Scope(ctx, func(ctx context.Context) error {
@@ -468,7 +468,7 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 		})
 	case "set_field":
 		if action.Field == nil || !subject.Entity.Linkable() {
-			return errors.New("pick a field, on a deal, contact, organization or partner")
+			return errors.New("pick a field, on a deal, contact, company or partner")
 		}
 		tenant := creator
 		return tenant.Scope(ctx, func(ctx context.Context) error {
@@ -514,7 +514,7 @@ var Assist = func(ctx context.Context, automation models.Automation, action mode
 
 func assign(ctx context.Context, subject Subject, action models.AutomationAction) error {
 	if !subject.Entity.Linkable() {
-		return errors.New("only deals, contacts, organizations and partners have owners")
+		return errors.New("only deals, contacts, companies and partners have owners")
 	}
 
 	return tenancy.Run(ctx, subject.WorkspaceID, func(ctx context.Context) error {
@@ -543,12 +543,12 @@ func assign(ctx context.Context, subject Subject, action models.AutomationAction
 				return err
 			}
 			return model.Update(ctx, &contact, db.Values{"owner_id": *owner})
-		case models.EntityOrganization:
-			organization, err := model.Query[models.Organization]().WhereEq("workspace_id", subject.WorkspaceID).WhereEq("id", subject.RecordID).First(ctx)
+		case models.EntityCompany:
+			company, err := model.Query[models.Company]().WhereEq("workspace_id", subject.WorkspaceID).WhereEq("id", subject.RecordID).First(ctx)
 			if err != nil {
 				return err
 			}
-			return model.Update(ctx, &organization, db.Values{"owner_id": *owner})
+			return model.Update(ctx, &company, db.Values{"owner_id": *owner})
 		}
 
 		partner, err := model.Query[models.Partner]().WhereEq("workspace_id", subject.WorkspaceID).WhereEq("id", subject.RecordID).First(ctx)
@@ -701,7 +701,7 @@ func advance(ctx context.Context, enrollment models.SequenceEnrollment) error {
 			task := models.Activity{
 				WorkspaceID: workspaceID, Kind: models.ActivityTask, Subject: clipped(Fill(valueOr(step.Subject, "Sequence step"), subject), 256),
 				Body: optional(Fill(step.Body, subject)), DueAt: &due, AssigneeID: &enrollment.EnrollerID, CreatorID: enrollment.EnrollerID,
-				ContactID: &enrollment.ContactID, DealID: enrollment.DealID, OrganizationID: subject.OrganizationID,
+				ContactID: &enrollment.ContactID, DealID: enrollment.DealID, CompanyID: subject.CompanyID,
 			}
 			return model.Create(ctx, &task)
 		})

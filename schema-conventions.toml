@@ -53,7 +53,7 @@ allowed = ["agent_actions.arguments", "reports.spec"]
 soft_delete = [
     "memberships",
     "invitations",
-    "organizations",
+    "companies",
     "contacts",
     "partners",
     "partner_products",

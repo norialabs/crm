@@ -137,7 +137,7 @@ var builtIns = map[models.AgentKind]struct {
 }{
 	models.AgentCapture:  {"Capture", "Reads every new email, WhatsApp, SMS, meeting and note, and suggests the contacts, deals, tasks and updates they imply.", models.CadenceDaily, 0},
 	models.AgentBrief:    {"Morning brief", "Each person's ranked list for the day, and a brief before each meeting.", models.CadenceWeekdays, 7},
-	models.AgentHygiene:  {"Data hygiene", "Finds duplicates, organizations to fill in from their websites, and deals nobody has touched.", models.CadenceDaily, 2},
+	models.AgentHygiene:  {"Data hygiene", "Finds duplicates, companies to fill in from their websites, and deals nobody has touched.", models.CadenceDaily, 2},
 	models.AgentFollowUp: {"Follow-up writer", "Writes the sequence steps marked for the assistant, per contact, and stops a sequence when someone replies.", models.CadenceDaily, 0},
 }
 

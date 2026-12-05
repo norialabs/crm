@@ -48,7 +48,7 @@ type Message struct {
 	Error               *string       `json:"error"`
 	SentAt              time.Time     `json:"sent_at"`
 	ContactID           *uuid.UUID    `json:"contact_id"`
-	OrganizationID      *uuid.UUID    `json:"organization_id"`
+	CompanyID           *uuid.UUID    `json:"company_id"`
 	DealID              *uuid.UUID    `json:"deal_id"`
 	PartnerID           *uuid.UUID    `json:"partner_id"`
 	MailboxConnectionID *uuid.UUID    `json:"mailbox_connection_id"`
@@ -75,7 +75,7 @@ func LiveMessages(q *model.Builder[Message]) *model.Builder[Message] {
 }
 
 func WithoutPartnerOnlyMessages(q *model.Builder[Message]) *model.Builder[Message] {
-	return q.WhereRaw("(partner_id IS NULL OR deal_id IS NOT NULL OR contact_id IS NOT NULL OR organization_id IS NOT NULL)")
+	return q.WhereRaw("(partner_id IS NULL OR deal_id IS NOT NULL OR contact_id IS NOT NULL OR company_id IS NOT NULL)")
 }
 
 func HideMessagePartners(rows []Message) {

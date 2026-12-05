@@ -10,7 +10,7 @@ import type { Choice, CustomField } from '@/types';
 type QuestionKind = 'name' | 'email' | 'phone' | 'company' | 'message' | 'custom';
 
 interface NewField {
-    entity: 'contact' | 'organization' | 'deal';
+    entity: 'contact' | 'company' | 'deal';
     label: string;
     kind: CustomField['kind'];
     options: string[];
@@ -48,11 +48,11 @@ const standardNames: Record<string, string> = {
     name: "The person's name",
     email: 'Their email',
     phone: 'Their phone',
-    company: 'Their company, which becomes an organization',
+    company: 'Their company, which becomes a company',
     message: 'What they wrote, saved as a note',
 };
 
-const entityNames: Record<string, string> = { contact: 'Contact', organization: 'Organization', deal: 'Deal' };
+const entityNames: Record<string, string> = { contact: 'Contact', company: 'Company', deal: 'Deal' };
 
 interface LeadForm {
     id: string;
@@ -75,7 +75,7 @@ interface LeadForm {
 
 interface Props {
     forms: LeadForm[];
-    questions: Record<'contact' | 'organization' | 'deal', CustomField[]>;
+    questions: Record<'contact' | 'company' | 'deal', CustomField[]>;
     standard: Standard[];
     members: Choice[];
     teams: Choice[];
@@ -505,7 +505,7 @@ function QuestionsEditor({
     onChange: (fields: Question[]) => void;
 }) {
     const custom = new Map(
-        (['contact', 'organization', 'deal'] as const).flatMap((entity) =>
+        (['contact', 'company', 'deal'] as const).flatMap((entity) =>
             props.questions[entity].map((field) => [field.id, field] as const),
         ),
     );
@@ -656,7 +656,7 @@ function QuestionsEditor({
                         ))}
                     </optgroup>
                 )}
-                {(['contact', 'organization', 'deal'] as const).map((entity) => {
+                {(['contact', 'company', 'deal'] as const).map((entity) => {
                     const open = props.questions[entity].filter((field) => !used.has(field.id));
                     if (open.length === 0) return null;
                     return (

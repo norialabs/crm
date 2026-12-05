@@ -56,7 +56,7 @@ type Activity struct {
 	AssigneeID       *uuid.UUID     `json:"assignee_id"`
 	CreatorID        uuid.UUID      `json:"creator_id"`
 	DealID           *uuid.UUID     `json:"deal_id"`
-	OrganizationID   *uuid.UUID     `json:"organization_id"`
+	CompanyID        *uuid.UUID     `json:"company_id"`
 	ContactID        *uuid.UUID     `json:"contact_id"`
 	PartnerID        *uuid.UUID     `json:"partner_id"`
 	ImportID         *uuid.UUID     `json:"import_id"`
@@ -67,12 +67,12 @@ type Activity struct {
 	CreatedAt        time.Time      `json:"created_at"`
 	UpdatedAt        time.Time      `json:"updated_at"`
 
-	Assignee     *User         `json:"assignee,omitzero" model:"belongs_to,foreign_key=assignee_id"`
-	Creator      *User         `json:"creator,omitzero" model:"belongs_to,foreign_key=creator_id"`
-	Deal         *Deal         `json:"deal,omitzero" model:"belongs_to"`
-	Organization *Organization `json:"organization,omitzero" model:"belongs_to"`
-	Contact      *Contact      `json:"contact,omitzero" model:"belongs_to"`
-	Partner      *Partner      `json:"partner,omitzero" model:"belongs_to"`
+	Assignee *User    `json:"assignee,omitzero" model:"belongs_to,foreign_key=assignee_id"`
+	Creator  *User    `json:"creator,omitzero" model:"belongs_to,foreign_key=creator_id"`
+	Deal     *Deal    `json:"deal,omitzero" model:"belongs_to"`
+	Company  *Company `json:"company,omitzero" model:"belongs_to"`
+	Contact  *Contact `json:"contact,omitzero" model:"belongs_to"`
+	Partner  *Partner `json:"partner,omitzero" model:"belongs_to"`
 }
 
 func (a *Activity) ForgetPartner() {

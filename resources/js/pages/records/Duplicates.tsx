@@ -17,7 +17,7 @@ import {
 import type { Uuid } from '@/types';
 import { useTenant } from '@/layouts';
 
-type Kind = 'contact' | 'organization' | 'partner';
+type Kind = 'contact' | 'company' | 'partner';
 
 interface Pair {
     survivor_id: Uuid;
@@ -30,7 +30,7 @@ interface Pair {
     score: number;
 }
 
-const paths: Record<Kind, string> = { contact: '/contacts', organization: '/organizations', partner: '/partners' };
+const paths: Record<Kind, string> = { contact: '/contacts', company: '/companies', partner: '/partners' };
 
 export default function Duplicates({ entity, pairs }: { entity: Kind; pairs: Pair[] }) {
     const tenant = useTenant();
@@ -45,7 +45,7 @@ export default function Duplicates({ entity, pairs }: { entity: Kind; pairs: Pai
                     onChange={(next) => router.get('/duplicates', { entity: next })}
                     options={[
                         { value: 'contact', label: 'Contacts' },
-                        { value: 'organization', label: 'Organizations' },
+                        { value: 'company', label: 'Companies' },
                         ...(tenant.partners ? [{ value: 'partner' as const, label: 'Partners' }] : []),
                     ]}
                 />

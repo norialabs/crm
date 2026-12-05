@@ -6,7 +6,7 @@
 {{template "title" "Commission waiting for approval"}}
 <p>Hi {{.Name}}, a deal sourced by <strong>{{.Partner}}</strong> was won, so their commission has accrued. Approve it when you're happy, then mark it paid once the money goes out.</p>
 {{template "figure" (dict "Label" "Commission" "Value" .Amount "Note" (print .Rate " of " .Base) "Tone" "warning")}}
-{{template "facts" (list (list "Partner" .Partner) (list "Deal" .Deal) (list "Organization" .Organization))}}
+{{template "facts" (list (list "Partner" .Partner) (list "Deal" .Deal) (list "Company" .Company))}}
 {{template "button" (dict "Label" "Review commissions" "URL" .URL)}}
 {{end -}}
 

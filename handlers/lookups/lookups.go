@@ -44,14 +44,14 @@ type PipelineChoice struct {
 }
 
 type Lookups struct {
-	Members       []Choice             `json:"members"`
-	Organizations []Choice             `json:"organizations"`
-	Contacts      []Choice             `json:"contacts"`
-	Partners      []Choice             `json:"partners"`
-	Products      []ProductChoice      `json:"products"`
-	Pipelines     []PipelineChoice     `json:"pipelines"`
-	CloseReasons  []models.CloseReason `json:"close_reasons"`
-	Currencies    []string             `json:"currencies"`
+	Members      []Choice             `json:"members"`
+	Companies    []Choice             `json:"companies"`
+	Contacts     []Choice             `json:"contacts"`
+	Partners     []Choice             `json:"partners"`
+	Products     []ProductChoice      `json:"products"`
+	Pipelines    []PipelineChoice     `json:"pipelines"`
+	CloseReasons []models.CloseReason `json:"close_reasons"`
+	Currencies   []string             `json:"currencies"`
 }
 
 func Invalid(field, message string) error {
@@ -138,17 +138,17 @@ func Load(ctx context.Context, tenant tenancy.Tenant) (Lookups, error) {
 		return lookups, err
 	}
 
-	organizations, err := model.Query[models.Organization]().
+	companies, err := model.Query[models.Company]().
 		WhereEq("workspace_id", tenant.WorkspaceID).
-		Scope(models.LiveOrganizations).
+		Scope(models.LiveCompanies).
 		OrderBy("name").
 		Get(ctx)
 	if err != nil {
 		return lookups, err
 	}
-	lookups.Organizations = make([]Choice, 0, len(organizations))
-	for _, organization := range organizations {
-		lookups.Organizations = append(lookups.Organizations, Choice{ID: organization.ID, Label: organization.Name, Hint: organization.City})
+	lookups.Companies = make([]Choice, 0, len(companies))
+	for _, company := range companies {
+		lookups.Companies = append(lookups.Companies, Choice{ID: company.ID, Label: company.Name, Hint: company.City})
 	}
 
 	contacts, err := model.Query[models.Contact]().
@@ -165,7 +165,7 @@ func Load(ctx context.Context, tenant tenancy.Tenant) (Lookups, error) {
 			ID:       contact.ID,
 			Label:    contact.FullName(),
 			Hint:     contact.JobTitle,
-			ParentID: contact.OrganizationID,
+			ParentID: contact.CompanyID,
 		})
 	}
 
@@ -316,21 +316,21 @@ func EnsureOwner(ctx context.Context, tenant tenancy.Tenant, userID *uuid.UUID, 
 	return nil
 }
 
-func EnsureOrganization(ctx context.Context, tenant tenancy.Tenant, id *uuid.UUID) error {
+func EnsureCompany(ctx context.Context, tenant tenancy.Tenant, id *uuid.UUID) error {
 	if id == nil {
 		return nil
 	}
 
-	found, err := model.Query[models.Organization]().
+	found, err := model.Query[models.Company]().
 		WhereEq("workspace_id", tenant.WorkspaceID).
 		WhereEq("id", *id).
-		Scope(models.LiveOrganizations).
+		Scope(models.LiveCompanies).
 		Exists(ctx)
 	if err != nil {
 		return err
 	}
 	if !found {
-		return Invalid("organization_id", "Pick an organization in this workspace.")
+		return Invalid("company_id", "Pick a company in this workspace.")
 	}
 
 	return nil

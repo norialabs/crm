@@ -116,7 +116,7 @@ func TestARegisteredDealIsReviewedAndBecomesADeal(t *testing.T) {
 	client.ActingAs(&owner).From(partnerPage).Put(tests.Path(workspace, "/registrations/"+registration.ID.String()), url.Values{"decision": {"reject"}}).AssertInvalid("decision")
 
 	deal := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
-		return model.Query[models.Deal]().With("organization", "contact").WhereEq("workspace_id", workspace.ID).WhereEq("title", "Tumaini Academy").First(ctx)
+		return model.Query[models.Deal]().With("company", "contact").WhereEq("workspace_id", workspace.ID).WhereEq("title", "Tumaini Academy").First(ctx)
 	})
 	if deal.PartnerID == nil || *deal.PartnerID != savannah.ID || deal.ValueMinor != 300_000 || deal.Contact == nil || deal.Contact.FirstName != "Grace" {
 		t.Errorf("deal = %+v", deal)

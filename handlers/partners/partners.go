@@ -274,7 +274,7 @@ func Show(r *web.Request) *web.Response {
 		}
 
 		deals, err := model.Query[models.Deal]().
-			With("pipeline_stage", "owner", "organization").
+			With("pipeline_stage", "owner", "company").
 			WhereEq("workspace_id", tenant.WorkspaceID).
 			WhereEq("partner_id", partner.ID).
 			Scope(models.LiveDeals).

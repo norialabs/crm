@@ -50,7 +50,7 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
 	tests.Product(t, client, workspace, "PAY", 1_000)
 	sold := tests.Deal(t, client, workspace, owner, "Payroll", 1_000, &reseller.ID)
-	buyer := tests.Organization(t, client, workspace, "Kilimo Traders")
+	buyer := tests.Company(t, client, workspace, "Kilimo Traders")
 	person := tests.Contact(t, client, workspace, "Achieng", nil)
 	quote := draftQuote(t, client, owner, workspace, sold)
 
@@ -59,7 +59,7 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 		{"/deals", "deals/Index"},
 		{"/deals?view=list", "deals/Index"},
 		{"/deals/" + sold.ID.String(), "deals/Show"},
-		{"/organizations", "organizations/Index"},
+		{"/companies", "companies/Index"},
 		{"/contacts", "contacts/Index"},
 		{"/partners", "partners/Index"},
 		{"/partners/" + reseller.ID.String(), "partners/Show"},
@@ -71,7 +71,7 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 		{"/settings/access", "settings/Access"},
 		{"/settings/fields", "settings/Fields"},
 		{"/settings/imports", "settings/Imports"},
-		{"/organizations/" + buyer.ID.String(), "organizations/Show"},
+		{"/companies/" + buyer.ID.String(), "companies/Show"},
 		{"/contacts/" + person.ID.String(), "contacts/Show"},
 		{"/quotes/" + quote.ID.String(), "quotes/Show"},
 		{"/quotes/" + quote.ID.String() + "/print", "quotes/Public"},

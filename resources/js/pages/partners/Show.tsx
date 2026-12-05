@@ -241,7 +241,7 @@ export default function PartnerShow(props: Props) {
                                                         {deal.title}
                                                     </Link>
                                                     <span className="block text-xs text-muted-foreground">
-                                                        {deal.organization?.name ?? '-'}
+                                                        {deal.company?.name ?? '-'}
                                                     </span>
                                                 </Td>
                                                 <Td className="text-muted-foreground">{deal.pipeline_stage?.name}</Td>

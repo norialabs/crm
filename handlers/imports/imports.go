@@ -417,13 +417,13 @@ func matchesOn(kind models.TransferKind) any {
 
 func listPath(tenant tenancy.Tenant, kind models.TransferKind) string {
 	paths := map[models.TransferKind]string{
-		models.TransferOrganizations: "/organizations",
-		models.TransferContacts:      "/contacts",
-		models.TransferPartners:      "/partners",
-		models.TransferProducts:      "/products",
-		models.TransferDeals:         "/deals?view=list",
-		models.TransferActivities:    "/activities?whose=everyone",
-		models.TransferCommissions:   "/commissions",
+		models.TransferCompanies:   "/companies",
+		models.TransferContacts:    "/contacts",
+		models.TransferPartners:    "/partners",
+		models.TransferProducts:    "/products",
+		models.TransferDeals:       "/deals?view=list",
+		models.TransferActivities:  "/activities?whose=everyone",
+		models.TransferCommissions: "/commissions",
 	}
 
 	return tenant.Path(paths[kind])

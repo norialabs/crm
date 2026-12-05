@@ -17,7 +17,7 @@ interface Props {
 
 const entities: Array<{ value: Entity; label: string }> = [
     { value: 'deal', label: 'Deals' },
-    { value: 'organization', label: 'Organizations' },
+    { value: 'company', label: 'Companies' },
     { value: 'contact', label: 'Contacts' },
     { value: 'partner', label: 'Partners' },
 ];
@@ -155,9 +155,9 @@ export default function FieldsSettings({ fields, tags, kinds, colors, can_manage
                                                     href: `/contacts?tag=${tag.id}`,
                                                 },
                                                 {
-                                                    label: 'Tagged organizations',
+                                                    label: 'Tagged companies',
                                                     icon: ExternalLink,
-                                                    href: `/organizations?tag=${tag.id}`,
+                                                    href: `/companies?tag=${tag.id}`,
                                                 },
                                                 can_manage && {
                                                     label: 'Delete',

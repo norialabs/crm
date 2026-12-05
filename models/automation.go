@@ -9,7 +9,7 @@ import (
 
 var AutomationTriggers = []string{
 	"deal.created", "deal.stage_changed", "deal.won", "deal.lost", "deal.reassigned", "deal.rotting", "deal.updated",
-	"contact.created", "organization.created", "partner.created",
+	"contact.created", "company.created", "partner.created",
 	"activity.overdue", "message.received", "message.triaged", "quote.accepted", "quote.declined",
 }
 

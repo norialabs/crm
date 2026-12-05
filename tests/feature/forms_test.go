@@ -69,7 +69,7 @@ func TestAWebFormTurnsAVisitorIntoAnAssignedLead(t *testing.T) {
 	contact := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
 		return model.Query[models.Contact]().WhereEq("workspace_id", workspace.ID).WhereEq("email", "wanjiku@kilimo.co.ke").First(ctx)
 	})
-	if contact.FirstName != "Wanjiku" || contact.OwnerID == nil || *contact.OwnerID != member.ID || contact.OrganizationID == nil || contact.Phone == nil {
+	if contact.FirstName != "Wanjiku" || contact.OwnerID == nil || *contact.OwnerID != member.ID || contact.CompanyID == nil || contact.Phone == nil {
 		t.Fatalf("contact = %+v", contact)
 	}
 	deal := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
@@ -215,7 +215,7 @@ func TestEachFormAsksItsOwnQuestionsAndFilesTheAnswers(t *testing.T) {
 	fields := tests.Scoped(t, client, workspace, func(ctx context.Context) (made, error) {
 		var out made
 		out.budget = models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityContact, Key: "budget", Label: "Budget", Kind: models.FieldNumber}
-		out.branches = models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityOrganization, Key: "branches", Label: "Branches", Kind: models.FieldChoice}
+		out.branches = models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityCompany, Key: "branches", Label: "Branches", Kind: models.FieldChoice}
 		out.timeline = models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityDeal, Key: "timeline", Label: "Timeline", Kind: models.FieldText}
 		for _, field := range []*models.CustomField{&out.budget, &out.branches, &out.timeline} {
 			if err := model.Create(ctx, field); err != nil {
@@ -298,13 +298,13 @@ func TestEachFormAsksItsOwnQuestionsAndFilesTheAnswers(t *testing.T) {
 	}
 	values := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]stored, error) {
 		return db.Select[stored](ctx, `SELECT f.label, coalesce(o.label, v.text_value, v.number_value::text, '') AS value,
-                CASE WHEN v.contact_id IS NOT NULL THEN 'contact' WHEN v.organization_id IS NOT NULL THEN 'organization' ELSE 'deal' END AS owner
+                CASE WHEN v.contact_id IS NOT NULL THEN 'contact' WHEN v.company_id IS NOT NULL THEN 'company' ELSE 'deal' END AS owner
             FROM custom_field_values v JOIN custom_fields f ON f.workspace_id = v.workspace_id AND f.id = v.custom_field_id
             LEFT JOIN custom_field_options o ON o.workspace_id = v.workspace_id AND o.id = v.option_id
             WHERE v.workspace_id = ? ORDER BY f.label`, workspace.ID)
 	})
 	got := fmt.Sprint(values)
-	if len(values) != 3 || !strings.Contains(got, "{Branches 2 to 10 organization}") || !strings.Contains(got, "{Budget 250000") ||
+	if len(values) != 3 || !strings.Contains(got, "{Branches 2 to 10 company}") || !strings.Contains(got, "{Budget 250000") ||
 		!strings.Contains(got, "{Timeline Before March deal}") {
 		t.Errorf("answers were filed as %s", got)
 	}

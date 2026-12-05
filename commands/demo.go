@@ -34,7 +34,7 @@ var demoProducts = []struct {
 	{"Staff training day", "TRAIN", 40_000, models.BillingOneOff},
 }
 
-var demoOrganizations = []struct {
+var demoCompanies = []struct {
 	name, city, first, last string
 }{
 	{"Mwangaza Supermarkets", "Nairobi", "Grace", "Wambui"},
@@ -48,30 +48,30 @@ var demoOrganizations = []struct {
 }
 
 type dealPlan struct {
-	title        string
-	organization int
-	lines        [][2]int
-	stage        int
-	outcome      string
-	daysAgo      int
+	title   string
+	company int
+	lines   [][2]int
+	stage   int
+	outcome string
+	daysAgo int
 }
 
 var demoDeals = []dealPlan{
-	{title: "Printers for 12 branches", organization: 0, lines: [][2]int{{0, 12}, {4, 1}}, stage: 4, outcome: "won", daysAgo: 150},
-	{title: "Laptops for the pharmacists", organization: 1, lines: [][2]int{{1, 4}, {3, 4}}, stage: 3, outcome: "won", daysAgo: 110},
-	{title: "Computer lab refresh", organization: 2, lines: [][2]int{{1, 30}, {4, 1}, {5, 2}}, stage: 4, outcome: "won", daysAgo: 70},
-	{title: "Head office printers", organization: 3, lines: [][2]int{{0, 3}}, stage: 2, outcome: "lost", daysAgo: 60},
-	{title: "Managed print for all branches", organization: 4, lines: [][2]int{{2, 8}, {4, 1}}, stage: 4, outcome: "won", daysAgo: 35},
-	{title: "Workshop laptops", organization: 5, lines: [][2]int{{1, 2}}, stage: 3, outcome: "won", daysAgo: 12},
-	{title: "Clinic front desk setup", organization: 6, lines: [][2]int{{1, 3}, {4, 1}}, stage: 1, outcome: "lost", daysAgo: 20},
-	{title: "Warehouse printers and support", organization: 7, lines: [][2]int{{0, 6}, {3, 6}}, stage: 3, daysAgo: 26},
-	{title: "Second campus lab", organization: 2, lines: [][2]int{{1, 25}}, stage: 2, daysAgo: 18},
-	{title: "Support plan renewal", organization: 0, lines: [][2]int{{3, 12}}, stage: 2, daysAgo: 9},
-	{title: "Branch laptops", organization: 4, lines: [][2]int{{1, 6}, {5, 1}}, stage: 1, daysAgo: 6},
-	{title: "New branch fit-out", organization: 1, lines: [][2]int{{0, 1}, {1, 2}, {4, 1}}, stage: 0, daysAgo: 3},
-	{title: "Staff training", organization: 3, lines: [][2]int{{5, 1}}, stage: 0, daysAgo: 2},
-	{title: "Managed print, all clinics", organization: 6, lines: [][2]int{{2, 5}}, stage: 3, daysAgo: 40},
-	{title: "Service centre laptops", organization: 5, lines: [][2]int{{1, 2}}, stage: 4, daysAgo: 15},
+	{title: "Printers for 12 branches", company: 0, lines: [][2]int{{0, 12}, {4, 1}}, stage: 4, outcome: "won", daysAgo: 150},
+	{title: "Laptops for the pharmacists", company: 1, lines: [][2]int{{1, 4}, {3, 4}}, stage: 3, outcome: "won", daysAgo: 110},
+	{title: "Computer lab refresh", company: 2, lines: [][2]int{{1, 30}, {4, 1}, {5, 2}}, stage: 4, outcome: "won", daysAgo: 70},
+	{title: "Head office printers", company: 3, lines: [][2]int{{0, 3}}, stage: 2, outcome: "lost", daysAgo: 60},
+	{title: "Managed print for all branches", company: 4, lines: [][2]int{{2, 8}, {4, 1}}, stage: 4, outcome: "won", daysAgo: 35},
+	{title: "Workshop laptops", company: 5, lines: [][2]int{{1, 2}}, stage: 3, outcome: "won", daysAgo: 12},
+	{title: "Clinic front desk setup", company: 6, lines: [][2]int{{1, 3}, {4, 1}}, stage: 1, outcome: "lost", daysAgo: 20},
+	{title: "Warehouse printers and support", company: 7, lines: [][2]int{{0, 6}, {3, 6}}, stage: 3, daysAgo: 26},
+	{title: "Second campus lab", company: 2, lines: [][2]int{{1, 25}}, stage: 2, daysAgo: 18},
+	{title: "Support plan renewal", company: 0, lines: [][2]int{{3, 12}}, stage: 2, daysAgo: 9},
+	{title: "Branch laptops", company: 4, lines: [][2]int{{1, 6}, {5, 1}}, stage: 1, daysAgo: 6},
+	{title: "New branch fit-out", company: 1, lines: [][2]int{{0, 1}, {1, 2}, {4, 1}}, stage: 0, daysAgo: 3},
+	{title: "Staff training", company: 3, lines: [][2]int{{5, 1}}, stage: 0, daysAgo: 2},
+	{title: "Managed print, all clinics", company: 6, lines: [][2]int{{2, 5}}, stage: 3, daysAgo: 40},
+	{title: "Service centre laptops", company: 5, lines: [][2]int{{1, 2}}, stage: 4, daysAgo: 15},
 }
 
 const (
@@ -241,41 +241,41 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 		return err
 	}
 
-	organizations := make([]models.Organization, 0, len(demoOrganizations))
-	for index, seed := range demoOrganizations {
-		organizationOwner := owner.ID
+	companies := make([]models.Company, 0, len(demoCompanies))
+	for index, seed := range demoCompanies {
+		companyOwner := owner.ID
 		if index%3 == 0 {
-			organizationOwner = colleague.ID
+			companyOwner = colleague.ID
 		}
 
-		organization := models.Organization{
+		company := models.Company{
 			WorkspaceID: workspaceID,
 			Name:        seed.name,
 			City:        new(seed.city),
 			Country:     new("KE"),
-			OwnerID:     &organizationOwner,
+			OwnerID:     &companyOwner,
 		}
-		if err := model.Create(ctx, &organization); err != nil {
+		if err := model.Create(ctx, &company); err != nil {
 			return err
 		}
 
 		contact := models.Contact{
-			WorkspaceID:    workspaceID,
-			OrganizationID: &organization.ID,
-			FirstName:      seed.first,
-			LastName:       new(seed.last),
-			JobTitle:       new("Operations lead"),
-			Email:          new(strings.ToLower(seed.first) + "@example.com"),
-			OwnerID:        &owner.ID,
+			WorkspaceID: workspaceID,
+			CompanyID:   &company.ID,
+			FirstName:   seed.first,
+			LastName:    new(seed.last),
+			JobTitle:    new("Operations lead"),
+			Email:       new(strings.ToLower(seed.first) + "@example.com"),
+			OwnerID:     &owner.ID,
 		}
 		if err := model.Create(ctx, &contact); err != nil {
 			return err
 		}
 
-		organizations = append(organizations, organization)
+		companies = append(companies, company)
 
 		if index%4 == 0 {
-			tagging := models.Tagging{WorkspaceID: workspaceID, TagID: tags[0].ID, OrganizationID: &organization.ID}
+			tagging := models.Tagging{WorkspaceID: workspaceID, TagID: tags[0].ID, CompanyID: &company.ID}
 			if err := model.Create(ctx, &tagging); err != nil {
 				return err
 			}
@@ -295,7 +295,7 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 			PipelineID:      stage.PipelineID,
 			PipelineStageID: stage.ID,
 			Title:           plan.title,
-			OrganizationID:  &organizations[plan.organization].ID,
+			CompanyID:       &companies[plan.company].ID,
 			OwnerID:         dealOwner,
 			Currency:        "KES",
 			ExpectedCloseOn: new(date.Of(daysFromNow(index%5*7 + 3))),
@@ -358,14 +358,14 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 			}
 		default:
 			task := models.Activity{
-				WorkspaceID:    workspaceID,
-				Kind:           models.ActivityTask,
-				Subject:        "Follow up on the proposal",
-				DueAt:          new(daysFromNow(index%4 - 1)),
-				AssigneeID:     &owner.ID,
-				CreatorID:      owner.ID,
-				DealID:         &deal.ID,
-				OrganizationID: deal.OrganizationID,
+				WorkspaceID: workspaceID,
+				Kind:        models.ActivityTask,
+				Subject:     "Follow up on the proposal",
+				DueAt:       new(daysFromNow(index%4 - 1)),
+				AssigneeID:  &owner.ID,
+				CreatorID:   owner.ID,
+				DealID:      &deal.ID,
+				CompanyID:   deal.CompanyID,
 			}
 			if err := model.Create(ctx, &task); err != nil {
 				return err
@@ -383,7 +383,7 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 				CompletedAt:     &openedAt,
 				CreatorID:       dealOwner,
 				DealID:          &deal.ID,
-				OrganizationID:  deal.OrganizationID,
+				CompanyID:       deal.CompanyID,
 			}
 			if err := model.Create(ctx, &call); err != nil {
 				return err
@@ -459,7 +459,7 @@ func demoAutomations(ctx context.Context, workspaceID uuid.UUID, owner models.Us
 	if err := actions.DefaultFormFields(ctx, workspaceID, contactForm.ID); err != nil {
 		return err
 	}
-	staff := models.CustomField{WorkspaceID: workspaceID, Entity: models.EntityOrganization, Key: "staff_on_site", Label: "Staff on site", Kind: models.FieldChoice}
+	staff := models.CustomField{WorkspaceID: workspaceID, Entity: models.EntityCompany, Key: "staff_on_site", Label: "Staff on site", Kind: models.FieldChoice}
 	if err := model.Create(ctx, &staff); err != nil {
 		return err
 	}
@@ -484,7 +484,7 @@ func demoAutomations(ctx context.Context, workspaceID uuid.UUID, owner models.Us
 	subject := "Your quote from {{workspace}}"
 	templates := []models.MessageTemplate{
 		{Name: "Quote follow-up", Channel: models.ChannelEmail, Subject: &subject,
-			Body: "Hi {{first_name}},\n\nFollowing up on the quote for {{organization}}. Happy to adjust quantities or delivery dates.\n\n{{my_name}}"},
+			Body: "Hi {{first_name}},\n\nFollowing up on the quote for {{company}}. Happy to adjust quantities or delivery dates.\n\n{{my_name}}"},
 		{Name: "Delivery reminder", Channel: models.ChannelWhatsApp, Body: "Hi {{first_name}}, your order is out for delivery today. Reply here if anything changes."},
 	}
 	for _, template := range templates {

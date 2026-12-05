@@ -170,12 +170,12 @@ func TestFieldsCannotBeSetOnAnotherWorkspacesRecord(t *testing.T) {
 func TestTaggingCreatesTheTagAndFiltersTheList(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	tagged := tests.Organization(t, client, workspace, "Mwangaza Stores")
-	tests.Organization(t, client, workspace, "Umoja Sacco")
+	tagged := tests.Company(t, client, workspace, "Mwangaza Stores")
+	tests.Company(t, client, workspace, "Umoja Sacco")
 
 	client.ActingAs(&owner).
-		From(tests.Path(workspace, "/organizations/"+tagged.ID.String())).
-		Put(tests.Path(workspace, "/records/organization/"+tagged.ID.String()+"/tags"), url.Values{"new_tag": {"Key account"}}).
+		From(tests.Path(workspace, "/companies/"+tagged.ID.String())).
+		Put(tests.Path(workspace, "/records/company/"+tagged.ID.String()+"/tags"), url.Values{"new_tag": {"Key account"}}).
 		AssertRedirectBack()
 
 	tag := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Tag, error) {
@@ -186,10 +186,10 @@ func TestTaggingCreatesTheTagAndFiltersTheList(t *testing.T) {
 	}
 
 	client.ActingAs(&owner).
-		Get(tests.Path(workspace, "/organizations?tag="+tag.ID.String())).
+		Get(tests.Path(workspace, "/companies?tag="+tag.ID.String())).
 		AssertOK().
 		AssertInertiaMatches(func(props *webtest.JSON) {
-			props.Count("organizations.data", 1).Equals("organizations.data.0.name", "Mwangaza Stores").
+			props.Count("companies.data", 1).Equals("companies.data.0.name", "Mwangaza Stores").
 				Equals("extras.row_tags."+tagged.ID.String()+".0.name", "Key account")
 		})
 }
@@ -270,7 +270,7 @@ func TestSearchFindsRecordsAcrossAreasInTheWorkspaceOnly(t *testing.T) {
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	otherOwner, other := tests.OwnerWithWorkspace(t, client, "Globex")
 	tests.Contact(t, client, workspace, "Achieng", new("achieng@mwangaza.co.ke"))
-	tests.Organization(t, client, workspace, "Mwangaza Stores")
+	tests.Company(t, client, workspace, "Mwangaza Stores")
 	tests.Deal(t, client, other, otherOwner, "Mwangaza rollout", 1_000, nil)
 
 	client.ActingAs(&owner).
@@ -356,10 +356,10 @@ func TestBulkReassignAndBulkDeleteSkipWhatCannotGo(t *testing.T) {
 	member := tests.MemberOf(t, client, workspace, models.RoleMember)
 	first := tests.Deal(t, client, workspace, owner, "First", 1_000, nil)
 	second := tests.Deal(t, client, workspace, owner, "Second", 1_000, nil)
-	busy := tests.Organization(t, client, workspace, "Busy")
-	idle := tests.Organization(t, client, workspace, "Idle")
+	busy := tests.Company(t, client, workspace, "Busy")
+	idle := tests.Company(t, client, workspace, "Idle")
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
-		return first, model.Update(ctx, &first, db.Values{"organization_id": busy.ID})
+		return first, model.Update(ctx, &first, db.Values{"company_id": busy.ID})
 	})
 	back := tests.Path(workspace, "/deals")
 
@@ -377,16 +377,16 @@ func TestBulkReassignAndBulkDeleteSkipWhatCannotGo(t *testing.T) {
 	}
 
 	client.ActingAs(&owner).From(back).Post(tests.Path(workspace, "/bulk"), url.Values{
-		"entity": {"organization"},
+		"entity": {"company"},
 		"action": {"delete"},
 		"ids[]":  {busy.ID.String(), idle.ID.String()},
 	}).AssertRedirectBack()
 
 	live := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]uuid.UUID, error) {
-		return db.Select[uuid.UUID](ctx, "SELECT id FROM organizations WHERE workspace_id = ? AND deleted_at IS NULL", workspace.ID)
+		return db.Select[uuid.UUID](ctx, "SELECT id FROM companies WHERE workspace_id = ? AND deleted_at IS NULL", workspace.ID)
 	})
 	if len(live) != 1 || live[0] != busy.ID {
-		t.Errorf("live organizations = %v, want only %s", live, busy.ID)
+		t.Errorf("live companies = %v, want only %s", live, busy.ID)
 	}
 }
 
@@ -462,20 +462,20 @@ func TestARestoredOpenDealWhoseStageWentMovesToALiveStage(t *testing.T) {
 func TestARecordComesBackOnlyAfterWhatItBelongsTo(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
-	organization := tests.Organization(t, client, workspace, "Kilimo Traders")
+	company := tests.Company(t, client, workspace, "Kilimo Traders")
 	contact := tests.Contact(t, client, workspace, "Achieng", nil)
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
-		return contact, model.Update(ctx, &contact, db.Values{"organization_id": organization.ID})
+		return contact, model.Update(ctx, &contact, db.Values{"company_id": company.ID})
 	})
 
 	client.ActingAs(&owner).Delete("/contacts/" + contact.ID.String()).AssertRedirect("/contacts")
-	client.ActingAs(&owner).Delete("/organizations/" + organization.ID.String()).AssertRedirect("/organizations")
+	client.ActingAs(&owner).Delete("/companies/" + company.ID.String()).AssertRedirect("/companies")
 	trashed(client, owner, 2)
 
-	restore(client, owner, "contact", contact.ID).AssertInvalidMessage("record", "Restore the organization Kilimo Traders first.")
-	restore(client, owner, "organization", organization.ID).AssertRedirectBack().AssertValid()
+	restore(client, owner, "contact", contact.ID).AssertInvalidMessage("record", "Restore the company Kilimo Traders first.")
+	restore(client, owner, "company", company.ID).AssertRedirectBack().AssertValid()
 	restore(client, owner, "contact", contact.ID).AssertRedirectBack().AssertValid()
-	client.ActingAs(&owner).Get("/contacts/"+contact.ID.String()).AssertOK().AssertProp("contact.organization_id", organization.ID.String())
+	client.ActingAs(&owner).Get("/contacts/"+contact.ID.String()).AssertOK().AssertProp("contact.company_id", company.ID.String())
 }
 
 func TestMembersRestoreOnlyWhatTheyDeleted(t *testing.T) {
@@ -521,7 +521,7 @@ func TestMergedErasedAndUndoneImportRecordsStayGone(t *testing.T) {
 	kept := tests.Contact(t, client, workspace, "Achieng", new("achieng@client.co.ke"))
 	twin := tests.Contact(t, client, workspace, "Achieng", new("achieng@client.co.ke"))
 	erased := tests.Contact(t, client, workspace, "Neema", nil)
-	imported := tests.Organization(t, client, workspace, "Imported Ltd")
+	imported := tests.Company(t, client, workspace, "Imported Ltd")
 
 	client.ActingAs(&owner).From("/duplicates").Post("/merges", url.Values{
 		"entity": {"contact"}, "survivor_id": {kept.ID.String()}, "duplicate_id": {twin.ID.String()},
@@ -529,7 +529,7 @@ func TestMergedErasedAndUndoneImportRecordsStayGone(t *testing.T) {
 	client.ActingAs(&owner).DeleteJSON("/contacts/"+erased.ID.String()+"/personal-data", map[string]string{"confirm": "ERASE"}).
 		AssertRedirect("/contacts")
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Import, error) {
-		undone := models.Import{WorkspaceID: workspace.ID, Kind: "organizations", FileName: "orgs.csv", ImporterID: owner.ID}
+		undone := models.Import{WorkspaceID: workspace.ID, Kind: "companies", FileName: "orgs.csv", ImporterID: owner.ID}
 		if err := model.Create(ctx, &undone); err != nil {
 			return undone, err
 		}
@@ -542,7 +542,7 @@ func TestMergedErasedAndUndoneImportRecordsStayGone(t *testing.T) {
 	trashed(client, owner, 0)
 	restore(client, owner, "contact", twin.ID).AssertNotFound()
 	restore(client, owner, "contact", erased.ID).AssertNotFound()
-	restore(client, owner, "organization", imported.ID).AssertNotFound()
+	restore(client, owner, "company", imported.ID).AssertNotFound()
 }
 
 func TestDeletingOffersUndoAndATaskWaitsForItsDeal(t *testing.T) {
@@ -802,14 +802,14 @@ func TestEverySortableColumnSortsBothWays(t *testing.T) {
 	partner := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
 	tests.Deal(t, client, workspace, owner, "Branch laptops", 50_000, &partner.ID)
 	tests.Deal(t, client, workspace, owner, "Printers", 20_000, nil)
-	tests.Organization(t, client, workspace, "Kilimo Traders")
+	tests.Company(t, client, workspace, "Kilimo Traders")
 	tests.Contact(t, client, workspace, "Grace", nil)
 	tests.Product(t, client, workspace, "LAP-B", 95_000)
 
 	lists := map[string][]string{
-		"/deals?view=list": {"title", "organization", "stage", "status", "owner", "close", "value", "updated", "created"},
-		"/organizations":   {"name", "city", "contact", "owner", "updated", "created"},
-		"/contacts":        {"name", "organization", "email", "phone", "owner", "updated", "created"},
+		"/deals?view=list": {"title", "company", "stage", "status", "owner", "close", "value", "updated", "created"},
+		"/companies":       {"name", "city", "contact", "owner", "updated", "created"},
+		"/contacts":        {"name", "company", "email", "phone", "owner", "updated", "created"},
 		"/partners":        {"name", "status", "rate", "manager", "open", "won", "owed", "joined", "created"},
 		"/products":        {"name", "code", "billed", "price", "created"},
 		"/commissions":     {"deal", "partner", "status", "rate", "amount", "created"},
@@ -827,16 +827,16 @@ func TestEverySortableColumnSortsBothWays(t *testing.T) {
 	}
 }
 
-func TestContactsAndOrganizationsAreScoredFromWhatHappened(t *testing.T) {
+func TestContactsAndCompaniesAreScoredFromWhatHappened(t *testing.T) {
 	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
 	warm := tests.Contact(t, client, workspace, "Wanjiku", new("wanjiku@kilimo.co.ke"))
 	cold := tests.Contact(t, client, workspace, "Baraka", nil)
-	buyer := tests.Organization(t, client, workspace, "Kilimo Traders")
+	buyer := tests.Company(t, client, workspace, "Kilimo Traders")
 	client.Freeze()
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
-		if _, err := db.Exec(ctx, "UPDATE contacts SET organization_id = ? WHERE workspace_id = ? AND id = ?", buyer.ID, workspace.ID, warm.ID); err != nil {
+		if _, err := db.Exec(ctx, "UPDATE contacts SET company_id = ? WHERE workspace_id = ? AND id = ?", buyer.ID, workspace.ID, warm.ID); err != nil {
 			return 0, err
 		}
 		now := client.Now()
@@ -852,7 +852,7 @@ func TestContactsAndOrganizationsAreScoredFromWhatHappened(t *testing.T) {
 	})
 	deal := tests.Deal(t, client, workspace, owner, "Printers", 50_000, nil)
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
-		return db.Exec(ctx, "UPDATE deals SET contact_id = ?, organization_id = ? WHERE workspace_id = ? AND id = ?", warm.ID, buyer.ID, workspace.ID, deal.ID)
+		return db.Exec(ctx, "UPDATE deals SET contact_id = ?, company_id = ? WHERE workspace_id = ? AND id = ?", warm.ID, buyer.ID, workspace.ID, deal.ID)
 	})
 
 	client.ActingAs(&owner).Get(tests.Path(workspace, "/contacts/"+warm.ID.String())).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
@@ -867,8 +867,8 @@ func TestContactsAndOrganizationsAreScoredFromWhatHappened(t *testing.T) {
 	client.ActingAs(&owner).Get(tests.Path(workspace, "/contacts?hot=1")).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("contacts.data", 1)
 	})
-	client.ActingAs(&owner).Get(tests.Path(workspace, "/organizations?sort=score&dir=desc")).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
-		props.Equals("organizations.data.0.id", buyer.ID.String()).Equals("organizations.data.0.score", float64(55))
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/companies?sort=score&dir=desc")).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("companies.data.0.id", buyer.ID.String()).Equals("companies.data.0.score", float64(55))
 	})
 	history := tests.Events(t, client, workspace, cold.ID)
 	if len(history) != 1 {

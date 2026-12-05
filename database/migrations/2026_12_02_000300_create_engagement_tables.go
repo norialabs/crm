@@ -6,25 +6,33 @@ import (
 )
 
 const recordParents = `deal_id uuid,
-        organization_id uuid,
+        company_id uuid,
         contact_id uuid,
         partner_id uuid,
         object_id uuid`
 
+func parentTable(parent string) string {
+	if parent == "company" {
+		return "companies"
+	}
+
+	return parent + "s"
+}
+
 func recordParentKeys(table, onDelete string) string {
 	keys := ""
-	for _, parent := range []string{"deal", "organization", "contact", "partner", "object"} {
+	for _, parent := range []string{"deal", "company", "contact", "partner", "object"} {
 		keys += `CONSTRAINT ` + table + `_` + parent + `_id_foreign FOREIGN KEY (workspace_id, ` + parent + `_id)
-            REFERENCES ` + parent + `s (workspace_id, id) ON DELETE ` + onDelete + `,
+            REFERENCES ` + parentTable(parent) + ` (workspace_id, id) ON DELETE ` + onDelete + `,
         `
 	}
 
-	return keys + `CONSTRAINT ` + table + `_one_record CHECK (num_nonnulls(deal_id, organization_id, contact_id, partner_id, object_id) = 1)`
+	return keys + `CONSTRAINT ` + table + `_one_record CHECK (num_nonnulls(deal_id, company_id, contact_id, partner_id, object_id) = 1)`
 }
 
 func recordParentIndexes(table string) []string {
 	indexes := make([]string, 0, 4)
-	for _, parent := range []string{"deal", "organization", "contact", "partner", "object"} {
+	for _, parent := range []string{"deal", "company", "contact", "partner", "object"} {
 		indexes = append(indexes, `CREATE INDEX `+table+`_workspace_id_`+parent+`_id_index ON `+table+` (workspace_id, `+parent+`_id)`)
 	}
 
@@ -34,7 +42,7 @@ func recordParentIndexes(table string) []string {
 func parentsVisible(table string, parents ...string) string {
 	conditions := make([]string, 0, len(parents))
 	for _, parent := range parents {
-		conditions = append(conditions, `(`+parent+`_id IS NULL OR EXISTS (SELECT 1 FROM `+parent+`s p
+		conditions = append(conditions, `(`+parent+`_id IS NULL OR EXISTS (SELECT 1 FROM `+parentTable(parent)+` p
             WHERE p.workspace_id = `+table+`.workspace_id AND p.id = `+table+`.`+parent+`_id))`)
 	}
 
@@ -125,7 +133,7 @@ func createEngagementTables(ctx context.Context) error {
         ` + recordParentKeys("custom_field_values", "CASCADE") + `
     )`,
 		`CREATE UNIQUE INDEX custom_field_values_record_unique ON custom_field_values
-        (workspace_id, custom_field_id, coalesce(deal_id, organization_id, contact_id, partner_id), option_id) NULLS NOT DISTINCT`,
+        (workspace_id, custom_field_id, coalesce(deal_id, company_id, contact_id, partner_id), option_id) NULLS NOT DISTINCT`,
 		`CREATE INDEX custom_field_values_workspace_id_option_id_index ON custom_field_values (workspace_id, option_id)`,
 		`CREATE TABLE tags (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
@@ -150,7 +158,7 @@ func createEngagementTables(ctx context.Context) error {
         ` + recordParentKeys("taggings", "CASCADE") + `
     )`,
 		`CREATE UNIQUE INDEX taggings_record_unique ON taggings
-        (workspace_id, tag_id, coalesce(deal_id, organization_id, contact_id, partner_id))`,
+        (workspace_id, tag_id, coalesce(deal_id, company_id, contact_id, partner_id))`,
 		`CREATE TABLE saved_views (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -183,7 +191,7 @@ func createEngagementTables(ctx context.Context) error {
         ` + recordParentKeys("attachments", "RESTRICT") + `
     )`,
 		`CREATE INDEX attachments_workspace_id_uploader_id_index ON attachments (workspace_id, uploader_id)`,
-		parentsVisible("attachments", "deal", "organization", "contact", "partner", "object"),
+		parentsVisible("attachments", "deal", "company", "contact", "partner", "object"),
 		`CREATE TABLE webhook_deliveries (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -251,7 +259,7 @@ func createEngagementTables(ctx context.Context) error {
         ai_summary varchar(512),
         sent_at timestamptz NOT NULL,
         contact_id uuid,
-        organization_id uuid,
+        company_id uuid,
         deal_id uuid,
         partner_id uuid,
         mailbox_connection_id uuid,
@@ -267,8 +275,8 @@ func createEngagementTables(ctx context.Context) error {
         CONSTRAINT messages_workspace_id_id_unique UNIQUE (workspace_id, id),
         CONSTRAINT messages_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
             REFERENCES contacts (workspace_id, id) ON DELETE RESTRICT,
-        CONSTRAINT messages_organization_id_foreign FOREIGN KEY (workspace_id, organization_id)
-            REFERENCES organizations (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT messages_company_id_foreign FOREIGN KEY (workspace_id, company_id)
+            REFERENCES companies (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT messages_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
             REFERENCES deals (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT messages_partner_id_foreign FOREIGN KEY (workspace_id, partner_id)
@@ -280,13 +288,13 @@ func createEngagementTables(ctx context.Context) error {
         WHERE external_id IS NOT NULL`,
 		`CREATE INDEX messages_workspace_id_contact_id_index ON messages (workspace_id, contact_id, sent_at)`,
 		`CREATE UNIQUE INDEX messages_tracking_token_unique ON messages (tracking_token) WHERE tracking_token IS NOT NULL`,
-		`CREATE INDEX messages_workspace_id_organization_id_index ON messages (workspace_id, organization_id, sent_at)`,
+		`CREATE INDEX messages_workspace_id_company_id_index ON messages (workspace_id, company_id, sent_at)`,
 		`CREATE INDEX messages_workspace_id_deal_id_index ON messages (workspace_id, deal_id, sent_at)`,
 		`CREATE INDEX messages_workspace_id_partner_id_index ON messages (workspace_id, partner_id)`,
 		`CREATE INDEX messages_workspace_id_mailbox_connection_id_index ON messages (workspace_id, mailbox_connection_id)`,
 		`CREATE INDEX messages_workspace_id_user_id_index ON messages (workspace_id, user_id)`,
 		`CREATE INDEX messages_workspace_id_sent_at_index ON messages (workspace_id, sent_at)`,
-		parentsVisible("messages", "deal", "organization", "contact", "partner"),
+		parentsVisible("messages", "deal", "company", "contact", "partner"),
 		`CREATE TABLE sequences (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -440,7 +448,7 @@ func createEngagementTables(ctx context.Context) error {
         ` + recordParentKeys("ai_insights", "CASCADE") + `
     )`,
 		`CREATE UNIQUE INDEX ai_insights_record_kind_unique ON ai_insights
-        (workspace_id, kind, coalesce(deal_id, organization_id, contact_id, partner_id, object_id))`,
+        (workspace_id, kind, coalesce(deal_id, company_id, contact_id, partner_id, object_id))`,
 		`CREATE INDEX ai_insights_workspace_id_requester_id_index ON ai_insights (workspace_id, requester_id)`,
 		`CREATE TABLE agents (
         id uuid PRIMARY KEY DEFAULT uuidv7(),

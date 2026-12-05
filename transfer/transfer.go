@@ -3444,8 +3444,8 @@ func (f Field) hinted(hint string) Field {
 	return f
 }
 
-var organizationFields = []Field{
-	required("name", "Name", "organization", "organisation", "company", "account", "business"),
+var companyFields = []Field{
+	required("name", "Name", "company", "company name", "account", "business"),
 	field("website", "Website", "url", "web", "site", "domain"),
 	field("email", "Email", "e-mail", "mail", "email address"),
 	field("phone", "Phone", "telephone", "tel", "mobile", "phone number"),
@@ -3461,7 +3461,7 @@ var contactFields = []Field{
 	field("job_title", "Job title", "title", "role", "position", "designation"),
 	field("email", "Email", "e-mail", "mail", "email address"),
 	field("phone", "Phone", "telephone", "tel", "mobile", "phone number"),
-	field("organization", "Organization", "company", "organisation", "account", "employer").hinted("Existing organization name"),
+	field("company", "Company", "company name", "account", "employer").hinted("Existing company name"),
 	field("partner", "Partner", "reseller", "partner name").hinted("Existing partner name"),
 	field("owner", "Owner", "contact owner", "owner email", "assigned to").hinted("Member email or name"),
 	field("notes", "Notes", "note", "description", "comments"),
@@ -3498,7 +3498,7 @@ var dealFields = []Field{
 	field("status", "Status", "outcome", "state").hinted("Open, won or lost"),
 	field("closed_on", "Closed on", "closed", "won on", "lost on", "close date actual").hinted("For won and lost deals"),
 	field("lost_reason", "Lost reason", "reason", "loss reason"),
-	field("organization", "Organization", "company", "organisation", "account", "client").hinted("Existing organization name"),
+	field("company", "Company", "company name", "account", "client").hinted("Existing company name"),
 	field("contact", "Contact", "person", "contact email", "contact name").hinted("Existing contact email or name"),
 	field("partner", "Partner", "reseller", "source").hinted("Existing partner name"),
 	field("owner", "Owner", "deal owner", "owner email", "assigned to", "salesperson").hinted("Member email or name"),
@@ -3513,15 +3513,15 @@ var activityFields = []Field{
 	field("done", "Done", "completed", "complete", "status").hinted("Yes or no"),
 	field("assignee", "Assignee", "assigned to", "owner", "assignee email").hinted("Member email or name"),
 	field("deal", "Deal", "deal title", "opportunity").hinted("Existing deal title"),
-	field("organization", "Organization", "company", "organisation", "account").hinted("Existing organization name"),
+	field("company", "Company", "company name", "account").hinted("Existing company name"),
 	field("contact", "Contact", "person", "contact email", "contact name").hinted("Existing contact email or name"),
 	field("partner", "Partner", "reseller").hinted("Existing partner name"),
 }
 
 func Fields(kind models.TransferKind) []Field {
 	switch kind {
-	case models.TransferOrganizations:
-		return organizationFields
+	case models.TransferCompanies:
+		return companyFields
 	case models.TransferContacts:
 		return contactFields
 	case models.TransferPartners:
@@ -3539,7 +3539,7 @@ func Fields(kind models.TransferKind) []Field {
 
 func MatchesExisting(kind models.TransferKind) (string, bool) {
 	switch kind {
-	case models.TransferOrganizations, models.TransferPartners:
+	case models.TransferCompanies, models.TransferPartners:
 		return "name", true
 	case models.TransferContacts:
 		return "email", true
@@ -3589,12 +3589,12 @@ func SuggestMapping(kind models.TransferKind, headers []string) map[string]*int 
 
 func Template(kind models.TransferKind) Table {
 	examples := map[models.TransferKind][]string{
-		models.TransferOrganizations: {"Tumaini Academy", "tumaini.ac.ke", "office@tumaini.ac.ke", "+254 712 345678", "Nairobi", "KE", "", "Three campuses"},
-		models.TransferContacts:      {"Amina", "Wekesa", "Head of finance", "amina@tumaini.ac.ke", "+254 722 000111", "Tumaini Academy", "", "", ""},
-		models.TransferPartners:      {"Lakeside Tech", "Active", "12.5", "lakeside.co.ke", "hello@lakeside.co.ke", "", "Kisumu", "KE", "", "2026-03-01", ""},
-		models.TransferProducts:      {"SchoolTrack", "SCHOOL", "School management suite", "120000", "Yearly"},
-		models.TransferDeals:         {"Second campus rollout", "", "Proposal", "120000", "2026-06-30", "Open", "", "", "Tumaini Academy", "amina@tumaini.ac.ke", "", "", ""},
-		models.TransferActivities:    {"Task", "Send the revised proposal", "", "2026-06-02 10:00", "No", "", "Second campus rollout", "", "", ""},
+		models.TransferCompanies:  {"Tumaini Academy", "tumaini.ac.ke", "office@tumaini.ac.ke", "+254 712 345678", "Nairobi", "KE", "", "Three campuses"},
+		models.TransferContacts:   {"Amina", "Wekesa", "Head of finance", "amina@tumaini.ac.ke", "+254 722 000111", "Tumaini Academy", "", "", ""},
+		models.TransferPartners:   {"Lakeside Tech", "Active", "12.5", "lakeside.co.ke", "hello@lakeside.co.ke", "", "Kisumu", "KE", "", "2026-03-01", ""},
+		models.TransferProducts:   {"SchoolTrack", "SCHOOL", "School management suite", "120000", "Yearly"},
+		models.TransferDeals:      {"Second campus rollout", "", "Proposal", "120000", "2026-06-30", "Open", "", "", "Tumaini Academy", "amina@tumaini.ac.ke", "", "", ""},
+		models.TransferActivities: {"Task", "Send the revised proposal", "", "2026-06-02 10:00", "No", "", "Second campus rollout", "", "", ""},
 	}
 
 	fields := Fields(kind)
@@ -3673,15 +3673,15 @@ type pipelineNames struct {
 }
 
 type directory struct {
-	members, organizations, partners, contacts, deals, products names
-	pipelines                                                   map[string]int
-	pipelineList                                                []pipelineNames
+	members, companies, partners, contacts, deals, products names
+	pipelines                                               map[string]int
+	pipelineList                                            []pipelineNames
 }
 
 func loadDirectory(ctx context.Context, tenant tenancy.Tenant) (directory, error) {
 	workspaceID := tenant.WorkspaceID
 	found := directory{
-		members: names{}, organizations: names{}, partners: names{}, contacts: names{}, deals: names{}, products: names{},
+		members: names{}, companies: names{}, partners: names{}, contacts: names{}, deals: names{}, products: names{},
 		pipelines: map[string]int{},
 	}
 
@@ -3697,13 +3697,13 @@ func loadDirectory(ctx context.Context, tenant tenancy.Tenant) (directory, error
 		}
 	}
 
-	organizations, err := model.Query[models.Organization]().
-		WhereEq("workspace_id", workspaceID).Scope(models.LiveOrganizations).Get(ctx)
+	companies, err := model.Query[models.Company]().
+		WhereEq("workspace_id", workspaceID).Scope(models.LiveCompanies).Get(ctx)
 	if err != nil {
 		return found, err
 	}
-	for _, organization := range organizations {
-		found.organizations.add(organization.Name, organization.ID)
+	for _, company := range companies {
+		found.companies.add(company.Name, company.ID)
 	}
 
 	partners, err := model.Query[models.Partner]().
@@ -4144,7 +4144,7 @@ type draft struct {
 	lastName, jobTitle, description, lostReason *string
 	body                                        *string
 
-	ownerID, organizationID, partnerID, contactID, dealID, assigneeID *uuid.UUID
+	ownerID, companyID, partnerID, contactID, dealID, assigneeID *uuid.UUID
 
 	partnerStatus   *models.PartnerStatus
 	commissionBps   *int32
@@ -4174,7 +4174,7 @@ func makeDraft(kind models.TransferKind, row Row, tenant tenancy.Tenant, locatio
 	d := &draft{}
 
 	switch kind {
-	case models.TransferOrganizations:
+	case models.TransferCompanies:
 		d.name = c.requiredText("name", 256)
 		d.website = c.website("website")
 		d.email = c.email("email")
@@ -4189,7 +4189,7 @@ func makeDraft(kind models.TransferKind, row Row, tenant tenancy.Tenant, locatio
 		d.jobTitle = c.text("job_title", 128)
 		d.email = c.email("email")
 		d.phone = c.phone("phone")
-		d.organizationID = c.reference("organization", known.organizations, "organization")
+		d.companyID = c.reference("company", known.companies, "company")
 		d.partnerID = c.reference("partner", known.partners, "partner")
 		d.ownerID = c.reference("owner", known.members, "member")
 		d.notes = c.text("notes", 10_000)
@@ -4253,7 +4253,7 @@ func makeDraft(kind models.TransferKind, row Row, tenant tenancy.Tenant, locatio
 		d.dealStatus = status
 		d.closedOn = c.date("closed_on")
 		d.lostReason = c.text("lost_reason", 256)
-		d.organizationID = c.reference("organization", known.organizations, "organization")
+		d.companyID = c.reference("company", known.companies, "company")
 		d.contactID = c.reference("contact", known.contacts, "contact")
 		d.partnerID = c.reference("partner", known.partners, "partner")
 		d.ownerID = c.reference("owner", known.members, "member")
@@ -4280,7 +4280,7 @@ func makeDraft(kind models.TransferKind, row Row, tenant tenancy.Tenant, locatio
 		}
 		d.assigneeID = c.reference("assignee", known.members, "member")
 		d.dealID = c.reference("deal", known.deals, "deal")
-		d.organizationID = c.reference("organization", known.organizations, "organization")
+		d.companyID = c.reference("company", known.companies, "company")
 		d.contactID = c.reference("contact", known.contacts, "contact")
 		d.partnerID = c.reference("partner", known.partners, "partner")
 	default:
@@ -4313,8 +4313,8 @@ func matchKey(kind models.TransferKind, row Row) (string, bool) {
 func existing(kind models.TransferKind, key string, known *directory, contactsByEmail names) *uuid.UUID {
 	var table names
 	switch kind {
-	case models.TransferOrganizations:
-		table = known.organizations
+	case models.TransferCompanies:
+		table = known.companies
 	case models.TransferPartners:
 		table = known.partners
 	case models.TransferProducts:
@@ -4500,15 +4500,15 @@ func insert(ctx context.Context, kind models.TransferKind, d *draft, tenant tena
 	workspaceID := tenant.WorkspaceID
 
 	switch kind {
-	case models.TransferOrganizations:
-		return model.Create(ctx, &models.Organization{
+	case models.TransferCompanies:
+		return model.Create(ctx, &models.Company{
 			WorkspaceID: workspaceID, Name: d.name, Website: d.website, Email: d.email, Phone: d.phone,
 			City: d.city, Country: d.country, OwnerID: d.ownerID, Notes: d.notes, ImportID: &importID,
 		})
 	case models.TransferContacts:
 		return model.Create(ctx, &models.Contact{
 			WorkspaceID: workspaceID, FirstName: d.firstName, LastName: d.lastName, JobTitle: d.jobTitle,
-			Email: d.email, Phone: d.phone, OrganizationID: d.organizationID, PartnerID: d.partnerID,
+			Email: d.email, Phone: d.phone, CompanyID: d.companyID, PartnerID: d.partnerID,
 			OwnerID: d.ownerID, Notes: d.notes, ImportID: &importID,
 		})
 	case models.TransferPartners:
@@ -4553,7 +4553,7 @@ func insert(ctx context.Context, kind models.TransferKind, d *draft, tenant tena
 		return model.Create(ctx, &models.Activity{
 			WorkspaceID: workspaceID, Kind: d.activityKind, Subject: d.subject, Body: d.body, DueAt: d.dueAt,
 			CompletedAt: completedAt, AssigneeID: assigneeID, CreatorID: tenant.UserID, DealID: d.dealID,
-			OrganizationID: d.organizationID, ContactID: d.contactID, PartnerID: d.partnerID, ImportID: &importID,
+			CompanyID: d.companyID, ContactID: d.contactID, PartnerID: d.partnerID, ImportID: &importID,
 		})
 	}
 
@@ -4575,7 +4575,7 @@ func insertDeal(ctx context.Context, d *draft, tenant tenancy.Tenant, importID u
 		PipelineID:      d.pipelineID,
 		PipelineStageID: d.stageID,
 		Title:           d.title,
-		OrganizationID:  d.organizationID,
+		CompanyID:       d.companyID,
 		ContactID:       d.contactID,
 		PartnerID:       d.partnerID,
 		OwnerID:         ownerID,
@@ -4622,7 +4622,7 @@ func revise(ctx context.Context, kind models.TransferKind, d *draft, target uuid
 	changes := db.Values{}
 
 	switch kind {
-	case models.TransferOrganizations:
+	case models.TransferCompanies:
 		setPresent(changes, "website", d.website)
 		setPresent(changes, "email", d.email)
 		setPresent(changes, "phone", d.phone)
@@ -4630,13 +4630,13 @@ func revise(ctx context.Context, kind models.TransferKind, d *draft, target uuid
 		setPresent(changes, "country", d.country)
 		setPresent(changes, "owner_id", d.ownerID)
 		setPresent(changes, "notes", d.notes)
-		return reviseRecord[models.Organization](ctx, tenant, target, changes)
+		return reviseRecord[models.Company](ctx, tenant, target, changes)
 	case models.TransferContacts:
 		changes["first_name"] = d.firstName
 		setPresent(changes, "last_name", d.lastName)
 		setPresent(changes, "job_title", d.jobTitle)
 		setPresent(changes, "phone", d.phone)
-		setPresent(changes, "organization_id", d.organizationID)
+		setPresent(changes, "company_id", d.companyID)
 		setPresent(changes, "partner_id", d.partnerID)
 		setPresent(changes, "owner_id", d.ownerID)
 		setPresent(changes, "notes", d.notes)
@@ -4770,13 +4770,13 @@ func Undo(ctx context.Context, imported models.Import, tenant tenancy.Tenant) (U
 		undone.Removed++
 	}
 
-	organizations, err := model.Query[models.Organization]().
-		WhereEq("workspace_id", workspaceID).WhereEq("import_id", imported.ID).Scope(models.LiveOrganizations).Get(ctx)
+	companies, err := model.Query[models.Company]().
+		WhereEq("workspace_id", workspaceID).WhereEq("import_id", imported.ID).Scope(models.LiveCompanies).Get(ctx)
 	if err != nil {
 		return undone, err
 	}
-	for _, organization := range organizations {
-		used, err := inUse("organization_id", organization.ID, true)
+	for _, company := range companies {
+		used, err := inUse("company_id", company.ID, true)
 		if err != nil {
 			return undone, err
 		}
@@ -4784,7 +4784,7 @@ func Undo(ctx context.Context, imported models.Import, tenant tenancy.Tenant) (U
 			undone.Kept++
 			continue
 		}
-		if err := model.Update(ctx, &organization, now()); err != nil {
+		if err := model.Update(ctx, &company, now()); err != nil {
 			return undone, err
 		}
 		undone.Removed++
@@ -4861,7 +4861,7 @@ func userEmail(value *models.User) any {
 	return value.Email
 }
 
-func organizationName(value *models.Organization) any {
+func companyName(value *models.Company) any {
 	if value == nil {
 		return nil
 	}
@@ -4899,7 +4899,7 @@ func labelOf[T comparable](options []option[T], value T) string {
 	return ""
 }
 
-func (e Exporter) Organizations(records []models.Organization) Table {
+func (e Exporter) Companies(records []models.Company) Table {
 	table := Table{Headers: []string{"ID", "Name", "Website", "Email", "Phone", "City", "Country", "Owner", "Notes", "Created"}}
 	for _, record := range records {
 		table.Rows = append(table.Rows, []any{
@@ -4925,11 +4925,11 @@ func (e Exporter) partnered(table Table) Table {
 }
 
 func (e Exporter) Contacts(records []models.Contact) Table {
-	table := Table{Headers: []string{"ID", "First name", "Last name", "Job title", "Email", "Phone", "Organization", "Partner", "Owner", "Notes", "Created"}}
+	table := Table{Headers: []string{"ID", "First name", "Last name", "Job title", "Email", "Phone", "Company", "Partner", "Owner", "Notes", "Created"}}
 	for _, record := range records {
 		table.Rows = append(table.Rows, []any{
 			record.ID.String(), record.FirstName, text(record.LastName), text(record.JobTitle), text(record.Email),
-			text(record.Phone), organizationName(record.Organization), partnerName(record.Partner),
+			text(record.Phone), companyName(record.Company), partnerName(record.Partner),
 			userEmail(record.Owner), text(record.Notes), e.moment(&record.CreatedAt),
 		})
 	}
@@ -4963,7 +4963,7 @@ func (e Exporter) Products(records []models.Product) Table {
 }
 
 func (e Exporter) Deals(records []models.Deal) Table {
-	table := Table{Headers: []string{"ID", "Title", "Pipeline", "Stage", "Value", "Currency", "Expected close", "Status", "Closed on", "Lost reason", "Organization", "Contact", "Partner", "Owner", "Description", "Created"}}
+	table := Table{Headers: []string{"ID", "Title", "Pipeline", "Stage", "Value", "Currency", "Expected close", "Status", "Closed on", "Lost reason", "Company", "Contact", "Partner", "Owner", "Description", "Created"}}
 	for _, record := range records {
 		var closedOn, pipeline, stage any
 		if record.ClosedAt != nil && e.location != nil {
@@ -4978,7 +4978,7 @@ func (e Exporter) Deals(records []models.Deal) Table {
 		table.Rows = append(table.Rows, []any{
 			record.ID.String(), record.Title, pipeline, stage, amount(record.ValueMinor, record.Currency), record.Currency,
 			day(record.ExpectedCloseOn), labelOf(dealStatuses, record.Status), closedOn, text(record.LostReason),
-			organizationName(record.Organization), contactLabel(record.Contact), partnerName(record.Partner),
+			companyName(record.Company), contactLabel(record.Contact), partnerName(record.Partner),
 			userEmail(record.Owner), text(record.Description), e.moment(&record.CreatedAt),
 		})
 	}
@@ -4987,7 +4987,7 @@ func (e Exporter) Deals(records []models.Deal) Table {
 }
 
 func (e Exporter) Activities(records []models.Activity) Table {
-	table := Table{Headers: []string{"ID", "Type", "Subject", "Details", "Due", "Done", "Assignee", "Deal", "Organization", "Contact", "Partner", "Created"}}
+	table := Table{Headers: []string{"ID", "Type", "Subject", "Details", "Due", "Done", "Assignee", "Deal", "Company", "Contact", "Partner", "Created"}}
 	for _, record := range records {
 		var deal any
 		if record.Deal != nil {
@@ -4995,7 +4995,7 @@ func (e Exporter) Activities(records []models.Activity) Table {
 		}
 		table.Rows = append(table.Rows, []any{
 			record.ID.String(), labelOf(activityKinds, record.Kind), record.Subject, text(record.Body), e.moment(record.DueAt),
-			record.CompletedAt != nil, userEmail(record.Assignee), deal, organizationName(record.Organization),
+			record.CompletedAt != nil, userEmail(record.Assignee), deal, companyName(record.Company),
 			contactLabel(record.Contact), partnerName(record.Partner), e.moment(&record.CreatedAt),
 		})
 	}

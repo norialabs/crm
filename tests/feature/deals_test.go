@@ -80,20 +80,20 @@ func TestCreatingADealRecordsWhereItOpened(t *testing.T) {
 	}
 }
 
-func TestADealCannotPointAtAnotherWorkspacesOrganization(t *testing.T) {
+func TestADealCannotPointAtAnotherWorkspacesCompany(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	_, other := tests.OwnerWithWorkspace(t, client, "Globex")
-	theirs := tests.Organization(t, client, other, "Their customer")
+	theirs := tests.Company(t, client, other, "Their customer")
 	stage := tests.Stages(t, client, workspace)[0]
 
 	client.ActingAs(&owner).
 		Post(tests.Path(workspace, "/deals"), url.Values{
 			"title":             {"Sneaky"},
 			"pipeline_stage_id": {stage.ID.String()},
-			"organization_id":   {theirs.ID.String()},
+			"company_id":        {theirs.ID.String()},
 		}).
-		AssertInvalid("organization_id")
+		AssertInvalid("company_id")
 
 	created := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
 		return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).Count(ctx)

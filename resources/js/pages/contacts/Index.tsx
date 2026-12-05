@@ -53,7 +53,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
     useOpenOnNew(() => setCreating(true));
     const { visit } = useListQuery();
     const picker = useColumns('contacts', [
-        { key: 'organization', label: 'Works at' },
+        { key: 'company', label: 'Works at' },
         { key: 'email', label: 'Email' },
         { key: 'phone', label: 'Phone' },
         { key: 'owner', label: 'Owner' },
@@ -119,7 +119,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                     : 'No contacts yet'
                             }
                         >
-                            The people you talk to, and the organizations they work at.
+                            The people you talk to, and the companies they work at.
                         </Empty>
                     ) : (
                         <Table scroll>
@@ -133,7 +133,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                         />
                                     </Th>
                                     <SortTh column="name">Name</SortTh>
-                                    {shows('organization') && <SortTh column="organization">Works at</SortTh>}
+                                    {shows('company') && <SortTh column="company">Works at</SortTh>}
                                     {shows('email') && <SortTh column="email">Email</SortTh>}
                                     {shows('phone') && <SortTh column="phone">Phone</SortTh>}
                                     {shows('owner') && <SortTh column="owner">Owner</SortTh>}
@@ -174,9 +174,9 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                             )}
                                             <TagChips tags={extras.row_tags[contact.id]} />
                                         </Td>
-                                        {shows('organization') && (
+                                        {shows('company') && (
                                             <Td className="text-muted-foreground">
-                                                {contact.organization?.name ??
+                                                {contact.company?.name ??
                                                     (tenant.partners ? contact.partner?.name : null) ??
                                                     '-'}
                                             </Td>

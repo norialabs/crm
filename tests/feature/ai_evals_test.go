@@ -46,7 +46,7 @@ func TestEvalAskPicksTheRightTool(t *testing.T) {
 	client := liveRouter(t)
 	owner, workspace := evalWorkspace(t, client)
 	tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
-	tests.Organization(t, client, workspace, "Kilimo Traders")
+	tests.Company(t, client, workspace, "Kilimo Traders")
 	tests.Contact(t, client, workspace, "Wanjiku", new("wanjiku@kilimo.co.ke"))
 
 	cases := []struct {
@@ -55,7 +55,7 @@ func TestEvalAskPicksTheRightTool(t *testing.T) {
 	}{
 		{"Remind me to call Wanjiku on Friday at 10", "create_task"},
 		{"Move Fleet tracking to the Negotiation stage", "move_deal"},
-		{"Add Savannah Tools as a new organization", "create_organization"},
+		{"Add Savannah Tools as a new company", "create_company"},
 		{"Fleet tracking is now worth 1.2 million", "update_deal"},
 		{"We lost Fleet tracking to a cheaper supplier", "close_deal"},
 		{"Log a note on Kilimo Traders that they want quarterly billing", "log_activity"},
@@ -184,7 +184,7 @@ func TestEvalFormDraftsReadLikeTheBusiness(t *testing.T) {
 	client := liveRouter(t)
 	owner, workspace := evalWorkspace(t, client)
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.CustomField, error) {
-		field := models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityOrganization, Key: "branches", Label: "Branches", Kind: models.FieldNumber}
+		field := models.CustomField{WorkspaceID: workspace.ID, Entity: models.EntityCompany, Key: "branches", Label: "Branches", Kind: models.FieldNumber}
 		return field, model.Create(ctx, &field)
 	})
 

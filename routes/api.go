@@ -29,11 +29,11 @@ func API(route *routing.Router, cfg *config.Config) {
 			route.Post("/deals/{deal}/stage", api.MoveDeal)
 			route.Post("/deals/{deal}/outcome", api.CloseDeal)
 
-			route.Get("/organizations", api.ListOrganizations)
-			route.Post("/organizations", api.CreateOrganization)
-			route.Get("/organizations/{organization}", api.ShowOrganization)
-			route.Patch("/organizations/{organization}", api.UpdateOrganization)
-			route.Delete("/organizations/{organization}", api.DeleteOrganization)
+			route.Get("/companies", api.ListCompanies)
+			route.Post("/companies", api.CreateCompany)
+			route.Get("/companies/{company}", api.ShowCompany)
+			route.Patch("/companies/{company}", api.UpdateCompany)
+			route.Delete("/companies/{company}", api.DeleteCompany)
 
 			route.Get("/contacts", api.ListContacts)
 			route.Post("/contacts", api.CreateContact)
@@ -70,7 +70,7 @@ func API(route *routing.Router, cfg *config.Config) {
 			route.Get("/messages", api.ListMessages)
 			route.Get("/tags", api.ListTags)
 			for path, entity := range map[string]models.Entity{
-				"deals": models.EntityDeal, "organizations": models.EntityOrganization, "contacts": models.EntityContact,
+				"deals": models.EntityDeal, "companies": models.EntityCompany, "contacts": models.EntityContact,
 			} {
 				route.Post("/"+path+"/{record}/messages", api.SendMessage(entity))
 				route.Post("/"+path+"/{record}/restoration", api.Restore(entity))

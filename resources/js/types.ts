@@ -84,7 +84,7 @@ export interface PipelineStage {
     rot_days: number | null;
 }
 
-export interface Organization {
+export interface Company {
     id: Uuid;
     name: string;
     score?: number | null;
@@ -122,7 +122,7 @@ export interface Contact {
     id: Uuid;
     score?: number | null;
     score_reasons?: string | null;
-    organization_id: Uuid | null;
+    company_id: Uuid | null;
     partner_id: Uuid | null;
     first_name: string;
     last_name: string | null;
@@ -132,7 +132,7 @@ export interface Contact {
     owner_id: Uuid | null;
     notes: string | null;
     created_at: Instant;
-    organization?: Organization | null;
+    company?: Company | null;
     partner?: Partner | null;
     owner?: User | null;
 }
@@ -153,7 +153,7 @@ export interface Deal {
     pipeline_id: Uuid;
     pipeline_stage_id: Uuid;
     title: string;
-    organization_id: Uuid | null;
+    company_id: Uuid | null;
     contact_id: Uuid | null;
     partner_id: Uuid | null;
     owner_id: Uuid;
@@ -172,7 +172,7 @@ export interface Deal {
     health_reasons?: string | null;
     created_at: Instant;
     updated_at: Instant;
-    organization?: Organization | null;
+    company?: Company | null;
     contact?: Contact | null;
     partner?: Partner | null;
     owner?: User;
@@ -220,14 +220,14 @@ export interface Activity {
     assignee_id: Uuid | null;
     creator_id: Uuid;
     deal_id: Uuid | null;
-    organization_id: Uuid | null;
+    company_id: Uuid | null;
     contact_id: Uuid | null;
     partner_id: Uuid | null;
     created_at: Instant;
     assignee?: User | null;
     creator?: User;
     deal?: Deal | null;
-    organization?: Organization | null;
+    company?: Company | null;
     contact?: Contact | null;
     partner?: Partner | null;
 }
@@ -273,7 +273,7 @@ export interface PipelineChoice {
 
 export interface Lookups {
     members: Choice[];
-    organizations: Choice[];
+    companies: Choice[];
     contacts: Choice[];
     partners: Choice[];
     products: ProductChoice[];
@@ -309,7 +309,7 @@ export interface PartnerFigures {
     paid_commission_minor: number;
 }
 
-export type Entity = 'deal' | 'organization' | 'contact' | 'partner' | 'object';
+export type Entity = 'deal' | 'company' | 'contact' | 'partner' | 'object';
 export type FieldKind =
     | 'text'
     | 'long_text'
@@ -549,7 +549,7 @@ export interface ObjectRecord {
     object_type_id: Uuid;
     name: string;
     owner_id: Uuid | null;
-    organization_id: Uuid | null;
+    company_id: Uuid | null;
     contact_id: Uuid | null;
     deal_id: Uuid | null;
     notes: string | null;
@@ -557,7 +557,7 @@ export interface ObjectRecord {
     updated_at: Instant;
     type?: ObjectType;
     owner?: User;
-    organization?: { id: Uuid; name: string };
+    company?: { id: Uuid; name: string };
     contact?: { id: Uuid; first_name: string; last_name: string | null };
     deal?: { id: Uuid; title: string };
 }

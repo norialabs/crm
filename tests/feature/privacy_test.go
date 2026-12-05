@@ -175,7 +175,7 @@ func TestErasureClearsWhatTheAssistantHeldAboutTheContact(t *testing.T) {
 		map[string]any{"subject": "Call +254733444555"}, models.ActionProposed, nil)
 	unrelated := propose("update_contact", "Update a contact - Baraka",
 		map[string]any{"contact_id": bystander.ID.String(), "job_title": "CEO"}, models.ActionApplied, &bystander.ID)
-	byOldEmail := propose("update_organization", "Update the organization", map[string]any{"name": "Acme"}, models.ActionApplied, nil)
+	byOldEmail := propose("update_company", "Update the company", map[string]any{"name": "Acme"}, models.ActionApplied, nil)
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.AgentAction, error) {
 		return byOldEmail, model.Update(ctx, &byOldEmail, db.Values{"applied_value": `{"notes":"Use neema@client.co.ke"}`})
 	})

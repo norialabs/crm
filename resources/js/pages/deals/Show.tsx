@@ -185,7 +185,7 @@ export default function DealShow({
             <RecordPage
                 entity="deal"
                 name={deal.title}
-                phone={deal.contact?.phone ?? deal.organization?.phone}
+                phone={deal.contact?.phone ?? deal.company?.phone}
                 id={deal.id}
                 extras={{
                     ...extras,
@@ -195,7 +195,7 @@ export default function DealShow({
                 }}
                 lookups={lookups}
                 activities={activities}
-                links={{ deal_id: deal.id, organization_id: deal.organization_id, contact_id: deal.contact_id }}
+                links={{ deal_id: deal.id, company_id: deal.company_id, contact_id: deal.contact_id }}
                 history={history.map((change) => ({
                     id: change.id,
                     at: change.changed_at,
@@ -338,13 +338,13 @@ function SummaryPanel({ deal, stage }: { deal: Deal; stage?: { name: string; pro
 
 function PeoplePanel({ deal }: { deal: Deal }) {
     const contact = deal.contact;
-    const organization = deal.organization;
+    const company = deal.company;
 
     return (
         <Panel title="People" flush>
-            {!contact && !organization ? (
+            {!contact && !company ? (
                 <p className="px-4 py-3 text-sm text-muted-foreground">
-                    No person or organization yet. Edit the deal to add them.
+                    No person or company yet. Edit the deal to add them.
                 </p>
             ) : (
                 <ul>
@@ -387,20 +387,20 @@ function PeoplePanel({ deal }: { deal: Deal }) {
                             )}
                         </li>
                     )}
-                    {organization && (
+                    {company && (
                         <li className="px-4 py-3">
                             <Link
-                                href={`/organizations/${organization.id}`}
+                                href={`/companies/${company.id}`}
                                 className="flex items-center gap-2.5 hover:text-primary"
                             >
                                 <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
                                     <Building2 className="size-4" />
                                 </span>
                                 <span className="min-w-0">
-                                    <span className="block truncate text-sm font-medium">{organization.name}</span>
-                                    {organization.city && (
+                                    <span className="block truncate text-sm font-medium">{company.name}</span>
+                                    {company.city && (
                                         <span className="block truncate text-xs text-muted-foreground">
-                                            {organization.city}
+                                            {company.city}
                                         </span>
                                     )}
                                 </span>

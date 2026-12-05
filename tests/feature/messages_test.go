@@ -354,22 +354,22 @@ func TestTheInboxShowsOnlyMessagesOnRecordsThePersonCanSee(t *testing.T) {
 	})
 }
 
-func TestTheInboxHidesMessagesOnOrganizationsAndPartnersThePersonCannotSee(t *testing.T) {
+func TestTheInboxHidesMessagesOnCompaniesAndPartnersThePersonCannotSee(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	member := tests.MemberOf(t, client, workspace, models.RoleMember)
-	organization := tests.Organization(t, client, workspace, "Kilimo Traders")
+	company := tests.Company(t, client, workspace, "Kilimo Traders")
 	partner := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (bool, error) {
-		if _, err := db.Exec(ctx, "UPDATE organizations SET owner_id = ? WHERE id = ?", owner.ID, organization.ID); err != nil {
+		if _, err := db.Exec(ctx, "UPDATE companies SET owner_id = ? WHERE id = ?", owner.ID, company.ID); err != nil {
 			return false, err
 		}
 		_, err := db.Exec(ctx, "UPDATE partners SET owner_id = ? WHERE id = ?", owner.ID, partner.ID)
 		return true, err
 	})
 	for subject, link := range map[string]func(*models.Message){
-		"Organization pricing": func(m *models.Message) { m.OrganizationID = &organization.ID },
-		"Partner referral":     func(m *models.Message) { m.PartnerID = &partner.ID },
+		"Company pricing":  func(m *models.Message) { m.CompanyID = &company.ID },
+		"Partner referral": func(m *models.Message) { m.PartnerID = &partner.ID },
 	} {
 		tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
 			message := models.Message{
@@ -772,20 +772,20 @@ func TestAMessageSentFromThePhoneIsLoggedOpensTheDealAndClosesTheTask(t *testing
 		stage := models.PipelineStage{WorkspaceID: workspace.ID, PipelineID: pipeline.ID, Name: "Contacted", Probability: 10}
 		return stage, model.Create(ctx, &stage)
 	})
-	business := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Organization, error) {
+	business := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
 		phone := "+254726967315"
-		organization := models.Organization{WorkspaceID: workspace.ID, Name: "White Rhino Hotel", Phone: &phone}
-		return organization, model.Create(ctx, &organization)
+		company := models.Company{WorkspaceID: workspace.ID, Name: "White Rhino Hotel", Phone: &phone}
+		return company, model.Create(ctx, &company)
 	})
 	opener := "Hello White Rhino Hotel, your website no longer opens. Would you like help getting it back up?"
 	task := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
 		due := client.Now()
 		task := models.Activity{WorkspaceID: workspace.ID, Kind: models.ActivityTask, Subject: "Send the opener on WhatsApp", Body: &opener,
-			DueAt: &due, AssigneeID: &owner.ID, CreatorID: owner.ID, OrganizationID: &business.ID, CreatedAt: client.Now(), UpdatedAt: client.Now()}
+			DueAt: &due, AssigneeID: &owner.ID, CreatorID: owner.ID, CompanyID: &business.ID, CreatedAt: client.Now(), UpdatedAt: client.Now()}
 		return task, model.Create(ctx, &task)
 	})
-	page := tests.Path(workspace, "/organizations/"+business.ID.String())
-	phoneSend := tests.Path(workspace, "/records/organization/"+business.ID.String()+"/messages/phone")
+	page := tests.Path(workspace, "/companies/"+business.ID.String())
+	phoneSend := tests.Path(workspace, "/records/company/"+business.ID.String()+"/messages/phone")
 
 	client.ActingAs(&owner).From(page).PostJSON(phoneSend, map[string]any{
 		"channel": "email", "body": opener,
@@ -804,9 +804,9 @@ func TestAMessageSentFromThePhoneIsLoggedOpensTheDealAndClosesTheTask(t *testing
 	deal := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
 		return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).First(ctx)
 	})
-	if deal.Title != "White Rhino Hotel" || deal.PipelineStageID != contacted.ID || deal.OrganizationID == nil || *deal.OrganizationID != business.ID ||
+	if deal.Title != "White Rhino Hotel" || deal.PipelineStageID != contacted.ID || deal.CompanyID == nil || *deal.CompanyID != business.ID ||
 		deal.OwnerID != owner.ID || message.DealID == nil || *message.DealID != deal.ID {
-		t.Errorf("deal = %q at %v for %v, message deal %v", deal.Title, deal.PipelineStageID, deal.OrganizationID, message.DealID)
+		t.Errorf("deal = %q at %v for %v, message deal %v", deal.Title, deal.PipelineStageID, deal.CompanyID, message.DealID)
 	}
 	if done := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
 		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("id", task.ID).First(ctx)
@@ -829,8 +829,8 @@ func TestAMessageSentFromThePhoneIsLoggedOpensTheDealAndClosesTheTask(t *testing
 		t.Errorf("deals = %d, messages on the deal = %d, want the follow-up on the same open deal", counts[0], counts[1])
 	}
 
-	quiet := tests.Organization(t, client, workspace, "No Phone Ltd")
-	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/records/organization/"+quiet.ID.String()+"/messages/phone"), map[string]any{
+	quiet := tests.Company(t, client, workspace, "No Phone Ltd")
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/records/company/"+quiet.ID.String()+"/messages/phone"), map[string]any{
 		"channel": "whatsapp", "body": opener,
 	}).AssertInvalid("to")
 

@@ -171,7 +171,7 @@ function MentionTextarea({
 
 export interface Links {
     deal_id?: string | null;
-    organization_id?: string | null;
+    company_id?: string | null;
     contact_id?: string | null;
     partner_id?: string | null;
 }
@@ -316,7 +316,7 @@ export function Composer({
         call_minutes: '',
         assignee_id: tenant.user_id as string | null,
         deal_id: links.deal_id ?? null,
-        organization_id: links.organization_id ?? null,
+        company_id: links.company_id ?? null,
         contact_id: links.contact_id ?? null,
         partner_id: links.partner_id ?? null,
     });
@@ -692,7 +692,7 @@ export function ScheduleNext() {
 
 export function CompleteToggle({ activity }: { activity: Activity }) {
     const done = activity.completed_at !== null;
-    const linked = activity.deal_id || activity.contact_id || activity.organization_id || activity.partner_id;
+    const linked = activity.deal_id || activity.contact_id || activity.company_id || activity.partner_id;
     const complete = () => {
         const url = `/activities/${activity.id}/completion`;
         if (done) {
@@ -711,7 +711,7 @@ export function CompleteToggle({ activity }: { activity: Activity }) {
                             detail: {
                                 deal_id: activity.deal_id,
                                 contact_id: activity.contact_id,
-                                organization_id: activity.organization_id,
+                                company_id: activity.company_id,
                                 partner_id: activity.partner_id,
                             },
                         }),
@@ -749,8 +749,8 @@ export function TaskRow({ task, overdue }: { task: Activity; overdue?: boolean }
     const done = task.completed_at !== null;
     const about = task.deal
         ? { label: task.deal.title, href: `/deals/${task.deal.id}` }
-        : task.organization
-          ? { label: task.organization.name, href: `/organizations/${task.organization.id}` }
+        : task.company
+          ? { label: task.company.name, href: `/companies/${task.company.id}` }
           : task.contact
             ? { label: fullName(task.contact), href: `/contacts/${task.contact.id}` }
             : task.partner && partners
@@ -799,7 +799,7 @@ function payloadOf(activity: Activity, timezone: string) {
         call_minutes: activity.duration_seconds ? String(Math.round(activity.duration_seconds / 60)) : '',
         assignee_id: activity.assignee_id,
         deal_id: activity.deal_id,
-        organization_id: activity.organization_id,
+        company_id: activity.company_id,
         contact_id: activity.contact_id,
         partner_id: activity.partner_id,
     };
@@ -834,18 +834,16 @@ function reschedule(activity: Activity, timezone: string, offsetDays: number) {
 
 function recordOf(activity: Activity, partners: boolean): { label: string; href: string } | null {
     if (activity.deal) return { label: 'Open deal', href: `/deals/${activity.deal.id}` };
-    if (activity.organization)
-        return { label: 'Open organization', href: `/organizations/${activity.organization.id}` };
+    if (activity.company) return { label: 'Open company', href: `/companies/${activity.company.id}` };
     if (activity.contact) return { label: 'Open contact', href: `/contacts/${activity.contact.id}` };
     if (activity.partner && partners) return { label: 'Open partner', href: `/partners/${activity.partner.id}` };
     return null;
 }
 
 function phoneTarget(activity: Activity): Omit<PhoneSendRequest, 'body' | 'taskId'> | null {
-    const phone = activity.contact?.phone ?? activity.organization?.phone ?? null;
+    const phone = activity.contact?.phone ?? activity.company?.phone ?? null;
     if (activity.deal) return { entity: 'deal', id: activity.deal.id, name: activity.deal.title, phone };
-    if (activity.organization)
-        return { entity: 'organization', id: activity.organization.id, name: activity.organization.name, phone };
+    if (activity.company) return { entity: 'company', id: activity.company.id, name: activity.company.name, phone };
     if (activity.contact)
         return { entity: 'contact', id: activity.contact.id, name: fullName(activity.contact), phone };
     return null;

@@ -199,13 +199,13 @@ func Strongest(ctx context.Context, tenant tenancy.Tenant, entity models.Entity,
 		touching = "contact_id = ?"
 	case models.EntityDeal:
 		touching = "deal_id = ?"
-	case models.EntityOrganization:
-		touching = "(organization_id = ? OR contact_id IN (SELECT c.id FROM contacts c WHERE c.workspace_id = x.workspace_id AND c.organization_id = ?))"
+	case models.EntityCompany:
+		touching = "(company_id = ? OR contact_id IN (SELECT c.id FROM contacts c WHERE c.workspace_id = x.workspace_id AND c.company_id = ?))"
 	default:
 		return []Link{}, nil
 	}
 	args := func() []any {
-		if entity == models.EntityOrganization {
+		if entity == models.EntityCompany {
 			return []any{id, id}
 		}
 		return []any{id}
@@ -275,7 +275,7 @@ func TagsByRecord(ctx context.Context, tenant tenancy.Tenant, entity models.Enti
 		if tagging.Tag == nil || tagging.Tag.DeletedAt != nil {
 			continue
 		}
-		key := linkedID(tagging.DealID, tagging.OrganizationID, tagging.ContactID, tagging.PartnerID)
+		key := linkedID(tagging.DealID, tagging.CompanyID, tagging.ContactID, tagging.PartnerID)
 		tagged[key] = append(tagged[key], *tagging.Tag)
 	}
 
@@ -435,7 +435,7 @@ type NewField struct {
 
 func (f *NewField) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Entity, rule.Required, rule.In(models.EntityDeal, models.EntityOrganization, models.EntityContact, models.EntityPartner, models.EntityObject)),
+		rule.Field(&f.Entity, rule.Required, rule.In(models.EntityDeal, models.EntityCompany, models.EntityContact, models.EntityPartner, models.EntityObject)),
 		rule.Field(&f.Label, rule.Required, rule.Max(128)),
 		rule.Field(&f.Kind, rule.Required, rule.In(models.FieldKinds...)),
 		rule.Field(&f.Options, rule.Max(100), rule.Each(rule.Max(128))),
@@ -935,13 +935,13 @@ func SetTags(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, i
 		}
 		link := models.LinkTo(entity, id)
 		tagging := models.Tagging{
-			WorkspaceID:    tenant.WorkspaceID,
-			TagID:          tagID,
-			DealID:         link.DealID,
-			OrganizationID: link.OrganizationID,
-			ContactID:      link.ContactID,
-			PartnerID:      link.PartnerID,
-			ObjectID:       link.ObjectID,
+			WorkspaceID: tenant.WorkspaceID,
+			TagID:       tagID,
+			DealID:      link.DealID,
+			CompanyID:   link.CompanyID,
+			ContactID:   link.ContactID,
+			PartnerID:   link.PartnerID,
+			ObjectID:    link.ObjectID,
 		}
 		if err := model.Create(ctx, &tagging); err != nil {
 			return err
@@ -994,17 +994,17 @@ func StoreAttachment(r *web.Request) *web.Response {
 
 		link := models.LinkTo(entity, id)
 		attachment := models.Attachment{
-			WorkspaceID:    tenant.WorkspaceID,
-			DealID:         link.DealID,
-			OrganizationID: link.OrganizationID,
-			ContactID:      link.ContactID,
-			PartnerID:      link.PartnerID,
-			ObjectID:       link.ObjectID,
-			FileName:       clipName(form.File.Name),
-			ContentType:    form.File.ContentType(),
-			SizeBytes:      form.File.Size,
-			Path:           path,
-			UploaderID:     tenant.UserID,
+			WorkspaceID: tenant.WorkspaceID,
+			DealID:      link.DealID,
+			CompanyID:   link.CompanyID,
+			ContactID:   link.ContactID,
+			PartnerID:   link.PartnerID,
+			ObjectID:    link.ObjectID,
+			FileName:    clipName(form.File.Name),
+			ContentType: form.File.ContentType(),
+			SizeBytes:   form.File.Size,
+			Path:        path,
+			UploaderID:  tenant.UserID,
 		}
 		if err := model.Create(ctx, &attachment); err != nil {
 			return err
@@ -1133,9 +1133,9 @@ func Find(ctx context.Context, tenant tenancy.Tenant, text string, limit int) ([
 	pattern := lookups.Containing(text)
 
 	hits, err := db.Select[Hit](ctx, `SELECT * FROM (
-            SELECT 'organization' AS entity, id, name AS title, city AS subtitle,
+            SELECT 'company' AS entity, id, name AS title, city AS subtitle,
                 word_similarity(?, name || ' ' || coalesce(website, '') || ' ' || coalesce(email, '')) AS score
-            FROM organizations WHERE workspace_id = ? AND deleted_at IS NULL
+            FROM companies WHERE workspace_id = ? AND deleted_at IS NULL
                 AND (name || ' ' || coalesce(website, '') || ' ' || coalesce(email, '')) ILIKE ?
             UNION ALL
             SELECT 'contact', id, first_name || coalesce(' ' || last_name, ''), coalesce(email, phone, job_title),
@@ -1144,7 +1144,7 @@ func Find(ctx context.Context, tenant tenancy.Tenant, text string, limit int) ([
                 AND (first_name || ' ' || coalesce(last_name, '') || ' ' || coalesce(email, '') || ' ' || coalesce(phone, '')) ILIKE ?
             UNION ALL
             SELECT 'deal', id, title,
-                initcap(status) || coalesce(', ' || (SELECT o.name FROM organizations o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.organization_id), ''),
+                initcap(status) || coalesce(', ' || (SELECT o.name FROM companies o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.company_id), ''),
                 word_similarity(?, title)
             FROM deals WHERE workspace_id = ? AND deleted_at IS NULL AND title ILIKE ?
             UNION ALL
@@ -1219,13 +1219,13 @@ func byMeaning(ctx context.Context, tenant tenancy.Tenant, text string, found []
             coalesce(o.name, c.first_name || coalesce(' ' || c.last_name, ''), d.title, p.name, a.subject, coalesce(m.subject, m.snippet, 'Message')) AS title,
             coalesce(o.city, c.job_title, d.status, p.status, a.kind, m.from_name, m.from_address) AS subtitle,
             1 - (e.embedding <=> ?::halfvec) AS score,
-            coalesce(m.deal_id, m.contact_id, m.organization_id, m.partner_id, a.deal_id, a.contact_id, a.organization_id, a.partner_id) AS parent,
+            coalesce(m.deal_id, m.contact_id, m.company_id, m.partner_id, a.deal_id, a.contact_id, a.company_id, a.partner_id) AS parent,
             CASE WHEN coalesce(m.deal_id, a.deal_id) IS NOT NULL THEN 'deal'
                  WHEN coalesce(m.contact_id, a.contact_id) IS NOT NULL THEN 'contact'
-                 WHEN coalesce(m.organization_id, a.organization_id) IS NOT NULL THEN 'organization'
+                 WHEN coalesce(m.company_id, a.company_id) IS NOT NULL THEN 'company'
                  WHEN coalesce(m.partner_id, a.partner_id) IS NOT NULL THEN 'partner' END AS parent_of
         FROM embeddings e
-        LEFT JOIN organizations o ON e.entity = 'organization' AND o.workspace_id = e.workspace_id AND o.id = e.record_id AND o.deleted_at IS NULL
+        LEFT JOIN companies o ON e.entity = 'company' AND o.workspace_id = e.workspace_id AND o.id = e.record_id AND o.deleted_at IS NULL
         LEFT JOIN contacts c ON e.entity = 'contact' AND c.workspace_id = e.workspace_id AND c.id = e.record_id AND c.deleted_at IS NULL
         LEFT JOIN deals d ON e.entity = 'deal' AND d.workspace_id = e.workspace_id AND d.id = e.record_id AND d.deleted_at IS NULL
         LEFT JOIN partners p ON e.entity = 'partner' AND p.workspace_id = e.workspace_id AND p.id = e.record_id AND p.deleted_at IS NULL
@@ -1260,7 +1260,7 @@ type DuplicateQuery struct {
 
 func (f *DuplicateQuery) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Entity, rule.In(models.EntityContact, models.EntityOrganization, models.EntityPartner)),
+		rule.Field(&f.Entity, rule.In(models.EntityContact, models.EntityCompany, models.EntityPartner)),
 	)
 }
 
@@ -1317,14 +1317,14 @@ func Duplicates(ctx context.Context, tenant tenancy.Tenant, entity models.Entity
               AND (lower(a.email) = lower(b.email) OR a.phone = b.phone
                    OR ((a.first_name || ' ' || coalesce(a.last_name, '')) % (b.first_name || ' ' || coalesce(b.last_name, ''))
                        AND similarity(a.first_name || ' ' || coalesce(a.last_name, ''), b.first_name || ' ' || coalesce(b.last_name, '')) >= 0.6
-                       AND a.organization_id IS NOT DISTINCT FROM b.organization_id))
+                       AND a.company_id IS NOT DISTINCT FROM b.company_id))
             ORDER BY score DESC, a.id, b.id LIMIT 200`, tenant.WorkspaceID)
-	case models.EntityOrganization:
+	case models.EntityCompany:
 		return db.Select[Pair](ctx, `SELECT a.id AS survivor_id, a.name AS survivor_name, coalesce(a.website, a.city) AS survivor_hint,
                 b.id AS duplicate_id, b.name AS duplicate_name, coalesce(b.website, b.city) AS duplicate_hint,
                 CASE WHEN `+siteHost("a")+` = `+siteHost("b")+` THEN 'Same website' ELSE 'Similar name' END AS reason,
                 CASE WHEN `+siteHost("a")+` = `+siteHost("b")+` THEN 1 ELSE similarity(a.name, b.name) END AS score
-            FROM organizations a JOIN organizations b ON b.workspace_id = a.workspace_id AND b.id > a.id
+            FROM companies a JOIN companies b ON b.workspace_id = a.workspace_id AND b.id > a.id
             WHERE a.workspace_id = ? AND a.deleted_at IS NULL AND b.deleted_at IS NULL
               AND ((a.website IS NOT NULL AND `+siteHost("a")+` = `+siteHost("b")+`)
                    OR (a.name % b.name AND similarity(a.name, b.name) >= 0.6))
@@ -1349,7 +1349,7 @@ type Merge struct {
 
 func (f *Merge) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Entity, rule.Required, rule.In(models.EntityContact, models.EntityOrganization, models.EntityPartner)),
+		rule.Field(&f.Entity, rule.Required, rule.In(models.EntityContact, models.EntityCompany, models.EntityPartner)),
 		rule.Field(&f.SurvivorID, rule.Required),
 		rule.Field(&f.DuplicateID, rule.Required, rule.Different(&f.SurvivorID)),
 	)
@@ -1387,7 +1387,7 @@ type NewView struct {
 
 func (f *NewView) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Entity, rule.Required, rule.In(models.EntityDeal, models.EntityOrganization, models.EntityContact, models.EntityPartner, models.EntityActivity)),
+		rule.Field(&f.Entity, rule.Required, rule.In(models.EntityDeal, models.EntityCompany, models.EntityContact, models.EntityPartner, models.EntityActivity)),
 		rule.Field(&f.Name, rule.Required, rule.Max(64)),
 		rule.Field(&f.Query, rule.Max(2048)),
 	)
@@ -1486,7 +1486,7 @@ type Bulk struct {
 
 func (f *Bulk) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Entity, rule.Required, rule.In(models.EntityDeal, models.EntityOrganization, models.EntityContact, models.EntityPartner)),
+		rule.Field(&f.Entity, rule.Required, rule.In(models.EntityDeal, models.EntityCompany, models.EntityContact, models.EntityPartner)),
 		rule.Field(&f.IDs, rule.Required, rule.Max(500), rule.Each(rule.Distinct)),
 		rule.Field(&f.Action, rule.Required, rule.In(BulkOwner, BulkStage, BulkTag, BulkUntag, BulkDelete)),
 		rule.Field(&f.OwnerID, rule.When(f.Action == BulkOwner, rule.Required)),
@@ -1698,13 +1698,13 @@ func parseValues(tenant tenancy.Tenant, field models.CustomField, entity models.
 
 	link := models.LinkTo(entity, id)
 	base := models.CustomFieldValue{
-		WorkspaceID:    tenant.WorkspaceID,
-		CustomFieldID:  field.ID,
-		DealID:         link.DealID,
-		OrganizationID: link.OrganizationID,
-		ContactID:      link.ContactID,
-		PartnerID:      link.PartnerID,
-		ObjectID:       link.ObjectID,
+		WorkspaceID:   tenant.WorkspaceID,
+		CustomFieldID: field.ID,
+		DealID:        link.DealID,
+		CompanyID:     link.CompanyID,
+		ContactID:     link.ContactID,
+		PartnerID:     link.PartnerID,
+		ObjectID:      link.ObjectID,
 	}
 
 	rows := make([]models.CustomFieldValue, 0, len(cleaned))

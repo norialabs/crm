@@ -30,7 +30,7 @@ Start with `<docs>/documentation.md` for the full table of contents, or open the
 | Time, strings, console commands | `time.md`, `strings.md`, `console.md` |
 | Testing | `testing.md` |
 
-## 2. Code Philosophy & File Organization
+## 2. Code Philosophy & File Company
 
 Write idiomatic Go guided by Laravel's emphasis on clarity and developer ergonomics:
 

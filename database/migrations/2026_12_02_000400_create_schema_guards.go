@@ -35,7 +35,7 @@ var derivedColumns = map[string]string{
 }
 
 var searchIndexes = map[string]string{
-	"organizations":    `name || ' ' || coalesce(website, '') || ' ' || coalesce(email, '')`,
+	"companies":        `name || ' ' || coalesce(website, '') || ' ' || coalesce(email, '')`,
 	"contacts":         `first_name || ' ' || coalesce(last_name, '') || ' ' || coalesce(email, '') || ' ' || coalesce(phone, '')`,
 	"deals":            `title`,
 	"partners":         `name`,

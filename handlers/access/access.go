@@ -40,7 +40,7 @@ import (
 
 var EventTypes = []string{
 	"deal.created", "deal.updated", "deal.stage_changed", "deal.won", "deal.lost", "deal.reopened", "deal.reassigned", "deal.deleted",
-	"organization.created", "organization.updated", "organization.deleted", "organization.merged",
+	"company.created", "company.updated", "company.deleted", "company.merged",
 	"contact.created", "contact.updated", "contact.deleted", "contact.merged",
 	"partner.created", "partner.updated", "partner.deleted",
 	"activity.created", "activity.completed", "activity.deleted",

@@ -86,8 +86,8 @@ func TestReadTokensCannotWriteAndRevokedTokensStopWorking(t *testing.T) {
 
 	client.GetJSON("/api/v1/deals").AssertUnauthorized()
 	client.WithToken("noria_wrong").GetJSON("/api/v1/deals").AssertUnauthorized()
-	client.WithToken(read).GetJSON("/api/v1/organizations").AssertOK()
-	client.WithToken(read).PostJSON("/api/v1/organizations", map[string]string{"name": "Nope"}).AssertForbidden()
+	client.WithToken(read).GetJSON("/api/v1/companies").AssertOK()
+	client.WithToken(read).PostJSON("/api/v1/companies", map[string]string{"name": "Nope"}).AssertForbidden()
 
 	token := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.APIToken, error) {
 		return model.Query[models.APIToken]().WhereEq("workspace_id", workspace.ID).First(ctx)
@@ -95,7 +95,7 @@ func TestReadTokensCannotWriteAndRevokedTokensStopWorking(t *testing.T) {
 	client.ActingAs(&owner).From(tests.Path(workspace, "/settings/access")).
 		Delete(tests.Path(workspace, "/tokens/"+token.ID.String()))
 
-	client.WithToken(read).GetJSON("/api/v1/organizations").AssertUnauthorized()
+	client.WithToken(read).GetJSON("/api/v1/companies").AssertUnauthorized()
 }
 
 func TestTheAPICannotReachAnotherWorkspace(t *testing.T) {

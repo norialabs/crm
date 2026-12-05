@@ -8,17 +8,17 @@ import (
 type TransferKind string
 
 const (
-	TransferOrganizations TransferKind = "organizations"
-	TransferContacts      TransferKind = "contacts"
-	TransferPartners      TransferKind = "partners"
-	TransferProducts      TransferKind = "products"
-	TransferDeals         TransferKind = "deals"
-	TransferActivities    TransferKind = "activities"
-	TransferCommissions   TransferKind = "commissions"
+	TransferCompanies   TransferKind = "companies"
+	TransferContacts    TransferKind = "contacts"
+	TransferPartners    TransferKind = "partners"
+	TransferProducts    TransferKind = "products"
+	TransferDeals       TransferKind = "deals"
+	TransferActivities  TransferKind = "activities"
+	TransferCommissions TransferKind = "commissions"
 )
 
 var TransferKinds = []TransferKind{
-	TransferOrganizations, TransferContacts, TransferPartners, TransferProducts,
+	TransferCompanies, TransferContacts, TransferPartners, TransferProducts,
 	TransferDeals, TransferActivities, TransferCommissions,
 }
 

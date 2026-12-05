@@ -99,7 +99,7 @@ const triggerLabels: Record<string, string> = {
     'deal.rotting': 'A deal sits too long in its stage',
     'deal.updated': 'A deal is edited',
     'contact.created': 'A contact is added',
-    'organization.created': 'An organization is added',
+    'company.created': 'A company is added',
     'partner.created': 'A partner is added',
     'activity.overdue': 'A task becomes overdue',
     'message.received': 'A message comes in',
@@ -145,7 +145,7 @@ const commonFields = [
     'direction',
     'kind',
     'partner_id',
-    'organization_id',
+    'company_id',
 ];
 
 const blankAction = (kind = 'create_task'): Action => ({
@@ -659,8 +659,8 @@ function AutomationForm({
                     Add action
                 </Button>
                 <p className="text-xs text-muted-foreground">
-                    Write {'{{deal.title}}'}, {'{{contact.first_name}}'}, {'{{contact.name}}'},{' '}
-                    {'{{organization.name}}'} or {'{{owner.name}}'} to fill in details.
+                    Write {'{{deal.title}}'}, {'{{contact.first_name}}'}, {'{{contact.name}}'}, {'{{company.name}}'} or{' '}
+                    {'{{owner.name}}'} to fill in details.
                 </p>
             </section>
 

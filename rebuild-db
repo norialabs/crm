@@ -40,6 +40,42 @@ WHERE a.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND a.column_nam
 \gexec
 SQL
 }
+renames='s/(^|[^a-z_])organizations([^a-z_]|$)/\1companies\2/g;s/(^|[^a-z_])organization_id([^a-z_]|$)/\1company_id\2/g;'
+renamed() { sed -E "$renames"; }
+restore() {
+  docker exec -i postgres sh -c 'pg_restore --data-only --disable-triggers -f -' < "$dump" \
+    | sed -E "/^(COPY|ALTER TABLE) /{${renames}}" \
+    | docker exec -i postgres sh -c 'psql -U "$POSTGRES_USER" -d "$0" -q -v ON_ERROR_STOP=1 --single-transaction -o /dev/null' "$db"
+}
+rename_values() {
+  sql "$db" <<'SQL'
+BEGIN;
+SET LOCAL session_replication_role = replica;
+UPDATE agent_actions SET entity = 'company' WHERE entity = 'organization';
+UPDATE agent_actions SET tool = replace(tool, 'organization', 'company') WHERE tool LIKE '%organization%';
+UPDATE form_fields SET placeholder = 'Company name' WHERE placeholder = 'Company or organization';
+UPDATE automation_runs SET entity = 'company' WHERE entity = 'organization';
+UPDATE custom_fields SET entity = 'company' WHERE entity = 'organization';
+UPDATE embeddings SET entity = 'company' WHERE entity = 'organization';
+UPDATE record_events SET entity = 'company' WHERE entity = 'organization';
+UPDATE saved_views SET entity = 'company' WHERE entity = 'organization';
+UPDATE imports SET kind = 'companies' WHERE kind = 'organizations';
+UPDATE automations SET trigger = regexp_replace(trigger, '^organization\.', 'company.') WHERE trigger LIKE 'organization.%';
+UPDATE record_events SET type = regexp_replace(type, '^organization\.', 'company.') WHERE type LIKE 'organization.%';
+UPDATE record_event_changes SET field = 'company_id' WHERE field = 'organization_id';
+UPDATE automation_conditions SET field = regexp_replace(field, '\morganization(_id|\.)', 'company\1', 'g') WHERE field ~ '\morganization(_id|\.)';
+UPDATE automation_actions SET field = regexp_replace(field, '\morganization(_id|\.)', 'company\1', 'g') WHERE field ~ '\morganization(_id|\.)';
+UPDATE webhook_endpoints SET events = regexp_replace(events, '\morganization\.', 'company.', 'g') WHERE events ~ '\morganization\.';
+UPDATE notifications SET url = replace(url, '/organizations/', '/companies/') WHERE url LIKE '%/organizations/%';
+UPDATE saved_views SET query = regexp_replace(query, '\morganization(_id)?=', 'company\1=', 'g') WHERE query ~ '\morganization(_id)?=';
+UPDATE reports SET spec = regexp_replace(regexp_replace(regexp_replace(spec::text, '"organizations"', '"companies"', 'g'), '"organization"', '"company"', 'g'), '"organization_id"', '"company_id"', 'g')::jsonb WHERE spec::text LIKE '%organization%';
+UPDATE agent_actions SET arguments = regexp_replace(regexp_replace(arguments::text, '"organization_id"', '"company_id"', 'g'), '"organization"', '"company"', 'g')::jsonb WHERE arguments::text LIKE '%organization%';
+UPDATE message_templates SET body = regexp_replace(body, '\{\{\s*organization(\.name)?\s*\}\}', '{{company\1}}', 'g'), subject = regexp_replace(subject, '\{\{\s*organization(\.name)?\s*\}\}', '{{company\1}}', 'g') WHERE body ~ '\{\{\s*organization' OR subject ~ '\{\{\s*organization';
+UPDATE sequence_steps SET body = regexp_replace(body, '\{\{\s*organization(\.name)?\s*\}\}', '{{company\1}}', 'g'), subject = regexp_replace(subject, '\{\{\s*organization(\.name)?\s*\}\}', '{{company\1}}', 'g') WHERE body ~ '\{\{\s*organization' OR subject ~ '\{\{\s*organization';
+UPDATE automation_actions SET body = regexp_replace(body, '\{\{\s*organization(\.name)?\s*\}\}', '{{company\1}}', 'g'), subject = regexp_replace(subject, '\{\{\s*organization(\.name)?\s*\}\}', '{{company\1}}', 'g'), value = regexp_replace(value, '\{\{\s*organization(\.name)?\s*\}\}', '{{company\1}}', 'g') WHERE body ~ '\{\{\s*organization' OR subject ~ '\{\{\s*organization' OR value ~ '\{\{\s*organization';
+COMMIT;
+SQL
+}
 start() {
   CRM_IMAGE="$1" docker compose up -d --no-deps --no-build "${apps[@]}"
 }
@@ -67,8 +103,8 @@ sql postgres <<<"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity W
 echo "== taking ${pristine} as the way back"
 sql postgres <<<"CREATE DATABASE \"${pristine}\" OWNER crm_ops TEMPLATE \"${db}\";" || { start "$serving"; exit 1; }
 
-before="$(totals)" || rollback "the totals could not be read"
-columns_before="$(columns)" || rollback "the columns could not be read"
+before="$(totals | renamed | sort)" || rollback "the totals could not be read"
+columns_before="$(columns | renamed | sort)" || rollback "the columns could not be read"
 echo "== $(grep -c '^[a-z_]*=' <<<"$before") tables and $(grep -c '\[' <<<"$before") money totals before"
 
 echo "== dumping the rows to ${dump}"
@@ -79,8 +115,8 @@ echo "== rebuilding the schema at ${tag}"
 CRM_IMAGE="$image" docker compose run --rm --no-deps migrate migrate:fresh --force || rollback "migrate:fresh failed"
 
 echo "== reloading the rows"
-docker exec -i postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$0" --data-only --disable-triggers --single-transaction --exit-on-error' "$db" < "$dump" \
-  || rollback "the rows did not reload"
+restore || rollback "the rows did not reload"
+rename_values >/dev/null || rollback "renamed values did not update"
 
 columns_after="$(columns)" || rollback "the columns could not be read after restoring"
 added="$(comm -13 <(echo "$columns_before") <(echo "$columns_after") | tr '\n' ' ')" || rollback "the columns could not be compared"

@@ -101,12 +101,12 @@ export default function ContactShow({
             >
                 <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
                     {contact.job_title && <span>{contact.job_title}</span>}
-                    {contact.organization && (
+                    {contact.company && (
                         <Link
-                            href={`/organizations/${contact.organization.id}`}
+                            href={`/companies/${contact.company.id}`}
                             className="flex items-center gap-1.5 hover:text-primary"
                         >
-                            <Building2 className="size-3.5" /> {contact.organization.name}
+                            <Building2 className="size-3.5" /> {contact.company.name}
                         </Link>
                     )}
                     {tenant.partners && contact.partner && (
@@ -146,7 +146,7 @@ export default function ContactShow({
                 activities={activities}
                 links={{
                     contact_id: contact.id,
-                    organization_id: contact.organization_id,
+                    company_id: contact.company_id,
                     partner_id: contact.partner_id,
                 }}
                 side={
@@ -175,7 +175,7 @@ export default function ContactShow({
                     <DealForm
                         lookups={lookups}
                         contactId={contact.id}
-                        organizationId={contact.organization_id ?? undefined}
+                        companyId={contact.company_id ?? undefined}
                         onDone={() => setSheet(null)}
                     />
                 )}

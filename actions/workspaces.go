@@ -187,7 +187,7 @@ func RemoveMember(ctx context.Context, workspaceID uuid.UUID, member models.Memb
 			return err
 		}
 
-		if _, err := model.Query[models.Organization]().
+		if _, err := model.Query[models.Company]().
 			WhereEq("workspace_id", workspaceID).WhereEq("owner_id", userID).
 			Update(ctx, db.Values{"owner_id": nil}); err != nil {
 			return err

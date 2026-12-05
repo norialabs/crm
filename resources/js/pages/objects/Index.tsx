@@ -90,7 +90,7 @@ export default function ObjectIndex({
                                         </Td>
                                         <Td className="text-muted-foreground">
                                             {[
-                                                object.organization?.name,
+                                                object.company?.name,
                                                 object.contact && fullName(object.contact),
                                                 object.deal?.title,
                                             ]

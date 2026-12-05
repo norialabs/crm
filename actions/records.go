@@ -39,15 +39,15 @@ var MergeReferences = map[models.Entity][]reference{
 		{table: "ai_insights", column: "contact_id", unique: []string{"kind"}},
 		{table: "contact_consents", column: "contact_id", copied: "channel, status, basis, source, note, recorder_id, recorded_at"},
 	},
-	models.EntityOrganization: {
-		{table: "contacts", column: "organization_id"},
-		{table: "deals", column: "organization_id"},
-		{table: "activities", column: "organization_id"},
-		{table: "attachments", column: "organization_id"},
-		{table: "taggings", column: "organization_id", unique: []string{"tag_id"}},
-		{table: "custom_field_values", column: "organization_id", unique: []string{"custom_field_id"}},
-		{table: "messages", column: "organization_id"},
-		{table: "ai_insights", column: "organization_id", unique: []string{"kind"}},
+	models.EntityCompany: {
+		{table: "contacts", column: "company_id"},
+		{table: "deals", column: "company_id"},
+		{table: "activities", column: "company_id"},
+		{table: "attachments", column: "company_id"},
+		{table: "taggings", column: "company_id", unique: []string{"tag_id"}},
+		{table: "custom_field_values", column: "company_id", unique: []string{"custom_field_id"}},
+		{table: "messages", column: "company_id"},
+		{table: "ai_insights", column: "company_id", unique: []string{"kind"}},
 	},
 	models.EntityPartner: {
 		{table: "contacts", column: "partner_id"},
@@ -66,9 +66,9 @@ var MergeReferences = map[models.Entity][]reference{
 }
 
 var fillable = map[models.Entity][]string{
-	models.EntityContact:      {"organization_id", "partner_id", "last_name", "job_title", "email", "phone", "owner_id"},
-	models.EntityOrganization: {"website", "email", "phone", "city", "country", "owner_id"},
-	models.EntityPartner:      {"website", "email", "phone", "city", "country", "owner_id", "joined_on"},
+	models.EntityContact: {"company_id", "partner_id", "last_name", "job_title", "email", "phone", "owner_id"},
+	models.EntityCompany: {"website", "email", "phone", "city", "country", "owner_id"},
+	models.EntityPartner: {"website", "email", "phone", "city", "country", "owner_id", "joined_on"},
 }
 
 func Merge(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, survivorID, duplicateID uuid.UUID) error {
@@ -172,9 +172,9 @@ func BulkReassign(ctx context.Context, workspaceID uuid.UUID, entity models.Enti
 		return each(ctx, workspaceID, ids, models.LiveDeals, &outcome, func(deal models.Deal) error {
 			return model.Update(ctx, &deal, db.Values{"owner_id": ownerID})
 		})
-	case models.EntityOrganization:
-		return each(ctx, workspaceID, ids, models.LiveOrganizations, &outcome, func(organization models.Organization) error {
-			return model.Update(ctx, &organization, db.Values{"owner_id": ownerID})
+	case models.EntityCompany:
+		return each(ctx, workspaceID, ids, models.LiveCompanies, &outcome, func(company models.Company) error {
+			return model.Update(ctx, &company, db.Values{"owner_id": ownerID})
 		})
 	case models.EntityContact:
 		return each(ctx, workspaceID, ids, models.LiveContacts, &outcome, func(contact models.Contact) error {
@@ -241,11 +241,11 @@ func BulkDelete(ctx context.Context, workspaceID uuid.UUID, entity models.Entity
 			}
 			return model.Update(ctx, &contact, db.Values{"deleted_at": now})
 		})
-	case models.EntityOrganization:
-		return each(ctx, workspaceID, ids, models.LiveOrganizations, &outcome, func(organization models.Organization) error {
+	case models.EntityCompany:
+		return each(ctx, workspaceID, ids, models.LiveCompanies, &outcome, func(company models.Company) error {
 			open, err := model.Query[models.Deal]().
 				WhereEq("workspace_id", workspaceID).
-				WhereEq("organization_id", organization.ID).
+				WhereEq("company_id", company.ID).
 				Scope(models.OpenDeals).
 				Exists(ctx)
 			if err != nil {
@@ -255,7 +255,7 @@ func BulkDelete(ctx context.Context, workspaceID uuid.UUID, entity models.Entity
 				outcome.Skip("they still have open deals.")
 				return errSkipped
 			}
-			return model.Update(ctx, &organization, db.Values{"deleted_at": now})
+			return model.Update(ctx, &company, db.Values{"deleted_at": now})
 		})
 	}
 
@@ -319,7 +319,7 @@ func each[T any](ctx context.Context, workspaceID uuid.UUID, ids []uuid.UUID, li
 }
 
 var Restorable = []models.Entity{
-	models.EntityDeal, models.EntityOrganization, models.EntityContact, models.EntityPartner, models.EntityActivity,
+	models.EntityDeal, models.EntityCompany, models.EntityContact, models.EntityPartner, models.EntityActivity,
 	models.EntityTeam, models.EntityAutomation, models.EntitySequence, models.EntityObject,
 }
 
@@ -328,22 +328,22 @@ var managedSettings = []models.Entity{models.EntityTeam, models.EntityAutomation
 const StoppedByDeletion = "The sequence was deleted."
 
 var trashedNames = map[models.Entity]string{
-	models.EntityDeal:         "r.title",
-	models.EntityOrganization: "r.name",
-	models.EntityContact:      "concat_ws(' ', r.first_name, r.last_name)",
-	models.EntityPartner:      "r.name",
-	models.EntityActivity:     "r.subject",
-	models.EntityTeam:         "r.name",
-	models.EntityAutomation:   "r.name",
-	models.EntitySequence:     "r.name",
-	models.EntityObject:       "r.name",
+	models.EntityDeal:       "r.title",
+	models.EntityCompany:    "r.name",
+	models.EntityContact:    "concat_ws(' ', r.first_name, r.last_name)",
+	models.EntityPartner:    "r.name",
+	models.EntityActivity:   "r.subject",
+	models.EntityTeam:       "r.name",
+	models.EntityAutomation: "r.name",
+	models.EntitySequence:   "r.name",
+	models.EntityObject:     "r.name",
 }
 
 var restoreParents = map[models.Entity][]models.Entity{
-	models.EntityDeal:     {models.EntityOrganization, models.EntityContact, models.EntityPartner},
-	models.EntityObject:   {models.EntityOrganization, models.EntityContact, models.EntityDeal},
-	models.EntityContact:  {models.EntityOrganization, models.EntityPartner},
-	models.EntityActivity: {models.EntityDeal, models.EntityOrganization, models.EntityContact, models.EntityPartner},
+	models.EntityDeal:     {models.EntityCompany, models.EntityContact, models.EntityPartner},
+	models.EntityObject:   {models.EntityCompany, models.EntityContact, models.EntityDeal},
+	models.EntityContact:  {models.EntityCompany, models.EntityPartner},
+	models.EntityActivity: {models.EntityDeal, models.EntityCompany, models.EntityContact, models.EntityPartner},
 }
 
 var gonePermanently = []string{"merged_into", "erased"}
@@ -461,8 +461,8 @@ func Restore(ctx context.Context, workspaceID uuid.UUID, entity models.Entity, i
 	switch entity {
 	case models.EntityDeal:
 		return restoreDeal(ctx, workspaceID, id, found[0].DeletedAt, change, restorerID)
-	case models.EntityOrganization:
-		_, err = restoreRow[models.Organization](ctx, workspaceID, id, change)
+	case models.EntityCompany:
+		_, err = restoreRow[models.Company](ctx, workspaceID, id, change)
 	case models.EntityContact:
 		_, err = restoreRow[models.Contact](ctx, workspaceID, id, change)
 	case models.EntityPartner:
