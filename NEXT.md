@@ -198,16 +198,17 @@ record parents. Still to add: tasks and notes logged on a custom record, imports
 Done: Reports (sidebar, Sales) builds a report from a typed spec (`reports/`): deals, contacts,
 organizations, activities or messages; counted, totalled, averaged, weighted or as a win rate; split
 by stage, pipeline, person, status, month, week, organization and more; over a period and date, as
-bars, columns, one figure or a table. Queries come only from whitelisted pieces and run as the
+bars, columns, one figure or a table. Totals come from one ungrouped query, so they cover every
+group, and a capped chart says so and keeps the latest periods. Queries come only from whitelisted pieces and run as the
 viewer, so visibility rules hold. With AI on, a question becomes the spec. Reports save, share with
 the workspace on request, and pin to the person's own dashboard; Ask and agents use `run_report`.
 
 ### 8. Lead capture and routing
 
 Done: Settings, Forms makes lead forms with a hosted page (`/f/<token>`) and an iframe embed. A
-submission matches or creates the contact (by email, then phone) and the organization, optionally
-opens a deal in a chosen stage, logs the message and page as a note, records email consent when
-ticked, and goes to one person or round-robin across a team or everyone, who is notified. Bots are
+submission matches or creates the contact (by email, or by phone when no email was typed) and the
+organization, optionally opens a deal in a chosen stage, logs the message, page and any phone it did
+not store as a note, records email consent for the typed address only when ticked, and goes to one person or round-robin across a team or everyone, who is notified. Bots are
 caught by a hidden field and submissions are rate limited per visitor. With AI on, each lead is
 judged against the workspace's own description of a good customer (same page) and the fit lands on
 the contact's timeline. Phones that are not international numbers stay in the note as typed.

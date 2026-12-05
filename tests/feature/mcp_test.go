@@ -3,18 +3,22 @@ package feature_test
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
+	"app/handlers/access"
 	"app/mails"
 	"app/models"
 	"app/tests"
@@ -281,4 +285,85 @@ func TestClaudeAndChatGPTConnectThroughOAuth(t *testing.T) {
 	}
 	client.ActingAs(&owner).From("/settings/access").Delete("/tokens/" + connection.ID.String()).AssertRedirect("/settings/access")
 	client.Post("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshed["refresh_token"].(string)}, "client_id": {clientID}}).AssertBadRequest()
+}
+
+func connectorToken(t *testing.T, client *laraveltest.Client, workspace models.Workspace, user models.User) (string, string, string) {
+	t.Helper()
+
+	connector := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]string, error) {
+		app := models.OAuthClient{ClientID: "mcp_" + user.ID.String(), Name: "Claude", RedirectURIs: "https://claude.ai/api/mcp/auth_callback"}
+		if err := model.Create(ctx, &app); err != nil {
+			return nil, err
+		}
+		plain, token := access.IssueToken(workspace.ID, user.ID, app.Name, models.AbilityWrite)
+		refresh := "noria_rt_" + user.ID.String()
+		expires, refreshExpires, hash := client.Now().Add(time.Hour), client.Now().Add(24*time.Hour), access.HashToken(refresh)
+		token.ExpiresAt, token.RefreshExpiresAt, token.RefreshHash, token.OAuthClientID = &expires, &refreshExpires, &hash, &app.ID
+		return []string{plain, refresh, app.ClientID}, model.Create(ctx, &token)
+	})
+
+	return connector[0], connector[1], connector[2]
+}
+
+func TestAConnectorGetsOnlyTheScopeAndResourceItAskedFor(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"APP_URL": "https://crm.example.com"}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	callback, resource, elsewhere := "https://claude.ai/api/mcp/auth_callback", "https://crm.example.com/mcp", "https://elsewhere.example.com/mcp"
+	clientID := client.PostJSON("/oauth/register", map[string]any{"redirect_uris": []string{callback}, "client_name": "Claude"}).
+		AssertCreated().JSON[map[string]any]()["client_id"].(string)
+	verifier := strings.Repeat("v", 50)
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+
+	for scope, write := range map[string]bool{"crm:read notcrm:write": false, "crm:read": false, "crm:read crm:write": true} {
+		client.ActingAs(&owner).Get("/oauth/authorize?" + url.Values{
+			"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {callback}, "scope": {scope},
+			"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "resource": {resource},
+		}.Encode()).AssertInertia("oauth/Authorize").AssertInertiaMatches(func(props *webtest.JSON) { props.Equals("write", write) })
+	}
+
+	consent := func(scope, target string) url.Values {
+		response := client.ActingAs(&owner).WithoutRedirects().PostJSON("/oauth/authorize", map[string]any{
+			"client_id": clientID, "redirect_uri": callback, "code_challenge": challenge, "scope": scope, "resource": target,
+			"workspace_id": workspace.ID.String(), "ability": "write", "allow": true,
+		})
+		location, _ := url.Parse(response.Header.Get("Location"))
+		return location.Query()
+	}
+	if refused := consent("crm:read crm:write", elsewhere); refused.Get("error") != "invalid_target" || refused.Get("code") != "" {
+		t.Errorf("consent for another resource = %v", refused)
+	}
+
+	exchange := func(code, target string) *webtest.Response {
+		return client.Post("/oauth/token", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {callback},
+			"client_id": {clientID}, "code_verifier": {verifier}, "resource": {target}})
+	}
+	readOnly := consent("crm:read", resource).Get("code")
+	exchange(readOnly, elsewhere).AssertBadRequest().AssertJSONPath("error", "invalid_target")
+	reader := exchange(readOnly, resource).AssertOK().JSON[map[string]any]()
+	if reader["scope"] != "crm:read" {
+		t.Errorf("a read-only request posted as write got %v", reader["scope"])
+	}
+	if _, failed := toolText(t, mcpCall(t, client, reader["access_token"].(string), "tools/call", map[string]any{"name": "create_organization", "arguments": map[string]any{"name": "Nope"}})); !failed {
+		t.Error("a read-only grant cannot change anything")
+	}
+
+	writer := exchange(consent("crm:read crm:write", resource).Get("code"), "").AssertOK().JSON[map[string]any]()
+	if writer["scope"] != "crm:read crm:write" {
+		t.Errorf("scope = %v", writer["scope"])
+	}
+	client.WithToken(writer["access_token"].(string)).GetJSON("/api/v1/me").AssertUnauthorized()
+	mcpCall(t, client, writer["access_token"].(string), "ping", map[string]any{})
+
+	refresh := func(token, target string) *webtest.Response {
+		return client.Post("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token}, "client_id": {clientID}, "resource": {target}})
+	}
+	refresh(writer["refresh_token"].(string), elsewhere).AssertBadRequest().AssertJSONPath("error", "invalid_target")
+	refreshed := refresh(writer["refresh_token"].(string), resource).AssertOK().JSON[map[string]any]()
+	client.WithToken(refreshed["access_token"].(string)).GetJSON("/api/v1/me").AssertUnauthorized()
+
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
+		return db.Exec(ctx, "UPDATE memberships SET deleted_at = now() WHERE workspace_id = ? AND user_id = ?", workspace.ID, owner.ID)
+	})
+	refresh(refreshed["refresh_token"].(string), "").AssertBadRequest().AssertJSONPath("error", "invalid_grant")
 }

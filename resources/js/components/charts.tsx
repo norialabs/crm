@@ -137,6 +137,7 @@ export interface ReportResult {
     spec: ReportSpec;
     rows: Array<{ key: string; label: string; value: number }>;
     total: number;
+    truncated: boolean;
     unit: 'count' | 'money' | 'percent';
     currency: string;
     title: string;
@@ -343,15 +344,28 @@ export function reportValue(result: Pick<ReportResult, 'unit' | 'currency'>, val
 }
 
 export function ReportChart({ result }: { result: ReportResult }) {
-    const rows = result.rows;
-    if (rows.length === 0)
+    if (result.rows.length === 0)
         return <p className="py-6 text-center text-sm text-muted-foreground">Nothing matches this report yet.</p>;
+    if (result.spec.chart === 'number' || result.spec.group_by === 'none')
+        return <p className="figure py-4 text-3xl font-medium">{reportValue(result, result.total)}</p>;
+    if (!result.truncated) return <ReportGroups result={result} />;
+
+    const timeline = result.spec.group_by === 'month' || result.spec.group_by === 'week';
+    return (
+        <div className="space-y-2">
+            <ReportGroups result={result} />
+            <p className="text-xs text-muted-foreground">
+                {timeline ? `Latest ${result.rows.length} periods` : `First ${result.rows.length} groups`} of more.
+                Total across all: <span className="figure text-foreground">{reportValue(result, result.total)}</span>
+            </p>
+        </div>
+    );
+}
+
+function ReportGroups({ result }: { result: ReportResult }) {
+    const rows = result.rows;
     const peak = Math.max(1, ...rows.map((row) => row.value));
 
-    if (result.spec.chart === 'number' || result.spec.group_by === 'none') {
-        const figure = result.spec.group_by === 'none' ? (rows[0]?.value ?? 0) : result.total;
-        return <p className="figure py-4 text-3xl font-medium">{reportValue(result, figure)}</p>;
-    }
     if (result.spec.chart === 'table') {
         return (
             <table className="w-full text-sm">

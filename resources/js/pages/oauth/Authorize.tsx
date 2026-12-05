@@ -7,6 +7,8 @@ interface Request {
     redirect_uri: string;
     code_challenge: string;
     state: string;
+    scope: string;
+    resource: string;
 }
 
 interface Props {
@@ -24,6 +26,8 @@ export default function Authorize({ problem, client, request, workspaces = [], c
         redirect_uri: request?.redirect_uri ?? '',
         code_challenge: request?.code_challenge ?? '',
         state: request?.state ?? '',
+        scope: request?.scope ?? '',
+        resource: request?.resource ?? '',
         workspace_id: workspaces.some((workspace) => workspace.id === current) ? current : (workspaces[0]?.id ?? ''),
         ability: write ? 'write' : 'read',
         allow: true,
@@ -83,14 +87,18 @@ export default function Authorize({ problem, client, request, workspaces = [], c
                     </Field>
                 )}
                 <Field label="It can" error={form.errors.ability}>
-                    <Segmented
-                        value={form.data.ability}
-                        onChange={(ability) => form.setData('ability', ability)}
-                        options={[
-                            { value: 'read', label: 'Read only' },
-                            { value: 'write', label: 'Read and change' },
-                        ]}
-                    />
+                    {write ? (
+                        <Segmented
+                            value={form.data.ability}
+                            onChange={(ability) => form.setData('ability', ability)}
+                            options={[
+                                { value: 'read', label: 'Read only' },
+                                { value: 'write', label: 'Read and change' },
+                            ]}
+                        />
+                    ) : (
+                        <p className="text-sm">Read only, as the app asked.</p>
+                    )}
                 </Field>
                 <p className="text-xs text-muted-foreground">
                     You can disconnect it any time under Settings, Access and integrations.
