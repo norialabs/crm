@@ -168,7 +168,7 @@ export default function DealsIndex(props: Props) {
                 <DealTable page={props.deals as Paginated<Deal>} lookups={props.lookups} extras={props.extras} />
             )}
 
-            <Dialog open={creating !== null} onClose={() => setCreating(null)} title="New deal" side>
+            <Dialog open={creating !== null} onClose={() => setCreating(null)} title="New deal">
                 {creating !== null && (
                     <DealForm
                         lookups={props.lookups}
@@ -701,7 +701,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                 tags={extras.tags}
                 stages={stages}
             />
-            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit deal" side>
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit deal">
                 {editing && <DealForm lookups={lookups} deal={editing} onDone={() => setEditing(null)} />}
             </Dialog>
         </div>

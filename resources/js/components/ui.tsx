@@ -925,17 +925,18 @@ export function Dialog({
     onClose,
     title,
     children,
-    side,
+    confirmation,
     wide,
 }: {
     open: boolean;
     onClose: () => void;
     title: string;
     children: ReactNode;
-    side?: boolean;
+    confirmation?: boolean;
     wide?: boolean;
 }) {
     const ref = useRef<HTMLDialogElement>(null);
+    const side = !confirmation;
 
     useEffect(() => {
         const dialog = ref.current;
@@ -955,15 +956,11 @@ export function Dialog({
         <dialog
             ref={ref}
             onClose={onClose}
-            onClick={(event) => event.target === ref.current && onClose()}
             className={cx(
-                'm-0 max-h-dvh bg-card p-0 text-foreground shadow-2xl backdrop:bg-transparent',
+                'm-0 max-h-dvh bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/20',
                 side
-                    ? 'ml-auto h-dvh w-full max-w-xl animate-slide-in border-l'
-                    : cx(
-                          'mx-auto mt-[8vh] w-[calc(100%-2rem)] animate-settle rounded-lg border',
-                          wide ? 'max-w-3xl' : 'max-w-lg',
-                      ),
+                    ? cx('ml-auto h-dvh w-full animate-slide-in border-l', wide ? 'max-w-3xl' : 'max-w-xl')
+                    : 'mx-auto mt-[8vh] w-[calc(100%-2rem)] max-w-lg animate-settle rounded-lg border',
             )}
         >
             {open && (
@@ -1488,7 +1485,7 @@ export function ConfirmHost() {
     useEffect(() => onConfirmRequest(setRequest), []);
 
     return (
-        <Dialog open={request !== null} onClose={() => setRequest(null)} title={request?.title ?? ''}>
+        <Dialog confirmation open={request !== null} onClose={() => setRequest(null)} title={request?.title ?? ''}>
             {request && (
                 <form
                     className="space-y-4 text-left"

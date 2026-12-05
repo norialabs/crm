@@ -167,10 +167,10 @@ export default function ContactShow({
                 }
             />
 
-            <Dialog open={sheet === 'edit'} onClose={() => setSheet(null)} title="Edit contact" side>
+            <Dialog open={sheet === 'edit'} onClose={() => setSheet(null)} title="Edit contact">
                 {sheet === 'edit' && <ContactForm lookups={lookups} contact={contact} onDone={() => setSheet(null)} />}
             </Dialog>
-            <Dialog open={sheet === 'deal'} onClose={() => setSheet(null)} title="New deal" side>
+            <Dialog open={sheet === 'deal'} onClose={() => setSheet(null)} title="New deal">
                 {sheet === 'deal' && (
                     <DealForm
                         lookups={lookups}

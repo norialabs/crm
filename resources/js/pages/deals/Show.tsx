@@ -219,7 +219,7 @@ export default function DealShow({
                 }
             />
 
-            <Dialog open={editing} onClose={() => setEditing(false)} title="Edit deal" side>
+            <Dialog open={editing} onClose={() => setEditing(false)} title="Edit deal">
                 <DealForm lookups={lookups} deal={deal} onDone={() => setEditing(false)} />
             </Dialog>
             <CloseDialog

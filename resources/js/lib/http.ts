@@ -89,6 +89,7 @@ const unguarded = [
     /^\/logout$/,
     /^\/workspaces\/[^/]+\/switch$/,
     /^\/notifications\/[^/]+\/reading$/,
+    /^\/import\/[^/]+$/,
     /^\/p\/[^/]+\/logout$/,
 ];
 
@@ -103,6 +104,18 @@ function describe(method: string, path: string, data: Payload): Confirmation {
     const count = (field(data, 'ids') as unknown[] | undefined)?.length ?? 1;
     const records = count === 1 ? 'this record' : `${count} records`;
 
+    const importing = /^\/import\/([^/]+)\/[^/]+$/.exec(path);
+    if (importing && method === 'post') {
+        const rows = ((field(data, 'rows') as Array<Record<string, unknown>> | undefined) ?? []).filter(
+            (row) => row._skip !== '1',
+        );
+        const kind = importing[1] === 'activities' ? 'tasks and activities' : importing[1];
+        return {
+            title: `Import ${rows.length} ${rows.length === 1 ? 'row' : 'rows'} of ${kind}?`,
+            description: 'They are saved now. You can undo the whole import from Settings, Imports.',
+            confirmLabel: 'Import',
+        };
+    }
     if (path.endsWith('/outcome'))
         return method === 'delete'
             ? {

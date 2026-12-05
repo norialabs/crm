@@ -292,12 +292,12 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                     tags={extras.tags}
                 />
             </div>
-            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit organization" side>
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit organization">
                 {editing && (
                     <OrganizationForm members={members} organization={editing} onDone={() => setEditing(null)} />
                 )}
             </Dialog>
-            <Dialog open={creating} onClose={() => setCreating(false)} title="New organization" side>
+            <Dialog open={creating} onClose={() => setCreating(false)} title="New organization">
                 <OrganizationForm members={members} onDone={() => setCreating(false)} />
             </Dialog>
         </>

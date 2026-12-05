@@ -288,10 +288,10 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                     tags={extras.tags}
                 />
             </div>
-            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit contact" side>
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit contact">
                 {editing && <ContactForm lookups={lookups} contact={editing} onDone={() => setEditing(null)} />}
             </Dialog>
-            <Dialog open={creating} onClose={() => setCreating(false)} title="New contact" side>
+            <Dialog open={creating} onClose={() => setCreating(false)} title="New contact">
                 {creating && <ContactForm lookups={lookups} onDone={() => setCreating(false)} />}
             </Dialog>
         </>
