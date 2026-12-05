@@ -148,6 +148,7 @@ export function RecordPage({
     main,
     history,
     phone,
+    name,
 }: {
     entity: Entity;
     id: string;
@@ -156,6 +157,7 @@ export function RecordPage({
     activities: Activity[];
     links: Links;
     phone?: string | null;
+    name?: string;
     side?: ReactNode;
     main?: ReactNode;
     history?: HistoryExtra[];
@@ -171,7 +173,14 @@ export function RecordPage({
                 <FilesPanel entity={entity} id={id} attachments={extras.attachments} />
             </aside>
             <div className="min-w-0 space-y-4">
-                <RecordComposer entity={entity} id={id} links={links} members={lookups.members} phone={phone} />
+                <RecordComposer
+                    entity={entity}
+                    id={id}
+                    links={links}
+                    members={lookups.members}
+                    phone={phone}
+                    name={name}
+                />
                 <RecordSuggestions suggestions={extras.suggestions} />
                 <NextUp activities={activities} />
                 {main}
@@ -312,12 +321,14 @@ export function RecordComposer({
     links,
     members,
     phone,
+    name,
 }: {
     entity: Entity;
     id: string;
     links: Links;
     members: Choice[];
     phone?: string | null;
+    name?: string;
 }) {
     const [mode, setMode] = useState<'activity' | 'message' | 'logged-email'>('activity');
 
@@ -350,7 +361,7 @@ export function RecordComposer({
         >
             {mode === 'message' ? (
                 <div className="space-y-2">
-                    <MessageComposer entity={entity} id={id} />
+                    <MessageComposer entity={entity} id={id} phone={phone} name={name} />
                     <p className="text-right text-xs text-muted-foreground">
                         Sent it from somewhere else?{' '}
                         <button

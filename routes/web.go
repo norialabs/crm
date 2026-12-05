@@ -314,6 +314,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Put("/notification-preferences", notificationhandlers.UpdatePreference)
 	route.Put("/text-alerts", notificationhandlers.UpdateTextAlerts)
 	route.Post("/records/{entity}/{record}/messages", messages.Store)
+	route.Post("/records/{entity}/{record}/messages/phone", messages.StorePhone)
 	route.Get("/mailboxes/{provider}/connect", messages.Connect)
 	route.Post("/mailboxes/{mailbox}/sync", messages.SyncNow)
 	route.Delete("/mailboxes/{mailbox}", messages.Disconnect)

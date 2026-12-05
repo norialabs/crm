@@ -139,6 +139,7 @@ export default function ContactShow({
 
             <RecordPage
                 entity="contact"
+                name={fullName(contact)}
                 phone={contact.phone}
                 id={contact.id}
                 extras={extras}

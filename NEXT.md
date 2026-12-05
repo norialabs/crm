@@ -328,6 +328,13 @@ website), the fit check against the workspace's description of a good customer, 
 fields, sequences with wait days and stop-on-reply, the follow-up writer (drafts each step, reads
 replies), scheduled custom agents with approval cards, capture of pasted replies, consent records.
 
+Done: organizations can be listed with No deal yet; an open task with details, or the message composer,
+offers Send from phone, which opens WhatsApp or SMS on the person's own phone (`wa.me` and `sms:` links)
+with the text filled in, then Mark sent logs the message (provider `phone`), completes the task and can
+open a deal at a chosen stage or link the message to the open deal already there. Noria's own 135
+uncontacted leads with a phone and a still-broken site went in as dated opener tasks
+(`crm-import/4-openers.csv`, 20 a weekday).
+
 To build:
 
 - Place search: a `search_places` tool on the Google Places API (official API, never scraping Maps):

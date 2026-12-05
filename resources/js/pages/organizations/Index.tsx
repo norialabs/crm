@@ -40,6 +40,7 @@ interface Props {
         field: string | null;
         value: string | null;
         hot: boolean;
+        no_deal: boolean;
     };
     extras: ListExtras;
 }
@@ -97,7 +98,14 @@ export default function OrganizationsIndex({ organizations, members, filters, ex
                     </div>
                     <ListTools entity="organization" extras={extras} filters={filters} onChange={navigate} />
                     <HotToggle hot={!!filters.hot} onChange={(hot) => navigate({ hot: hot ?? undefined })} />
-                    <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value', 'hot']} />
+                    <Button
+                        tone={filters.no_deal ? 'primary' : 'secondary'}
+                        aria-pressed={!!filters.no_deal}
+                        onClick={() => navigate({ no_deal: filters.no_deal ? undefined : true })}
+                    >
+                        No deal yet
+                    </Button>
+                    <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value', 'hot', 'no_deal']} />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">

@@ -760,3 +760,90 @@ func TestTemplatesFillMergeFieldsAndEmailClicksAreCounted(t *testing.T) {
 		props.Equals("extras.messages.0.clicks", float64(2)).Equals("extras.score.reasons", "clicked an email link, in touch this week")
 	})
 }
+
+func TestAMessageSentFromThePhoneIsLoggedOpensTheDealAndClosesTheTask(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	contacted := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.PipelineStage, error) {
+		pipeline := models.Pipeline{WorkspaceID: workspace.ID, Name: "Outreach", Position: 1}
+		if err := model.Create(ctx, &pipeline); err != nil {
+			return models.PipelineStage{}, err
+		}
+		stage := models.PipelineStage{WorkspaceID: workspace.ID, PipelineID: pipeline.ID, Name: "Contacted", Probability: 10}
+		return stage, model.Create(ctx, &stage)
+	})
+	business := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Organization, error) {
+		phone := "+254726967315"
+		organization := models.Organization{WorkspaceID: workspace.ID, Name: "White Rhino Hotel", Phone: &phone}
+		return organization, model.Create(ctx, &organization)
+	})
+	opener := "Hello White Rhino Hotel, your website no longer opens. Would you like help getting it back up?"
+	task := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		due := client.Now()
+		task := models.Activity{WorkspaceID: workspace.ID, Kind: models.ActivityTask, Subject: "Send the opener on WhatsApp", Body: &opener,
+			DueAt: &due, AssigneeID: &owner.ID, CreatorID: owner.ID, OrganizationID: &business.ID, CreatedAt: client.Now(), UpdatedAt: client.Now()}
+		return task, model.Create(ctx, &task)
+	})
+	page := tests.Path(workspace, "/organizations/"+business.ID.String())
+	phoneSend := tests.Path(workspace, "/records/organization/"+business.ID.String()+"/messages/phone")
+
+	client.ActingAs(&owner).From(page).PostJSON(phoneSend, map[string]any{
+		"channel": "email", "body": opener,
+	}).AssertInvalid("channel")
+	client.ActingAs(&owner).From(page).PostJSON(phoneSend, map[string]any{
+		"channel": "whatsapp", "body": opener, "task_id": task.ID, "stage_id": contacted.ID,
+	}).AssertRedirectBack()
+
+	message := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
+		return model.Query[models.Message]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+	if message.Provider != "phone" || message.Status != models.MessageSent || message.Direction != "outbound" ||
+		message.ToAddresses == nil || *message.ToAddresses != "+254726967315" || message.BodyText == nil || *message.BodyText != opener {
+		t.Fatalf("message = %s %s %s to %v", message.Provider, message.Status, message.Direction, message.ToAddresses)
+	}
+	deal := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+		return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+	if deal.Title != "White Rhino Hotel" || deal.PipelineStageID != contacted.ID || deal.OrganizationID == nil || *deal.OrganizationID != business.ID ||
+		deal.OwnerID != owner.ID || message.DealID == nil || *message.DealID != deal.ID {
+		t.Errorf("deal = %q at %v for %v, message deal %v", deal.Title, deal.PipelineStageID, deal.OrganizationID, message.DealID)
+	}
+	if done := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("id", task.ID).First(ctx)
+	}); done.CompletedAt == nil {
+		t.Error("marking it sent completes the task")
+	}
+
+	client.ActingAs(&owner).From(page).PostJSON(phoneSend, map[string]any{
+		"channel": "sms", "body": "Just checking you saw my note.", "stage_id": contacted.ID,
+	}).AssertRedirectBack()
+	counts := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]int64, error) {
+		deals, err := db.SelectOne[int64](ctx, "SELECT count(*) FROM deals WHERE workspace_id = ?", workspace.ID)
+		if err != nil {
+			return nil, err
+		}
+		linked, err := db.SelectOne[int64](ctx, "SELECT count(*) FROM messages WHERE workspace_id = ? AND deal_id = ?", workspace.ID, deal.ID)
+		return []int64{deals, linked}, err
+	})
+	if counts[0] != 1 || counts[1] != 2 {
+		t.Errorf("deals = %d, messages on the deal = %d, want the follow-up on the same open deal", counts[0], counts[1])
+	}
+
+	quiet := tests.Organization(t, client, workspace, "No Phone Ltd")
+	client.ActingAs(&owner).From(page).PostJSON(tests.Path(workspace, "/records/organization/"+quiet.ID.String()+"/messages/phone"), map[string]any{
+		"channel": "whatsapp", "body": opener,
+	}).AssertInvalid("to")
+
+	optedOut := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
+		phone := "+254700000009"
+		contact := models.Contact{WorkspaceID: workspace.ID, FirstName: "Baraka", Phone: &phone}
+		return contact, model.Create(ctx, &contact)
+	})
+	contactPage := tests.Path(workspace, "/contacts/"+optedOut.ID.String())
+	client.ActingAs(&owner).From(contactPage).Post(tests.Path(workspace, "/contacts/"+optedOut.ID.String()+"/consents"), url.Values{
+		"channel": {"whatsapp"}, "status": {"withdrawn"}, "basis": {"consent"}, "source": {"Asked by phone"},
+	}).AssertRedirectBack()
+	client.ActingAs(&owner).From(contactPage).PostJSON(tests.Path(workspace, "/records/contact/"+optedOut.ID.String()+"/messages/phone"), map[string]any{
+		"channel": "whatsapp", "body": "Habari Baraka",
+	}).AssertInvalid("channel")
+}

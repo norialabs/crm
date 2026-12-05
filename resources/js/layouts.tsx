@@ -39,6 +39,7 @@ import {
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { BrandMark, Logo, PoweredBy, WorkspaceMark, brandStyle, type WorkspaceBrand } from '@/components/brand';
 import { EditActivity, ScheduleNext } from '@/components/activity';
+import { PhoneSend } from '@/components/messages';
 import { AskButton, AskDrawer } from '@/components/assistant';
 import { CommandPalette, SearchButton } from '@/components/records';
 import { Avatar, CloseButton, Dialog, MenuHeader, Readout, ReadoutGrid, cx, modifierKey } from '@/components/ui';
@@ -321,6 +322,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <AskDrawer />
             <ScheduleNext />
             <EditActivity />
+            <PhoneSend />
         </div>
     );
 }

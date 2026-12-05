@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"context"
+	"database/sql"
 	"net/url"
 	"testing"
 
@@ -187,4 +188,29 @@ func TestDeletedContactsDisappearFromLists(t *testing.T) {
 	client.ActingAs(&owner).
 		Get(tests.Path(workspace, "/contacts/"+contact.ID.String())).
 		AssertNotFound()
+}
+
+func TestOrganizationsWithNoDealYetCanBeListedOnTheirOwn(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	withDeal := tests.Organization(t, client, workspace, "Bahari Logistics")
+	tests.Organization(t, client, workspace, "Kilimo Traders")
+	dropped := tests.Organization(t, client, workspace, "Amani Foods")
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 10_000, nil)
+	gone := tests.Deal(t, client, workspace, owner, "Old pitch", 5_000, nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
+		if _, err := db.Exec(ctx, "UPDATE deals SET organization_id = ? WHERE workspace_id = ? AND id = ?", withDeal.ID, workspace.ID, deal.ID); err != nil {
+			return nil, err
+		}
+		return db.Exec(ctx, "UPDATE deals SET organization_id = ?, deleted_at = now() WHERE workspace_id = ? AND id = ?", dropped.ID, workspace.ID, gone.ID)
+	})
+
+	client.ActingAs(&owner).
+		Get(tests.Path(workspace, "/organizations?no_deal=true")).
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("organizations.data", 2).
+				Equals("organizations.data.0.name", "Amani Foods").
+				Equals("organizations.data.1.name", "Kilimo Traders").
+				Equals("filters.no_deal", true)
+		})
 }

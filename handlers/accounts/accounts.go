@@ -31,6 +31,7 @@ type AccountFilters struct {
 	Field         *uuid.UUID `json:"field"`
 	Value         *string    `json:"value"`
 	Hot           bool       `json:"hot"`
+	NoDeal        bool       `json:"no_deal"`
 	Page          int        `json:"page"`
 	lookups.Table `json:",inline"`
 }
@@ -86,6 +87,9 @@ func (f AccountFilters) appended() url.Values {
 	if f.Field != nil && f.Value != nil {
 		values.Set("field", f.Field.String())
 		values.Set("value", *f.Value)
+	}
+	if f.NoDeal {
+		values.Set("no_deal", "true")
 	}
 
 	return values
@@ -802,6 +806,10 @@ func organizationListing(tenant tenancy.Tenant, filters AccountFilters) *model.B
 		}).
 		When(filters.Hot, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
 			return q.WhereGe("score", 60)
+		}).
+		When(filters.NoDeal, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+			return q.WhereRaw(`NOT EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = organizations.workspace_id
+                AND d.organization_id = organizations.id AND d.deleted_at IS NULL)`)
 		}).
 		Scope(records.Narrowed[models.Organization](models.EntityOrganization, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value)).
 		OrderBy("name").

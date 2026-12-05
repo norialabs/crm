@@ -15,7 +15,7 @@ import {
     Smartphone,
     User,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DraftButton } from '@/components/assistant';
 import {
     Badge,
@@ -26,6 +26,7 @@ import {
     MenuHeader,
     RowActions,
     Segmented,
+    Select,
     Textarea,
     cx,
     type MaybeAction,
@@ -51,7 +52,17 @@ export function statusTone(status: Message['status']) {
             : 'neutral';
 }
 
-export function MessageComposer({ entity, id }: { entity: Entity; id: string }) {
+export function MessageComposer({
+    entity,
+    id,
+    phone,
+    name,
+}: {
+    entity: Entity;
+    id: string;
+    phone?: string | null;
+    name?: string;
+}) {
     const form = useForm({ channel: 'email' as Channel, to: '', subject: '', body: '' });
 
     return (
@@ -136,6 +147,24 @@ export function MessageComposer({ entity, id }: { entity: Entity; id: string }) 
                         })
                     }
                 />
+                {form.data.channel !== 'email' && (
+                    <Button
+                        size="sm"
+                        icon={<Smartphone />}
+                        disabled={!form.data.body.trim()}
+                        onClick={() =>
+                            sendFromPhone({
+                                entity,
+                                id,
+                                name: name ?? 'this record',
+                                phone: form.data.to || phone || null,
+                                body: form.data.body,
+                            })
+                        }
+                    >
+                        From phone
+                    </Button>
+                )}
                 <Button
                     size="sm"
                     tone="primary"
@@ -145,6 +174,194 @@ export function MessageComposer({ entity, id }: { entity: Entity; id: string }) 
                     disabled={!form.data.body.trim()}
                 >
                     Send
+                </Button>
+            </div>
+        </form>
+    );
+}
+
+export interface PhoneSendRequest {
+    entity: Entity;
+    id: string;
+    name: string;
+    phone: string | null;
+    body: string;
+    taskId?: string;
+}
+
+const phoneSendEvent = 'noria:phone-send';
+const phoneStageKey = 'noria:phone-send-stage';
+
+export function sendFromPhone(request: PhoneSendRequest) {
+    window.dispatchEvent(new CustomEvent<PhoneSendRequest>(phoneSendEvent, { detail: request }));
+}
+
+export function internationalDigits(phone: string): string | null {
+    let value = phone.trim().replace(/[\s\-.()]/g, '');
+    if (value.startsWith('00')) value = `+${value.slice(2)}`;
+    return /^\+[1-9]\d{7,14}$/.test(value) ? value.slice(1) : null;
+}
+
+type PhoneChannel = 'whatsapp' | 'sms';
+
+function phoneLink(channel: PhoneChannel, digits: string, body: string): string {
+    return channel === 'whatsapp'
+        ? `https://wa.me/${digits}?text=${encodeURIComponent(body)}`
+        : `sms:+${digits}?&body=${encodeURIComponent(body)}`;
+}
+
+interface PipelineOption {
+    id: string;
+    name: string;
+    stages: Array<{ id: string; name: string }>;
+}
+
+export function PhoneSend() {
+    const [request, setRequest] = useState<PhoneSendRequest | null>(null);
+    const [pipelines, setPipelines] = useState<PipelineOption[]>([]);
+
+    useEffect(() => {
+        const open = (event: Event) => setRequest((event as CustomEvent<PhoneSendRequest>).detail);
+        window.addEventListener(phoneSendEvent, open);
+        return () => window.removeEventListener(phoneSendEvent, open);
+    }, []);
+
+    useEffect(() => {
+        if (!request || pipelines.length > 0) return;
+        void fetch('/settings/pipelines', { headers: { Accept: 'application/json', ...workspaceHeader() } })
+            .then((response) => (response.ok ? response.json() : { pipelines: [] }))
+            .then((body: { pipelines: PipelineOption[] }) => setPipelines(body.pipelines));
+    }, [request, pipelines.length]);
+
+    return (
+        <Dialog open={request !== null} onClose={() => setRequest(null)} title="Send from your phone">
+            {request && (
+                <PhoneSender
+                    key={`${request.entity}:${request.id}:${request.taskId ?? ''}`}
+                    request={request}
+                    pipelines={pipelines}
+                    onDone={() => setRequest(null)}
+                />
+            )}
+        </Dialog>
+    );
+}
+
+function PhoneSender({
+    request,
+    pipelines,
+    onDone,
+}: {
+    request: PhoneSendRequest;
+    pipelines: PipelineOption[];
+    onDone: () => void;
+}) {
+    const [opened, setOpened] = useState(false);
+    const form = useForm({
+        channel: 'whatsapp' as PhoneChannel,
+        to: request.phone ?? '',
+        body: request.body,
+        stage_id: window.localStorage.getItem(phoneStageKey) ?? '',
+        task_id: request.taskId ?? null,
+    });
+    const digits = internationalDigits(form.data.to);
+    const unfilled = /\{\{\s*[a-z_]+\s*\}\}/.test(form.data.body);
+    const stageKnown = pipelines.some((pipeline) => pipeline.stages.some((stage) => stage.id === form.data.stage_id));
+
+    return (
+        <form
+            className="space-y-3"
+            onSubmit={(event) => {
+                event.preventDefault();
+                form.transform((data) => ({
+                    ...data,
+                    to: data.to || null,
+                    stage_id: data.stage_id && stageKnown ? data.stage_id : null,
+                }));
+                form.post(`/records/${request.entity}/${request.id}/messages/phone`, {
+                    preserveScroll: true,
+                    onSuccess: onDone,
+                });
+            }}
+        >
+            <p className="text-sm text-muted-foreground">
+                To <span className="font-medium text-foreground">{request.name}</span>. Open it on your phone, send it
+                there, then mark it sent here.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+                <Segmented
+                    value={form.data.channel}
+                    onChange={(channel) => form.setData('channel', channel)}
+                    options={[
+                        { value: 'whatsapp', label: 'WhatsApp' },
+                        { value: 'sms', label: 'SMS' },
+                    ]}
+                />
+                <Input
+                    dense
+                    className="min-w-0 flex-1"
+                    placeholder="Their phone, like +254 712 345678"
+                    value={form.data.to}
+                    onChange={(event) => form.setData('to', event.target.value)}
+                />
+            </div>
+            {form.data.to && !digits && (
+                <p className="text-xs text-destructive">Use the international number, starting with +.</p>
+            )}
+            {form.errors.to && <p className="text-xs text-destructive">{form.errors.to}</p>}
+            {form.errors.channel && <p className="text-xs text-destructive">{form.errors.channel}</p>}
+            <Textarea
+                rows={6}
+                placeholder="Write the message"
+                value={form.data.body}
+                onChange={(event) => form.setData('body', event.target.value)}
+            />
+            {unfilled && <p className="text-xs text-destructive">Replace the merge fields before opening it.</p>}
+            {form.errors.body && <p className="text-xs text-destructive">{form.errors.body}</p>}
+            <Field label="Add a deal at" error={form.errors.stage_id}>
+                <Select
+                    value={stageKnown ? form.data.stage_id : ''}
+                    placeholder="No deal"
+                    onChange={(event) => {
+                        form.setData('stage_id', event.target.value);
+                        window.localStorage.setItem(phoneStageKey, event.target.value);
+                    }}
+                >
+                    <option value="">No deal</option>
+                    {pipelines.map((pipeline) => (
+                        <optgroup key={pipeline.id} label={pipeline.name}>
+                            {pipeline.stages.map((stage) => (
+                                <option key={stage.id} value={stage.id}>
+                                    {stage.name}
+                                </option>
+                            ))}
+                        </optgroup>
+                    ))}
+                </Select>
+            </Field>
+            <div className="flex justify-end gap-2">
+                <Button
+                    size="sm"
+                    icon={form.data.channel === 'whatsapp' ? <MessageCircle /> : <Smartphone />}
+                    iconAfter={<ExternalLink />}
+                    disabled={!digits || !form.data.body.trim() || unfilled}
+                    onClick={() => {
+                        if (!digits) return;
+                        window.open(phoneLink(form.data.channel, digits, form.data.body), '_blank', 'noopener');
+                        setOpened(true);
+                    }}
+                >
+                    {form.data.channel === 'whatsapp' ? 'Open WhatsApp' : 'Open SMS'}
+                </Button>
+                <Button
+                    size="sm"
+                    tone={opened ? 'primary' : 'secondary'}
+                    type="submit"
+                    icon={<Send />}
+                    loading={form.processing}
+                    disabled={!form.data.body.trim() || unfilled}
+                >
+                    Mark sent
                 </Button>
             </div>
         </form>
@@ -255,7 +472,8 @@ export function MessageItem({ message }: { message: Message }) {
                     </span>
                     {message.error && <span className="block text-xs text-destructive">{message.error}</span>}
                     <span className="figure text-[11px] text-muted-foreground">
-                        {channelLabels[message.channel]} - {ago(message.sent_at)}
+                        {channelLabels[message.channel]}
+                        {message.provider === 'phone' ? ' from your phone' : ''} - {ago(message.sent_at)}
                     </span>
                 </span>
             </button>

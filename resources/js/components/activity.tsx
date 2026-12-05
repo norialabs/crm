@@ -14,6 +14,7 @@ import {
     PhoneIncoming,
     PhoneOutgoing,
     RotateCcw,
+    Smartphone,
     SquareCheck,
     Trash2,
     Users,
@@ -34,6 +35,7 @@ import {
 } from '@/components/ui';
 import { ago, dateTime, fullName, localInput } from '@/lib/format';
 import { confirmFirst } from '@/lib/http';
+import { sendFromPhone, type PhoneSendRequest } from '@/components/messages';
 import { useShared, useTenant } from '@/layouts';
 import type { Activity, ActivityKind, CallDirection, CallOutcome, Choice } from '@/types';
 
@@ -752,11 +754,22 @@ function recordOf(activity: Activity, partners: boolean): { label: string; href:
     return null;
 }
 
+function phoneTarget(activity: Activity): Omit<PhoneSendRequest, 'body' | 'taskId'> | null {
+    const phone = activity.contact?.phone ?? activity.organization?.phone ?? null;
+    if (activity.deal) return { entity: 'deal', id: activity.deal.id, name: activity.deal.title, phone };
+    if (activity.organization)
+        return { entity: 'organization', id: activity.organization.id, name: activity.organization.name, phone };
+    if (activity.contact)
+        return { entity: 'contact', id: activity.contact.id, name: fullName(activity.contact), phone };
+    return null;
+}
+
 export function activityActions(activity: Activity, timezone: string, partners = false): MaybeAction[] {
     const done = activity.completed_at !== null;
     const scheduled = activity.due_at !== null && (activity.kind === 'task' || !done);
     const movable = scheduled && !done && activity.kind !== 'meeting';
     const record = recordOf(activity, partners);
+    const target = phoneTarget(activity);
     const completion = `/activities/${activity.id}/completion`;
 
     return [
@@ -783,6 +796,14 @@ export function activityActions(activity: Activity, timezone: string, partners =
             icon: CalendarClock,
             onSelect: () => reschedule(activity, timezone, daysUntilMonday(timezone)),
         },
+        activity.kind === 'task' &&
+            !done &&
+            activity.body?.trim() &&
+            target && {
+                label: 'Send from phone',
+                icon: Smartphone,
+                onSelect: () => sendFromPhone({ ...target, body: activity.body ?? '', taskId: activity.id }),
+            },
         record && { label: record.label, icon: ExternalLink, href: record.href },
         {
             label: 'Delete',

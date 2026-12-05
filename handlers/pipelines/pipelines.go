@@ -122,6 +122,10 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	if r.Header.Get("X-Inertia") == "" && strings.Contains(r.Header.Get("Accept"), "application/json") {
+		return web.JSON(map[string]any{"pipelines": pipelines})
+	}
+
 	return inertia.Render("settings/Pipelines", inertia.Props{"pipelines": pipelines, "close_reasons": reasons, "ai_ready": ai.Ready(r, tenant.WorkspaceID) == nil})
 }
 
