@@ -14,6 +14,7 @@ import {
     Combobox,
     Dialog,
     Empty,
+    Field,
     InlineSelect,
     PageHeader,
     Pagination,
@@ -62,6 +63,13 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
     ]);
     const shows = picker.shows;
     const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
+    const ownerLabel = lookups.members.find((member) => member.id === filters.owner)?.label;
+    const chips = [
+        ...(ownerLabel
+            ? [{ key: 'owner', label: `Owner: ${ownerLabel}`, onClear: () => navigate({ owner: null }) }]
+            : []),
+        ...(filters.hot ? [{ key: 'hot', label: 'Score 60+', onClear: () => navigate({ hot: false }) }] : []),
+    ];
 
     return (
         <>
@@ -88,18 +96,28 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                     </>
                 }
             >
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <SearchInput placeholder="Search contacts" />
-                    <div className="w-52">
-                        <Combobox
-                            choices={lookups.members}
-                            value={filters.owner}
-                            placeholder="Any owner"
-                            onChange={(owner) => navigate({ owner })}
-                        />
-                    </div>
-                    <ListTools entity="contact" extras={extras} filters={filters} onChange={navigate} />
-                    <HotToggle hot={!!filters.hot} onChange={(hot) => navigate({ hot: hot ?? undefined })} />
+                    <ListTools
+                        entity="contact"
+                        extras={extras}
+                        filters={filters}
+                        onChange={navigate}
+                        chips={chips}
+                        extraCount={chips.length}
+                    >
+                        <Field label="Owner">
+                            <Combobox
+                                choices={lookups.members}
+                                value={filters.owner}
+                                placeholder="Any owner"
+                                onChange={(owner) => navigate({ owner })}
+                            />
+                        </Field>
+                        <div>
+                            <HotToggle hot={!!filters.hot} onChange={(hot) => navigate({ hot: hot ?? undefined })} />
+                        </div>
+                    </ListTools>
                     <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value', 'hot']} />
                 </div>
             </PageHeader>
@@ -175,19 +193,23 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                             <TagChips tags={extras.row_tags[contact.id]} />
                                         </Td>
                                         {shows('company') && (
-                                            <Td className="text-muted-foreground">
+                                            <Td
+                                                label="Company"
+                                                className="text-muted-foreground"
+                                                empty={!contact.company && !(tenant.partners && contact.partner)}
+                                            >
                                                 {contact.company?.name ??
                                                     (tenant.partners ? contact.partner?.name : null) ??
                                                     '-'}
                                             </Td>
                                         )}
                                         {shows('email') && (
-                                            <Td className="figure text-xs" empty={!contact.email}>
+                                            <Td label="Email" className="figure text-xs" empty={!contact.email}>
                                                 {contact.email ?? '-'}
                                             </Td>
                                         )}
                                         {shows('phone') && (
-                                            <Td className="figure text-xs" empty={!contact.phone}>
+                                            <Td label="Phone" className="figure text-xs" empty={!contact.phone}>
                                                 {contact.phone ? (
                                                     <span className="inline-flex items-center gap-1.5">
                                                         {contact.phone}
@@ -199,7 +221,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                             </Td>
                                         )}
                                         {shows('owner') && (
-                                            <Td>
+                                            <Td label="Owner">
                                                 <InlineSelect
                                                     label={`Owner of ${fullName(contact)}`}
                                                     value={contact.owner_id}
@@ -222,12 +244,17 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                             </Td>
                                         )}
                                         {shows('score') && (
-                                            <Td align="right">
+                                            <Td
+                                                label="Score"
+                                                align="right"
+                                                empty={contact.score === null || contact.score === undefined}
+                                            >
                                                 <ScoreBadge score={contact.score} reasons={contact.score_reasons} />
                                             </Td>
                                         )}
                                         {shows('created') && (
                                             <Td
+                                                label="Added"
                                                 align="right"
                                                 className="figure text-xs whitespace-nowrap text-muted-foreground"
                                             >

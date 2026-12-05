@@ -90,7 +90,7 @@ export default function ObjectIndex({
                                                 {object.name}
                                             </Link>
                                         </Td>
-                                        <Td className="text-muted-foreground">
+                                        <Td label="Linked" className="text-muted-foreground">
                                             {[
                                                 object.company?.name,
                                                 object.contact && fullName(object.contact),
@@ -99,8 +99,14 @@ export default function ObjectIndex({
                                                 .filter(Boolean)
                                                 .join(', ') || '-'}
                                         </Td>
-                                        <Td className="text-muted-foreground">{object.owner?.name ?? '-'}</Td>
-                                        <Td align="right" className="figure text-xs text-muted-foreground">
+                                        <Td label="Owner" className="text-muted-foreground" empty={!object.owner}>
+                                            {object.owner?.name ?? '-'}
+                                        </Td>
+                                        <Td
+                                            label="Updated"
+                                            align="right"
+                                            className="figure text-xs text-muted-foreground"
+                                        >
                                             {ago(object.updated_at)}
                                         </Td>
                                     </tr>

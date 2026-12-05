@@ -260,13 +260,13 @@ function TaskTable({ page }: { page: Paginated<Activity> }) {
                                                 {task.subject}
                                             </button>
                                         </Td>
-                                        <Td className="text-muted-foreground">
+                                        <Td label="Type" className="text-muted-foreground">
                                             <span className="inline-flex items-center gap-1.5 text-xs">
                                                 <Icon className="size-3.5" />
                                                 {kindLabels[task.kind]}
                                             </span>
                                         </Td>
-                                        <Td className="max-w-56 truncate">
+                                        <Td label="About" className="max-w-56 truncate" empty={!about}>
                                             {about ? (
                                                 <Link
                                                     href={about.href}
@@ -278,7 +278,7 @@ function TaskTable({ page }: { page: Paginated<Activity> }) {
                                                 <span className="text-muted-foreground">-</span>
                                             )}
                                         </Td>
-                                        <Td>
+                                        <Td label="Assignee" empty={!task.assignee}>
                                             {task.assignee ? (
                                                 <span className="inline-flex items-center gap-2">
                                                     <Avatar user={task.assignee} size="sm" />
@@ -289,14 +289,17 @@ function TaskTable({ page }: { page: Paginated<Activity> }) {
                                             )}
                                         </Td>
                                         <Td
+                                            label="Due"
                                             className={cx(
                                                 'figure text-xs whitespace-nowrap',
                                                 overdue ? 'text-destructive' : 'text-muted-foreground',
                                             )}
+                                            empty={!task.due_at}
                                         >
                                             {dateTime(task.due_at, tenant.timezone)}
                                         </Td>
                                         <Td
+                                            label="Done"
                                             className="figure text-xs whitespace-nowrap text-muted-foreground"
                                             empty={!done}
                                         >

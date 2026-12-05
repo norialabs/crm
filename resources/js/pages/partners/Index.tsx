@@ -12,6 +12,7 @@ import {
     ClearFilters,
     Dialog,
     Empty,
+    Field,
     PageHeader,
     Pagination,
     RowActions,
@@ -47,6 +48,15 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
     const [editing, setEditing] = useState<Partner | null>(null);
     const { visit } = useListQuery();
     const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
+    const chips = filters.status
+        ? [
+              {
+                  key: 'status',
+                  label: `Status: ${filters.status[0]?.toUpperCase()}${filters.status.slice(1)}`,
+                  onClear: () => navigate({ status: null }),
+              },
+          ]
+        : [];
 
     return (
         <>
@@ -65,24 +75,32 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
                     </>
                 }
             >
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <SearchInput placeholder="Search partners" />
-                    <div className="w-40">
-                        <Select
-                            value={filters.status ?? ''}
-                            onChange={(event) =>
-                                navigate({ status: (event.target.value || null) as PartnerStatus | null })
-                            }
-                        >
-                            <option value="">Any status</option>
-                            {partnerStatuses.map((status) => (
-                                <option key={status} value={status}>
-                                    {status[0]?.toUpperCase() + status.slice(1)}
-                                </option>
-                            ))}
-                        </Select>
-                    </div>
-                    <ListTools entity="partner" extras={extras} filters={filters} onChange={navigate} />
+                    <ListTools
+                        entity="partner"
+                        extras={extras}
+                        filters={filters}
+                        onChange={navigate}
+                        chips={chips}
+                        extraCount={chips.length}
+                    >
+                        <Field label="Status">
+                            <Select
+                                value={filters.status ?? ''}
+                                onChange={(event) =>
+                                    navigate({ status: (event.target.value || null) as PartnerStatus | null })
+                                }
+                            >
+                                <option value="">Any status</option>
+                                {partnerStatuses.map((status) => (
+                                    <option key={status} value={status}>
+                                        {status[0]?.toUpperCase() + status.slice(1)}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                    </ListTools>
                     <ClearFilters keys={['q', 'status', 'tag', 'field', 'value']} />
                 </div>
             </PageHeader>
@@ -150,13 +168,13 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
                                             </span>
                                             <TagChips tags={extras.row_tags[partner.id]} />
                                         </Td>
-                                        <Td>
+                                        <Td label="Status">
                                             <Badge tone={partnerTone(partner.status)}>{partner.status}</Badge>
                                         </Td>
-                                        <Td align="right" className="figure">
+                                        <Td label="Rate" align="right" className="figure">
                                             {percent(partner.commission_bps)}
                                         </Td>
-                                        <Td align="right" className="figure">
+                                        <Td label="Open" align="right" className="figure">
                                             {money(partner.figures.open_value_minor, tenant.currency, {
                                                 compact: true,
                                             })}
@@ -164,13 +182,18 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
                                                 {plural(partner.figures.open_deals, 'deal')}
                                             </span>
                                         </Td>
-                                        <Td align="right" className="figure text-success">
+                                        <Td label="Won" align="right" className="figure text-success">
                                             {money(partner.figures.won_value_minor, tenant.currency, { compact: true })}
                                             <span className="block text-[11px] text-muted-foreground">
                                                 {plural(partner.figures.won_deals, 'deal')}
                                             </span>
                                         </Td>
-                                        <Td align="right" className="figure">
+                                        <Td
+                                            label="Owed"
+                                            align="right"
+                                            className="figure"
+                                            empty={partner.figures.unpaid_commission_minor <= 0}
+                                        >
                                             {partner.figures.unpaid_commission_minor > 0 ? (
                                                 <span className="text-warning">
                                                     {money(partner.figures.unpaid_commission_minor, tenant.currency)}
@@ -179,7 +202,9 @@ export default function PartnersIndex({ partners, members, filters, extras }: Pr
                                                 <span className="text-muted-foreground">-</span>
                                             )}
                                         </Td>
-                                        <Td>{partner.owner?.name ?? '-'}</Td>
+                                        <Td label="Manager" empty={!partner.owner}>
+                                            {partner.owner?.name ?? '-'}
+                                        </Td>
                                         <ActionsTd>
                                             <RowActions
                                                 label={`Actions for ${partner.name}`}

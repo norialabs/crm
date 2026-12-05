@@ -118,13 +118,19 @@ export function MessageComposer({
     id,
     phone,
     name,
+    defaultChannel = 'email',
+    defaultTo = '',
+    defaultSubject = '',
 }: {
     entity: Entity;
     id: string;
     phone?: string | null;
     name?: string;
+    defaultChannel?: Channel;
+    defaultTo?: string;
+    defaultSubject?: string;
 }) {
-    const form = useForm({ channel: 'email' as Channel, to: '', subject: '', body: '' });
+    const form = useForm({ channel: defaultChannel, to: defaultTo, subject: defaultSubject, body: '' });
 
     return (
         <form
@@ -644,44 +650,93 @@ export function messageActions(message: Message, onRead: () => void): MaybeActio
     ];
 }
 
-export function MessageRow({ message, actions }: { message: Message; actions?: MaybeAction[] }) {
+export function MessageRow({
+    message,
+    actions,
+    selected,
+    onSelect,
+}: {
+    message: Message;
+    actions?: MaybeAction[];
+    selected?: boolean;
+    onSelect?: () => void;
+}) {
     const tenant = useTenant();
     const Icon = channelIcon(message.channel);
+    const channelTone =
+        message.channel === 'whatsapp'
+            ? 'text-[#25D366]'
+            : message.channel === 'sms'
+              ? 'text-primary'
+              : 'text-muted-foreground';
 
     return (
-        <li className="flex items-start gap-3 border-b border-rule px-4 py-3 last:border-0">
-            <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <li
+            className={cx(
+                'flex items-start gap-2.5 border-b border-rule px-4 py-3 transition-colors last:border-0',
+                onSelect && 'cursor-pointer hover:bg-accent/60',
+                selected && 'bg-primary/6 ring-1 ring-inset ring-primary/20',
+            )}
+            onClick={(event) => {
+                if (!onSelect) return;
+                const target = event.target as HTMLElement;
+                if (target.closest('a, button')) return;
+                onSelect();
+            }}
+        >
+            <Icon className={cx('mt-0.5 size-4 shrink-0', channelTone)} />
             <div className="min-w-0 flex-1">
-                <p className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className="font-medium">
-                        {message.direction === 'inbound'
-                            ? (message.from_name ?? message.from_address)
-                            : `${message.user?.name ?? 'Sent'} to ${message.to_addresses ?? ''}`}
+                <div className="flex items-baseline justify-between gap-2">
+                    <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm">
+                        {onSelect ? (
+                            <button
+                                type="button"
+                                onClick={onSelect}
+                                className={cx(
+                                    'truncate text-left hover:text-primary',
+                                    message.direction === 'inbound' ? 'font-semibold' : 'font-medium',
+                                )}
+                            >
+                                {message.direction === 'inbound'
+                                    ? (message.from_name ?? message.from_address)
+                                    : `${message.user?.name ?? 'Sent'} to ${message.to_addresses ?? ''}`}
+                            </button>
+                        ) : (
+                            <span className="truncate font-medium">
+                                {message.direction === 'inbound'
+                                    ? (message.from_name ?? message.from_address)
+                                    : `${message.user?.name ?? 'Sent'} to ${message.to_addresses ?? ''}`}
+                            </span>
+                        )}
+                        <Badge tone={statusTone(message.status)}>{message.status}</Badge>
                     </span>
-                    {message.contact && (
-                        <Link href={`/contacts/${message.contact.id}`} className="text-xs text-primary hover:underline">
-                            {fullName(message.contact)}
-                        </Link>
-                    )}
-                    {message.deal && (
-                        <Link
-                            href={`/deals/${message.deal.id}`}
-                            className="text-xs text-muted-foreground hover:text-primary"
-                        >
-                            {message.deal.title}
-                        </Link>
-                    )}
-                    <Badge tone={statusTone(message.status)}>{message.status}</Badge>
-                </p>
-                {message.subject && <p className="truncate text-sm">{message.subject}</p>}
-                <p className="truncate text-xs text-muted-foreground">{message.snippet}</p>
+                    <span
+                        className="figure shrink-0 text-[11px] text-muted-foreground"
+                        title={dateTime(message.sent_at, tenant.timezone)}
+                    >
+                        {ago(message.sent_at)}
+                    </span>
+                </div>
+                {message.subject && <p className="mt-0.5 truncate text-sm font-medium">{message.subject}</p>}
+                <p className="mt-0.5 truncate text-xs text-muted-foreground">{message.snippet}</p>
+                {(message.contact || message.deal) && (
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                        {message.contact && (
+                            <Link href={`/contacts/${message.contact.id}`} className="text-primary hover:underline">
+                                {fullName(message.contact)}
+                            </Link>
+                        )}
+                        {message.deal && (
+                            <Link
+                                href={`/deals/${message.deal.id}`}
+                                className="text-muted-foreground hover:text-primary"
+                            >
+                                {message.deal.title}
+                            </Link>
+                        )}
+                    </div>
+                )}
             </div>
-            <span
-                className="figure shrink-0 text-xs text-muted-foreground"
-                title={dateTime(message.sent_at, tenant.timezone)}
-            >
-                {ago(message.sent_at)}
-            </span>
             {actions && <RowActions label={`Actions for ${message.subject ?? 'this message'}`} actions={actions} />}
         </li>
     );

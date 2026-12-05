@@ -42,6 +42,17 @@ export default function Companieshow({ company, contacts, deals, activities, loo
                 title={company.name}
                 actions={
                     <>
+                        {company.website && (
+                            <Button
+                                tone="ghost"
+                                icon={<Sparkles />}
+                                onClick={() =>
+                                    router.post(`/companies/${company.id}/enrichment`, {}, { preserveScroll: true })
+                                }
+                            >
+                                Fill from website
+                            </Button>
+                        )}
                         <ButtonLink href={`/outreach?company=${company.id}`}>Outreach</ButtonLink>
                         <Button tone="primary" icon={<Plus />} onClick={() => setSheet('deal')}>
                             New deal
@@ -63,17 +74,6 @@ export default function Companieshow({ company, contacts, deals, activities, loo
                                 },
                             ]}
                         />
-                        {company.website && (
-                            <Button
-                                tone="ghost"
-                                icon={<Sparkles />}
-                                onClick={() =>
-                                    router.post(`/companies/${company.id}/enrichment`, {}, { preserveScroll: true })
-                                }
-                            >
-                                Fill from website
-                            </Button>
-                        )}
                     </>
                 }
             >

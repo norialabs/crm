@@ -98,14 +98,16 @@ export default function ProductsIndex({ products, filters }: Props) {
                                                 </span>
                                             )}
                                         </Td>
-                                        <Td className="figure text-xs">{product.code}</Td>
-                                        <Td className="text-muted-foreground">
+                                        <Td label="Code" className="figure text-xs">
+                                            {product.code}
+                                        </Td>
+                                        <Td label="Billed" className="text-muted-foreground">
                                             {
                                                 billingPeriods.find((period) => period.value === product.billing_period)
                                                     ?.label
                                             }
                                         </Td>
-                                        <Td align="right" className="figure">
+                                        <Td label="Price" align="right" className="figure">
                                             {money(product.price_minor, product.currency)}
                                         </Td>
                                         {canManage && (

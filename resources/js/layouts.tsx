@@ -10,9 +10,9 @@ import {
     ArrowLeftRight,
     Check,
     CheckCheck,
+    CheckCircle2,
     ChevronsUpDown,
     Handshake,
-    House,
     Inbox,
     KanbanSquare,
     Keyboard,
@@ -25,6 +25,8 @@ import {
     Monitor,
     Moon,
     Package,
+    PanelLeftClose,
+    PanelLeftOpen,
     Plus,
     Search,
     Settings,
@@ -37,21 +39,64 @@ import {
     Users,
     Zap,
 } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { BrandMark, Logo, PoweredBy, WorkspaceMark, brandStyle, type WorkspaceBrand } from '@/components/brand';
-import { EditActivity, ScheduleNext } from '@/components/activity';
-import { PhoneSend } from '@/components/messages';
-import { AskButton, AskDrawer } from '@/components/assistant';
-import { CommandPalette, SearchButton } from '@/components/records';
 import { Avatar, CloseButton, Dialog, MenuHeader, Readout, ReadoutGrid, cx, modifierKey } from '@/components/ui';
 import { ago } from '@/lib/format';
 import type { SharedProps } from '@/types';
+
+const EditActivity = lazy(() => import('@/components/activity').then((m) => ({ default: m.EditActivity })));
+const ScheduleNext = lazy(() => import('@/components/activity').then((m) => ({ default: m.ScheduleNext })));
+const PhoneSend = lazy(() => import('@/components/messages').then((m) => ({ default: m.PhoneSend })));
+const AskDrawer = lazy(() => import('@/components/assistant').then((m) => ({ default: m.AskDrawer })));
+const CommandPalette = lazy(() => import('@/components/records').then((m) => ({ default: m.CommandPalette })));
+
+function SidebarSearchButton({ compact }: { compact?: boolean }) {
+    return (
+        <button
+            type="button"
+            title={compact ? `Search (${modifierKey} K)` : undefined}
+            aria-label={compact ? 'Search' : undefined}
+            onClick={() => window.dispatchEvent(new Event('open-search'))}
+            className={cx(
+                'flex h-9 w-full items-center rounded-md border bg-background text-sm text-muted-foreground transition-colors hover:border-ring/40 hover:text-foreground',
+                compact ? 'justify-center px-0' : 'gap-2 px-2.5',
+            )}
+        >
+            <Search className="size-4 shrink-0" />
+            {!compact && (
+                <>
+                    <span className="flex-1 text-left">Search</span>
+                    <kbd className="figure rounded border px-1 text-[10px]">{modifierKey} K</kbd>
+                </>
+            )}
+        </button>
+    );
+}
+
+function SidebarAskButton({ compact }: { compact?: boolean }) {
+    return (
+        <button
+            type="button"
+            title={compact ? 'Ask the assistant' : undefined}
+            aria-label={compact ? 'Ask the assistant' : undefined}
+            onClick={() => window.dispatchEvent(new Event('open-ask'))}
+            className={cx(
+                'flex h-9 w-full items-center rounded-md border bg-background text-sm text-muted-foreground transition-colors hover:border-ring/40 hover:text-foreground',
+                compact ? 'justify-center px-0' : 'gap-2 px-2.5',
+            )}
+        >
+            <Sparkles className="size-4 shrink-0 text-primary" />
+            {!compact && <span className="flex-1 text-left">Ask</span>}
+        </button>
+    );
+}
 
 const navigation = [
     {
         group: null,
         items: [
-            { label: 'Home', path: '', icon: LayoutDashboard },
+            { label: 'Dashboard', path: '', icon: LayoutDashboard },
             { label: 'Inbox', path: '/inbox', icon: Inbox },
             { label: 'Notifications', path: '/notifications', icon: Bell },
             { label: 'Suggestions', path: '/suggestions', icon: Lightbulb },
@@ -132,7 +177,7 @@ function typing(target: EventTarget | null): boolean {
     return !!element && (element.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName));
 }
 
-function QuickAdd() {
+function QuickAdd({ compact }: { compact?: boolean }) {
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
 
@@ -166,15 +211,29 @@ function QuickAdd() {
         <div ref={root} className="relative">
             <button
                 type="button"
+                title={compact ? 'New (N)' : undefined}
+                aria-label={compact ? 'New' : undefined}
                 onClick={() => setOpen(!open)}
-                className="flex h-9 w-full items-center gap-2 rounded-md bg-primary px-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                className={cx(
+                    'flex h-9 w-full items-center rounded-md bg-primary text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90',
+                    compact ? 'justify-center px-0' : 'gap-2 px-2.5',
+                )}
             >
-                <Plus className="size-4" />
-                <span className="flex-1 text-left">New</span>
-                <kbd className="figure rounded-sm bg-white/15 px-1.5 text-[10px] leading-4">N</kbd>
+                <Plus className="size-4 shrink-0" />
+                {!compact && (
+                    <>
+                        <span className="flex-1 text-left">New</span>
+                        <kbd className="figure rounded-sm bg-white/15 px-1.5 text-[10px] leading-4">N</kbd>
+                    </>
+                )}
             </button>
             {open && (
-                <div className="absolute inset-x-0 top-full z-40 mt-1 animate-settle rounded-md border bg-card pb-1 shadow-lg shadow-black/5">
+                <div
+                    className={cx(
+                        'absolute top-full z-40 mt-1 animate-settle rounded-md border bg-card pb-1 shadow-lg shadow-black/5',
+                        compact ? 'left-0 w-52' : 'inset-x-0',
+                    )}
+                >
                     <MenuHeader title="Add" onClose={() => setOpen(false)} />
                     {quickAdds.map(({ key, label, href, icon: Icon }) => (
                         <Link
@@ -204,10 +263,21 @@ export function useTenant() {
     return tenant;
 }
 
+const sidebarKey = 'noria:sidebar-collapsed';
+
 export function AppLayout({ children }: { children: ReactNode }) {
     const { tenant, seats, unread, suggestions } = useShared();
     const counts: Record<string, number> = { '/notifications': unread ?? 0, '/suggestions': suggestions ?? 0 };
     const { url } = usePage();
+    const [collapsed, setCollapsed] = useState(() => {
+        if (typeof window === 'undefined') return false;
+        return window.localStorage.getItem(sidebarKey) === '1';
+    });
+    const toggleSidebar = () => {
+        const next = !collapsed;
+        setCollapsed(next);
+        window.localStorage.setItem(sidebarKey, next ? '1' : '0');
+    };
     if (!tenant) return <>{children}</>;
 
     const current = url.split('?')[0] ?? '';
@@ -221,57 +291,97 @@ export function AppLayout({ children }: { children: ReactNode }) {
     };
 
     const sidebar = (
-        <aside className="flex h-full w-60 flex-col border-r bg-card">
-            <div className="flex h-14 shrink-0 items-center px-4">
-                <Logo className="h-7" />
+        <aside
+            className={cx(
+                'flex h-full flex-col border-r bg-card transition-[width] duration-200',
+                collapsed ? 'w-16' : 'w-60',
+            )}
+        >
+            <div
+                className={cx(
+                    'flex h-12 shrink-0 items-center',
+                    collapsed ? 'justify-center px-2' : 'justify-between px-4',
+                )}
+            >
+                {collapsed ? (
+                    <Link href="/" title={tenant.name} className="flex items-center justify-center">
+                        <BrandMark className="size-7" />
+                    </Link>
+                ) : (
+                    <Logo className="h-7" />
+                )}
             </div>
-            <WorkspaceSwitcher current={tenant.name} slug={tenant.slug} seats={seats} />
+            <WorkspaceSwitcher current={tenant.name} slug={tenant.slug} seats={seats} compact={collapsed} />
             <div className="space-y-1.5 px-2 pt-3">
-                <QuickAdd />
-                <SearchButton />
-                <AskButton />
+                <QuickAdd compact={collapsed} />
+                <SidebarSearchButton compact={collapsed} />
+                <SidebarAskButton compact={collapsed} />
             </div>
-            <nav className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
+            <nav className="flex-1 space-y-4 overflow-y-auto px-2 py-3 [scrollbar-width:thin]">
                 {sections
                     .filter((section) => !section.partners || tenant.partners)
                     .map((section) => (
                         <div key={section.group ?? 'main'} className="space-y-0.5">
-                            {section.group && <p className="eyebrow px-2.5 pb-1">{section.group}</p>}
-                            {section.items.map(({ label, path, icon: Icon }) => (
-                                <Link
-                                    key={label}
-                                    href={path || '/'}
-                                    prefetch
-                                    className={cx(
-                                        'flex h-8 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors',
-                                        isActive(path)
-                                            ? 'bg-secondary font-medium text-foreground'
-                                            : 'text-muted-foreground hover:bg-accent hover:text-foreground',
-                                    )}
-                                >
-                                    <Icon className="size-4" strokeWidth={1.75} />
-                                    {label}
-                                    {(counts[path] ?? 0) > 0 && (
-                                        <span className="figure ml-auto rounded-sm bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground">
-                                            {counts[path]}
-                                        </span>
-                                    )}
-                                </Link>
-                            ))}
+                            {section.group && !collapsed && <p className="eyebrow px-2.5 pb-1">{section.group}</p>}
+                            {section.items.map(({ label, path, icon: Icon }) => {
+                                const badge = counts[path] ?? 0;
+                                return (
+                                    <Link
+                                        key={label}
+                                        href={path || '/'}
+                                        prefetch
+                                        title={collapsed ? label : undefined}
+                                        aria-label={collapsed ? label : undefined}
+                                        className={cx(
+                                            'relative flex h-8 items-center rounded-md text-sm transition-colors',
+                                            collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5',
+                                            isActive(path)
+                                                ? 'bg-secondary font-medium text-foreground'
+                                                : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                                        )}
+                                    >
+                                        <Icon className="size-4 shrink-0" strokeWidth={1.75} />
+                                        {!collapsed && <span className="truncate">{label}</span>}
+                                        {badge > 0 &&
+                                            (collapsed ? (
+                                                <span className="absolute top-1.5 right-2 size-2 rounded-full bg-primary ring-2 ring-card" />
+                                            ) : (
+                                                <span className="figure ml-auto rounded-sm bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground">
+                                                    {badge}
+                                                </span>
+                                            ))}
+                                    </Link>
+                                );
+                            })}
                         </div>
                     ))}
             </nav>
             <div className="border-t p-2">
-                <AccountMenu placement="up" />
+                <AccountMenu placement="up" compact={collapsed} />
             </div>
         </aside>
     );
 
     return (
-        <div className="flex min-h-dvh [--bottom-inset:calc(3.5rem+env(safe-area-inset-bottom))] lg:[--bottom-inset:0px]">
+        <div
+            className={cx(
+                'flex min-h-dvh [--bottom-inset:calc(3.5rem+env(safe-area-inset-bottom))] lg:[--bottom-inset:0px]',
+                collapsed ? 'lg:[--sidebar-w:4rem]' : 'lg:[--sidebar-w:15rem]',
+            )}
+        >
             <div className="sticky top-0 hidden h-dvh lg:block">{sidebar}</div>
             <div className="flex min-w-0 flex-1 flex-col">
-                <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b bg-card/90 px-4 backdrop-blur sm:px-6">
+                <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b bg-card/90 px-4 backdrop-blur sm:px-6 lg:h-12">
+                    <button
+                        type="button"
+                        onClick={toggleSidebar}
+                        title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                        aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                        className="hidden rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:inline-flex"
+                    >
+                        {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+                    </button>
+                    <span className="hidden text-xs font-medium text-muted-foreground lg:inline">{tenant.name}</span>
                     <BrandMark className="size-6 lg:hidden" />
                     <button
                         type="button"
@@ -280,15 +390,6 @@ export function AppLayout({ children }: { children: ReactNode }) {
                     >
                         <span className="truncate">{tenant.name}</span>
                         <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => window.dispatchEvent(new Event('open-search'))}
-                        className="hidden h-9 w-full max-w-sm items-center gap-2 rounded-md border bg-background px-3 text-sm text-muted-foreground transition-colors hover:border-ring/40 hover:text-foreground lg:flex"
-                    >
-                        <Search className="size-4" />
-                        <span className="flex-1 text-left">Search or jump to</span>
-                        <kbd className="figure rounded border px-1 text-[10px]">{modifierKey} K</kbd>
                     </button>
                     <div className="ml-auto flex items-center gap-1">
                         <button
@@ -309,6 +410,15 @@ export function AppLayout({ children }: { children: ReactNode }) {
                         >
                             <Sparkles className="size-[18px]" />
                         </button>
+                        <button
+                            type="button"
+                            title="Keyboard shortcuts (?)"
+                            aria-label="Keyboard shortcuts"
+                            onClick={() => window.dispatchEvent(new Event('noria:shortcuts'))}
+                            className="hidden rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:inline-flex"
+                        >
+                            <Keyboard className="size-[17px]" />
+                        </button>
                         <NotificationsBell unread={unread ?? 0} />
                         <div className="ml-1">
                             <AccountMenu placement="down" compact />
@@ -319,17 +429,29 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <MobileNav current={current} partners={tenant.partners} unread={unread ?? 0} counts={counts} />
             </div>
             <Toasts />
-            <CommandPalette />
             <ShortcutsDialog />
-            <AskDrawer />
-            <ScheduleNext />
-            <EditActivity />
-            <PhoneSend />
+            <Suspense fallback={null}>
+                <CommandPalette />
+                <AskDrawer />
+                <ScheduleNext />
+                <EditActivity />
+                <PhoneSend />
+            </Suspense>
         </div>
     );
 }
 
-function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: string; seats: SharedProps['seats'] }) {
+function WorkspaceSwitcher({
+    current,
+    slug,
+    seats,
+    compact,
+}: {
+    current: string;
+    slug: string;
+    seats: SharedProps['seats'];
+    compact?: boolean;
+}) {
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
 
@@ -343,17 +465,31 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
     return (
         <div ref={root} className="relative border-y p-2">
             <button
+                type="button"
+                title={compact ? current : undefined}
                 onClick={() => setOpen(!open)}
-                className="flex h-11 w-full items-center gap-2.5 rounded-md px-2 text-left hover:bg-accent"
+                className={cx(
+                    'flex h-10 w-full items-center rounded-md text-left hover:bg-accent',
+                    compact ? 'justify-center px-0' : 'gap-2.5 px-2',
+                )}
             >
-                <span className="flex size-7 items-center justify-center rounded-md bg-primary font-display text-sm font-bold text-primary-foreground">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary font-display text-sm font-bold text-primary-foreground">
                     {current[0]?.toUpperCase()}
                 </span>
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold">{current}</span>
-                <ChevronsUpDown className="size-4 text-muted-foreground" />
+                {!compact && (
+                    <>
+                        <span className="min-w-0 flex-1 truncate text-sm font-semibold">{current}</span>
+                        <ChevronsUpDown className="size-4 text-muted-foreground" />
+                    </>
+                )}
             </button>
             {open && (
-                <div className="absolute inset-x-2 top-full z-40 mt-1 animate-settle rounded-md border bg-card pb-1 shadow-lg shadow-black/5">
+                <div
+                    className={cx(
+                        'absolute top-full z-40 mt-1 animate-settle rounded-md border bg-card pb-1 shadow-lg shadow-black/5',
+                        compact ? 'left-2 w-60' : 'inset-x-2',
+                    )}
+                >
                     <MenuHeader title="Switch workspace" onClose={() => setOpen(false)} />
                     {seats.map((seat) => (
                         <Link
@@ -362,7 +498,7 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
                             method="post"
                             as="button"
                             className={cx(
-                                'flex items-center justify-between px-3 py-2 text-sm hover:bg-accent',
+                                'flex w-full items-center justify-between px-3 py-2 text-sm hover:bg-accent',
                                 seat.slug === slug && 'font-medium',
                             )}
                         >
@@ -381,6 +517,13 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
         </div>
     );
 }
+
+const quickJumps = [
+    { label: 'Inbox', href: '/inbox', icon: Inbox },
+    { label: 'Contacts', href: '/contacts', icon: Users },
+    { label: 'Companies', href: '/companies', icon: Building2 },
+    { label: 'Suggestions', href: '/suggestions', icon: Lightbulb },
+];
 
 const quickCreates = [
     { label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
@@ -549,7 +692,7 @@ function MobileNav({
     const on = (path: string) =>
         path === '' ? current === '/' || current === '' : current === path || current.startsWith(`${path}/`);
     const tabs = [
-        { label: 'Home', href: '/', icon: House, active: on('') },
+        { label: 'Dashboard', href: '/', icon: LayoutDashboard, active: on('') },
         { label: 'Deals', href: '/deals', icon: KanbanSquare, active: on('/deals') },
         null,
         { label: 'Tasks', href: '/tasks', icon: ListChecks, active: on('/tasks') },
@@ -601,9 +744,9 @@ function MobileNav({
                     >
                         <span className={cx(pill, 'relative', menuActive && 'bg-primary/12')}>
                             <Menu className="size-[22px]" strokeWidth={menuActive ? 2.3 : 1.9} />
-                            {unread > 0 && (
+                            {unread > 0 || (counts['/suggestions'] ?? 0) > 0 ? (
                                 <span className="absolute top-0.5 right-3 size-2 rounded-full bg-primary ring-2 ring-card" />
-                            )}
+                            ) : null}
                         </span>
                         <span>Menu</span>
                     </button>
@@ -680,16 +823,29 @@ function MobileNav({
                     </aside>
                 </div>
             )}
-            <BottomSheet open={open === 'add'} onClose={close} title="Add">
-                <div className="grid grid-cols-4 gap-1 px-3 pt-2">
-                    {quickCreates.map((entry) => (
-                        <SheetTile key={entry.label} {...entry} />
-                    ))}
+            <BottomSheet open={open === 'add'} onClose={close} title="Quick actions">
+                <div className="space-y-3 px-3 pt-2">
+                    <div>
+                        <p className="eyebrow px-2 pb-1">Create</p>
+                        <div className="grid grid-cols-4 gap-1">
+                            {quickCreates.map((entry) => (
+                                <SheetTile key={entry.label} {...entry} />
+                            ))}
+                        </div>
+                    </div>
+                    <div className="border-t pt-3">
+                        <p className="eyebrow px-2 pb-1">Jump to</p>
+                        <div className="grid grid-cols-4 gap-1">
+                            {quickJumps.map((entry) => (
+                                <SheetTile key={entry.label} {...entry} badge={counts[entry.href]} />
+                            ))}
+                        </div>
+                    </div>
                 </div>
             </BottomSheet>
             <BottomSheet open={open === 'workspaces'} onClose={close} title="Switch workspace">
                 <div className="px-3 pt-1">
-                    <WorkspaceList seats={seats} slug={tenant.slug} />
+                    <WorkspaceList seats={seats} slug={tenant.slug} onPick={close} />
                 </div>
             </BottomSheet>
         </>
@@ -967,10 +1123,11 @@ function AccountMenu({ placement, compact }: { placement: 'up' | 'down'; compact
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={open}
+                title={compact ? user.name : undefined}
                 onClick={() => setOpen(!open)}
                 className={cx(
                     'flex items-center gap-2.5 rounded-md text-left transition-colors hover:bg-accent',
-                    compact ? 'p-1' : 'w-full px-2 py-1.5',
+                    compact ? 'justify-center p-1 lg:w-full' : 'w-full px-2 py-1.5',
                     open && 'bg-accent',
                 )}
             >
@@ -1092,14 +1249,11 @@ function ThemeToggle() {
 
     return (
         <button
+            type="button"
             title={dark ? 'Light theme' : 'Dark theme'}
+            aria-label={dark ? 'Light theme' : 'Dark theme'}
             className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-            onClick={() => {
-                const next = !dark;
-                document.documentElement.classList.toggle('dark', next);
-                localStorage.theme = next ? 'dark' : 'light';
-                setDark(next);
-            }}
+            onClick={() => applyTheme(dark ? 'light' : 'dark')}
         >
             {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </button>
@@ -1133,13 +1287,14 @@ function Toasts() {
     return (
         <div
             role="status"
-            className="fixed right-4 bottom-[calc(var(--bottom-inset,0px)+1rem)] left-4 z-50 flex max-w-sm animate-settle sm:left-auto items-center gap-4 rounded-md border bg-foreground px-4 py-3 text-sm text-background shadow-xl"
+            className="fixed right-4 bottom-[calc(var(--bottom-inset,0px)+1rem)] left-4 z-50 flex max-w-sm animate-settle items-center gap-3 rounded-md border bg-foreground px-3.5 py-2.5 text-sm text-background shadow-xl sm:left-auto"
         >
-            <span>{message}</span>
+            <CheckCircle2 className="size-4 shrink-0 text-success" />
+            <span className="flex-1">{message}</span>
             {undo && (
                 <button
                     type="button"
-                    className="font-semibold underline-offset-2 hover:underline"
+                    className="shrink-0 font-semibold underline-offset-2 hover:underline"
                     onClick={() => {
                         setMessage(null);
                         setUndo(null);
@@ -1149,6 +1304,14 @@ function Toasts() {
                     Undo
                 </button>
             )}
+            <CloseButton
+                onClose={() => {
+                    setMessage(null);
+                    setUndo(null);
+                }}
+                label="Dismiss"
+                className="-mr-1.5 text-background/70 hover:bg-white/10 hover:text-background"
+            />
         </div>
     );
 }
@@ -1503,16 +1666,16 @@ export function SettingsTabs({ current }: { current: string }) {
     ];
 
     return (
-        <nav className="-mx-4 flex gap-1 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0">
+        <nav className="-mx-4 flex gap-1 overflow-x-auto border-b px-4 [scrollbar-width:none] sm:mx-0 sm:px-0">
             {tabs.map((tab) => (
                 <Link
                     key={tab.key}
                     href={tab.href}
                     className={cx(
-                        'shrink-0 rounded-md px-3 py-1.5 text-sm whitespace-nowrap',
+                        '-mb-px shrink-0 border-b-2 px-3 py-2 text-sm whitespace-nowrap transition-colors',
                         tab.key === current
-                            ? 'bg-secondary font-medium'
-                            : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                            ? 'border-primary font-medium text-foreground'
+                            : 'border-transparent text-muted-foreground hover:text-foreground',
                     )}
                 >
                     {tab.label}
