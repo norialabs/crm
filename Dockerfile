@@ -2,6 +2,7 @@
 
 FROM node:26-slim AS assets
 WORKDIR /app
+RUN --mount=type=cache,target=/root/.npm npm install --global npm@12.2.3
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY vite.config.ts tsconfig.json ./
