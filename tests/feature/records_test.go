@@ -224,6 +224,47 @@ func TestFilesAttachDownloadAndRemove(t *testing.T) {
 	client.ActingAs(&owner).Get(link).AssertNotFound()
 }
 
+func TestAttachmentsFollowTheVisibilityOfTheirRecord(t *testing.T) {
+	client := tests.New(t, laraveltest.FakeDisk())
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
+	kind := objectType(t, client, owner, workspace, "Vehicle", "Vehicles")
+	vehicle := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Object, error) {
+		object := models.Object{WorkspaceID: workspace.ID, ObjectTypeID: kind.ID, Name: "KDA 001A", OwnerID: &owner.ID}
+		return object, model.Create(ctx, &object)
+	})
+	attach := func(entity string, id uuid.UUID, name string) models.Attachment {
+		t.Helper()
+		client.ActingAs(&owner).From("/").Upload(tests.Path(workspace, "/records/"+entity+"/"+id.String()+"/attachments"), nil, webtest.File{
+			Field: "file", Name: name, Content: []byte("notes"),
+		}).AssertRedirectBack()
+
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Attachment, error) {
+			return model.Query[models.Attachment]().WhereEq("workspace_id", workspace.ID).WhereEq("file_name", name).First(ctx)
+		})
+	}
+	onDeal := attach("deal", deal.ID, "deal.txt")
+	onVehicle := attach("object", vehicle.ID, "vehicle.txt")
+	setVisibility(t, client, workspace, models.VisibleToOwner)
+
+	for _, attachment := range []models.Attachment{onDeal, onVehicle} {
+		link := tests.Path(workspace, "/attachments/"+attachment.ID.String())
+		client.ActingAs(&member).Get(link).AssertNotFound()
+		client.ActingAs(&member).From("/").Delete(link).AssertNotFound()
+		client.ActingAs(&owner).Get(link).AssertOK().AssertDownload(attachment.FileName)
+	}
+
+	link := tests.Path(workspace, "/attachments/"+onVehicle.ID.String())
+	client.ActingAs(&owner).From("/").Delete(link).AssertRedirectBack()
+	client.ActingAs(&owner).Get(link).AssertNotFound()
+	history := tests.Events(t, client, workspace, vehicle.ID)
+	if last := history[len(history)-1]; last.Type != "object.attachment_removed" || last.Entity != models.EntityObject {
+		t.Errorf("the removal should be recorded on the vehicle, got %s on %s", last.Type, last.Entity)
+	}
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/attachments/"+onDeal.ID.String())).AssertOK()
+}
+
 func TestSearchFindsRecordsAcrossAreasInTheWorkspaceOnly(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")

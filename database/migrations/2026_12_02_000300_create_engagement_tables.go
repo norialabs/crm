@@ -1,6 +1,9 @@
 package migrations
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 const recordParents = `deal_id uuid,
         organization_id uuid,
@@ -26,6 +29,17 @@ func recordParentIndexes(table string) []string {
 	}
 
 	return indexes
+}
+
+func parentsVisible(table string, parents ...string) string {
+	conditions := make([]string, 0, len(parents))
+	for _, parent := range parents {
+		conditions = append(conditions, `(`+parent+`_id IS NULL OR EXISTS (SELECT 1 FROM `+parent+`s p
+            WHERE p.workspace_id = `+table+`.workspace_id AND p.id = `+table+`.`+parent+`_id))`)
+	}
+
+	return `CREATE POLICY ` + table + `_visible ON ` + table + ` AS RESTRICTIVE FOR SELECT USING (app_viewer_scope() = 'everyone'
+        OR (` + strings.Join(conditions, "\n        AND ") + `))`
 }
 
 func createEngagementTables(ctx context.Context) error {
@@ -169,6 +183,7 @@ func createEngagementTables(ctx context.Context) error {
         ` + recordParentKeys("attachments", "RESTRICT") + `
     )`,
 		`CREATE INDEX attachments_workspace_id_uploader_id_index ON attachments (workspace_id, uploader_id)`,
+		parentsVisible("attachments", "deal", "organization", "contact", "partner", "object"),
 		`CREATE TABLE webhook_deliveries (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -271,9 +286,7 @@ func createEngagementTables(ctx context.Context) error {
 		`CREATE INDEX messages_workspace_id_mailbox_connection_id_index ON messages (workspace_id, mailbox_connection_id)`,
 		`CREATE INDEX messages_workspace_id_user_id_index ON messages (workspace_id, user_id)`,
 		`CREATE INDEX messages_workspace_id_sent_at_index ON messages (workspace_id, sent_at)`,
-		`CREATE POLICY messages_visible ON messages AS RESTRICTIVE FOR SELECT USING (
-        (contact_id IS NULL OR EXISTS (SELECT 1 FROM contacts c WHERE c.workspace_id = messages.workspace_id AND c.id = messages.contact_id))
-        AND (deal_id IS NULL OR EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = messages.workspace_id AND d.id = messages.deal_id)))`,
+		parentsVisible("messages", "deal", "organization", "contact", "partner"),
 		`CREATE TABLE sequences (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,

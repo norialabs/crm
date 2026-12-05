@@ -192,7 +192,7 @@ func ListDeals(r *web.Request) *web.Response {
 	}
 
 	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
-		return since(deals.Listing(tenant, filters), query).
+		found, err := since(deals.Listing(tenant, filters), query).
 			When(query.Organization != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 				return q.WhereEq("organization_id", *query.Organization)
 			}).
@@ -202,6 +202,12 @@ func ListDeals(r *web.Request) *web.Response {
 			OrderByDesc("updated_at").
 			OrderByDesc("id").
 			Paginate(ctx, r.Page(query.PerPage))
+		if err != nil {
+			return nil, err
+		}
+		deals.HidePartners(tenant, found.Items())
+
+		return found, nil
 	})
 }
 

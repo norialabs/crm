@@ -417,6 +417,8 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX quotes_workspace_id_deal_id_index ON quotes (workspace_id, deal_id)`,
 		`CREATE INDEX quotes_workspace_id_creator_id_index ON quotes (workspace_id, creator_id)`,
 		`CREATE POLICY quotes_by_token ON quotes FOR SELECT USING (token_hash = app_token_hash())`,
+		`CREATE POLICY quotes_visible ON quotes AS RESTRICTIVE FOR SELECT USING (app_viewer_scope() = 'everyone'
+        OR EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = quotes.workspace_id AND d.id = quotes.deal_id))`,
 		`CREATE TABLE quote_lines (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -441,6 +443,8 @@ func createCRMTables(ctx context.Context) error {
     )`,
 		`CREATE INDEX quote_lines_workspace_id_quote_id_index ON quote_lines (workspace_id, quote_id, position)`,
 		`CREATE INDEX quote_lines_workspace_id_product_id_index ON quote_lines (workspace_id, product_id)`,
+		`CREATE POLICY quote_lines_visible ON quote_lines AS RESTRICTIVE FOR SELECT USING (app_viewer_scope() = 'everyone'
+        OR EXISTS (SELECT 1 FROM quotes q WHERE q.workspace_id = quote_lines.workspace_id AND q.id = quote_lines.quote_id))`,
 		`CREATE TABLE quotas (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,

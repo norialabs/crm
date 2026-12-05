@@ -313,3 +313,51 @@ func TestPartnersStayOutOfAWorkspaceUntilItTurnsThemOn(t *testing.T) {
 		props.Count("partners", 0).Equals("commission_owed", float64(0))
 	})
 }
+
+func TestATurnedOffPartnerFeatureShowsNothingOfItsHistory(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	partner := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 100_000, nil)
+	other := tests.Deal(t, client, workspace, owner, "Printers", 20_000, nil)
+	page := "/deals/" + deal.ID.String()
+	client.ActingAs(&owner).From(page).PutJSON(page, map[string]any{"title": "Fleet tracking", "owner_id": owner.ID, "partner_id": partner.ID}).
+		AssertRedirect(page)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Commission, error) {
+		commission := models.Commission{
+			WorkspaceID: workspace.ID, PartnerID: partner.ID, DealID: deal.ID, BaseMinor: 100_000, RateBps: 1_000, AmountMinor: 10_000, Currency: "KES",
+		}
+		return commission, model.Create(ctx, &commission)
+	})
+	quote := draftQuote(t, client, owner, workspace, deal)
+	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("deal.partner_id", partner.ID.String()).Count("commissions", 1).Count("lookups.partners", 1)
+	})
+
+	client.ActingAs(&owner).From("/settings").PutJSON("/features", map[string]bool{"partners": false}).AssertRedirect("/settings")
+	token := client.WithToken(apiToken(t, client, workspace, owner, models.AbilityRead))
+
+	client.ActingAs(&owner).Get(page).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("deal.partner_id", nil).Missing("deal.partner").Count("commissions", 0).Count("lookups.partners", 0)
+	})
+	token.GetJSON("/api/v1/deals/"+deal.ID.String()).AssertOK().AssertJSONPath("data.partner_id", nil)
+	token.GetJSON("/api/v1/deals?partner_id="+partner.ID.String()).AssertOK().AssertJSONCount("data", 2)
+	client.ActingAs(&owner).Get("/deals?view=list&partner=" + partner.ID.String()).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("deals.data", 2).Equals("filters.partner", nil)
+	})
+	responses := map[string]string{
+		"deal page":       client.ActingAs(&owner).Get(page).AssertOK().Body,
+		"other deal page": client.ActingAs(&owner).Get("/deals/" + other.ID.String()).AssertOK().Body,
+		"board":           client.ActingAs(&owner).Get("/deals").AssertOK().Body,
+		"list":            client.ActingAs(&owner).Get("/deals?view=list").AssertOK().Body,
+		"export":          client.ActingAs(&owner).Get("/deals/export").AssertOK().Body,
+		"quote page":      client.ActingAs(&owner).Get("/quotes/" + quote.ID.String()).AssertOK().Body,
+		"api deal":        token.GetJSON("/api/v1/deals/" + deal.ID.String()).AssertOK().Body,
+		"api deals":       token.GetJSON("/api/v1/deals").AssertOK().Body,
+	}
+	for name, body := range responses {
+		if strings.Contains(body, partner.ID.String()) || strings.Contains(body, "Savannah") {
+			t.Errorf("the %s still shows the partner", name)
+		}
+	}
+}

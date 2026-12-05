@@ -169,17 +169,19 @@ func Load(ctx context.Context, tenant tenancy.Tenant) (Lookups, error) {
 		})
 	}
 
-	partners, err := model.Query[models.Partner]().
-		WhereEq("workspace_id", tenant.WorkspaceID).
-		Scope(models.LivePartners).
-		OrderBy("name").
-		Get(ctx)
-	if err != nil {
-		return lookups, err
-	}
-	lookups.Partners = make([]Choice, 0, len(partners))
-	for _, partner := range partners {
-		lookups.Partners = append(lookups.Partners, Choice{ID: partner.ID, Label: partner.Name})
+	lookups.Partners = []Choice{}
+	if tenant.Partners {
+		partners, err := model.Query[models.Partner]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			Scope(models.LivePartners).
+			OrderBy("name").
+			Get(ctx)
+		if err != nil {
+			return lookups, err
+		}
+		for _, partner := range partners {
+			lookups.Partners = append(lookups.Partners, Choice{ID: partner.ID, Label: partner.Name})
+		}
 	}
 
 	products, err := model.Query[models.Product]().

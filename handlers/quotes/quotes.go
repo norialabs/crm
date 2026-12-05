@@ -159,6 +159,9 @@ func Show(r *web.Request) *web.Response {
 		if err := model.Load(ctx, &quote, "deal", "creator"); err != nil {
 			return nil, err
 		}
+		if quote.Deal != nil && !tenant.Partners {
+			quote.Deal.ForgetPartner()
+		}
 		if err := loadLines(ctx, &quote); err != nil {
 			return nil, err
 		}
@@ -505,7 +508,7 @@ func Mail(ctx context.Context, tenant tenancy.Tenant, quote models.Quote, link s
 
 func Publish(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, string, error) {
 	quote, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Quote, error) {
-		quote, err := find(ctx, tenant, id)
+		quote, err := lock(ctx, tenant, id)
 		if err != nil {
 			return quote, err
 		}
@@ -590,7 +593,7 @@ func Destroy(r *web.Request) *web.Response {
 
 func Redraft(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, error) {
 	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Quote, error) {
-		original, err := find(ctx, tenant, id)
+		original, err := lock(ctx, tenant, id)
 		if err != nil {
 			return original, err
 		}
@@ -637,7 +640,7 @@ func Redraft(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Q
 
 func Remove(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (uuid.UUID, error) {
 	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (uuid.UUID, error) {
-		quote, err := find(ctx, tenant, id)
+		quote, err := lock(ctx, tenant, id)
 		if err != nil {
 			return uuid.UUID{}, err
 		}
@@ -741,7 +744,13 @@ func AnswerPublic(r *web.Request) *web.Response {
 	}
 
 	quote, err := tenancy.RunValue(events.As(r, nil, events.SourcePublic), found.WorkspaceID, func(ctx context.Context) (models.Quote, error) {
-		quote, err := model.Query[models.Quote]().WhereEq("workspace_id", found.WorkspaceID).WhereEq("id", found.ID).First(ctx)
+		quote, err := model.Query[models.Quote]().
+			WhereEq("workspace_id", found.WorkspaceID).
+			WhereEq("id", found.ID).
+			WhereEq("token_hash", *found.TokenHash).
+			Scope(models.LiveQuotes).
+			LockForUpdate().
+			First(ctx)
 		if err != nil {
 			return quote, err
 		}
@@ -913,8 +922,18 @@ func find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quot
 		First(ctx)
 }
 
+// Every change to a quote takes this row lock first, so a send, an approval or an answer sees exactly the terms it checks.
+func lock(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, error) {
+	return model.Query[models.Quote]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", id).
+		Scope(models.LiveQuotes).
+		LockForUpdate().
+		First(ctx)
+}
+
 func editable(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, error) {
-	quote, err := find(ctx, tenant, id)
+	quote, err := lock(ctx, tenant, id)
 	if err != nil {
 		return quote, err
 	}
@@ -1000,7 +1019,7 @@ func Document(ctx context.Context, workspaceID, quoteID uuid.UUID) ([]byte, stri
 		buyer     []string
 	}
 
-	found, err := tenancy.RunValue(tenancy.Without(ctx), workspaceID, func(ctx context.Context) (loaded, error) {
+	found, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (loaded, error) {
 		var found loaded
 		var err error
 		if found.workspace, err = model.Find[models.Workspace](ctx, workspaceID); err != nil {
@@ -1317,7 +1336,7 @@ func answerApproval(r *web.Request, approve bool) *web.Response {
 }
 
 func editableOrSent(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, error) {
-	quote, err := find(ctx, tenant, id)
+	quote, err := lock(ctx, tenant, id)
 	if err == nil && quote.Status != models.QuoteDraft && quote.Status != models.QuoteSent {
 		return quote, lookups.Invalid("quote", "This quote already has an answer.")
 	}

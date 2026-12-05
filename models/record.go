@@ -89,6 +89,23 @@ func LinkTo(entity Entity, id uuid.UUID) RecordLink {
 	return link
 }
 
+func (l RecordLink) Parent() (Entity, uuid.UUID) {
+	switch {
+	case l.DealID != nil:
+		return EntityDeal, *l.DealID
+	case l.OrganizationID != nil:
+		return EntityOrganization, *l.OrganizationID
+	case l.ContactID != nil:
+		return EntityContact, *l.ContactID
+	case l.PartnerID != nil:
+		return EntityPartner, *l.PartnerID
+	case l.ObjectID != nil:
+		return EntityObject, *l.ObjectID
+	}
+
+	return "", uuid.UUID{}
+}
+
 type RecordEvent struct {
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
@@ -252,6 +269,10 @@ type Attachment struct {
 	UpdatedAt      time.Time  `json:"updated_at"`
 
 	Uploader *User `json:"uploader,omitzero" model:"belongs_to,foreign_key=uploader_id"`
+}
+
+func (a Attachment) Parent() (Entity, uuid.UUID) {
+	return RecordLink{DealID: a.DealID, OrganizationID: a.OrganizationID, ContactID: a.ContactID, PartnerID: a.PartnerID, ObjectID: a.ObjectID}.Parent()
 }
 
 func LiveAttachments(q *model.Builder[Attachment]) *model.Builder[Attachment] {
