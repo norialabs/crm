@@ -47,7 +47,7 @@ rollback() {
   echo "!! $1" >&2
   echo "!! putting ${pristine} back as ${db} and restarting ${serving}" >&2
   docker compose stop "${apps[@]}" || true
-  sed -i "s#^CRM_IMAGE=.*#CRM_IMAGE=${serving}#" .env
+  sed -i "s#^CRM_IMAGE=.*#CRM_IMAGE=${serving}#" .env || echo "!! could not restore CRM_IMAGE in .env to ${serving}" >&2
   sql postgres <<SQL
 SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();
 DROP DATABASE IF EXISTS "${db}";
@@ -82,7 +82,8 @@ echo "== reloading the rows"
 docker exec -i postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$0" --data-only --disable-triggers --single-transaction --exit-on-error' "$db" < "$dump" \
   || rollback "the rows did not reload"
 
-added="$(comm -13 <(echo "$columns_before") <(columns) | tr '\n' ' ')" || rollback "the columns could not be read"
+columns_after="$(columns)" || rollback "the columns could not be read after restoring"
+added="$(comm -13 <(echo "$columns_before") <(echo "$columns_after") | tr '\n' ' ')" || rollback "the columns could not be compared"
 echo "== filling derived columns among the $(wc -w <<<"$added" | tr -d ' ') new ones"
 sql "$db" <<<"SELECT restore_derived_columns(string_to_array(trim('${added}'), ' '));" >/dev/null || rollback "derived columns did not fill"
 

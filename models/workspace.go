@@ -166,6 +166,7 @@ type APIToken struct {
 	ExpiresAt        *time.Time   `json:"expires_at"`
 	RevokedAt        *time.Time   `json:"revoked_at"`
 	OAuthClientID    *uuid.UUID   `json:"oauth_client_id" db:"oauth_client_id"`
+	OAuthResource    *string      `json:"-" db:"oauth_resource"`
 	RefreshHash      *string      `json:"-"`
 	RefreshExpiresAt *time.Time   `json:"-"`
 	CreatedAt        time.Time    `json:"created_at"`

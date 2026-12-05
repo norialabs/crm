@@ -151,6 +151,7 @@ func TestAContactsDataIsExportedAndErasedOnRequest(t *testing.T) {
 func TestErasureClearsWhatTheAssistantHeldAboutTheContact(t *testing.T) {
 	client := tests.New(t, laraveltest.FakeDisk())
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
 	contact := phoneContact(t, client, workspace)
 	bystander := tests.Contact(t, client, workspace, "Baraka", nil)
 	propose := func(tool, summary string, arguments map[string]any, status models.ActionStatus, about *uuid.UUID) models.AgentAction {
@@ -174,9 +175,17 @@ func TestErasureClearsWhatTheAssistantHeldAboutTheContact(t *testing.T) {
 		map[string]any{"subject": "Call +254733444555"}, models.ActionProposed, nil)
 	unrelated := propose("update_contact", "Update a contact - Baraka",
 		map[string]any{"contact_id": bystander.ID.String(), "job_title": "CEO"}, models.ActionApplied, &bystander.ID)
+	byOldEmail := propose("update_organization", "Update the organization", map[string]any{"name": "Acme"}, models.ActionApplied, nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.AgentAction, error) {
+		return byOldEmail, model.Update(ctx, &byOldEmail, db.Values{"applied_value": `{"notes":"Use neema@client.co.ke"}`})
+	})
+	page := tests.Path(workspace, "/contacts/"+contact.ID.String())
+	client.ActingAs(&owner).From(page).PutJSON(page, map[string]string{"first_name": "Neema", "email": "new@client.co.ke", "phone": *contact.Phone}).AssertRedirectBack()
+	access := tests.Path(workspace, "/contacts/"+contact.ID.String()+"/personal-data")
+	client.ActingAs(&member).Get(access).AssertOK().AssertJSONCount("assistant_changes", 0)
 
-	export := client.ActingAs(&owner).Get(tests.Path(workspace, "/contacts/"+contact.ID.String()+"/personal-data")).AssertOK()
-	if body := string(export.Body); !strings.Contains(body, "assistant_changes") || !strings.Contains(body, "Habari Neema") || strings.Contains(body, "Baraka") {
+	export := client.ActingAs(&owner).Get(access).AssertOK()
+	if body := string(export.Body); !strings.Contains(body, "assistant_changes") || !strings.Contains(body, "send_message") || strings.Contains(body, "Habari Neema") || strings.Contains(body, "Baraka") {
 		t.Errorf("the export must carry the assistant's changes about this contact only: %s", body)
 	}
 
@@ -188,9 +197,9 @@ func TestErasureClearsWhatTheAssistantHeldAboutTheContact(t *testing.T) {
 			return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).WhereEq("id", id).First(ctx)
 		})
 	}
-	for _, erased := range []models.AgentAction{updated, message, byPhone} {
+	for _, erased := range []models.AgentAction{updated, message, byPhone, byOldEmail} {
 		after := reload(erased.ID)
-		if after.Summary != "Erased" || string(after.Arguments.V) != "{}" || after.Previous != nil {
+		if after.Summary != "Erased" || string(after.Arguments.V) != "{}" || after.Previous != nil || after.Applied != nil {
 			t.Errorf("%s still holds the contact's data: %q %s %v", erased.Tool, after.Summary, after.Arguments.V, after.Previous)
 		}
 		if after.Status == models.ActionProposed {

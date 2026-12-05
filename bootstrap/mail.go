@@ -13,6 +13,7 @@ func configureMail(cfg *config.Config, env *config.Env) {}
 
 func registerMail(app *laravel.Registrar) error {
 	app.Mailer("reach", reach.Mail{})
+	app.Mailer("reach_delivery", reach.Mail{Immediate: true})
 	app.Mailer("reach_secure", reach.Mail{Sensitive: true})
 	app.Mailer("reach_signin", reach.Mail{Sensitive: true, Immediate: true})
 

@@ -161,7 +161,7 @@ func TestASequenceSendsItsStepsAndStopsWhenTheyReply(t *testing.T) {
 	if err := automations.AdvanceSequences(client.Context()); err != nil {
 		t.Fatal(err)
 	}
-	emails.AssertQueued(func(m mails.MessageEmail, email mail.QueuedEmail) bool {
+	emails.AssertSent(func(m mails.MessageEmail, email *mail.Email) bool {
 		return m.Subject == "Welcome Amani" && email.HasTo("amani@client.co.ke")
 	})
 
@@ -184,7 +184,7 @@ func TestASequenceSendsItsStepsAndStopsWhenTheyReply(t *testing.T) {
 	if err := automations.AdvanceSequences(client.Context()); err != nil {
 		t.Fatal(err)
 	}
-	emails.AssertQueuedTimes[mails.MessageEmail](1)
+	emails.AssertSentTimes[mails.MessageEmail](1)
 }
 
 func TestARemovedMemberNoLongerSendsOrActsThroughSequencesAndAutomations(t *testing.T) {
@@ -240,7 +240,7 @@ func TestARemovedMemberNoLongerSendsOrActsThroughSequencesAndAutomations(t *test
 	if stopped := enrollment(lapsedContact); stopped.Status != "stopped" || stopped.StoppedReason == nil || !strings.Contains(*stopped.StoppedReason, "left the workspace") {
 		t.Errorf("a step sent for someone no longer a member stops: %s (%v)", stopped.Status, stopped.StoppedReason)
 	}
-	emails.AssertQueuedTimes[mails.MessageEmail](0)
+	emails.AssertSentTimes[mails.MessageEmail](0)
 
 	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
 	page := tests.Path(workspace, "/deals/"+deal.ID.String())

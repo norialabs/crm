@@ -71,11 +71,7 @@ func Draft(ctx context.Context, tenant tenancy.Tenant, dealID uuid.UUID) (models
 			return models.Quote{}, err
 		}
 
-		if _, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext(?))", "quotes:"+tenant.WorkspaceID.String()); err != nil {
-			return models.Quote{}, err
-		}
-		number, err := db.SelectOne[int32](ctx,
-			"SELECT coalesce(max(number), 0) + 1 FROM quotes WHERE workspace_id = ?", tenant.WorkspaceID)
+		number, err := nextNumber(ctx, tenant.WorkspaceID)
 		if err != nil {
 			return models.Quote{}, err
 		}
@@ -601,10 +597,7 @@ func Redraft(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Q
 			return original, err
 		}
 
-		if _, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext(?))", "quotes:"+tenant.WorkspaceID.String()); err != nil {
-			return original, err
-		}
-		number, err := db.SelectOne[int32](ctx, "SELECT coalesce(max(number), 0) + 1 FROM quotes WHERE workspace_id = ?", tenant.WorkspaceID)
+		number, err := nextNumber(ctx, tenant.WorkspaceID)
 		if err != nil {
 			return original, err
 		}
@@ -636,6 +629,10 @@ func Redraft(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Q
 
 		return recompute(ctx, copy)
 	})
+}
+
+func nextNumber(ctx context.Context, workspaceID uuid.UUID) (int32, error) {
+	return db.SelectOne[int32](ctx, "UPDATE workspaces SET last_quote_number = last_quote_number + 1 WHERE id = ? RETURNING last_quote_number", workspaceID)
 }
 
 func Remove(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (uuid.UUID, error) {

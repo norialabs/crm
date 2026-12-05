@@ -177,6 +177,9 @@ func AcceptInvitation(ctx context.Context, invitation models.Invitation, user mo
 func RemoveMember(ctx context.Context, workspaceID uuid.UUID, member models.Membership, successorID uuid.UUID) error {
 	return tenancy.Run(tenancy.Without(ctx), workspaceID, func(ctx context.Context) error {
 		userID := member.UserID
+		if err := tenancy.LockMember(ctx, workspaceID, userID); err != nil {
+			return err
+		}
 
 		if _, err := model.Query[models.Deal]().
 			WhereEq("workspace_id", workspaceID).WhereEq("owner_id", userID).
@@ -215,6 +218,10 @@ func RemoveMember(ctx context.Context, workspaceID uuid.UUID, member models.Memb
 		now := date.Now(ctx)
 		if _, err := db.Exec(ctx, "UPDATE api_tokens SET revoked_at = ?, updated_at = ? WHERE workspace_id = ? AND user_id = ? AND revoked_at IS NULL",
 			now, now, workspaceID, userID); err != nil {
+			return err
+		}
+		if _, err := db.Exec(ctx, "UPDATE oauth_codes SET used_at = ? WHERE workspace_id = ? AND user_id = ? AND used_at IS NULL",
+			now, workspaceID, userID); err != nil {
 			return err
 		}
 

@@ -21,6 +21,7 @@ import (
 
 	"github.com/invopop/jsonschema"
 	"go.laravel.com/cache"
+	"go.laravel.com/config"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/httpclient"
@@ -153,8 +154,9 @@ func spends(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID,
 		args = append(args, *agentID)
 	}
 	if held {
-		sql += ` UNION ALL SELECT model, input_tokens, output_tokens, cost_usd FROM ai_reservations WHERE workspace_id = ? AND expires_at > ?`
-		args = append(args, workspace.ID, date.Now(ctx))
+		sql += ` UNION ALL SELECT model, input_tokens, output_tokens, cost_usd FROM ai_reservations
+            WHERE workspace_id = ? AND (created_at >= ? OR expires_at > ?)`
+		args = append(args, workspace.ID, monthStart(ctx, workspace), date.Now(ctx))
 		if agentID != nil {
 			sql += " AND agent_id = ?"
 			args = append(args, *agentID)
@@ -257,6 +259,7 @@ type hold struct {
 	model  string
 	input  int64
 	output int64
+	priced map[string]Model
 }
 
 func reserve(ctx context.Context, call Call, route []string, input, output int64) (hold, error) {
@@ -277,6 +280,7 @@ func reserve(ctx context.Context, call Call, route []string, input, output int64
 	if err != nil {
 		return estimate, ErrUnpriced
 	}
+	estimate.priced = priced
 	most := -1.0
 	for _, candidate := range route {
 		price, ok := priced[candidate]
@@ -289,7 +293,7 @@ func reserve(ctx context.Context, call Call, route []string, input, output int64
 	}
 
 	id := uuid.NewV7()
-	err = tenancy.Run(tenancy.Without(ctx), workspace.ID, func(ctx context.Context) error {
+	err = tenancy.Run(accounting(ctx), workspace.ID, func(ctx context.Context) error {
 		if _, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "ai-budget:"+workspace.ID.String()); err != nil {
 			return err
 		}
@@ -314,17 +318,21 @@ func clamp(tokens int64) int64 {
 }
 
 func settle(ctx context.Context, call Call, held hold, usedModel string, input, output int64, charged bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(accounting(ctx)), 15*time.Second)
+	defer cancel()
 	used := cmp.Or(usedModel, held.model)
 	var cost *float64
-	if priced, err := prices(ctx); err == nil {
-		for _, name := range []string{used, held.model} {
-			if price, ok := priced[name]; ok && price.Priced {
-				cost = new(price.cost(input, output))
-				break
-			}
+	priced := held.priced
+	if charged && priced == nil {
+		priced, _ = prices(ctx)
+	}
+	for _, name := range []string{used, held.model} {
+		if price, ok := priced[name]; ok && price.Priced {
+			cost = new(price.cost(input, output))
+			break
 		}
 	}
-	err := tenancy.Run(tenancy.Without(ctx), call.WorkspaceID, func(ctx context.Context) error {
+	err := tenancy.Run(ctx, call.WorkspaceID, func(ctx context.Context) error {
 		if held.id != nil {
 			if _, err := db.Exec(ctx, "DELETE FROM ai_reservations WHERE workspace_id = ? AND id = ?", call.WorkspaceID, *held.id); err != nil {
 				return err
@@ -349,6 +357,13 @@ func settle(ctx context.Context, call Call, held hold, usedModel string, input, 
 	if err != nil {
 		slog.ErrorContext(ctx, "AI usage was not recorded", "workspace_id", call.WorkspaceID, "feature", call.Feature, "error", err)
 	}
+}
+
+func accounting(ctx context.Context) context.Context {
+	if config.From(ctx).App.Env != "testing" {
+		ctx = db.Outside(ctx)
+	}
+	return tenancy.Without(ctx)
 }
 
 func unitOf(currency string) int64 {

@@ -19,6 +19,7 @@ import (
 	"time"
 	"uuid"
 
+	"go.laravel.com/cache"
 	"go.laravel.com/config"
 	"go.laravel.com/crypt"
 	"go.laravel.com/date"
@@ -846,10 +847,13 @@ func Authorize(r *web.Request) *web.Response {
 	if chosen != nil {
 		current = chosen.String()
 	}
+	request.Resource = MCPResource(r)
+	requestID := uuid.NewV7().String()
+	r.Session().Put("oauth:request:"+requestID, consentRequest{Query: request, ExpiresAt: date.Now(r).Add(10 * time.Minute)})
 
 	return inertia.Render("oauth/Authorize", inertia.Props{
 		"client":     map[string]string{"name": client.Name, "host": hostOf(request.RedirectURI)},
-		"request":    request,
+		"request_id": requestID,
 		"workspaces": choices,
 		"current":    current,
 		"write":      wantsWrite(request.Scope),
@@ -857,11 +861,16 @@ func Authorize(r *web.Request) *web.Response {
 }
 
 func targetsMCP(ctx context.Context, resource string) bool {
-	return resource == "" || strings.TrimRight(resource, "/") == MCPResource(ctx)
+	return strings.TrimRight(resource, "/") == MCPResource(ctx)
+}
+
+// The grant is already bound to the MCP resource, so a token request that omits it loses nothing.
+func boundTarget(ctx context.Context, resource string) bool {
+	return resource == "" || targetsMCP(ctx, resource)
 }
 
 func wantsWrite(scope string) bool {
-	return scope == "" || slices.Contains(strings.Fields(scope), "crm:write")
+	return slices.Contains(strings.Fields(scope), "crm:write")
 }
 
 func hostOf(raw string) string {
@@ -873,8 +882,13 @@ func hostOf(raw string) string {
 	return target.Host
 }
 
+type consentRequest struct {
+	Query     AuthorizeQuery `json:"query"`
+	ExpiresAt time.Time      `json:"expires_at"`
+}
+
 type Consent struct {
-	AuthorizeQuery
+	RequestID   uuid.UUID           `json:"request_id"`
 	WorkspaceID uuid.UUID           `json:"workspace_id"`
 	Ability     models.TokenAbility `json:"ability"`
 	Allow       bool                `json:"allow"`
@@ -882,12 +896,7 @@ type Consent struct {
 
 func (f *Consent) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.ClientID, rule.Required, rule.Max(64)),
-		rule.Field(&f.RedirectURI, rule.Required, rule.Max(2048)),
-		rule.Field(&f.CodeChallenge, rule.Required, rule.Max(128)),
-		rule.Field(&f.State, rule.Max(1024)),
-		rule.Field(&f.Scope, rule.Max(256)),
-		rule.Field(&f.Resource, rule.Max(2048)),
+		rule.Field(&f.RequestID, rule.Required),
 		rule.Field(&f.Ability, rule.Required, rule.In(models.AbilityRead, models.AbilityWrite)),
 	)
 }
@@ -897,42 +906,56 @@ func Consented(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	client, ok := findClient(r, form.ClientID, form.RedirectURI)
+	key := "oauth:request:" + form.RequestID.String()
+	saved, ok := r.Session().Value[consentRequest](key)
+	if !ok || !saved.ExpiresAt.After(date.Now(r)) {
+		return web.Fail(lookups.Invalid("request_id", "This authorization expired. Reconnect the app."))
+	}
+	request := saved.Query
+	client, ok := findClient(r, request.ClientID, request.RedirectURI)
 	if !ok {
 		return web.Abort(http.StatusBadRequest)
 	}
-	back := url.Values{"state": {form.State}, "iss": {issuer(r)}}
-	if !form.Allow {
-		back.Set("error", "access_denied")
-		return inertia.Location(redirectWith(form.RedirectURI, back))
-	}
-
-	if !targetsMCP(r, form.Resource) {
+	back := url.Values{"state": {request.State}, "iss": {issuer(r)}}
+	if !targetsMCP(r, request.Resource) {
 		back.Set("error", "invalid_target")
-		return inertia.Location(redirectWith(form.RedirectURI, back))
+		return inertia.Location(redirectWith(request.RedirectURI, back))
 	}
 
 	user := models.CurrentUser(r)
-	if _, _, err := tenancy.Member(r, form.WorkspaceID, user.ID); err != nil {
-		return web.Fail(lookups.Invalid("workspace_id", "Pick one of your workspaces."))
+	if form.Allow {
+		if _, _, err := tenancy.Member(r, form.WorkspaceID, user.ID); err != nil {
+			return web.Fail(lookups.Invalid("workspace_id", "Pick one of your workspaces."))
+		}
 	}
-	ability := form.Ability
-	if !wantsWrite(form.Scope) {
-		ability = models.AbilityRead
+	fresh, err := cache.Add(r, key+":used", true, 10*time.Minute)
+	if err != nil {
+		return web.Fail(err)
 	}
-	var resource *string
-	if form.Resource != "" {
-		resource = new(MCPResource(r))
+	if !fresh {
+		return web.Fail(lookups.Invalid("request_id", "This authorization was already used. Reconnect the app."))
+	}
+	r.Session().Forget(key)
+	if !form.Allow {
+		back.Set("error", "access_denied")
+		return inertia.Location(redirectWith(request.RedirectURI, back))
 	}
 
+	ability := form.Ability
+	if !wantsWrite(request.Scope) {
+		ability = models.AbilityRead
+	}
 	raw := make([]byte, 32)
 	_, _ = rand.Read(raw)
 	code := base64.RawURLEncoding.EncodeToString(raw)
 	err = tenancy.Run(r, form.WorkspaceID, func(ctx context.Context) error {
+		if err := tenancy.LockMember(ctx, form.WorkspaceID, user.ID); err != nil {
+			return err
+		}
 		now := date.Now(ctx)
 		grant := models.OAuthCode{
 			WorkspaceID: form.WorkspaceID, UserID: user.ID, OAuthClientID: client.ID, CodeHash: HashToken(code),
-			RedirectURI: form.RedirectURI, CodeChallenge: form.CodeChallenge, Ability: ability, Resource: resource,
+			RedirectURI: request.RedirectURI, CodeChallenge: request.CodeChallenge, Ability: ability, Resource: &request.Resource,
 			ExpiresAt: now.Add(codeLife), CreatedAt: now,
 		}
 		return model.Create(ctx, &grant)
@@ -943,7 +966,7 @@ func Consented(r *web.Request) *web.Response {
 	slog.InfoContext(r, "connector authorized", "client", client.Name, "workspace", form.WorkspaceID, "user", user.ID)
 	back.Set("code", code)
 
-	return inertia.Location(redirectWith(form.RedirectURI, back))
+	return inertia.Location(redirectWith(request.RedirectURI, back))
 }
 
 func IssueOAuthToken(r *web.Request) *web.Response {
@@ -980,7 +1003,7 @@ func exchangeCode(r *web.Request) *web.Response {
 	if base64.RawURLEncoding.EncodeToString(verifier[:]) != grant.CodeChallenge {
 		return oauthError(http.StatusBadRequest, "invalid_grant", "The code verifier does not match.")
 	}
-	if !targetsMCP(r, form.Get("resource")) {
+	if grant.Resource == nil || *grant.Resource != MCPResource(r) || !boundTarget(r, form.Get("resource")) {
 		return oauthError(http.StatusBadRequest, "invalid_target", "This server only issues tokens for "+MCPResource(r)+".")
 	}
 	if _, _, err := tenancy.Member(r, grant.WorkspaceID, grant.UserID); err != nil {
@@ -989,6 +1012,9 @@ func exchangeCode(r *web.Request) *web.Response {
 
 	var plain, refreshToken string
 	err = tenancy.Run(r, grant.WorkspaceID, func(ctx context.Context) error {
+		if err := tenancy.LockMember(ctx, grant.WorkspaceID, grant.UserID); err != nil {
+			return err
+		}
 		used, err := db.Exec(ctx, "UPDATE oauth_codes SET used_at = ? WHERE workspace_id = ? AND id = ? AND used_at IS NULL", date.Now(ctx), grant.WorkspaceID, grant.ID)
 		if err != nil {
 			return err
@@ -1002,9 +1028,10 @@ func exchangeCode(r *web.Request) *web.Response {
 		now := date.Now(ctx)
 		expires, refreshExpires, hash := now.Add(accessLife), now.Add(refreshLife), HashToken(refreshToken)
 		token.ExpiresAt, token.RefreshExpiresAt, token.RefreshHash, token.OAuthClientID = &expires, &refreshExpires, &hash, &client.ID
+		token.OAuthResource = grant.Resource
 		return model.Create(ctx, &token)
 	})
-	if errors.Is(err, errCodeUsed) {
+	if errors.Is(err, errCodeUsed) || db.IsNotFound(err) {
 		return oauthError(http.StatusBadRequest, "invalid_grant", "The code is wrong, used or expired.")
 	}
 	if err != nil {
@@ -1048,7 +1075,7 @@ func refresh(r *web.Request) *web.Response {
 		token.RefreshExpiresAt == nil || token.RefreshExpiresAt.Before(date.Now(r)) {
 		return oauthError(http.StatusBadRequest, "invalid_grant", "The refresh token is wrong, revoked or expired.")
 	}
-	if !targetsMCP(r, form.Get("resource")) {
+	if !boundTarget(r, form.Get("resource")) || token.OAuthResource != nil && *token.OAuthResource != MCPResource(r) {
 		return oauthError(http.StatusBadRequest, "invalid_target", "This server only issues tokens for "+MCPResource(r)+".")
 	}
 	if _, _, err := tenancy.Member(r, token.WorkspaceID, token.UserID); err != nil {
@@ -1058,10 +1085,13 @@ func refresh(r *web.Request) *web.Response {
 	plain, fresh := IssueToken(token.WorkspaceID, token.UserID, token.Name, token.Ability)
 	refreshToken := newRefreshToken()
 	err = tenancy.Run(r, token.WorkspaceID, func(ctx context.Context) error {
+		if err := tenancy.LockMember(ctx, token.WorkspaceID, token.UserID); err != nil {
+			return err
+		}
 		now := date.Now(ctx)
-		rotated, err := db.Exec(ctx, `UPDATE api_tokens SET token_hash = ?, prefix = ?, refresh_hash = ?, expires_at = ?, refresh_expires_at = ?, updated_at = ?
+		rotated, err := db.Exec(ctx, `UPDATE api_tokens SET token_hash = ?, prefix = ?, refresh_hash = ?, expires_at = ?, refresh_expires_at = ?, updated_at = ?, oauth_resource = ?
             WHERE workspace_id = ? AND id = ? AND refresh_hash = ? AND revoked_at IS NULL`,
-			fresh.TokenHash, fresh.Prefix, HashToken(refreshToken), now.Add(accessLife), now.Add(refreshLife), now, token.WorkspaceID, token.ID, hash)
+			fresh.TokenHash, fresh.Prefix, HashToken(refreshToken), now.Add(accessLife), now.Add(refreshLife), now, MCPResource(r), token.WorkspaceID, token.ID, hash)
 		if err != nil {
 			return err
 		}
@@ -1070,7 +1100,7 @@ func refresh(r *web.Request) *web.Response {
 		}
 		return nil
 	})
-	if errors.Is(err, errCodeUsed) {
+	if errors.Is(err, errCodeUsed) || db.IsNotFound(err) {
 		return oauthError(http.StatusBadRequest, "invalid_grant", "The refresh token was already used.")
 	}
 	if err != nil {

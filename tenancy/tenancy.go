@@ -71,7 +71,7 @@ func Current(ctx context.Context) (Tenant, error) {
 }
 
 func (t Tenant) Scope(ctx context.Context, work func(ctx context.Context) error) error {
-	return Run(ctx, t.WorkspaceID, work)
+	return Run(With(ctx, t), t.WorkspaceID, work)
 }
 
 func (t Tenant) RequireManager() error {
@@ -310,6 +310,12 @@ func System(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, error) 
 	tenant, _, err := Member(ctx, workspaceID, userID)
 
 	return tenant, err
+}
+
+func LockMember(ctx context.Context, workspaceID, userID uuid.UUID) error {
+	_, err := model.Query[models.Membership]().WhereEq("workspace_id", workspaceID).
+		WhereEq("user_id", userID).Scope(models.LiveMemberships).LockForUpdate().First(ctx)
+	return err
 }
 
 func Member(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, models.User, error) {

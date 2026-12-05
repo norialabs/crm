@@ -2,32 +2,18 @@ import { Head, useForm } from '@inertiajs/react';
 import { Check, X } from 'lucide-react';
 import { Button, Field, Segmented, Select } from '@/components/ui';
 
-interface Request {
-    client_id: string;
-    redirect_uri: string;
-    code_challenge: string;
-    state: string;
-    scope: string;
-    resource: string;
-}
-
 interface Props {
     problem?: string;
     client?: { name: string; host: string };
-    request?: Request;
+    request_id?: string;
     workspaces?: Array<{ id: string; name: string }>;
     current?: string;
     write?: boolean;
 }
 
-export default function Authorize({ problem, client, request, workspaces = [], current, write }: Props) {
+export default function Authorize({ problem, client, request_id, workspaces = [], current, write }: Props) {
     const form = useForm({
-        client_id: request?.client_id ?? '',
-        redirect_uri: request?.redirect_uri ?? '',
-        code_challenge: request?.code_challenge ?? '',
-        state: request?.state ?? '',
-        scope: request?.scope ?? '',
-        resource: request?.resource ?? '',
+        request_id: request_id ?? '',
         workspace_id: workspaces.some((workspace) => workspace.id === current) ? current : (workspaces[0]?.id ?? ''),
         ability: write ? 'write' : 'read',
         allow: true,
@@ -97,7 +83,7 @@ export default function Authorize({ problem, client, request, workspaces = [], c
                             ]}
                         />
                     ) : (
-                        <p className="text-sm">Read only, as the app asked.</p>
+                        <p className="text-sm">Read only.</p>
                     )}
                 </Field>
                 <p className="text-xs text-muted-foreground">

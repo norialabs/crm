@@ -385,7 +385,7 @@ func optional(text string) *string {
 
 func stopSequencesOnReply(ctx context.Context, workspaceID, contactID uuid.UUID) error {
 	_, err := db.Exec(ctx, `UPDATE sequence_enrollments e SET status = 'stopped', next_run_at = NULL,
-            stopped_reason = 'They replied.', updated_at = ?
+            stopped_reason = CASE WHEN e.next_run_at IS NULL THEN 'They replied while a step was held.' ELSE 'They replied.' END, updated_at = ?
         FROM sequences s
         WHERE e.workspace_id = ? AND e.contact_id = ? AND e.status = 'active'
           AND s.workspace_id = e.workspace_id AND s.id = e.sequence_id AND s.stop_on_reply`,

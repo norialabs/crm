@@ -215,6 +215,12 @@ func TestAMemberReachesOnlyTheQuotesOfDealsTheyCanSee(t *testing.T) {
 	if accepted := quoteByID(t, client, workspace, hidden.ID); accepted.Status != models.QuoteAccepted {
 		t.Errorf("the buyer's link should still answer the quote, status = %s", accepted.Status)
 	}
+
+	latest := draftQuote(t, client, owner, workspace, theirs)
+	memberDraft := draftQuote(t, client, member, workspace, mine)
+	if memberDraft.Number != latest.Number+1 {
+		t.Errorf("member quote number = %d, want %d", memberDraft.Number, latest.Number+1)
+	}
 }
 
 func quoteByID(t *testing.T, client *laraveltest.Client, workspace models.Workspace, id uuid.UUID) models.Quote {

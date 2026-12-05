@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 	"uuid"
 
@@ -127,6 +128,19 @@ type RecordEventChange struct {
 	Field         string    `json:"field"`
 	BeforeValue   *string   `json:"before_value"`
 	AfterValue    *string   `json:"after_value"`
+}
+
+func WithoutPartnerChanges(history []RecordEvent) []RecordEvent {
+	kept := make([]RecordEvent, 0, len(history))
+	for _, event := range history {
+		changed := len(event.Changes) > 0
+		event.Changes = slices.DeleteFunc(event.Changes, func(change RecordEventChange) bool { return change.Field == "partner_id" })
+		if changed && len(event.Changes) == 0 {
+			continue
+		}
+		kept = append(kept, event)
+	}
+	return kept
 }
 
 type FieldKind string
@@ -344,6 +358,7 @@ type AgentAction struct {
 	Applied      *string                  `json:"-" db:"applied_value"`
 	EnrollmentID *uuid.UUID               `json:"enrollment_id"`
 	StepPosition *int32                   `json:"step_position"`
+	StepID       *uuid.UUID               `json:"-"`
 	Error        *string                  `json:"error"`
 	DeciderID    *uuid.UUID               `json:"decider_id"`
 	DecidedAt    *time.Time               `json:"decided_at"`

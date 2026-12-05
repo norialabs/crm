@@ -177,8 +177,9 @@ seen in Chrome yet: both appear only with a real OpenRouter key.
 Done in code: Your account, Talk to the assistant links WhatsApp (send "LINK <code>" from the phone
 to Noria's number) and Telegram (the bot's start link). Messages from a linked number or chat go to
 the assistant as that person in their current workspace, with the last few turns remembered for a
-day per workspace and channel (an erasure forgets them); proposals come back as a numbered list confirmed with YES or dropped with NO. Telegram joins
-SMS and WhatsApp as a notification channel, so the morning brief and alerts can go there.
+day per workspace and channel (an erasure forgets them). Each list of proposals has its own code.
+Reply with `YES <code>` to confirm that list or `NO <code>` to dismiss it. Telegram joins SMS and
+WhatsApp as a notification channel, so the morning brief and alerts can go there.
 
 To turn on in production: set `REACH_ASSISTANT_SECRET`, `REACH_WHATSAPP_NUMBER` (shown to people)
 and `REACH_TELEGRAM_BOT` (the bot's @username); in Reach, turn on `receive_updates` for the CRM's
@@ -480,7 +481,9 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
   runs before each push. GitHub Actions only runs the light checks.
 - Never add a forward migration: edit the file that owns the table. Locally, `go run . migrate:fresh`
   then `go run . demo:seed` rebuilds; production is rebuilt with `./rebuild-db <tag>`, which reloads
-  every row. Drop the `crm_go_test_*` databases so tests rebuild them.
+  every row, fills new derived columns (including deal base values and workspace quote counters),
+  and compares existing row counts and money totals before deploying. Drop the `crm_go_test_*`
+  databases so tests rebuild them.
 - Evals: `OPENROUTER_API_KEY=... go test -tags evals ./tests/feature -run Eval -v`, with
   `EVAL_MODEL=<id>` to try one model. Run them after changing a prompt, a tool or the offered models.
 - Sign in as `demo@noria.co.ke`. Local Reach delivers email to the Mailpit on port 8035, not 8025.

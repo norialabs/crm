@@ -74,6 +74,23 @@ func LiveMessages(q *model.Builder[Message]) *model.Builder[Message] {
 	return q.WhereNull("deleted_at")
 }
 
+func WithoutPartnerOnlyMessages(q *model.Builder[Message]) *model.Builder[Message] {
+	return q.WhereRaw("(partner_id IS NULL OR deal_id IS NOT NULL OR contact_id IS NOT NULL OR organization_id IS NOT NULL)")
+}
+
+func HideMessagePartners(rows []Message) {
+	for i := range rows {
+		row := &rows[i]
+		row.PartnerID = nil
+		if row.Deal != nil {
+			row.Deal.PartnerID, row.Deal.Partner = nil, nil
+		}
+		if row.Contact != nil {
+			row.Contact.PartnerID, row.Contact.Partner = nil, nil
+		}
+	}
+}
+
 type MailboxConnection struct {
 	ID               uuid.UUID                `json:"id"`
 	WorkspaceID      uuid.UUID                `json:"workspace_id"`

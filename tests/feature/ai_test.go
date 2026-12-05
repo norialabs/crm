@@ -828,6 +828,35 @@ func TestUsageOfAModelNoLongerPricedDoesNotBlockTheBudget(t *testing.T) {
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Anything?"}).AssertOK()
 }
 
+func TestCanceledAIRequestStillSettlesItsReservation(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "100"}).AssertRedirectBack()
+
+	ctx, cancel := context.WithCancel(client.Context())
+	defer cancel()
+	fake.replies = []any{httpclienttest.AnswerFunc(func(*httpclienttest.Request) httpclienttest.Answer {
+		cancel()
+		return httpclienttest.FailedConnection()
+	})}
+	_, err := ai.Structured[map[string]string](ctx, ai.Call{
+		WorkspaceID: workspace.ID, UserID: &owner.ID, Feature: "ask", Prompt: "Anything new?", MaxTokens: 100,
+	})
+	if err == nil || len(fake.requests) != 1 {
+		t.Fatalf("provider calls = %d, error = %v, want one interrupted call", len(fake.requests), err)
+	}
+
+	accounted := tests.Scoped(t, client, workspace, func(ctx context.Context) (bool, error) {
+		return db.SelectOne[bool](ctx, `SELECT
+            EXISTS (SELECT 1 FROM ai_usage WHERE workspace_id = ? AND cost_usd > 0)
+            AND NOT EXISTS (SELECT 1 FROM ai_reservations WHERE workspace_id = ?)`, workspace.ID, workspace.ID)
+	})
+	if !accounted {
+		t.Error("the canceled request must settle its reservation as priced usage")
+	}
+}
+
 func TestTheSchedulerRunsAgentsWhenTheyAreDue(t *testing.T) {
 	client, fake := withRouter(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
@@ -1197,7 +1226,7 @@ func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
 	if held.Status != "active" || held.StepPosition != 0 || held.NextRunAt != nil {
 		t.Errorf("enrollment = %s at %d due %v, want held at the written step until the message is approved", held.Status, held.StepPosition, held.NextRunAt)
 	}
-	emails.AssertQueuedTimes[mails.MessageEmail](0)
+	emails.AssertSentTimes[mails.MessageEmail](0)
 	sends := func() []models.AgentAction {
 		return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.AgentAction, error) {
 			return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).WhereEq("tool", "send_message").OrderBy("created_at").OrderBy("id").Get(ctx)
@@ -1221,7 +1250,7 @@ func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
 	}
 
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/agent-actions/"+waiting[0].ID.String()), nil).AssertOK().AssertJSONPath("status", "applied")
-	emails.AssertQueued(func(m mails.MessageEmail, email mail.QueuedEmail) bool {
+	emails.AssertSent(func(m mails.MessageEmail, email *mail.Email) bool {
 		return m.Subject == "Thanks for today, Baraka" && email.HasTo("baraka@client.co.ke")
 	})
 	if advanced := enrollmentOf(t, client, workspace, baraka); advanced.Status != "active" || advanced.StepPosition != 1 || advanced.NextRunAt == nil {
@@ -1241,7 +1270,7 @@ func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
 		t.Errorf("stopping the sequence must drop its waiting card: %s", dismissed.Status)
 	}
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/agent-actions/"+card.ID.String()), nil).AssertInvalid("action")
-	emails.AssertQueuedTimes[mails.MessageEmail](1)
+	emails.AssertSentTimes[mails.MessageEmail](1)
 
 	writer := agentNamed(t, client, workspace, models.AgentFollowUp)
 	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/agents/"+writer.ID.String()), map[string]any{
@@ -1254,12 +1283,44 @@ func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
 	if err := automations.AdvanceSequences(client.Context()); err != nil {
 		t.Fatal(err)
 	}
-	emails.AssertQueued(func(m mails.MessageEmail, email mail.QueuedEmail) bool {
+	emails.AssertSent(func(m mails.MessageEmail, email *mail.Email) bool {
 		return m.Subject == "Thanks, Chiku" && email.HasTo("chiku@client.co.ke")
 	})
 	if sent := enrollmentOf(t, client, workspace, chiku); sent.StepPosition != 1 || sent.Status != "active" {
 		t.Errorf("an auto-sent step moves on: %s at %d", sent.Status, sent.StepPosition)
 	}
+
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"sends_messages": false}).AssertRedirectBack()
+	sequencePage := tests.Path(workspace, "/automations")
+	for _, changed := range []struct {
+		contact string
+		phone   string
+		active  bool
+	}{
+		{contact: "Esi", phone: "+254711000305", active: true},
+		{contact: "Fara", phone: "+254711000306", active: false},
+	} {
+		contact := sequenceContact(t, client, workspace, changed.contact, changed.phone)
+		enrollIn(t, client, owner, workspace, sequence, contact)
+		fake.replies = []any{fake.text(map[string]any{"subject": "Thanks, " + changed.contact, "body": "Which day suits you for the demo?"})}
+		if err := automations.AdvanceSequences(client.Context()); err != nil {
+			t.Fatal(err)
+		}
+		cards := sends()
+		waiting := cards[len(cards)-1]
+		if waiting.Status != models.ActionProposed || waiting.StepID == nil {
+			t.Fatalf("expected a card with the exact waiting step, got status %s and step %v", waiting.Status, waiting.StepID)
+		}
+		client.ActingAs(&owner).From(sequencePage).PutJSON(tests.Path(workspace, "/sequences/"+sequence.ID.String()), map[string]any{
+			"name": sequence.Name, "active": changed.active, "stop_on_reply": true,
+			"steps": []map[string]any{{"wait_days": 0, "channel": "email", "body": "Use the new demo wording", "written_by_ai": true}},
+		}).AssertRedirectBack()
+		client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/agent-actions/"+waiting.ID.String()), nil).AssertInvalid("action")
+		if stopped := enrollmentOf(t, client, workspace, contact); stopped.Status != "stopped" {
+			t.Errorf("the old draft was invalidated but the enrollment is still %s", stopped.Status)
+		}
+	}
+	emails.AssertSentTimes[mails.MessageEmail](2)
 }
 
 func TestADismissedOrInterruptedFollowUpStopsItsEnrollment(t *testing.T) {
@@ -1322,7 +1383,7 @@ func TestADismissedOrInterruptedFollowUpStopsItsEnrollment(t *testing.T) {
 	if stopped := enrollmentOf(t, client, workspace, baraka); stopped.Status != "stopped" || stopped.StoppedReason == nil || !strings.Contains(*stopped.StoppedReason, "interrupted") {
 		t.Errorf("an interrupted step is stopped for a person to check: %s %v", stopped.Status, stopped.StoppedReason)
 	}
-	emails.AssertQueuedTimes[mails.MessageEmail](0)
+	emails.AssertSentTimes[mails.MessageEmail](0)
 }
 
 func TestAFollowUpThatFailsToSendStopsTheSequenceAtThatStep(t *testing.T) {
@@ -1778,9 +1839,10 @@ func TestPeopleTalkToTheAssistantFromWhatsAppAndTelegram(t *testing.T) {
 	if actions := waiting(); len(actions) != 1 || actions[0].Status != models.ActionProposed || actions[0].RequesterID != owner.ID {
 		t.Fatalf("actions = %+v", actions)
 	}
+	confirmation := "Yes " + waiting()[0].ID.String()[24:]
 
 	assistantHook(t, client, map[string]any{"id": "evt_c2", "type": "message.received",
-		"data": map[string]any{"id": "m4", "channel": "whatsapp", "from": "+254711000700", "text": "Yes"}}).AssertNoContent()
+		"data": map[string]any{"id": "m4", "channel": "whatsapp", "from": "+254711000700", "text": confirmation}}).AssertNoContent()
 	if actions := waiting(); actions[0].Status != models.ActionApplied {
 		t.Errorf("YES confirms what waits: %s", actions[0].Status)
 	}
@@ -1843,7 +1905,7 @@ func TestAssistantChatsStaySeparatePerWorkspaceAndChannel(t *testing.T) {
 	}
 	status := func() models.ActionStatus {
 		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.ActionStatus, error) {
-			action, err := model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).First(ctx)
+			action, err := model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).WhereEq("tool", "move_deal").First(ctx)
 			return action.Status, err
 		})
 	}
@@ -1855,9 +1917,14 @@ func TestAssistantChatsStaySeparatePerWorkspaceAndChannel(t *testing.T) {
 		fake.reply("I proposed moving Fleet tracking to Negotiation."),
 	}
 	say("w1", "whatsapp", "Fleet tracking is in negotiation now")
+	actionID := tests.Scoped(t, client, workspace, func(ctx context.Context) (string, error) {
+		return db.SelectOne[string](ctx, "SELECT id::text FROM agent_actions WHERE workspace_id = ?", workspace.ID)
+	})
+	confirmation := "Yes " + actionID[24:]
 
 	fake.replies = []any{fake.reply("Yes to what?")}
-	say("t1", "telegram", "Yes")
+	say("t1", "telegram", confirmation)
+	say("t2", "telegram", "What is in my pipeline?")
 	if status() != models.ActionProposed {
 		t.Error("a YES on Telegram must not confirm what was shown on WhatsApp")
 	}
@@ -1867,7 +1934,8 @@ func TestAssistantChatsStaySeparatePerWorkspaceAndChannel(t *testing.T) {
 
 	use(other)
 	fake.replies = []any{fake.reply("Nothing waits here.")}
-	say("w2", "whatsapp", "Yes")
+	say("w2", "whatsapp", confirmation)
+	say("w4", "whatsapp", "What is in my pipeline?")
 	if status() != models.ActionProposed {
 		t.Error("a YES in another workspace must not confirm this one's changes")
 	}
@@ -1876,10 +1944,33 @@ func TestAssistantChatsStaySeparatePerWorkspaceAndChannel(t *testing.T) {
 	}
 
 	use(workspace)
+	fake.replies = []any{
+		fake.reply("", fake.call("call_2", "create_organization", map[string]any{"name": "Harbor Systems"})),
+		fake.reply("I proposed adding Harbor Systems."),
+	}
+	say("new_batch", "whatsapp", "Add Harbor Systems")
+	second := func() models.AgentAction {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.AgentAction, error) {
+			return model.Query[models.AgentAction]().WhereEq("workspace_id", workspace.ID).WhereEq("tool", "create_organization").First(ctx)
+		})
+	}
+	newer := second()
 	asked := len(fake.requests)
-	say("w3", "whatsapp", "Yes")
+	say("bare", "whatsapp", "Yes")
+	if status() != models.ActionProposed {
+		t.Fatal("a bare YES confirmed a proposal")
+	}
+	say("w3", "whatsapp", confirmation)
 	if status() != models.ActionApplied || len(fake.requests) != asked {
 		t.Errorf("a YES on the channel and workspace that showed the change confirms it: %s", status())
+	}
+	say("retry", "whatsapp", confirmation)
+	if second().Status != models.ActionProposed {
+		t.Fatal("the older code changed the newer batch")
+	}
+	say("dismiss_batch", "whatsapp", "No "+newer.ID.String()[24:])
+	if second().Status != models.ActionDismissed {
+		t.Fatal("the newer code did not dismiss its own batch")
 	}
 
 	client.Attempt(agents.ChatJob{UserID: owner.ID, Channel: "whatsapp", To: "+254799999999", Text: "Anything new?"}).AssertSucceeded()

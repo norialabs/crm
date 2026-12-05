@@ -143,6 +143,7 @@ type policy struct {
 	noOutreach   bool
 	enrollmentID *uuid.UUID
 	stepPosition *int32
+	stepID       *uuid.UUID
 }
 
 func (p policy) allows(effect tools.Effect) bool {
@@ -216,12 +217,18 @@ func propose(ctx context.Context, tenant tenancy.Tenant, entry tools.Tool, argum
 	}
 
 	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.AgentAction, error) {
+		if rules.enrollmentID != nil {
+			if _, _, err := automations.Awaiting(ctx, tenant.WorkspaceID, *rules.enrollmentID, *rules.stepPosition, *rules.stepID); err != nil {
+				return models.AgentAction{}, err
+			}
+		}
 		action := models.AgentAction{
 			WorkspaceID:  tenant.WorkspaceID,
 			RequesterID:  tenant.UserID,
 			AgentID:      rules.agentID,
 			EnrollmentID: rules.enrollmentID,
 			StepPosition: rules.stepPosition,
+			StepID:       rules.stepID,
 			Tool:         entry.Name,
 			Arguments:    db.JSON[json.RawMessage]{V: arguments},
 			Summary:      summarize(ctx, tenant, entry, fields),
@@ -294,13 +301,42 @@ func reload(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Ag
 }
 
 func apply(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction, deciderID uuid.UUID) (models.AgentAction, error) {
+	switch action.Tool {
+	case "create_deal", "create_organization", "create_contact", "log_activity", "create_task",
+		"close_deal", "move_deal", "update_deal", "update_organization", "update_contact":
+		return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.AgentAction, error) {
+			if action.RecordID != nil {
+				if _, err := fingerprint(ctx, tenant, action.Entity, action.RecordID, true); err != nil {
+					return action, err
+				}
+			}
+			return applyAction(ctx, tenant, action, deciderID)
+		})
+	}
+
+	return applyAction(ctx, tenant, action, deciderID)
+}
+
+func applyAction(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction, deciderID uuid.UUID) (models.AgentAction, error) {
 	now := date.Now(ctx)
 	claimed := db.Values{"status": models.ActionApplying, "decider_id": deciderID, "decided_at": now}
+	execution := tenant
+	acting := ctx
 	err := tenant.Scope(ctx, func(ctx context.Context) error {
-		if action.EnrollmentID != nil && action.StepPosition != nil {
-			if err := automations.Awaiting(ctx, tenant.WorkspaceID, *action.EnrollmentID, *action.StepPosition); err != nil {
+		if action.EnrollmentID != nil {
+			if action.StepPosition == nil || action.StepID == nil {
+				return automations.ErrMovedOn
+			}
+			enrollment, _, err := automations.Awaiting(ctx, tenant.WorkspaceID, *action.EnrollmentID, *action.StepPosition, *action.StepID)
+			if err != nil {
 				return err
 			}
+			enroller, user, err := tenancy.Member(ctx, tenant.WorkspaceID, enrollment.EnrollerID)
+			if err != nil {
+				return err
+			}
+			execution = enroller
+			acting = automations.Delivery(tenancy.ActAs(acting, enroller, &user, events.SourceAI), enrollment, *action.StepID)
 		}
 		return move(ctx, tenant, action, models.ActionProposed, claimed)
 	})
@@ -309,16 +345,22 @@ func apply(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction
 		if moveErr := moveScoped(ctx, tenant, action, models.ActionProposed, dismissed); moveErr != nil && !errors.Is(moveErr, ErrDecided) {
 			return action, moveErr
 		}
+		if action.EnrollmentID != nil && action.StepPosition != nil {
+			return action, errors.Join(err, automations.Dismissed(ctx, tenant.WorkspaceID, *action.EnrollmentID, *action.StepPosition))
+		}
 		return action, err
 	}
 	if err != nil {
 		return action, err
 	}
 
-	acting := messages.WithDeliveryKey(events.As(ctx, &tenant.UserID, events.SourceAI), "agent-action-"+action.ID.String())
+	acting = events.As(acting, &execution.UserID, events.SourceAI)
+	if action.EnrollmentID == nil {
+		acting = messages.WithDeliveryAttempt(acting, "agent-action-"+action.ID.String(), nil)
+	}
 	previous := before(acting, tenant, action)
 
-	result, runErr := tools.Run(acting, tenant, action.Tool, action.Arguments.V)
+	result, runErr := tools.Run(acting, execution, action.Tool, action.Arguments.V)
 
 	values := db.Values{}
 	failure := ""
@@ -336,7 +378,7 @@ func apply(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction
 			values["previous_value"] = *previous
 		}
 		if undoable(models.AgentAction{Tool: action.Tool, RecordID: recordID, Previous: previous}) {
-			if left, err := fingerprint(ctx, tenant, entity, recordID); err == nil {
+			if left, err := fingerprint(ctx, tenant, entity, recordID, false); err == nil {
 				values["applied_value"] = left
 			}
 		}
@@ -354,16 +396,25 @@ func apply(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction
 }
 
 func Dismiss(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction) (models.AgentAction, error) {
-	err := moveScoped(ctx, tenant, action, models.ActionProposed, db.Values{
-		"status": models.ActionDismissed, "decider_id": tenant.UserID, "decided_at": date.Now(ctx),
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
+		if action.EnrollmentID != nil {
+			if _, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", tenant.WorkspaceID).
+				WhereEq("id", *action.EnrollmentID).LockForUpdate().First(ctx); err != nil {
+				return err
+			}
+		}
+		if err := move(ctx, tenant, action, models.ActionProposed, db.Values{
+			"status": models.ActionDismissed, "decider_id": tenant.UserID, "decided_at": date.Now(ctx),
+		}); err != nil {
+			return err
+		}
+		if action.EnrollmentID != nil && action.StepPosition != nil {
+			return automations.Dismissed(ctx, tenant.WorkspaceID, *action.EnrollmentID, *action.StepPosition)
+		}
+		return nil
 	})
 	if err != nil {
 		return action, err
-	}
-	if action.EnrollmentID != nil && action.StepPosition != nil {
-		if err := automations.Dismissed(ctx, tenant.WorkspaceID, *action.EnrollmentID, *action.StepPosition); err != nil {
-			return action, err
-		}
 	}
 
 	return reload(ctx, tenant, action.ID)
@@ -373,16 +424,18 @@ func Undo(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction)
 	if !undoable(action) {
 		return action, ErrDecided
 	}
-	if err := moveScoped(ctx, tenant, action, models.ActionApplied, db.Values{"status": models.ActionUndoing}); err != nil {
-		return action, err
-	}
-	putBack := func(cause error) (models.AgentAction, error) {
-		return action, errors.Join(cause, moveScoped(ctx, tenant, action, models.ActionUndoing, db.Values{"status": models.ActionApplied}))
-	}
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.AgentAction, error) {
+		return undo(ctx, tenant, action)
+	})
+}
 
-	current, err := fingerprint(ctx, tenant, action.Entity, action.RecordID)
+func undo(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction) (models.AgentAction, error) {
+	current, err := fingerprint(ctx, tenant, action.Entity, action.RecordID, true)
 	if err != nil || action.Applied == nil || current != *action.Applied {
-		return putBack(ErrChanged)
+		return action, ErrChanged
+	}
+	if err := move(ctx, tenant, action, models.ActionApplied, db.Values{"status": models.ActionUndoing}); err != nil {
+		return action, err
 	}
 
 	acting := events.As(ctx, &tenant.UserID, events.SourceAI)
@@ -407,7 +460,7 @@ func Undo(ctx context.Context, tenant tenancy.Tenant, action models.AgentAction)
 		_, err = tools.Run(acting, tenant, action.Tool, json.RawMessage(*action.Previous))
 	}
 	if err != nil {
-		return putBack(err)
+		return action, err
 	}
 
 	if err := moveScoped(ctx, tenant, action, models.ActionUndoing, db.Values{"status": models.ActionUndone}); err != nil {
@@ -425,7 +478,7 @@ var watched = map[models.Entity]string{
 	models.EntityActivity:     "kind, subject, body, due_at, ends_at, completed_at, assignee_id, deal_id, organization_id, contact_id, partner_id, deleted_at",
 }
 
-func fingerprint(ctx context.Context, tenant tenancy.Tenant, entity *models.Entity, id *uuid.UUID) (string, error) {
+func fingerprint(ctx context.Context, tenant tenancy.Tenant, entity *models.Entity, id *uuid.UUID, lock bool) (string, error) {
 	if entity == nil || id == nil {
 		return "", errors.New("the change names no record")
 	}
@@ -434,10 +487,11 @@ func fingerprint(ctx context.Context, tenant tenancy.Tenant, entity *models.Enti
 		return "", errors.New("changes to " + string(*entity) + " cannot be compared")
 	}
 
-	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (string, error) {
-		return db.SelectOne[string](ctx, "SELECT row_to_json(r)::text FROM (SELECT "+columns+" FROM "+entity.Table()+
-			" WHERE workspace_id = ? AND id = ?) r", tenant.WorkspaceID, *id)
-	})
+	query := "SELECT " + columns + " FROM " + entity.Table() + " WHERE workspace_id = ? AND id = ?"
+	if lock {
+		query += " FOR UPDATE"
+	}
+	return db.SelectOne[string](ctx, "SELECT row_to_json(r)::text FROM ("+query+") r", tenant.WorkspaceID, *id)
 }
 
 func undoable(action models.AgentAction) bool {
@@ -1408,7 +1462,7 @@ Write as %s would: short, warm and specific to this contact's history, with no p
 		return automations.Written{}, err
 	}
 	position := enrollment.StepPosition
-	rules := policy{sends: workspace.AISendsMessages && agent.AppliesChanges, agentID: &agent.ID, enrollmentID: &enrollment.ID, stepPosition: &position}
+	rules := policy{sends: workspace.AISendsMessages && agent.AppliesChanges, agentID: &agent.ID, enrollmentID: &enrollment.ID, stepPosition: &position, stepID: &step.ID}
 	action, err := propose(acting, tenant, entry, encoded, rules)
 	if err != nil {
 		return automations.Written{}, err
@@ -1844,6 +1898,10 @@ func (j ChatJob) Handle(ctx context.Context) error {
 	if err != nil {
 		answer = "Something went wrong on my side: " + err.Error()
 	}
+	linked, err = StillLinked(ctx, j.UserID, j.Channel, j.To)
+	if err != nil || !linked {
+		return err
+	}
 
 	return Respond(ctx, j.Channel, j.To, answer)
 }
@@ -1869,9 +1927,8 @@ func Respond(ctx context.Context, channel, to, text string) error {
 }
 
 var (
-	yesWords = []string{"yes", "y", "ndio", "ndiyo", "confirm", "ok", "okay", "sawa", "go ahead"}
-	noWords  = []string{"no", "n", "hapana", "cancel", "drop", "stop"}
-	linkText = regexp.MustCompile(`\[([^\]]+)\]\((/[^)\s]*)\)`)
+	linkText  = regexp.MustCompile(`\[([^\]]+)\]\((/[^)\s]*)\)`)
+	batchCode = regexp.MustCompile(`^[0-9a-f]{12}$`)
 )
 
 func Chat(ctx context.Context, userID uuid.UUID, channel, address, text string) (string, error) {
@@ -1889,13 +1946,32 @@ func Chat(ctx context.Context, userID uuid.UUID, channel, address, text string) 
 	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAI)
 	conversation := tenant.WorkspaceID.String() + ":" + userID.String() + ":" + channel + ":" + address
 	epoch, _, _ := cache.Get[string](ctx, actions.AssistantEpochKey(tenant.WorkspaceID))
-	pendingKey := "assistant:pending:" + conversation
 	historyKey := "assistant:history:" + conversation + ":" + epoch
+	pendingKey := "assistant:pending:" + conversation + ":" + epoch + ":"
 
 	word := strings.ToLower(strings.Trim(strings.TrimSpace(text), ".!"))
-	if pending, found, _ := cache.Get[[]uuid.UUID](ctx, pendingKey); found && len(pending) > 0 && (slices.Contains(yesWords, word) || slices.Contains(noWords, word)) {
-		_ = cache.Forget(ctx, pendingKey)
-		return decideAll(acting, tenant, pending, slices.Contains(yesWords, word))
+	decision, code, _ := strings.Cut(word, " ")
+	if decision == "yes" || decision == "no" {
+		code = strings.TrimSpace(code)
+		if !batchCode.MatchString(code) {
+			return "Include the confirmation code shown with the changes.", nil
+		}
+		key := pendingKey + code
+		pending, found, err := cache.Get[[]uuid.UUID](ctx, key)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "That confirmation code is no longer active in this conversation.", nil
+		}
+		claimed, err := cache.Add(ctx, key+":used", true, time.Hour)
+		if err != nil {
+			return "", err
+		}
+		if !claimed {
+			return "That confirmation code is no longer active in this conversation.", nil
+		}
+		return decideAll(acting, tenant, pending, decision == "yes")
 	}
 
 	history, _, _ := cache.Get[[]ai.Turn](ctx, historyKey)
@@ -1907,20 +1983,33 @@ func Chat(ctx context.Context, userID uuid.UUID, channel, address, text string) 
 	answer := linkText.ReplaceAllString(reply.Answer, "$1")
 	var waiting []uuid.UUID
 	var lines []string
+	more := false
 	for _, action := range reply.Actions {
 		switch action.Status {
 		case models.ActionProposed:
+			if len(lines) >= 10 {
+				more = true
+				continue
+			}
 			waiting = append(waiting, action.ID)
-			lines = append(lines, fmt.Sprintf("%d. %s", len(waiting), action.Summary))
+			lines = append(lines, fmt.Sprintf("%d. %s", len(waiting), clip(action.Summary, 160)))
 		case models.ActionApplied:
-			lines = append(lines, "Done: "+action.Summary)
+			if len(lines) < 10 {
+				lines = append(lines, "Done: "+clip(action.Summary, 160))
+			}
 		}
 	}
 	if len(waiting) > 0 {
-		_ = cache.Put(ctx, pendingKey, waiting, time.Hour)
-		answer += "\n\nWaiting for you:\n" + strings.Join(lines, "\n") + "\n\nReply YES to make these changes, or NO to drop them."
+		code := waiting[0].String()[24:]
+		if err := cache.Put(ctx, pendingKey+code, waiting, time.Hour); err != nil {
+			return "", err
+		}
+		answer = fmt.Sprintf("Reply YES %s to confirm the listed changes, or NO %s to dismiss them.\n\n", code, code) + strings.Join(lines, "\n") + "\n\n" + clip(answer, 1200)
 	} else if len(lines) > 0 {
 		answer += "\n\n" + strings.Join(lines, "\n")
+	}
+	if more {
+		answer += "\n\nMore proposals are in Suggestions in the CRM."
 	}
 
 	history = append(history, ai.Turn{Role: "user", Content: text}, ai.Turn{Role: "assistant", Content: answer})

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"uuid"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -334,6 +335,13 @@ func TestATurnedOffPartnerFeatureShowsNothingOfItsHistory(t *testing.T) {
 		props.Equals("deal.partner_id", partner.ID.String()).Count("commissions", 1).Count("lookups.partners", 1)
 	})
 	contact := tests.Contact(t, client, workspace, "Amani", new("amani@client.co.ke"))
+	for _, contactID := range []*uuid.UUID{nil, &contact.ID} {
+		tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
+			message := models.Message{WorkspaceID: workspace.ID, Channel: models.ChannelEmail, Direction: "inbound", Provider: "google",
+				Status: models.MessageReceived, SentAt: client.Now(), ContactID: contactID, PartnerID: &partner.ID, Snippet: new("Historic message")}
+			return message, model.Create(ctx, &message)
+		})
+	}
 	task := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
 		if _, err := db.Exec(ctx, "UPDATE contacts SET partner_id = ? WHERE workspace_id = ? AND id = ?", partner.ID, workspace.ID, contact.ID); err != nil {
 			return models.Activity{}, err
@@ -354,6 +362,8 @@ func TestATurnedOffPartnerFeatureShowsNothingOfItsHistory(t *testing.T) {
 	})
 	token.GetJSON("/api/v1/deals/"+deal.ID.String()).AssertOK().AssertJSONPath("data.partner_id", nil)
 	token.GetJSON("/api/v1/deals?partner_id="+partner.ID.String()).AssertOK().AssertJSONCount("data", 2)
+	token.GetJSON("/api/v1/messages?partner_id="+partner.ID.String()).AssertOK().AssertJSONCount("data", 1).
+		AssertJSONPath("data.0.contact_id", contact.ID.String()).AssertJSONPath("data.0.partner_id", nil)
 	client.ActingAs(&owner).Get("/deals?view=list&partner=" + partner.ID.String()).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("deals.data", 2).Equals("filters.partner", nil)
 	})
@@ -369,6 +379,8 @@ func TestATurnedOffPartnerFeatureShowsNothingOfItsHistory(t *testing.T) {
 		"contacts":        client.ActingAs(&owner).Get("/contacts").AssertOK().Body,
 		"contact page":    client.ActingAs(&owner).Get("/contacts/" + contact.ID.String()).AssertOK().Body,
 		"contact export":  client.ActingAs(&owner).Get("/contacts/export").AssertOK().Body,
+		"personal data":   client.ActingAs(&owner).Get("/contacts/" + contact.ID.String() + "/personal-data").AssertOK().Body,
+		"inbox":           client.ActingAs(&owner).Get("/inbox").AssertOK().Body,
 		"activity export": client.ActingAs(&owner).Get("/activities/export").AssertOK().Body,
 		"dashboard":       client.ActingAs(&owner).Get("/").AssertOK().Body,
 		"api contacts":    token.GetJSON("/api/v1/contacts").AssertOK().Body,

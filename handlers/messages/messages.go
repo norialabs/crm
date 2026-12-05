@@ -82,6 +82,7 @@ func Inbox(r *web.Request) *web.Response {
 			With("contact", "deal", "user").
 			WhereEq("workspace_id", tenant.WorkspaceID).
 			Scope(models.LiveMessages).
+			When(!tenant.Partners, models.WithoutPartnerOnlyMessages).
 			When(query.Channel != nil, func(q *model.Builder[models.Message]) *model.Builder[models.Message] {
 				return q.WhereEq("channel", *query.Channel)
 			}).
@@ -99,6 +100,9 @@ func Inbox(r *web.Request) *web.Response {
 			Paginate(ctx, r.Page(query.Size()))
 		if err != nil {
 			return nil, err
+		}
+		if !tenant.Partners {
+			models.HideMessagePartners(page.Items())
 		}
 
 		mailboxes, err := Mailboxes(ctx, tenant)
@@ -129,15 +133,20 @@ func Mailboxes(ctx context.Context, tenant tenancy.Tenant) ([]models.MailboxConn
 }
 
 func ForRecord(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) ([]models.Message, error) {
-	return model.Query[models.Message]().
+	rows, err := model.Query[models.Message]().
 		With("user").
 		WhereEq("workspace_id", tenant.WorkspaceID).
 		WhereEq(entity.Column(), id).
 		Scope(models.LiveMessages).
+		When(!tenant.Partners, models.WithoutPartnerOnlyMessages).
 		OrderByDesc("sent_at").
 		OrderByDesc("id").
 		Limit(100).
 		Get(ctx)
+	if err == nil && !tenant.Partners {
+		models.HideMessagePartners(rows)
+	}
+	return rows, err
 }
 
 type Outgoing struct {
@@ -200,19 +209,25 @@ func (e *Undelivered) Error() string {
 
 type deliveryKey struct{}
 
-func WithDeliveryKey(ctx context.Context, key string) context.Context {
-	return context.WithValue(ctx, deliveryKey{}, key)
+type deliveryAttempt struct {
+	key   string
+	check func(context.Context) error
+}
+
+func WithDeliveryAttempt(ctx context.Context, key string, check func(context.Context) error) context.Context {
+	return context.WithValue(ctx, deliveryKey{}, deliveryAttempt{key: key, check: check})
 }
 
 func keyFor(ctx context.Context, message models.Message) string {
-	if key, ok := ctx.Value(deliveryKey{}).(string); ok && key != "" {
-		return key
+	if attempt, ok := ctx.Value(deliveryKey{}).(deliveryAttempt); ok {
+		return attempt.key
 	}
 
 	return "crm-message-" + message.ID.String()
 }
 
 func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, form Outgoing) (models.Message, error) {
+	ctx = tenancy.With(ctx, tenant)
 	sender, err := model.Find[models.User](ctx, tenant.UserID)
 	if err != nil {
 		return models.Message{}, err
@@ -295,6 +310,11 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 			}
 		}
 
+		if attempt, ok := ctx.Value(deliveryKey{}).(deliveryAttempt); ok && attempt.check != nil {
+			if err := attempt.check(ctx); err != nil {
+				return message, err
+			}
+		}
 		return message, actions.RecordOutbound(ctx, &message)
 	})
 	if err != nil {
@@ -322,6 +342,9 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 	})
 	if err == nil && failure != nil {
 		err = &Undelivered{Reason: *failure}
+	}
+	if !tenant.Partners {
+		message.PartnerID = nil
 	}
 
 	return message, err
@@ -362,7 +385,7 @@ func deliver(ctx context.Context, tenant tenancy.Tenant, sender models.User, mes
 		pixel = strings.TrimRight(config.From(ctx).App.URL, "/") + "/t/" + message.WorkspaceID.String() + "/" + *message.TrackingToken + "/open.gif"
 	}
 
-	return "", mail.To(mail.Addr(to)).Queue(ctx, mails.MessageEmail{
+	email := mails.MessageEmail{
 		Subject:   valueOr(message.Subject),
 		Body:      trackedBody(ctx, message),
 		Pixel:     pixel,
@@ -370,7 +393,14 @@ func deliver(ctx context.Context, tenant tenancy.Tenant, sender models.User, mes
 		Workspace: tenant.Name,
 		ReplyName: sender.Name,
 		ReplyTo:   sender.Email,
-	})
+	}
+	if _, tracked := ctx.Value(deliveryKey{}).(deliveryAttempt); tracked {
+		if config.From(ctx).Mail.Mailer == "reach" {
+			return "", mail.Use("reach_delivery").To(mail.Addr(to)).Send(ctx, email)
+		}
+		return "", mail.To(mail.Addr(to)).Send(ctx, email)
+	}
+	return "", mail.To(mail.Addr(to)).Queue(ctx, email)
 }
 
 func trackedBody(ctx context.Context, message models.Message) string {

@@ -109,26 +109,32 @@ type Export struct {
 }
 
 type AssistantChange struct {
-	Tool      string          `json:"tool"`
-	Summary   string          `json:"summary"`
-	Status    string          `json:"status"`
-	Arguments json.RawMessage `json:"arguments"`
-	CreatedAt time.Time       `json:"created_at"`
+	Tool      string    `json:"tool"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
-const aboutContact = `workspace_id = ? AND ((entity = 'contact' AND record_id = ?) OR strpos(arguments::text, ?) > 0
-    OR (? <> '' AND strpos(arguments::text, ?) > 0) OR (? <> '' AND strpos(arguments::text, ?) > 0))`
+const assistantContact = `((entity = 'contact' AND record_id::text = ?)
+    OR arguments->>'contact_id' = ? OR (arguments->>'entity' = 'contact' AND arguments->>'id' = ?))`
 
-func aboutContactArguments(workspaceID uuid.UUID, contact models.Contact) []any {
-	email, phone := "", ""
+func contactIdentifiers(ctx context.Context, contact models.Contact) ([]byte, error) {
+	identifiers, err := db.Select[string](ctx, `SELECT DISTINCT value FROM record_event_changes c
+        JOIN record_events e ON e.workspace_id = c.workspace_id AND e.id = c.record_event_id
+        CROSS JOIN LATERAL (VALUES (c.before_value), (c.after_value)) AS v(value)
+        WHERE c.workspace_id = ? AND e.entity = 'contact' AND e.record_id = ? AND c.field IN ('email', 'phone')
+          AND nullif(value, '') IS NOT NULL`, contact.WorkspaceID, contact.ID)
+	if err != nil {
+		return nil, err
+	}
+	identifiers = append(identifiers, contact.ID.String())
 	if contact.Email != nil {
-		email = *contact.Email
+		identifiers = append(identifiers, *contact.Email)
 	}
 	if contact.Phone != nil {
-		phone = *contact.Phone
+		identifiers = append(identifiers, *contact.Phone)
 	}
 
-	return []any{workspaceID, contact.ID, contact.ID.String(), email, email, phone, phone}
+	return json.Marshal(identifiers)
 }
 
 func ExportContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UUID) (Export, error) {
@@ -184,8 +190,22 @@ func ExportContact(ctx context.Context, workspaceID, contactID, handlerID uuid.U
 		if export.Enrollments, err = model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", workspaceID).WhereEq("contact_id", contactID).Get(ctx); err != nil {
 			return export, err
 		}
-		if export.Assistant, err = db.Select[AssistantChange](ctx, "SELECT tool, summary, status, arguments, created_at FROM agent_actions WHERE "+aboutContact+
-			" ORDER BY created_at, id", aboutContactArguments(workspaceID, export.Contact)...); err != nil {
+		viewer, _ := tenancy.Current(ctx)
+		if !viewer.Partners {
+			export.Contact.ForgetPartner()
+			for i := range export.Activities {
+				export.Activities[i].ForgetPartner()
+			}
+			models.HideMessagePartners(export.Messages)
+			for i := range export.Attachments {
+				export.Attachments[i].PartnerID = nil
+			}
+			export.History = models.WithoutPartnerChanges(export.History)
+		}
+		id := contactID.String()
+		if export.Assistant, err = db.Select[AssistantChange](ctx, `SELECT tool, status, created_at FROM agent_actions
+            WHERE workspace_id = ? AND (? OR requester_id = ?) AND `+assistantContact+` ORDER BY created_at, id`,
+			workspaceID, viewer.Role.CanManageWorkspace(), handlerID, id, id, id); err != nil {
 			return export, err
 		}
 
@@ -204,6 +224,10 @@ func EraseContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UU
 
 	err := tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
 		contact, err := model.Query[models.Contact]().WhereEq("workspace_id", workspaceID).WhereEq("id", contactID).First(ctx)
+		if err != nil {
+			return err
+		}
+		identifiers, err := contactIdentifiers(ctx, contact)
 		if err != nil {
 			return err
 		}
@@ -238,8 +262,11 @@ func EraseContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UU
 		statements = append(statements, `UPDATE agent_actions SET arguments = '{}'::jsonb, summary = 'Erased', previous_value = NULL,
                 applied_value = NULL, error = NULL, decided_at = coalesce(decided_at, ?), updated_at = ?,
                 status = CASE WHEN status = 'proposed' THEN 'dismissed' ELSE status END
-                WHERE `+aboutContact)
-		arguments = append(arguments, append([]any{now, now}, aboutContactArguments(workspaceID, contact)...))
+                WHERE workspace_id = ? AND (`+assistantContact+` OR EXISTS (
+                    SELECT 1 FROM jsonb_array_elements_text(?::jsonb) AS v(value)
+                    WHERE value <> '' AND strpos(lower(concat_ws(' ', arguments::text, previous_value, applied_value, summary, error)), lower(value)) > 0))`)
+		id := contactID.String()
+		arguments = append(arguments, []any{now, now, workspaceID, id, id, id, string(identifiers)})
 		for index, statement := range statements {
 			if _, err := db.Exec(ctx, statement, arguments[index]...); err != nil {
 				return fmt.Errorf("erase contact: %w", err)

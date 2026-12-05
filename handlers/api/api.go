@@ -66,7 +66,8 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 		if token.ExpiresAt != nil && token.ExpiresAt.Before(date.Now(r)) {
 			return unauthorized(r, source)
 		}
-		if token.OAuthClientID != nil && source != events.SourceMCP {
+		if token.OAuthClientID != nil && (source != events.SourceMCP ||
+			token.OAuthResource != nil && *token.OAuthResource != access.MCPResource(r)) {
 			return unauthorized(r, source)
 		}
 		if !containsAbility(abilities, token.Ability) {
@@ -1465,6 +1466,10 @@ func ListMessages(r *web.Request) *web.Response {
 
 	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
 		filtered := since(model.Query[models.Message]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveMessages), query)
+		if !tenant.Partners {
+			filtered = filtered.Scope(models.WithoutPartnerOnlyMessages)
+			query.Partner = nil
+		}
 		for column, value := range map[string]*uuid.UUID{
 			"deal_id": query.Deal, "contact_id": query.Contact, "organization_id": query.Organization, "partner_id": query.Partner,
 		} {
@@ -1473,7 +1478,11 @@ func ListMessages(r *web.Request) *web.Response {
 			}
 		}
 
-		return filtered.OrderByDesc("sent_at").OrderByDesc("id").Paginate(ctx, r.Page(query.PerPage))
+		found, err := filtered.OrderByDesc("sent_at").OrderByDesc("id").Paginate(ctx, r.Page(query.PerPage))
+		if err == nil && !tenant.Partners {
+			models.HideMessagePartners(found.Items())
+		}
+		return found, err
 	})
 }
 

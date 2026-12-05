@@ -26,7 +26,12 @@ var appendOnlyTables = []string{
 }
 
 var derivedColumns = map[string]string{
-	"deals.base_value_minor": `UPDATE deals SET base_value_minor = deal_base_value(workspace_id, currency, value_minor)`,
+	"deals.base_value_minor": `UPDATE deals SET base_value_minor = deal_base_value(workspace_id, currency, value_minor);
+        IF EXISTS (SELECT 1 FROM deals WHERE base_value_minor IS DISTINCT FROM deal_base_value(workspace_id, currency, value_minor)) THEN
+            RAISE EXCEPTION 'restored deal base values do not match';
+        END IF`,
+	"workspaces.last_quote_number": `UPDATE workspaces w SET last_quote_number =
+        coalesce((SELECT max(q.number) FROM quotes q WHERE q.workspace_id = w.id), 0)`,
 }
 
 var searchIndexes = map[string]string{

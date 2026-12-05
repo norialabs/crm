@@ -830,6 +830,7 @@ func Assist(ctx context.Context, automation models.Automation, action models.Aut
 	if err != nil {
 		return err
 	}
+	ctx = tenancy.With(ctx, tenant)
 
 	entity, id := subject.Entity, subject.RecordID
 	switch {

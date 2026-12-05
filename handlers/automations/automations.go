@@ -333,7 +333,15 @@ func UpdateSequence(r *web.Request) *web.Response {
 		if err := model.Update(ctx, &sequence, db.Values{"name": strings.TrimSpace(form.Name), "active": form.Active, "stop_on_reply": form.StopOnReply}); err != nil {
 			return err
 		}
-
+		enrollments := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("sequence_id", sequence.ID).WhereEq("status", "active").WhereNull("next_run_at")
+		reason := "The sequence was paused."
+		if form.Active {
+			reason = "The sequence changed while this step was held."
+		}
+		if _, err := enrollments.Update(ctx, db.Values{"status": "stopped", "next_run_at": nil, "stopped_reason": reason}); err != nil {
+			return err
+		}
 		return replaceSequenceSteps(ctx, tenant, sequence, form.Steps)
 	})
 	if err != nil {
@@ -548,7 +556,7 @@ func findAutomation(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (m
 }
 
 func findSequence(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Sequence, error) {
-	return model.Query[models.Sequence]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveSequences).First(ctx)
+	return model.Query[models.Sequence]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveSequences).LockForUpdate().First(ctx)
 }
 
 func manager(r *web.Request) (tenancy.Tenant, error) {

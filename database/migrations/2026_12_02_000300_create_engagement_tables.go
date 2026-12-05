@@ -645,6 +645,7 @@ func createEngagementTables(ctx context.Context) error {
         applied_value text,
         enrollment_id uuid,
         step_position integer,
+        step_id uuid,
         error varchar(1024),
         decider_id uuid REFERENCES users (id) ON DELETE RESTRICT,
         decided_at timestamptz,

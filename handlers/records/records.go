@@ -108,12 +108,16 @@ func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 			WhereEq("workspace_id", tenant.WorkspaceID).
 			WhereEq(entity.Column(), id).
 			Scope(models.LiveMessages).
+			When(!tenant.Partners, models.WithoutPartnerOnlyMessages).
 			OrderByDesc("sent_at").
 			OrderByDesc("id").
 			Limit(100).
 			Get(ctx)
 		if err != nil {
 			return extras, err
+		}
+		if !tenant.Partners {
+			models.HideMessagePartners(extras.Messages)
 		}
 	}
 
@@ -152,23 +156,9 @@ func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 	if err != nil || tenant.Partners {
 		return extras, err
 	}
-	extras.History = withoutPartnerChanges(extras.History)
+	extras.History = models.WithoutPartnerChanges(extras.History)
 
 	return extras, nil
-}
-
-func withoutPartnerChanges(history []models.RecordEvent) []models.RecordEvent {
-	kept := make([]models.RecordEvent, 0, len(history))
-	for _, event := range history {
-		changed := len(event.Changes) > 0
-		event.Changes = slices.DeleteFunc(event.Changes, func(change models.RecordEventChange) bool { return change.Field == "partner_id" })
-		if changed && len(event.Changes) == 0 {
-			continue
-		}
-		kept = append(kept, event)
-	}
-
-	return kept
 }
 
 func suggestionsFor(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) ([]Suggestion, error) {
