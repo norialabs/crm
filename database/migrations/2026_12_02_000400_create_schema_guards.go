@@ -3,6 +3,8 @@ package migrations
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 )
 
 var amountColumns = map[string][]string{
@@ -21,6 +23,10 @@ var amountColumns = map[string][]string{
 
 var appendOnlyTables = []string{
 	"deal_stage_changes", "record_events", "automation_runs", "ai_usage", "agent_runs", "contact_consents", "data_requests",
+}
+
+var derivedColumns = map[string]string{
+	"deals.base_value_minor": `UPDATE deals SET base_value_minor = deal_base_value(workspace_id, currency, value_minor)`,
 }
 
 var searchIndexes = map[string]string{
@@ -75,5 +81,26 @@ func createSchemaGuards(ctx context.Context) error {
 		statements = append(statements, fmt.Sprintf(`CREATE INDEX %[1]s_search_index ON %[1]s USING gin (workspace_id, (%[2]s) gin_trgm_ops)`, table, expression))
 	}
 
+	statements = append(statements, restoreDerivedColumns())
+
 	return run(ctx, statements)
+}
+
+func restoreDerivedColumns() string {
+	columns := make([]string, 0, len(derivedColumns))
+	for column := range derivedColumns {
+		columns = append(columns, column)
+	}
+	sort.Strings(columns)
+
+	var body strings.Builder
+	for _, column := range columns {
+		fmt.Fprintf(&body, "IF '%s' = ANY(restored) THEN\n%s;\nEND IF;\n", column, derivedColumns[column])
+	}
+
+	return fmt.Sprintf(`CREATE FUNCTION restore_derived_columns(restored text[]) RETURNS void LANGUAGE plpgsql AS $$
+        BEGIN
+        %s
+        END
+    $$`, body.String())
 }
