@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-05, after adding phone calls in, follow-up out (item 14). Item 1 runs alongside the rest:
+Last updated 2026-12-05, after adding phone calls in, follow-up out (item 14) and prospecting (item 15). Item 1 runs alongside the rest:
 it needs keys and a few steps only Joseph can take. Items 2 to 13 are the current build, in order.
 
 ## Direction: AI-native
@@ -311,7 +311,69 @@ already uses.
 Done when a missed call on a real provider number produces a logged call, a matched or new contact,
 a WhatsApp template within a minute and a call-back task, with no one touching the CRM.
 
-### 15. Finish the UI overhaul
+### 15. Prospecting: find, research and reach new customers
+
+Today Noria prospects outside the CRM (`~/automate/job-hunt/clients`, `scripts/leads.js`): businesses
+with strong Google ratings but a broken website are found by hand, researched (phone, an email from
+the live or archived site, industry, the product that fits, a priority), re-checked just before
+contact, sent a personal WhatsApp or SMS opener from Joseph's phone through `wa.me` links in daily
+batches by segment, nudged after 3 days and given up after 7. The CRM should do all of it for any
+workspace. "Broken website" is Noria's angle, not the feature: the ideal-customer description, the
+signals that matter and the opener's angle live in workspace data, so a hardware supplier prospects
+with the same tools.
+
+Already there: organizations, pipelines and deals, `enrich_organization` (fills a record from its
+website), the fit check against the workspace's description of a good customer, templates with merge
+fields, sequences with wait days and stop-on-reply, the follow-up writer (drafts each step, reads
+replies), scheduled custom agents with approval cards, capture of pasted replies, consent records.
+
+To build:
+
+- Place search: a `search_places` tool on the Google Places API (official API, never scraping Maps):
+  by type, keyword and town, returning name, rating, review count, phone, website and address.
+  Needs a Google Maps Platform key; each request is paid, so it counts against a monthly ceiling
+  shown in Settings like the AI budget. Results that already exist in the workspace (by name, phone
+  or website) are marked, never duplicated.
+- Website check: a `check_website` tool, ported from `checkSite` in `leads.js`: whether the domain
+  resolves, the certificate is valid for it, the page answers or errors, it redirects to another
+  host, or it shows an error or parked page. Stored on the organization as a status with the date
+  checked, and usable as a report field and an automation condition.
+- Archived pages: a `read_archived_site` tool on the Wayback Machine's availability API, to recover
+  an email or phone from a site that no longer loads, recording where each came from.
+- Where each fact came from: every researched field keeps its source (Google listing, live site,
+  archived copy) and date, shown on the record, because direct marketing under the Data Protection
+  Act needs it.
+- Prospect records: researched businesses land as organizations tagged as prospects with their
+  rating, review count and website status, so the CRM stays the single list; nothing about
+  prospecting is a new enum or table name.
+- The opener: the follow-up writer drafts a first message from what research found (the reviews, the
+  problem, the product that fits), in the workspace's own voice and templates, plus the message for
+  after a reply and the offer.
+- Outreach queue: a daily page that picks a batch per segment (by fit, priority and review count),
+  re-checks each signal first and drops what no longer applies, and shows each pick with its drafted
+  message and an Open in WhatsApp (or SMS) button using `wa.me` and `sms:` links, so sending stays
+  manual from the person's own phone. Mark sent logs the message on the record, moves the deal to the
+  first outreach stage and schedules the nudge; no reply in 7 days closes it as lost with a reason.
+  Cold first messages never go through the WhatsApp Business API: they need approved templates and
+  risk the number. Once a workspace has its own Reach number, warm follow-ups can send from the CRM.
+- Replies: replies that reach the person's own phone are pasted into capture, which matches the
+  business, logs the reply and moves the deal; replies that reach a Reach number are read by the
+  follow-up writer as now.
+- Prospecting agent: a scheduled agent from a plain brief ("20 construction firms in Nakuru and
+  Eldoret with a strong Google rating and a website that no longer works, every Monday") that
+  searches, skips what the workspace already has, checks each site, judges fit and proposes each find
+  as a card; accepted cards become prospect records with their opener drafted.
+- Opting out: the second message offers an opt-out, the first "no" or "stop" records it, and no
+  prospect is contacted twice from a fresh search once they have said no.
+- Moving Noria over: the 207 existing leads import through the prepared files in
+  `~/automate/job-hunt/clients/crm-import` (checked and rehearsed by its `check.py` and
+  `rehearse/run`); after that the CRM is the record and `leads.js` retires.
+
+Done when a workspace describes its ideal customer, the agent proposes real businesses with their
+facts and sources, the queue shows the day's openers with working WhatsApp links, and a reply moves
+the deal, with no spreadsheet involved.
+
+### 16. Finish the UI overhaul
 
 - Phone and tablet layouts: check every list, record page and the board at narrow widths.
 - Dashboard polish.
