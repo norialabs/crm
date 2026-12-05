@@ -56,6 +56,10 @@ type Deal struct {
 	Products      []DealProduct  `json:"products,omitzero" model:"has_many"`
 }
 
+func (d *Deal) ForgetPartner() {
+	d.PartnerID, d.Partner = nil, nil
+}
+
 func LiveDeals(q *model.Builder[Deal]) *model.Builder[Deal] {
 	return q.WhereNull("deleted_at")
 }

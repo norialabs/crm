@@ -149,8 +149,26 @@ func Load(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		OrderByDesc("id").
 		Limit(100).
 		Get(ctx)
+	if err != nil || tenant.Partners {
+		return extras, err
+	}
+	extras.History = withoutPartnerChanges(extras.History)
 
-	return extras, err
+	return extras, nil
+}
+
+func withoutPartnerChanges(history []models.RecordEvent) []models.RecordEvent {
+	kept := make([]models.RecordEvent, 0, len(history))
+	for _, event := range history {
+		changed := len(event.Changes) > 0
+		event.Changes = slices.DeleteFunc(event.Changes, func(change models.RecordEventChange) bool { return change.Field == "partner_id" })
+		if changed && len(event.Changes) == 0 {
+			continue
+		}
+		kept = append(kept, event)
+	}
+
+	return kept
 }
 
 func suggestionsFor(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) ([]Suggestion, error) {
@@ -1056,7 +1074,7 @@ func DestroyAttachment(r *web.Request) *web.Response {
 			return err
 		}
 
-		entity, recordID := attachmentRecord(attachment)
+		entity, recordID := attachment.Parent()
 
 		return events.Record(ctx, tenant.WorkspaceID, entity, recordID, "attachment_removed",
 			events.Change{Field: "attachment", Before: &attachment.FileName})
@@ -1968,24 +1986,21 @@ func recordTags(ctx context.Context, tenant tenancy.Tenant, entity models.Entity
 }
 
 func findAttachment(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Attachment, error) {
-	return model.Query[models.Attachment]().
+	attachment, err := model.Query[models.Attachment]().
 		WhereEq("workspace_id", tenant.WorkspaceID).
 		WhereEq("id", id).
 		Scope(models.LiveAttachments).
 		First(ctx)
-}
-
-func attachmentRecord(attachment models.Attachment) (models.Entity, uuid.UUID) {
-	switch {
-	case attachment.DealID != nil:
-		return models.EntityDeal, *attachment.DealID
-	case attachment.OrganizationID != nil:
-		return models.EntityOrganization, *attachment.OrganizationID
-	case attachment.ContactID != nil:
-		return models.EntityContact, *attachment.ContactID
+	if err != nil {
+		return attachment, err
 	}
 
-	return models.EntityPartner, *attachment.PartnerID
+	entity, recordID := attachment.Parent()
+	if !tenant.Offers(entity) {
+		return attachment, &web.Error{Status: http.StatusNotFound}
+	}
+
+	return attachment, ensureRecord(ctx, tenant, entity, recordID)
 }
 
 func linkedID(ids ...*uuid.UUID) string {

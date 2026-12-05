@@ -354,6 +354,38 @@ func TestTheInboxShowsOnlyMessagesOnRecordsThePersonCanSee(t *testing.T) {
 	})
 }
 
+func TestTheInboxHidesMessagesOnOrganizationsAndPartnersThePersonCannotSee(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	organization := tests.Organization(t, client, workspace, "Kilimo Traders")
+	partner := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (bool, error) {
+		if _, err := db.Exec(ctx, "UPDATE organizations SET owner_id = ? WHERE id = ?", owner.ID, organization.ID); err != nil {
+			return false, err
+		}
+		_, err := db.Exec(ctx, "UPDATE partners SET owner_id = ? WHERE id = ?", owner.ID, partner.ID)
+		return true, err
+	})
+	for subject, link := range map[string]func(*models.Message){
+		"Organization pricing": func(m *models.Message) { m.OrganizationID = &organization.ID },
+		"Partner referral":     func(m *models.Message) { m.PartnerID = &partner.ID },
+	} {
+		tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
+			message := models.Message{
+				WorkspaceID: workspace.ID, Channel: models.ChannelEmail, Direction: "inbound", Provider: "test", Subject: &subject,
+				Status: models.MessageDelivered, SentAt: client.Now(),
+			}
+			link(&message)
+			return message, model.Create(ctx, &message)
+		})
+	}
+	setVisibility(t, client, workspace, models.VisibleToOwner)
+
+	client.ActingAs(&member).Get("/inbox").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) { props.Count("messages.data", 0) })
+	client.ActingAs(&owner).Get("/inbox").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) { props.Count("messages.data", 2) })
+}
+
 func connectedMailbox(t *testing.T, client *laraveltest.Client, workspace models.Workspace, user models.User, provider string) models.MailboxConnection {
 	t.Helper()
 

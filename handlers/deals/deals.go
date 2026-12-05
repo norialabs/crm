@@ -182,6 +182,9 @@ func Export(r *web.Request) *web.Response {
 	if err := r.QueryInto(&filters); err != nil {
 		return web.Fail(err)
 	}
+	if !tenant.Partners {
+		filters.Partner = nil
+	}
 
 	export := transfer.ExportQuery{Format: transfer.FormatCSV}
 	if err := r.QueryInto(&export); err != nil {
@@ -205,6 +208,7 @@ func Export(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	HidePartners(tenant, records)
 
 	return transfer.Download(r, tenant, models.TransferDeals, export.Format, transfer.NewExporter(tenant).Deals(records))
 }
@@ -218,6 +222,9 @@ func Index(r *web.Request) *web.Response {
 	filters := DealFilters{Page: 1}
 	if err := r.QueryInto(&filters); err != nil {
 		return web.Fail(err)
+	}
+	if !tenant.Partners {
+		filters.Partner = nil
 	}
 
 	view := Board
@@ -249,6 +256,7 @@ func Index(r *web.Request) *web.Response {
 			if err != nil {
 				return nil, err
 			}
+			HidePartners(tenant, deals)
 
 			tasks, err := nextTasks(ctx, tenant, model.Keys(deals))
 			if err != nil {
@@ -285,6 +293,7 @@ func Index(r *web.Request) *web.Response {
 		if err != nil {
 			return nil, err
 		}
+		HidePartners(tenant, deals.Items())
 
 		extras, err := records.LoadList(ctx, tenant, models.EntityDeal, dealIDs(deals.Items()))
 		if err != nil {
@@ -327,6 +336,9 @@ func Show(r *web.Request) *web.Response {
 		err = model.Load(ctx, &deal, "organization", "contact", "partner", "owner", "pipeline", "pipeline_stage")
 		if err != nil {
 			return nil, err
+		}
+		if !tenant.Partners {
+			deal.ForgetPartner()
 		}
 
 		lines, err := model.Query[models.DealProduct]().
@@ -385,15 +397,18 @@ func Show(r *web.Request) *web.Response {
 			return nil, err
 		}
 
-		commissions, err := model.Query[models.Commission]().
-			With("partner").
-			WhereEq("workspace_id", tenant.WorkspaceID).
-			WhereEq("deal_id", deal.ID).
-			OrderByDesc("created_at").
-			OrderByDesc("id").
-			Get(ctx)
-		if err != nil {
-			return nil, err
+		commissions := []models.Commission{}
+		if tenant.Partners {
+			commissions, err = model.Query[models.Commission]().
+				With("partner").
+				WhereEq("workspace_id", tenant.WorkspaceID).
+				WhereEq("deal_id", deal.ID).
+				OrderByDesc("created_at").
+				OrderByDesc("id").
+				Get(ctx)
+			if err != nil {
+				return nil, err
+			}
 		}
 
 		choices, err := lookups.Load(ctx, tenant)
@@ -853,9 +868,24 @@ func Find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Deal
 		if err != nil {
 			return deal, err
 		}
+		if err := model.Load(ctx, &deal, "organization", "contact", "partner", "owner", "pipeline", "pipeline_stage"); err != nil {
+			return deal, err
+		}
+		if !tenant.Partners {
+			deal.ForgetPartner()
+		}
 
-		return deal, model.Load(ctx, &deal, "organization", "contact", "partner", "owner", "pipeline", "pipeline_stage")
+		return deal, nil
 	})
+}
+
+func HidePartners(tenant tenancy.Tenant, deals []models.Deal) {
+	if tenant.Partners {
+		return
+	}
+	for index := range deals {
+		deals[index].ForgetPartner()
+	}
 }
 
 func Listing(tenant tenancy.Tenant, filters DealFilters) *model.Builder[models.Deal] {
@@ -1069,7 +1099,7 @@ func listing(tenant tenancy.Tenant, filters DealFilters) *model.Builder[models.D
 		When(filters.Owner != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 			return q.WhereEq("owner_id", *filters.Owner)
 		}).
-		When(filters.Partner != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+		When(filters.Partner != nil && tenant.Partners, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 			return q.WhereEq("partner_id", *filters.Partner)
 		}).
 		When(filters.Q != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
