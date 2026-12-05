@@ -2,6 +2,8 @@ import { Head, router, useForm } from '@inertiajs/react';
 import { Ban, Crown, PlayCircle, Settings2, Trash2, Undo2 } from 'lucide-react';
 import { useState } from 'react';
 import {
+    ActionsTd,
+    ActionsTh,
     Badge,
     Button,
     ConfirmButton,
@@ -11,6 +13,7 @@ import {
     FieldAction,
     Input,
     Panel,
+    RowActions,
     Table,
     Td,
     Th,
@@ -64,7 +67,7 @@ export default function PlatformWorkspaces({ workspaces, totals }: Props) {
                                 <Th>Owners</Th>
                                 <Th align="right">Seats</Th>
                                 <Th>Created</Th>
-                                <Th />
+                                <ActionsTh />
                             </tr>
                         </thead>
                         <tbody>
@@ -103,16 +106,61 @@ export default function PlatformWorkspaces({ workspaces, totals }: Props) {
                                     <Td className="figure text-xs text-muted-foreground">
                                         {date(workspace.created_at)}
                                     </Td>
-                                    <Td align="right">
-                                        <Button
-                                            size="sm"
-                                            tone="ghost"
-                                            icon={<Settings2 />}
-                                            onClick={() => setManaging(workspace.id)}
-                                        >
-                                            Manage
-                                        </Button>
-                                    </Td>
+                                    <ActionsTd>
+                                        <RowActions
+                                            label={`Actions for ${workspace.name}`}
+                                            actions={[
+                                                {
+                                                    label: 'Manage',
+                                                    icon: Settings2,
+                                                    onSelect: () => setManaging(workspace.id),
+                                                },
+                                                workspace.suspended_at
+                                                    ? {
+                                                          label: 'Restore',
+                                                          icon: PlayCircle,
+                                                          onSelect: () =>
+                                                              router.delete(
+                                                                  `/platform/workspaces/${workspace.id}/suspension`,
+                                                                  {
+                                                                      preserveScroll: true,
+                                                                  },
+                                                              ),
+                                                      }
+                                                    : {
+                                                          label: 'Suspend',
+                                                          icon: Ban,
+                                                          destructive: true,
+                                                          onSelect: () =>
+                                                              router.post(
+                                                                  `/platform/workspaces/${workspace.id}/suspension`,
+                                                                  {},
+                                                                  { preserveScroll: true },
+                                                              ),
+                                                          confirm: {
+                                                              title: `Suspend ${workspace.name}?`,
+                                                              description:
+                                                                  'Its people are locked out and its automations pause until you restore it.',
+                                                              confirmLabel: 'Suspend',
+                                                          },
+                                                      },
+                                                workspace.purge_on && {
+                                                    label: 'Keep, cancel the deletion',
+                                                    icon: Undo2,
+                                                    onSelect: () =>
+                                                        router.delete(`/platform/workspaces/${workspace.id}/deletion`, {
+                                                            preserveScroll: true,
+                                                        }),
+                                                },
+                                                !workspace.purge_on && {
+                                                    label: 'Delete',
+                                                    icon: Trash2,
+                                                    destructive: true,
+                                                    onSelect: () => setManaging(workspace.id),
+                                                },
+                                            ]}
+                                        />
+                                    </ActionsTd>
                                 </tr>
                             ))}
                         </tbody>

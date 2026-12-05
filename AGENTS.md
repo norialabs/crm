@@ -68,11 +68,14 @@ Composite `(workspace_id, id)` keys make a cross-workspace reference impossible 
 
 Keep the fewest migration files: one per area, each carrying its tables, columns, indexes, policies
 and functions together, and a final `create_schema_guards` that drives money bounds, append-only
-triggers and search indexes from declared lists. Never add a forward or `ALTER` migration: change the
-file that owns the table, rebuild locally with `laravel migrate:fresh` and `laravel demo:seed`, and
-rebuild production with `./rebuild-db <tag>` on the server, which copies the database aside, rebuilds
-the schema, reloads every row and checks each table's count before serving the new release. Closed
-sets live in Go, never in a `CHECK (... IN ...)`.
+triggers, search indexes and the restore of derived columns from declared lists. Never add a forward
+or `ALTER` migration: change the file that owns the table, rebuild locally with `laravel migrate:fresh`
+and `laravel demo:seed`, and rebuild production with `./rebuild-db <tag>` on the server, which copies
+the database aside, rebuilds the schema, reloads every row with triggers off, fills any new derived
+column in `derivedColumns`, and checks every table's count and every money total by workspace,
+currency and status before serving the new release; any failure, the deploy included, puts the copy
+back. A column a trigger computes must be listed in `derivedColumns`, or restored rows keep its
+default. Closed sets live in Go, never in a `CHECK (... IN ...)`.
 
 ## Conventions
 

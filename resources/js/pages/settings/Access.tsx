@@ -13,19 +13,7 @@ import {
     Webhook,
 } from 'lucide-react';
 import { useState } from 'react';
-import {
-    Badge,
-    Button,
-    ConfirmButton,
-    Dialog,
-    Empty,
-    Field,
-    Input,
-    PageHeader,
-    Panel,
-    Select,
-    cx,
-} from '@/components/ui';
+import { Badge, Button, Dialog, Empty, Field, Input, PageHeader, Panel, RowActions, Select, cx } from '@/components/ui';
 import { ago, dateTime } from '@/lib/format';
 import { SettingsTabs, useShared, useTenant } from '@/layouts';
 import type { Choice, User } from '@/types';
@@ -45,6 +33,7 @@ interface Token {
     ability: 'read' | 'write';
     last_used_at: string | null;
     expires_at: string | null;
+    oauth_client_id: string | null;
     created_at: string;
     user?: User;
 }
@@ -207,13 +196,23 @@ function TeamsPanel({ teams, members }: { teams: TeamView[]; members: Choice[] }
                                         .join(', ') || 'No members'}
                                 </p>
                             </div>
-                            <Button size="sm" tone="ghost" icon={<Pencil />} onClick={() => setEditing(team)}>
-                                Edit
-                            </Button>
-                            <ConfirmButton
-                                icon={<Trash2 />}
-                                aria-label={`Remove ${team.name}`}
-                                onConfirm={() => router.delete(`/teams/${team.id}`, { preserveScroll: true })}
+                            <RowActions
+                                label={`Actions for ${team.name}`}
+                                actions={[
+                                    { label: 'Edit', icon: Pencil, onSelect: () => setEditing(team) },
+                                    {
+                                        label: 'Delete',
+                                        icon: Trash2,
+                                        destructive: true,
+                                        onSelect: () => router.delete(`/teams/${team.id}`, { preserveScroll: true }),
+                                        confirm: {
+                                            title: `Delete ${team.name}?`,
+                                            description:
+                                                'Records shared with this team stop being shared through it. It moves to Settings, Deleted, where you can restore it.',
+                                            confirmLabel: 'Delete',
+                                        },
+                                    },
+                                ]}
                             />
                         </li>
                     ))}
@@ -381,22 +380,40 @@ function TokensPanel({
                                     {token.name}{' '}
                                     <Badge tone={token.ability === 'read' ? 'neutral' : 'primary'}>
                                         {token.ability}
-                                    </Badge>
+                                    </Badge>{' '}
+                                    {token.oauth_client_id && <Badge>connected app</Badge>}
                                 </p>
                                 <p className="figure text-[11px] text-muted-foreground">
                                     {token.prefix}... {canManage && token.user && `- ${token.user.name} `}- created{' '}
                                     {ago(token.created_at)}
                                     {token.last_used_at ? `, used ${ago(token.last_used_at)}` : ', never used'}
-                                    {token.expires_at && `, expires ${dateTime(token.expires_at, tenant.timezone)}`}
+                                    {token.expires_at &&
+                                        !token.oauth_client_id &&
+                                        `, expires ${dateTime(token.expires_at, tenant.timezone)}`}
                                 </p>
                             </div>
-                            <ConfirmButton
-                                icon={<Trash2 />}
-                                confirmLabel="Revoke"
-                                onConfirm={() => router.delete(`/tokens/${token.id}`, { preserveScroll: true })}
-                            >
-                                Revoke
-                            </ConfirmButton>
+                            <RowActions
+                                label={`Actions for ${token.name}`}
+                                actions={[
+                                    {
+                                        label: 'Copy prefix',
+                                        icon: Copy,
+                                        onSelect: () => navigator.clipboard?.writeText(token.prefix),
+                                    },
+                                    {
+                                        label: 'Revoke',
+                                        icon: Trash2,
+                                        destructive: true,
+                                        onSelect: () => router.delete(`/tokens/${token.id}`, { preserveScroll: true }),
+                                        confirm: {
+                                            title: `Revoke ${token.name}?`,
+                                            description:
+                                                'Anything using this token stops working at once. This cannot be undone.',
+                                            confirmLabel: 'Revoke',
+                                        },
+                                    },
+                                ]}
+                            />
                         </li>
                     ))}
                 </ul>
@@ -447,32 +464,48 @@ function WebhooksPanel({ webhooks, eventTypes }: { webhooks: WebhookView[]; even
                                     </p>
                                 </div>
                                 {hook.disabled_at && <Badge tone="warning">Paused</Badge>}
-                                <Button
-                                    size="sm"
-                                    tone="ghost"
-                                    aria-label={hook.disabled_at ? 'Resume' : 'Pause'}
-                                    onClick={() =>
-                                        router.put(
-                                            `/webhooks/${hook.id}`,
-                                            {
-                                                url: hook.url,
-                                                description: hook.description,
-                                                events: hook.events.split(','),
-                                                active: !!hook.disabled_at,
+                                <RowActions
+                                    label={`Actions for ${hook.url}`}
+                                    actions={[
+                                        { label: 'Edit', icon: Pencil, onSelect: () => setEditing(hook) },
+                                        {
+                                            label: open === hook.id ? 'Hide deliveries' : 'Show deliveries',
+                                            icon: ChevronDown,
+                                            onSelect: () => setOpen(open === hook.id ? null : hook.id),
+                                        },
+                                        {
+                                            label: hook.disabled_at ? 'Resume' : 'Pause',
+                                            icon: hook.disabled_at ? Play : Pause,
+                                            onSelect: () =>
+                                                router.put(
+                                                    `/webhooks/${hook.id}`,
+                                                    {
+                                                        url: hook.url,
+                                                        description: hook.description,
+                                                        events: hook.events.split(','),
+                                                        active: !!hook.disabled_at,
+                                                    },
+                                                    { preserveScroll: true },
+                                                ),
+                                        },
+                                        {
+                                            label: 'Copy URL',
+                                            icon: Copy,
+                                            onSelect: () => navigator.clipboard?.writeText(hook.url),
+                                        },
+                                        {
+                                            label: 'Delete',
+                                            icon: Trash2,
+                                            destructive: true,
+                                            onSelect: () =>
+                                                router.delete(`/webhooks/${hook.id}`, { preserveScroll: true }),
+                                            confirm: {
+                                                title: 'Delete this webhook?',
+                                                description: `${hook.url} stops receiving events. This cannot be undone.`,
+                                                confirmLabel: 'Delete',
                                             },
-                                            { preserveScroll: true },
-                                        )
-                                    }
-                                >
-                                    {hook.disabled_at ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
-                                </Button>
-                                <Button size="sm" tone="ghost" icon={<Pencil />} onClick={() => setEditing(hook)}>
-                                    Edit
-                                </Button>
-                                <ConfirmButton
-                                    icon={<Trash2 />}
-                                    aria-label="Remove webhook"
-                                    onConfirm={() => router.delete(`/webhooks/${hook.id}`, { preserveScroll: true })}
+                                        },
+                                    ]}
                                 />
                             </div>
                             {open === hook.id && (

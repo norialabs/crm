@@ -71,11 +71,7 @@ func Draft(ctx context.Context, tenant tenancy.Tenant, dealID uuid.UUID) (models
 			return models.Quote{}, err
 		}
 
-		if _, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext(?))", "quotes:"+tenant.WorkspaceID.String()); err != nil {
-			return models.Quote{}, err
-		}
-		number, err := db.SelectOne[int32](ctx,
-			"SELECT coalesce(max(number), 0) + 1 FROM quotes WHERE workspace_id = ?", tenant.WorkspaceID)
+		number, err := nextNumber(ctx, tenant.WorkspaceID)
 		if err != nil {
 			return models.Quote{}, err
 		}
@@ -159,6 +155,9 @@ func Show(r *web.Request) *web.Response {
 		if err := model.Load(ctx, &quote, "deal", "creator"); err != nil {
 			return nil, err
 		}
+		if quote.Deal != nil && !tenant.Partners {
+			quote.Deal.ForgetPartner()
+		}
 		if err := loadLines(ctx, &quote); err != nil {
 			return nil, err
 		}
@@ -172,8 +171,13 @@ func Show(r *web.Request) *web.Response {
 		if err != nil {
 			return nil, err
 		}
+		approval, err := approvalFor(ctx, tenant, quote)
+		if err != nil {
+			return nil, err
+		}
 
 		return inertia.Props{
+			"approval":  approval,
 			"quote":     quote,
 			"reference": quote.Reference(),
 			"link":      publicLink(ctx, quote),
@@ -500,7 +504,7 @@ func Mail(ctx context.Context, tenant tenancy.Tenant, quote models.Quote, link s
 
 func Publish(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, string, error) {
 	quote, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Quote, error) {
-		quote, err := find(ctx, tenant, id)
+		quote, err := lock(ctx, tenant, id)
 		if err != nil {
 			return quote, err
 		}
@@ -517,6 +521,17 @@ func Publish(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Q
 		}
 
 		change := db.Values{"status": models.QuoteSent}
+		approval, err := approvalFor(ctx, tenant, quote)
+		if err != nil {
+			return quote, err
+		}
+		if approval.Needed {
+			if !tenant.Role.CanManageWorkspace() {
+				return quote, lookups.Invalid("quote", fmt.Sprintf("A %s discount needs a manager's approval before this quote goes out.", money.DisplayBps(approval.DiscountBps)))
+			}
+			change["approved_at"], change["approver_id"], change["approved_discount_bps"] = date.Now(ctx), tenant.UserID, approval.DiscountBps
+			change["approval_requested_at"], change["approval_requester_id"] = nil, nil
+		}
 		if quote.SentAt == nil {
 			change["sent_at"] = date.Now(ctx)
 		}
@@ -574,7 +589,7 @@ func Destroy(r *web.Request) *web.Response {
 
 func Redraft(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, error) {
 	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Quote, error) {
-		original, err := find(ctx, tenant, id)
+		original, err := lock(ctx, tenant, id)
 		if err != nil {
 			return original, err
 		}
@@ -582,10 +597,7 @@ func Redraft(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Q
 			return original, err
 		}
 
-		if _, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext(?))", "quotes:"+tenant.WorkspaceID.String()); err != nil {
-			return original, err
-		}
-		number, err := db.SelectOne[int32](ctx, "SELECT coalesce(max(number), 0) + 1 FROM quotes WHERE workspace_id = ?", tenant.WorkspaceID)
+		number, err := nextNumber(ctx, tenant.WorkspaceID)
 		if err != nil {
 			return original, err
 		}
@@ -619,9 +631,13 @@ func Redraft(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Q
 	})
 }
 
+func nextNumber(ctx context.Context, workspaceID uuid.UUID) (int32, error) {
+	return db.SelectOne[int32](ctx, "UPDATE workspaces SET last_quote_number = last_quote_number + 1 WHERE id = ? RETURNING last_quote_number", workspaceID)
+}
+
 func Remove(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (uuid.UUID, error) {
 	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (uuid.UUID, error) {
-		quote, err := find(ctx, tenant, id)
+		quote, err := lock(ctx, tenant, id)
 		if err != nil {
 			return uuid.UUID{}, err
 		}
@@ -650,6 +666,7 @@ type document struct {
 	Workspace string       `json:"workspace"`
 	Expired   bool         `json:"expired"`
 	Token     string       `json:"token"`
+	Brand     models.Brand `json:"brand"`
 }
 
 func ShowPublic(r *web.Request) *web.Response {
@@ -676,7 +693,12 @@ func Print(r *web.Request) *web.Response {
 			return document{}, err
 		}
 
-		return document{Quote: quote, Reference: quote.Reference(), Workspace: tenant.Name, Expired: quote.Expired(date.Today(ctx))}, nil
+		workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+		if err != nil {
+			return document{}, err
+		}
+
+		return document{Quote: quote, Reference: quote.Reference(), Workspace: tenant.Name, Expired: quote.Expired(date.Today(ctx)), Brand: workspace.Brand()}, nil
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -689,6 +711,7 @@ type Answer struct {
 	Decision string  `json:"decision"`
 	Name     *string `json:"name"`
 	Email    *string `json:"email" transform:"lowercase"`
+	Agree    bool    `json:"agree"`
 	Reason   *string `json:"reason"`
 }
 
@@ -697,6 +720,7 @@ func (f *Answer) Rules() validation.Rules {
 		rule.Field(&f.Decision, rule.Required, rule.In("accept", "decline")),
 		rule.Field(&f.Name, rule.When(f.Decision == "accept", rule.Required), rule.Max(128)),
 		rule.Field(&f.Email, rule.When(f.Decision == "accept", rule.Required), rule.Email, rule.Max(256)),
+		rule.Field(&f.Agree, rule.When(f.Decision == "accept", rule.Accepted)).Label("Agreement"),
 		rule.Field(&f.Reason, rule.Max(256)),
 	)
 }
@@ -717,7 +741,13 @@ func AnswerPublic(r *web.Request) *web.Response {
 	}
 
 	quote, err := tenancy.RunValue(events.As(r, nil, events.SourcePublic), found.WorkspaceID, func(ctx context.Context) (models.Quote, error) {
-		quote, err := model.Query[models.Quote]().WhereEq("workspace_id", found.WorkspaceID).WhereEq("id", found.ID).First(ctx)
+		quote, err := model.Query[models.Quote]().
+			WhereEq("workspace_id", found.WorkspaceID).
+			WhereEq("id", found.ID).
+			WhereEq("token_hash", *found.TokenHash).
+			Scope(models.LiveQuotes).
+			LockForUpdate().
+			First(ctx)
 		if err != nil {
 			return quote, err
 		}
@@ -797,7 +827,7 @@ func publicDocument(ctx context.Context, token string) (document, error) {
 			return document{}, &web.Error{Status: http.StatusNotFound}
 		}
 
-		return document{Quote: quote, Reference: quote.Reference(), Workspace: workspace.Name, Expired: quote.Expired(date.Today(ctx)), Token: token}, nil
+		return document{Quote: quote, Reference: quote.Reference(), Workspace: workspace.Name, Expired: quote.Expired(date.Today(ctx)), Token: token, Brand: workspace.Brand()}, nil
 	})
 }
 
@@ -835,6 +865,9 @@ func lineFrom(ctx context.Context, tenant tenancy.Tenant, quote models.Quote, fo
 			First(ctx)
 		if err != nil {
 			return line, lookups.Invalid("product_id", "Pick a product in this workspace.")
+		}
+		if product.Currency != quote.Currency && form.UnitPrice == nil {
+			return line, lookups.Invalid("unit_price", product.Name+" is priced in "+product.Currency+". Enter its price in "+quote.Currency+".")
 		}
 		line.Name = product.Name
 		line.UnitPriceMinor = product.PriceMinor
@@ -886,8 +919,18 @@ func find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quot
 		First(ctx)
 }
 
+// Every change to a quote takes this row lock first, so a send, an approval or an answer sees exactly the terms it checks.
+func lock(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, error) {
+	return model.Query[models.Quote]().
+		WhereEq("workspace_id", tenant.WorkspaceID).
+		WhereEq("id", id).
+		Scope(models.LiveQuotes).
+		LockForUpdate().
+		First(ctx)
+}
+
 func editable(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, error) {
-	quote, err := find(ctx, tenant, id)
+	quote, err := lock(ctx, tenant, id)
 	if err != nil {
 		return quote, err
 	}
@@ -973,7 +1016,7 @@ func Document(ctx context.Context, workspaceID, quoteID uuid.UUID) ([]byte, stri
 		buyer     []string
 	}
 
-	found, err := tenancy.RunValue(tenancy.Without(ctx), workspaceID, func(ctx context.Context) (loaded, error) {
+	found, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (loaded, error) {
 		var found loaded
 		var err error
 		if found.workspace, err = model.Find[models.Workspace](ctx, workspaceID); err != nil {
@@ -1163,4 +1206,137 @@ func pdfResponse(body []byte, name string) *web.Response {
 		_, err := w.Write(body)
 		return err
 	})
+}
+
+type Approval struct {
+	DiscountBps  int32  `json:"discount_bps"`
+	ThresholdBps *int32 `json:"threshold_bps"`
+	Needed       bool   `json:"needed"`
+}
+
+func approvalFor(ctx context.Context, tenant tenancy.Tenant, quote models.Quote) (Approval, error) {
+	var approval Approval
+	workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+	if err != nil {
+		return approval, err
+	}
+	approval.ThresholdBps = workspace.QuoteApprovalBps
+
+	gross, err := db.SelectOne[int64](ctx, "SELECT coalesce(sum(unit_price_minor * quantity), 0) FROM quote_lines WHERE workspace_id = ? AND quote_id = ?",
+		tenant.WorkspaceID, quote.ID)
+	if err != nil {
+		return approval, err
+	}
+	if net := quote.SubtotalMinor - quote.DiscountMinor; gross > 0 && net < gross {
+		approval.DiscountBps = int32((gross - net) * 10_000 / gross)
+	}
+	approved := quote.ApprovedAt != nil && quote.ApprovedDiscountBps != nil && approval.DiscountBps <= *quote.ApprovedDiscountBps
+	approval.Needed = approval.ThresholdBps != nil && approval.DiscountBps > *approval.ThresholdBps && !approved
+
+	return approval, nil
+}
+
+func RequestApproval(r *web.Request) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	var reference string
+	var discount int32
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		quote, err := editableOrSent(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+		approval, err := approvalFor(ctx, tenant, quote)
+		if err != nil {
+			return err
+		}
+		if !approval.Needed {
+			return lookups.Invalid("quote", "This quote does not need approval.")
+		}
+		reference, discount = quote.Reference(), approval.DiscountBps
+		return model.Update(ctx, &quote, db.Values{"approval_requested_at": date.Now(ctx), "approval_requester_id": tenant.UserID})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	requester := models.CurrentUser(r)
+	notifications.Settle(r, notifications.QuoteApproval(r, tenant.WorkspaceID, id, nil,
+		reference+" needs your approval", requester.Name+" asks to send it with a "+money.DisplayBps(discount)+" discount."))
+	inertia.Flash(r, "toast", "Approval requested. Managers have been told.")
+
+	return web.Back()
+}
+
+func Approve(r *web.Request) *web.Response {
+	return answerApproval(r, true)
+}
+
+func DeclineApproval(r *web.Request) *web.Response {
+	return answerApproval(r, false)
+}
+
+func answerApproval(r *web.Request, approve bool) *web.Response {
+	tenant, id, err := subject(r, "quote")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+
+	var quote models.Quote
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		if quote, err = editableOrSent(ctx, tenant, id); err != nil {
+			return err
+		}
+		if quote.ApprovalRequestedAt == nil {
+			return lookups.Invalid("quote", "Nobody has asked to approve this quote.")
+		}
+		change := db.Values{"approval_requested_at": nil}
+		if approve {
+			approval, err := approvalFor(ctx, tenant, quote)
+			if err != nil {
+				return err
+			}
+			change["approved_at"], change["approver_id"], change["approved_discount_bps"] = date.Now(ctx), tenant.UserID, approval.DiscountBps
+		}
+		requester := quote.ApprovalRequesterID
+		if err := model.Update(ctx, &quote, change); err != nil {
+			return err
+		}
+		quote.ApprovalRequesterID = requester
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	approver := models.CurrentUser(r)
+	if quote.ApprovalRequesterID != nil && *quote.ApprovalRequesterID != tenant.UserID {
+		title, body := quote.Reference()+" was approved", approver.Name+" approved the discount. You can send it now."
+		if !approve {
+			title, body = quote.Reference()+" was not approved", approver.Name+" declined the discount. Change it and ask again."
+		}
+		notifications.Settle(r, notifications.QuoteApproval(r, tenant.WorkspaceID, id, quote.ApprovalRequesterID, title, body))
+	}
+	if approve {
+		inertia.Flash(r, "toast", quote.Reference()+" approved.")
+	} else {
+		inertia.Flash(r, "toast", quote.Reference()+" sent back.")
+	}
+
+	return web.Back()
+}
+
+func editableOrSent(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Quote, error) {
+	quote, err := lock(ctx, tenant, id)
+	if err == nil && quote.Status != models.QuoteDraft && quote.Status != models.QuoteSent {
+		return quote, lookups.Invalid("quote", "This quote already has an answer.")
+	}
+
+	return quote, err
 }

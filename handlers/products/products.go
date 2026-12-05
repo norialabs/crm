@@ -4,14 +4,12 @@ import (
 	"context"
 	"uuid"
 
-	"golang.org/x/text/cases"
-	"golang.org/x/text/language"
-
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
+	"go.laravel.com/pagination"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -24,8 +22,21 @@ import (
 )
 
 type ProductFilters struct {
-	Q        string `json:"q"`
-	Archived bool   `json:"archived"`
+	Q             string `json:"q"`
+	Archived      bool   `json:"archived"`
+	lookups.Table `json:",inline"`
+}
+
+var productSorting = lookups.Sorting{
+	Table: "products",
+	Columns: map[string]string{
+		"name":    "lower(products.name)",
+		"code":    "products.code",
+		"billed":  "products.billing_period",
+		"price":   "products.price_minor",
+		"created": "products.created_at",
+	},
+	Fallback: "name",
 }
 
 type ProductForm struct {
@@ -52,8 +63,12 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	products, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.Product, error) {
-		return listing(tenant, filters).Get(ctx)
+	products, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (*pagination.Paginator[models.Product], error) {
+		return listing(tenant, filters).
+			Scope(func(q *model.Builder[models.Product]) *model.Builder[models.Product] {
+				return lookups.Sorted(q, filters.Table, productSorting)
+			}).
+			Paginate(ctx, r.Page(filters.Size()))
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -101,7 +116,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", form.Name+" added to the catalogue.")
+	inertia.Flash(r, "toast", form.Name+" added to the catalog.")
 
 	return web.Back()
 }
@@ -236,7 +251,7 @@ func Destroy(r *web.Request) *web.Response {
 
 	message := "Product archived. Deals that sold it keep it."
 	if current.ArchivedAt != nil {
-		message = "Product restored to the catalogue."
+		message = "Product restored to the catalog."
 	}
 	inertia.Flash(r, "toast", message)
 
@@ -265,10 +280,7 @@ func listing(tenant tenancy.Tenant, filters ProductFilters) *model.Builder[model
 			return q.Scope(models.ActiveProducts)
 		}).
 		When(filters.Q != "", func(q *model.Builder[models.Product]) *model.Builder[models.Product] {
-			return q.WhereGroup(func(q *model.Builder[models.Product]) *model.Builder[models.Product] {
-				return q.WhereLike("name", lookups.Containing(filters.Q), false).
-					OrWhereLike("code", lookups.Containing(cases.Upper(language.Und).String(filters.Q)), false)
-			})
+			return lookups.MatchingEveryWord[models.Product](filters.Q, "products.name", "products.code", "products.description")(q)
 		}).
 		OrderBy("name").
 		OrderBy("id")

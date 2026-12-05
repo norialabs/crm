@@ -1,12 +1,39 @@
 import { Link, useForm } from '@inertiajs/react';
-import { ArrowDownLeft, ArrowUpRight, CalendarPlus, Mail, MessageCircle, Send, Smartphone } from 'lucide-react';
+import {
+    ArrowDownLeft,
+    ArrowUpRight,
+    CalendarPlus,
+    ChevronUp,
+    Copy,
+    ExternalLink,
+    Eye,
+    FileText,
+    Mail,
+    MessageCircle,
+    Reply,
+    Send,
+    Smartphone,
+    User,
+} from 'lucide-react';
 import { useState } from 'react';
 import { DraftButton } from '@/components/assistant';
-import { Badge, Button, Field, Input, Segmented, Textarea, cx } from '@/components/ui';
+import {
+    Badge,
+    Button,
+    Dialog,
+    Field,
+    Input,
+    MenuHeader,
+    RowActions,
+    Segmented,
+    Textarea,
+    cx,
+    type MaybeAction,
+} from '@/components/ui';
 import { ago, dateTime, fullName } from '@/lib/format';
 import { workspaceHeader } from '@/lib/http';
 import { useTenant } from '@/layouts';
-import type { Channel, Entity, Message } from '@/types';
+import type { Channel, Entity, Message, MessageTemplate } from '@/types';
 
 export function channelIcon(channel: Channel) {
     return channel === 'email' ? Mail : channel === 'whatsapp' ? MessageCircle : Smartphone;
@@ -86,10 +113,21 @@ export function MessageComposer({ entity, id }: { entity: Entity; id: string }) 
                         form.setData('body', form.data.body.trim() ? `${form.data.body.trimEnd()}\n\n${link}` : link)
                     }
                 />
+                <TemplatePicker
+                    channel={form.data.channel}
+                    onPick={(template) =>
+                        form.setData({
+                            ...form.data,
+                            subject: template.subject ?? form.data.subject,
+                            body: template.body,
+                        })
+                    }
+                />
                 <DraftButton
                     entity={entity}
                     id={id}
                     channel={form.data.channel}
+                    seed={form.data.body}
                     onDraft={(draft) =>
                         form.setData({
                             ...form.data,
@@ -110,6 +148,63 @@ export function MessageComposer({ entity, id }: { entity: Entity; id: string }) 
                 </Button>
             </div>
         </form>
+    );
+}
+
+function TemplatePicker({ channel, onPick }: { channel: Channel; onPick: (template: MessageTemplate) => void }) {
+    const [open, setOpen] = useState(false);
+    const [templates, setTemplates] = useState<MessageTemplate[] | null>(null);
+
+    const show = async () => {
+        setOpen(true);
+        if (templates) return;
+        const response = await fetch('/settings/templates', {
+            headers: { Accept: 'application/json', ...workspaceHeader() },
+        });
+        const body = response.ok ? ((await response.json()) as { templates: MessageTemplate[] }) : { templates: [] };
+        setTemplates(body.templates);
+    };
+    const usable = (templates ?? []).filter((template) => template.channel === channel);
+
+    return (
+        <>
+            <Button size="sm" tone="ghost" icon={<FileText />} onClick={() => void show()}>
+                Template
+            </Button>
+            <Dialog open={open} onClose={() => setOpen(false)} title="Insert a template">
+                {templates === null ? (
+                    <p className="text-sm text-muted-foreground">Loading...</p>
+                ) : usable.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        No templates for this channel yet. Add them under{' '}
+                        <Link href="/settings/templates" className="text-primary hover:underline">
+                            Settings, Templates
+                        </Link>
+                        .
+                    </p>
+                ) : (
+                    <ul className="divide-y rounded-md border">
+                        {usable.map((template) => (
+                            <li key={template.id}>
+                                <button
+                                    type="button"
+                                    className="w-full px-3 py-2 text-left hover:bg-accent"
+                                    onClick={() => {
+                                        onPick(template);
+                                        setOpen(false);
+                                    }}
+                                >
+                                    <span className="block text-sm font-medium">{template.name}</span>
+                                    <span className="block truncate text-xs text-muted-foreground">
+                                        {template.body}
+                                    </span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </Dialog>
+        </>
     );
 }
 
@@ -145,6 +240,12 @@ export function MessageItem({ message }: { message: Message }) {
                         {message.status !== 'received' && message.status !== 'sent' && (
                             <Badge tone={statusTone(message.status)}>{message.status}</Badge>
                         )}
+                        {(message.clicks ?? 0) > 0 && (
+                            <Badge tone="success">
+                                {message.clicks === 1 ? 'Clicked' : `Clicked ${message.clicks} times`}
+                            </Badge>
+                        )}
+                        {(message.clicks ?? 0) === 0 && (message.opens ?? 0) > 0 && <Badge>Opened</Badge>}
                     </span>
                     {message.subject && <span className="block truncate text-sm">{message.subject}</span>}
                     <span
@@ -158,6 +259,13 @@ export function MessageItem({ message }: { message: Message }) {
                     </span>
                 </span>
             </button>
+            {open && (
+                <div className="mt-1 flex justify-end">
+                    <Button size="sm" tone="ghost" icon={<ChevronUp />} onClick={() => setOpen(false)}>
+                        Show less
+                    </Button>
+                </div>
+            )}
         </li>
     );
 }
@@ -195,7 +303,8 @@ function BookingLinkButton({ onPick }: { onPick: (url: string) => void }) {
                 Booking link
             </Button>
             {open && state && (
-                <div className="absolute right-0 bottom-full z-20 mb-1 w-72 rounded-md border bg-card py-1 shadow-lg">
+                <div className="absolute right-0 bottom-full z-20 mb-1 w-72 rounded-md border bg-card pb-1 shadow-lg">
+                    <MenuHeader title="Booking links" onClose={() => setOpen(false)} />
                     {!state.connected && (
                         <p className="px-3 py-2 text-xs text-muted-foreground">
                             Connect Cal.com under{' '}
@@ -231,7 +340,27 @@ function BookingLinkButton({ onPick }: { onPick: (url: string) => void }) {
     );
 }
 
-export function MessageRow({ message }: { message: Message }) {
+export function messageActions(message: Message, onRead: () => void): MaybeAction[] {
+    const record = message.deal
+        ? `/deals/${message.deal.id}`
+        : message.contact
+          ? `/contacts/${message.contact.id}`
+          : null;
+
+    return [
+        { label: 'Read', icon: Eye, onSelect: onRead },
+        record && { label: message.direction === 'inbound' ? 'Reply' : 'Follow up', icon: Reply, href: record },
+        message.contact && { label: 'Open contact', icon: User, href: `/contacts/${message.contact.id}` },
+        message.deal && { label: 'Open deal', icon: ExternalLink, href: `/deals/${message.deal.id}` },
+        message.from_address && {
+            label: 'Copy address',
+            icon: Copy,
+            onSelect: () => navigator.clipboard?.writeText(message.from_address ?? ''),
+        },
+    ];
+}
+
+export function MessageRow({ message, actions }: { message: Message; actions?: MaybeAction[] }) {
     const tenant = useTenant();
     const Icon = channelIcon(message.channel);
 
@@ -269,6 +398,7 @@ export function MessageRow({ message }: { message: Message }) {
             >
                 {ago(message.sent_at)}
             </span>
+            {actions && <RowActions label={`Actions for ${message.subject ?? 'this message'}`} actions={actions} />}
         </li>
     );
 }

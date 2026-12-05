@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"uuid"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -67,12 +68,12 @@ func TestThePartnerPageShowsWhatTheyBroughtIn(t *testing.T) {
 		Get(tests.Path(workspace, "/partners")).
 		AssertInertia("partners/Index").
 		AssertInertiaMatches(func(props *webtest.JSON) {
-			props.Count("partners", 1).
-				Equals("partners.0.figures.open_value_minor", 40_000)
+			props.Count("partners.data", 1).
+				Equals("partners.data.0.figures.open_value_minor", 40_000)
 		})
 }
 
-func TestAProductIsAuthorisedOncePerPartner(t *testing.T) {
+func TestAProductIsAuthorizedOncePerPartner(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
@@ -90,18 +91,18 @@ func TestAProductIsAuthorisedOncePerPartner(t *testing.T) {
 		Post(path, url.Values{"product_id": {item.ID.String()}}).
 		AssertInvalid("product_id")
 
-	authorised := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.PartnerProduct, error) {
+	authorized := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.PartnerProduct, error) {
 		return model.Query[models.PartnerProduct]().Get(ctx)
 	})
-	if len(authorised) != 1 {
-		t.Fatalf("authorised %d products, want 1", len(authorised))
+	if len(authorized) != 1 {
+		t.Fatalf("authorized %d products, want 1", len(authorized))
 	}
-	if authorised[0].CommissionBps == nil || *authorised[0].CommissionBps != 2_000 {
-		t.Errorf("commission_bps = %v, want 2000", authorised[0].CommissionBps)
+	if authorized[0].CommissionBps == nil || *authorized[0].CommissionBps != 2_000 {
+		t.Errorf("commission_bps = %v, want 2000", authorized[0].CommissionBps)
 	}
 }
 
-func TestARemovedProductIsKeptAndCanBeAuthorisedAgain(t *testing.T) {
+func TestARemovedProductIsKeptAndCanBeAuthorizedAgain(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	reseller := tests.Partner(t, client, workspace, "Reseller Ltd", 1_000)
@@ -127,7 +128,7 @@ func TestARemovedProductIsKeptAndCanBeAuthorisedAgain(t *testing.T) {
 		Get(page).
 		AssertInertia("partners/Show").
 		AssertInertiaMatches(func(props *webtest.JSON) {
-			props.Count("authorised", 0)
+			props.Count("authorized", 0)
 		})
 
 	client.ActingAs(&owner).
@@ -135,20 +136,20 @@ func TestARemovedProductIsKeptAndCanBeAuthorisedAgain(t *testing.T) {
 		Post(path, url.Values{"product_id": {item.ID.String()}}).
 		AssertRedirectBackWithoutErrors()
 
-	authorised := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.PartnerProduct, error) {
+	authorized := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.PartnerProduct, error) {
 		return model.Query[models.PartnerProduct]().OrderBy("id").Get(ctx)
 	})
-	if len(authorised) != 2 {
-		t.Fatalf("found %d authorisations, want 2", len(authorised))
+	if len(authorized) != 2 {
+		t.Fatalf("found %d authorizations, want 2", len(authorized))
 	}
-	if authorised[0].DeletedAt == nil {
-		t.Error("the removed authorisation lost its deleted_at")
+	if authorized[0].DeletedAt == nil {
+		t.Error("the removed authorization lost its deleted_at")
 	}
-	if authorised[1].DeletedAt != nil {
-		t.Errorf("deleted_at = %v, want nil", authorised[1].DeletedAt)
+	if authorized[1].DeletedAt != nil {
+		t.Errorf("deleted_at = %v, want nil", authorized[1].DeletedAt)
 	}
-	if authorised[1].CommissionBps != nil {
-		t.Errorf("commission_bps = %v, want nil", *authorised[1].CommissionBps)
+	if authorized[1].CommissionBps != nil {
+		t.Errorf("commission_bps = %v, want nil", *authorized[1].CommissionBps)
 	}
 }
 
@@ -312,4 +313,84 @@ func TestPartnersStayOutOfAWorkspaceUntilItTurnsThemOn(t *testing.T) {
 	client.ActingAs(&owner).Get("/").AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Count("partners", 0).Equals("commission_owed", float64(0))
 	})
+}
+
+func TestATurnedOffPartnerFeatureShowsNothingOfItsHistory(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	partner := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
+	deal := tests.Deal(t, client, workspace, owner, "Fleet tracking", 100_000, nil)
+	other := tests.Deal(t, client, workspace, owner, "Printers", 20_000, nil)
+	page := "/deals/" + deal.ID.String()
+	client.ActingAs(&owner).From(page).PutJSON(page, map[string]any{"title": "Fleet tracking", "owner_id": owner.ID, "partner_id": partner.ID}).
+		AssertRedirect(page)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Commission, error) {
+		commission := models.Commission{
+			WorkspaceID: workspace.ID, PartnerID: partner.ID, DealID: deal.ID, BaseMinor: 100_000, RateBps: 1_000, AmountMinor: 10_000, Currency: "KES",
+		}
+		return commission, model.Create(ctx, &commission)
+	})
+	quote := draftQuote(t, client, owner, workspace, deal)
+	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("deal.partner_id", partner.ID.String()).Count("commissions", 1).Count("lookups.partners", 1)
+	})
+	contact := tests.Contact(t, client, workspace, "Amani", new("amani@client.co.ke"))
+	for _, contactID := range []*uuid.UUID{nil, &contact.ID} {
+		tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
+			message := models.Message{WorkspaceID: workspace.ID, Channel: models.ChannelEmail, Direction: "inbound", Provider: "google",
+				Status: models.MessageReceived, SentAt: client.Now(), ContactID: contactID, PartnerID: &partner.ID, Snippet: new("Historic message")}
+			return message, model.Create(ctx, &message)
+		})
+	}
+	task := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		if _, err := db.Exec(ctx, "UPDATE contacts SET partner_id = ? WHERE workspace_id = ? AND id = ?", partner.ID, workspace.ID, contact.ID); err != nil {
+			return models.Activity{}, err
+		}
+		due := client.Now()
+		task := models.Activity{
+			WorkspaceID: workspace.ID, Kind: models.ActivityTask, Subject: "Call the reseller", DueAt: &due,
+			AssigneeID: &owner.ID, CreatorID: owner.ID, PartnerID: &partner.ID, CreatedAt: client.Now(), UpdatedAt: client.Now(),
+		}
+		return task, model.Create(ctx, &task)
+	})
+
+	client.ActingAs(&owner).From("/settings").PutJSON("/features", map[string]bool{"partners": false}).AssertRedirect("/settings")
+	token := client.WithToken(apiToken(t, client, workspace, owner, models.AbilityRead))
+
+	client.ActingAs(&owner).Get(page).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("deal.partner_id", nil).Missing("deal.partner").Count("commissions", 0).Count("lookups.partners", 0)
+	})
+	token.GetJSON("/api/v1/deals/"+deal.ID.String()).AssertOK().AssertJSONPath("data.partner_id", nil)
+	token.GetJSON("/api/v1/deals?partner_id="+partner.ID.String()).AssertOK().AssertJSONCount("data", 2)
+	token.GetJSON("/api/v1/messages?partner_id="+partner.ID.String()).AssertOK().AssertJSONCount("data", 1).
+		AssertJSONPath("data.0.contact_id", contact.ID.String()).AssertJSONPath("data.0.partner_id", nil)
+	client.ActingAs(&owner).Get("/deals?view=list&partner=" + partner.ID.String()).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("deals.data", 2).Equals("filters.partner", nil)
+	})
+	responses := map[string]string{
+		"deal page":       client.ActingAs(&owner).Get(page).AssertOK().Body,
+		"other deal page": client.ActingAs(&owner).Get("/deals/" + other.ID.String()).AssertOK().Body,
+		"board":           client.ActingAs(&owner).Get("/deals").AssertOK().Body,
+		"list":            client.ActingAs(&owner).Get("/deals?view=list").AssertOK().Body,
+		"export":          client.ActingAs(&owner).Get("/deals/export").AssertOK().Body,
+		"quote page":      client.ActingAs(&owner).Get("/quotes/" + quote.ID.String()).AssertOK().Body,
+		"api deal":        token.GetJSON("/api/v1/deals/" + deal.ID.String()).AssertOK().Body,
+		"api deals":       token.GetJSON("/api/v1/deals").AssertOK().Body,
+		"contacts":        client.ActingAs(&owner).Get("/contacts").AssertOK().Body,
+		"contact page":    client.ActingAs(&owner).Get("/contacts/" + contact.ID.String()).AssertOK().Body,
+		"contact export":  client.ActingAs(&owner).Get("/contacts/export").AssertOK().Body,
+		"personal data":   client.ActingAs(&owner).Get("/contacts/" + contact.ID.String() + "/personal-data").AssertOK().Body,
+		"inbox":           client.ActingAs(&owner).Get("/inbox").AssertOK().Body,
+		"activity export": client.ActingAs(&owner).Get("/activities/export").AssertOK().Body,
+		"dashboard":       client.ActingAs(&owner).Get("/").AssertOK().Body,
+		"api contacts":    token.GetJSON("/api/v1/contacts").AssertOK().Body,
+		"api contact":     token.GetJSON("/api/v1/contacts/" + contact.ID.String()).AssertOK().Body,
+		"api activities":  token.GetJSON("/api/v1/activities").AssertOK().Body,
+		"api activity":    token.GetJSON("/api/v1/activities/" + task.ID.String()).AssertOK().Body,
+	}
+	for name, body := range responses {
+		if strings.Contains(body, partner.ID.String()) || strings.Contains(body, "Savannah") {
+			t.Errorf("the %s still shows the partner", name)
+		}
+	}
 }

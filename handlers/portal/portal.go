@@ -104,6 +104,7 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 		"workspace": workspace.Name, "slug": workspace.Slug, "partner": visitor.Partner.Name,
 		"name": visitor.User.Name, "currency": workspace.Currency,
 	})
+	inertia.Share(r, "portal_brand", workspace.Brand())
 
 	ctx := events.As(tenancy.Without(r.Context()), nil, events.SourcePortal)
 
@@ -120,7 +121,7 @@ func ShowLogin(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("portal/Login", inertia.Props{"workspace": workspace.Name, "slug": workspace.Slug})
+	return inertia.Render("portal/Login", inertia.Props{"workspace": workspace.Name, "slug": workspace.Slug, "brand": workspace.Brand()})
 }
 
 type CodeRequest struct {
@@ -190,7 +191,7 @@ func ShowCode(r *web.Request) *web.Response {
 		return web.Redirect(urls.To(r, "/p/"+workspace.Slug+"/login"))
 	}
 
-	return inertia.Render("portal/Code", inertia.Props{"workspace": workspace.Name, "slug": workspace.Slug, "email": email})
+	return inertia.Render("portal/Code", inertia.Props{"workspace": workspace.Name, "slug": workspace.Slug, "email": email, "brand": workspace.Brand()})
 }
 
 type CodeAttempt struct {
@@ -269,6 +270,7 @@ type dealRow struct {
 	Status          string     `json:"status"`
 	ValueMinor      int64      `json:"value_minor"`
 	Currency        string     `json:"currency"`
+	BaseValueMinor  int64      `json:"base_value_minor"`
 	ExpectedCloseOn *date.Date `json:"expected_close_on"`
 	ClosedAt        *time.Time `json:"closed_at"`
 }
@@ -323,7 +325,7 @@ func Home(r *web.Request) *web.Response {
 }
 
 func partnerDeals(ctx context.Context, visitor Visitor) ([]dealRow, error) {
-	return db.Select[dealRow](ctx, `SELECT d.id, d.title, o.name AS organization, s.name AS stage, d.status, d.value_minor, d.currency,
+	return db.Select[dealRow](ctx, `SELECT d.id, d.title, o.name AS organization, s.name AS stage, d.status, d.value_minor, d.currency, d.base_value_minor,
             d.expected_close_on, d.closed_at
         FROM deals d JOIN pipeline_stages s ON s.workspace_id = d.workspace_id AND s.id = d.pipeline_stage_id
         LEFT JOIN organizations o ON o.workspace_id = d.workspace_id AND o.id = d.organization_id

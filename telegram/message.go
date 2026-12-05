@@ -200,3 +200,9 @@ func generalOr(thread int64) (int64, error) {
 
 	return thread, nil
 }
+
+func IsGroup(chat string) bool {
+	chat = strings.TrimSpace(chat)
+
+	return strings.HasPrefix(chat, "-") || strings.HasPrefix(chat, "@")
+}

@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
+	"app/actions"
 	"app/ai"
 	"app/models"
 	"app/tests"
@@ -220,6 +222,47 @@ func TestFilesAttachDownloadAndRemove(t *testing.T) {
 
 	client.ActingAs(&owner).From(page).Delete(link).AssertRedirectBack()
 	client.ActingAs(&owner).Get(link).AssertNotFound()
+}
+
+func TestAttachmentsFollowTheVisibilityOfTheirRecord(t *testing.T) {
+	client := tests.New(t, laraveltest.FakeDisk())
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
+	kind := objectType(t, client, owner, workspace, "Vehicle", "Vehicles")
+	vehicle := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Object, error) {
+		object := models.Object{WorkspaceID: workspace.ID, ObjectTypeID: kind.ID, Name: "KDA 001A", OwnerID: &owner.ID}
+		return object, model.Create(ctx, &object)
+	})
+	attach := func(entity string, id uuid.UUID, name string) models.Attachment {
+		t.Helper()
+		client.ActingAs(&owner).From("/").Upload(tests.Path(workspace, "/records/"+entity+"/"+id.String()+"/attachments"), nil, webtest.File{
+			Field: "file", Name: name, Content: []byte("notes"),
+		}).AssertRedirectBack()
+
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Attachment, error) {
+			return model.Query[models.Attachment]().WhereEq("workspace_id", workspace.ID).WhereEq("file_name", name).First(ctx)
+		})
+	}
+	onDeal := attach("deal", deal.ID, "deal.txt")
+	onVehicle := attach("object", vehicle.ID, "vehicle.txt")
+	setVisibility(t, client, workspace, models.VisibleToOwner)
+
+	for _, attachment := range []models.Attachment{onDeal, onVehicle} {
+		link := tests.Path(workspace, "/attachments/"+attachment.ID.String())
+		client.ActingAs(&member).Get(link).AssertNotFound()
+		client.ActingAs(&member).From("/").Delete(link).AssertNotFound()
+		client.ActingAs(&owner).Get(link).AssertOK().AssertDownload(attachment.FileName)
+	}
+
+	link := tests.Path(workspace, "/attachments/"+onVehicle.ID.String())
+	client.ActingAs(&owner).From("/").Delete(link).AssertRedirectBack()
+	client.ActingAs(&owner).Get(link).AssertNotFound()
+	history := tests.Events(t, client, workspace, vehicle.ID)
+	if last := history[len(history)-1]; last.Type != "object.attachment_removed" || last.Entity != models.EntityObject {
+		t.Errorf("the removal should be recorded on the vehicle, got %s on %s", last.Type, last.Entity)
+	}
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/attachments/"+onDeal.ID.String())).AssertOK()
 }
 
 func TestSearchFindsRecordsAcrossAreasInTheWorkspaceOnly(t *testing.T) {
@@ -750,4 +793,94 @@ func TestSearchFindsByMeaningAfterTheWordMatches(t *testing.T) {
 	if len(calls) != before+1 || len(calls[before]) != 1 || !strings.Contains(calls[before][0], "12 branches") {
 		t.Errorf("only the edited deal should be embedded again, calls = %v", calls[before:])
 	}
+}
+
+func TestEverySortableColumnSortsBothWays(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	tests.EnablePartners(t, client, workspace)
+	partner := tests.Partner(t, client, workspace, "Savannah Systems", 1_000)
+	tests.Deal(t, client, workspace, owner, "Branch laptops", 50_000, &partner.ID)
+	tests.Deal(t, client, workspace, owner, "Printers", 20_000, nil)
+	tests.Organization(t, client, workspace, "Kilimo Traders")
+	tests.Contact(t, client, workspace, "Grace", nil)
+	tests.Product(t, client, workspace, "LAP-B", 95_000)
+
+	lists := map[string][]string{
+		"/deals?view=list": {"title", "organization", "stage", "status", "owner", "close", "value", "updated", "created"},
+		"/organizations":   {"name", "city", "contact", "owner", "updated", "created"},
+		"/contacts":        {"name", "organization", "email", "phone", "owner", "updated", "created"},
+		"/partners":        {"name", "status", "rate", "manager", "open", "won", "owed", "joined", "created"},
+		"/products":        {"name", "code", "billed", "price", "created"},
+		"/commissions":     {"deal", "partner", "status", "rate", "amount", "created"},
+	}
+	for list, columns := range lists {
+		joiner := "?"
+		if strings.Contains(list, "?") {
+			joiner = "&"
+		}
+		for _, column := range columns {
+			for _, dir := range []string{"asc", "desc"} {
+				client.ActingAs(&owner).Get(tests.Path(workspace, list+joiner+"sort="+column+"&dir="+dir+"&per_page=10")).AssertOK()
+			}
+		}
+	}
+}
+
+func TestContactsAndOrganizationsAreScoredFromWhatHappened(t *testing.T) {
+	client, fake := withRouter(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	warm := tests.Contact(t, client, workspace, "Wanjiku", new("wanjiku@kilimo.co.ke"))
+	cold := tests.Contact(t, client, workspace, "Baraka", nil)
+	buyer := tests.Organization(t, client, workspace, "Kilimo Traders")
+	client.Freeze()
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		if _, err := db.Exec(ctx, "UPDATE contacts SET organization_id = ? WHERE workspace_id = ? AND id = ?", buyer.ID, workspace.ID, warm.ID); err != nil {
+			return 0, err
+		}
+		now := client.Now()
+		for index := range 3 {
+			message := models.Message{WorkspaceID: workspace.ID, Channel: models.ChannelEmail, Direction: "inbound", Provider: "test",
+				ExternalID: new(fmt.Sprintf("score-%d", index)), SentAt: now.Add(-time.Duration(index+1) * 24 * time.Hour), ContactID: &warm.ID, Status: "received"}
+			if err := model.Create(ctx, &message); err != nil {
+				return 0, err
+			}
+		}
+		meeting := models.Activity{WorkspaceID: workspace.ID, Kind: models.ActivityMeeting, Subject: "Demo", CreatorID: owner.ID, ContactID: &warm.ID, CompletedAt: &now}
+		return 0, model.Create(ctx, &meeting)
+	})
+	deal := tests.Deal(t, client, workspace, owner, "Printers", 50_000, nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
+		return db.Exec(ctx, "UPDATE deals SET contact_id = ?, organization_id = ? WHERE workspace_id = ? AND id = ?", warm.ID, buyer.ID, workspace.ID, deal.ID)
+	})
+
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/contacts/"+warm.ID.String())).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("extras.score.score", float64(65)).Equals("extras.score.reasons", "3 replies this month, 1 call or meeting lately, in touch this week, an open deal")
+	})
+	if err := actions.ScoreRecords(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/contacts?sort=score&dir=desc")).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("contacts.data.0.id", warm.ID.String()).Equals("contacts.data.0.score", float64(65)).Equals("contacts.data.1.score", float64(0))
+	})
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/contacts?hot=1")).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("contacts.data", 1)
+	})
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/organizations?sort=score&dir=desc")).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("organizations.data.0.id", buyer.ID.String()).Equals("organizations.data.0.score", float64(55))
+	})
+	history := tests.Events(t, client, workspace, cold.ID)
+	if len(history) != 1 {
+		t.Errorf("scoring must not write to a record's history: %+v", history)
+	}
+
+	page := tests.Path(workspace, "/contacts/"+warm.ID.String())
+	client.ActingAs(&owner).From(page).Post(tests.Path(workspace, "/records/contact/"+warm.ID.String()+"/ai/fit"), nil).AssertInvalid("ai")
+	client.ActingAs(&owner).From(tests.Path(workspace, "/settings/forms")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"ideal_customer": "Traders who buy printers"}).AssertRedirectBack()
+	fake.replies = []any{fake.text(map[string]any{"fit": "strong", "why": "A trader with an open printer deal."})}
+	client.ActingAs(&owner).From(page).Post(tests.Path(workspace, "/records/contact/"+warm.ID.String()+"/ai/fit"), nil).AssertRedirect(page)
+	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("extras.fit.kind", "qualification")
+	})
 }

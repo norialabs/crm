@@ -1,30 +1,46 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Copy, Plus, Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Copy, ExternalLink, Mail, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
+import { useState } from 'react';
 import { ContactForm } from '@/components/forms';
-import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
+import { BulkBar, HotToggle, ListTools, ScoreBadge, SelectBox, TagChips, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
+    ActionsTd,
+    ActionsTh,
     Button,
     ButtonLink,
+    ClearFilters,
+    ColumnsMenu,
     Combobox,
     Dialog,
     Empty,
-    Input,
+    InlineSelect,
     PageHeader,
     Pagination,
+    RowActions,
+    SearchInput,
+    SortTh,
     Table,
     Td,
     Th,
+    useColumns,
+    useListQuery,
 } from '@/components/ui';
 import { useOpenOnNew, useTenant } from '@/layouts';
-import { fullName } from '@/lib/format';
+import { count, date, fullName } from '@/lib/format';
 import type { Contact, ListExtras, Lookups, Paginated } from '@/types';
 
 interface Props {
     contacts: Paginated<Contact>;
     lookups: Lookups;
-    filters: { q: string | null; owner: string | null; tag: string | null; field: string | null; value: string | null };
+    filters: {
+        q: string | null;
+        owner: string | null;
+        tag: string | null;
+        field: string | null;
+        value: string | null;
+        hot: boolean;
+    };
     extras: ListExtras;
 }
 
@@ -32,30 +48,35 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
     const tenant = useTenant();
     const selection = useSelection(contacts.data.map((contact) => contact.id));
     const [creating, setCreating] = useState(false);
+    const [editing, setEditing] = useState<Contact | null>(null);
     useOpenOnNew(() => setCreating(true));
-    const [q, setQ] = useState(filters.q ?? '');
-
-    const navigate = (changes: Partial<Props['filters']>) => {
-        const next = { ...filters, ...changes };
-        const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get('/contacts', query, { preserveState: true, replace: true });
-    };
-
-    useEffect(() => {
-        if (q === (filters.q ?? '')) return;
-        const timer = setTimeout(() => navigate({ q: q || null }), 300);
-        return () => clearTimeout(timer);
-    });
+    const { visit } = useListQuery();
+    const picker = useColumns('contacts', [
+        { key: 'organization', label: 'Works at' },
+        { key: 'email', label: 'Email' },
+        { key: 'phone', label: 'Phone' },
+        { key: 'owner', label: 'Owner' },
+        { key: 'score', label: 'Score' },
+        { key: 'created', label: 'Added' },
+    ]);
+    const shows = picker.shows;
+    const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
 
     return (
         <>
             <Head title="Contacts" />
             <PageHeader
+                collapsible
                 eyebrow="Accounts"
                 title="Contacts"
                 actions={
                     <>
-                        <ButtonLink tone="ghost" icon={<Copy />} href={'/duplicates?entity=contact'}>
+                        <ButtonLink
+                            tone="ghost"
+                            icon={<Copy />}
+                            href={'/duplicates?entity=contact'}
+                            className="max-sm:hidden"
+                        >
                             Duplicates
                         </ButtonLink>
                         <ImportButton kind="contacts" />
@@ -67,15 +88,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                 }
             >
                 <div className="flex flex-wrap gap-2">
-                    <div className="relative w-64">
-                        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            className="pl-9"
-                            placeholder="Name, email or phone"
-                            value={q}
-                            onChange={(event) => setQ(event.target.value)}
-                        />
-                    </div>
+                    <SearchInput placeholder="Search contacts" />
                     <div className="w-52">
                         <Combobox
                             choices={lookups.members}
@@ -85,10 +98,18 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                         />
                     </div>
                     <ListTools entity="contact" extras={extras} filters={filters} onChange={navigate} />
+                    <HotToggle hot={!!filters.hot} onChange={(hot) => navigate({ hot: hot ?? undefined })} />
+                    <ClearFilters keys={['q', 'owner', 'tag', 'field', 'value', 'hot']} />
                 </div>
             </PageHeader>
             <div className="p-4 sm:p-6">
                 <div className="rounded-lg border bg-card">
+                    <div className="flex items-center justify-between gap-2 border-b px-4 py-1.5">
+                        <span className="figure text-xs text-muted-foreground">
+                            {count(contacts.total)} {contacts.total === 1 ? 'contact' : 'contacts'}
+                        </span>
+                        <ColumnsMenu picker={picker} />
+                    </div>
                     {contacts.data.length === 0 ? (
                         <Empty
                             title={
@@ -100,7 +121,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                             The people you talk to, and the organizations they work at.
                         </Empty>
                     ) : (
-                        <Table>
+                        <Table scroll>
                             <thead>
                                 <tr>
                                     <Th>
@@ -110,11 +131,22 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                             onChange={selection.toggleAll}
                                         />
                                     </Th>
-                                    <Th>Name</Th>
-                                    <Th>Works at</Th>
-                                    <Th>Email</Th>
-                                    <Th>Phone</Th>
-                                    <Th>Owner</Th>
+                                    <SortTh column="name">Name</SortTh>
+                                    {shows('organization') && <SortTh column="organization">Works at</SortTh>}
+                                    {shows('email') && <SortTh column="email">Email</SortTh>}
+                                    {shows('phone') && <SortTh column="phone">Phone</SortTh>}
+                                    {shows('owner') && <SortTh column="owner">Owner</SortTh>}
+                                    {shows('score') && (
+                                        <SortTh column="score" align="right" first="desc">
+                                            Score
+                                        </SortTh>
+                                    )}
+                                    {shows('created') && (
+                                        <SortTh column="created" align="right" first="desc">
+                                            Added
+                                        </SortTh>
+                                    )}
+                                    <ActionsTh />
                                 </tr>
                             </thead>
                             <tbody>
@@ -127,7 +159,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                                 onChange={() => selection.toggle(contact.id)}
                                             />
                                         </Td>
-                                        <Td>
+                                        <Td className="min-w-56">
                                             <Link
                                                 href={`/contacts/${contact.id}`}
                                                 className="font-medium hover:text-primary"
@@ -141,14 +173,103 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                             )}
                                             <TagChips tags={extras.row_tags[contact.id]} />
                                         </Td>
-                                        <Td className="text-muted-foreground">
-                                            {contact.organization?.name ??
-                                                (tenant.partners ? contact.partner?.name : null) ??
-                                                '-'}
-                                        </Td>
-                                        <Td className="figure text-xs">{contact.email ?? '-'}</Td>
-                                        <Td className="figure text-xs">{contact.phone ?? '-'}</Td>
-                                        <Td>{contact.owner?.name ?? '-'}</Td>
+                                        {shows('organization') && (
+                                            <Td className="text-muted-foreground">
+                                                {contact.organization?.name ??
+                                                    (tenant.partners ? contact.partner?.name : null) ??
+                                                    '-'}
+                                            </Td>
+                                        )}
+                                        {shows('email') && (
+                                            <Td className="figure text-xs" empty={!contact.email}>
+                                                {contact.email ?? '-'}
+                                            </Td>
+                                        )}
+                                        {shows('phone') && (
+                                            <Td className="figure text-xs" empty={!contact.phone}>
+                                                {contact.phone ?? '-'}
+                                            </Td>
+                                        )}
+                                        {shows('owner') && (
+                                            <Td>
+                                                <InlineSelect
+                                                    label={`Owner of ${fullName(contact)}`}
+                                                    value={contact.owner_id}
+                                                    choices={lookups.members}
+                                                    onChange={(owner_id) =>
+                                                        router.post(
+                                                            '/bulk',
+                                                            {
+                                                                entity: 'contact',
+                                                                action: 'owner',
+                                                                ids: [contact.id],
+                                                                owner_id,
+                                                            },
+                                                            { preserveScroll: true },
+                                                        )
+                                                    }
+                                                >
+                                                    {contact.owner?.name ?? '-'}
+                                                </InlineSelect>
+                                            </Td>
+                                        )}
+                                        {shows('score') && (
+                                            <Td align="right">
+                                                <ScoreBadge score={contact.score} reasons={contact.score_reasons} />
+                                            </Td>
+                                        )}
+                                        {shows('created') && (
+                                            <Td
+                                                align="right"
+                                                className="figure text-xs whitespace-nowrap text-muted-foreground"
+                                            >
+                                                {date(contact.created_at, tenant.timezone)}
+                                            </Td>
+                                        )}
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${fullName(contact)}`}
+                                                actions={[
+                                                    {
+                                                        label: 'Open',
+                                                        icon: ExternalLink,
+                                                        href: `/contacts/${contact.id}`,
+                                                    },
+                                                    {
+                                                        label: 'Edit',
+                                                        icon: Pencil,
+                                                        onSelect: () => setEditing(contact),
+                                                    },
+                                                    contact.email && {
+                                                        label: 'Email',
+                                                        icon: Mail,
+                                                        href: `mailto:${contact.email}`,
+                                                        external: true,
+                                                    },
+                                                    contact.phone && {
+                                                        label: 'Call',
+                                                        icon: Phone,
+                                                        href: `tel:${contact.phone}`,
+                                                        external: true,
+                                                    },
+                                                    {
+                                                        label: 'Delete',
+                                                        icon: Trash2,
+                                                        destructive: true,
+                                                        onSelect: () =>
+                                                            router.delete(`/contacts/${contact.id}`, {
+                                                                preserveScroll: true,
+                                                            }),
+                                                        confirm: {
+                                                            title: `Delete ${fullName(contact)}?`,
+                                                            description:
+                                                                'They move to Settings, Deleted, where you can restore them.',
+                                                            confirmLabel: 'Delete',
+                                                        },
+                                                    },
+                                                ]}
+                                            />
+                                        </ActionsTd>
                                     </tr>
                                 ))}
                             </tbody>
@@ -164,6 +285,9 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                     tags={extras.tags}
                 />
             </div>
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit contact" side>
+                {editing && <ContactForm lookups={lookups} contact={editing} onDone={() => setEditing(null)} />}
+            </Dialog>
             <Dialog open={creating} onClose={() => setCreating(false)} title="New contact" side>
                 {creating && <ContactForm lookups={lookups} onDone={() => setCreating(false)} />}
             </Dialog>

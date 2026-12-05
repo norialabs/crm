@@ -1,6 +1,6 @@
 import { Head, router } from '@inertiajs/react';
-import { ShieldCheck, ShieldOff } from 'lucide-react';
-import { Badge, ConfirmButton, Empty, Panel, Table, Td, Th } from '@/components/ui';
+import { Mail, Phone, ShieldCheck, ShieldOff } from 'lucide-react';
+import { ActionsTd, ActionsTh, Badge, Empty, Panel, RowActions, Table, Td, Th } from '@/components/ui';
 import { date } from '@/lib/format';
 import { useShared } from '@/layouts';
 import type { PlatformRole } from '@/types';
@@ -43,7 +43,7 @@ export default function PlatformPeople({ people, totals }: Props) {
                                 <Th>Workspaces</Th>
                                 <Th>Platform</Th>
                                 <Th>Joined</Th>
-                                <Th />
+                                <ActionsTh />
                             </tr>
                         </thead>
                         <tbody>
@@ -78,26 +78,51 @@ export default function PlatformPeople({ people, totals }: Props) {
                                         )}
                                     </Td>
                                     <Td className="figure text-xs text-muted-foreground">{date(person.created_at)}</Td>
-                                    <Td align="right" className="whitespace-nowrap">
-                                        {person.platform_role ? (
-                                            <ConfirmButton
-                                                icon={<ShieldOff />}
-                                                confirmLabel="Remove?"
-                                                onConfirm={() => setRole(person, null)}
-                                            >
-                                                Remove owner
-                                            </ConfirmButton>
-                                        ) : (
-                                            <ConfirmButton
-                                                icon={<ShieldCheck />}
-                                                confirmLabel="Full access?"
-                                                disabled={!person.verified}
-                                                onConfirm={() => setRole(person, 'owner')}
-                                            >
-                                                Make owner
-                                            </ConfirmButton>
-                                        )}
-                                    </Td>
+                                    <ActionsTd>
+                                        <RowActions
+                                            label={`Actions for ${person.name}`}
+                                            actions={[
+                                                {
+                                                    label: 'Email',
+                                                    icon: Mail,
+                                                    href: `mailto:${person.email}`,
+                                                    external: true,
+                                                },
+                                                person.phone && {
+                                                    label: 'Call',
+                                                    icon: Phone,
+                                                    href: `tel:${person.phone}`,
+                                                    external: true,
+                                                },
+                                                person.platform_role
+                                                    ? {
+                                                          label: 'Remove platform owner',
+                                                          icon: ShieldOff,
+                                                          destructive: true,
+                                                          onSelect: () => setRole(person, null),
+                                                          confirm: {
+                                                              title: `Remove ${person.name} as platform owner?`,
+                                                              description: 'They lose access to the platform console.',
+                                                              confirmLabel: 'Remove',
+                                                          },
+                                                      }
+                                                    : {
+                                                          label: 'Make platform owner',
+                                                          icon: ShieldCheck,
+                                                          disabledReason: person.verified
+                                                              ? null
+                                                              : 'Their email is not verified yet',
+                                                          onSelect: () => setRole(person, 'owner'),
+                                                          confirm: {
+                                                              title: `Make ${person.name} a platform owner?`,
+                                                              description:
+                                                                  'They get full access to every workspace and person on the platform.',
+                                                              confirmLabel: 'Make owner',
+                                                          },
+                                                      },
+                                            ]}
+                                        />
+                                    </ActionsTd>
                                 </tr>
                             ))}
                         </tbody>

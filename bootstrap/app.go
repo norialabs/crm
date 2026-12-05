@@ -18,6 +18,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/agents"
 	"app/ai"
 	"app/automations"
 	"app/commands"
@@ -40,6 +41,7 @@ import (
 func Options() laravel.Options {
 	var proxies []string
 	automations.Assist = assistant.Assist
+	automations.WriteStep = agents.WriteStep
 	automations.Consented = outreachAllowed
 	tenancy.Unread = notifications.Unread
 
@@ -81,7 +83,7 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      slices.Concat(jobs.All, automations.Jobs, ai.Jobs),
+		Jobs:      slices.Concat(jobs.All, automations.Jobs, ai.Jobs, agents.Jobs),
 
 		Services: laravel.BuildServices(services.New),
 	}

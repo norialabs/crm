@@ -234,6 +234,7 @@ type MessageEmail struct {
 	Workspace string
 	ReplyName string
 	ReplyTo   string
+	Pixel     string
 }
 
 func (m MessageEmail) Build() mail.Message {

@@ -2,34 +2,47 @@ import { Link, router, usePage } from '@inertiajs/react';
 import {
     BadgePercent,
     Bell,
+    Boxes,
     Building2,
     CalendarClock,
+    ChartColumn,
+    ArrowLeftRight,
+    Check,
+    CheckCheck,
     ChevronsUpDown,
     Handshake,
+    House,
     Inbox,
     KanbanSquare,
+    Keyboard,
     LayoutDashboard,
+    Lightbulb,
     ListChecks,
     LogOut,
-    NotebookPen,
     Menu,
+    NotebookPen,
+    Monitor,
     Moon,
     Package,
     Plus,
+    Search,
     Settings,
     ShieldCheck,
+    Sparkles,
     Sun,
     Target,
     Trophy,
+    UserRound,
     Users,
     Zap,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { BrandMark, Logo } from '@/components/brand';
-import { ScheduleNext } from '@/components/activity';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { BrandMark, Logo, PoweredBy, WorkspaceMark, brandStyle, type WorkspaceBrand } from '@/components/brand';
+import { EditActivity, ScheduleNext } from '@/components/activity';
 import { AskButton, AskDrawer } from '@/components/assistant';
 import { CommandPalette, SearchButton } from '@/components/records';
-import { Avatar, Readout, ReadoutGrid, cx } from '@/components/ui';
+import { Avatar, CloseButton, Dialog, MenuHeader, Readout, ReadoutGrid, cx, modifierKey } from '@/components/ui';
+import { ago } from '@/lib/format';
 import type { SharedProps } from '@/types';
 
 const navigation = [
@@ -39,6 +52,7 @@ const navigation = [
             { label: 'Dashboard', path: '', icon: LayoutDashboard },
             { label: 'Inbox', path: '/inbox', icon: Inbox },
             { label: 'Notifications', path: '/notifications', icon: Bell },
+            { label: 'Suggestions', path: '/suggestions', icon: Lightbulb },
             { label: 'Tasks', path: '/activities', icon: ListChecks },
         ],
     },
@@ -47,6 +61,7 @@ const navigation = [
         items: [
             { label: 'Deals', path: '/deals', icon: KanbanSquare },
             { label: 'Forecast', path: '/forecast', icon: Target },
+            { label: 'Reports', path: '/reports', icon: ChartColumn },
             { label: 'Products', path: '/products', icon: Package },
         ],
     },
@@ -73,6 +88,20 @@ const navigation = [
         ],
     },
 ];
+
+function useNavigation() {
+    const { object_types } = useShared();
+    const kinds = object_types ?? [];
+    if (kinds.length === 0) return navigation;
+    const records = {
+        group: 'Records',
+        partners: false,
+        items: kinds.map((kind) => ({ label: kind.plural, path: `/objects?type=${kind.key}`, icon: Boxes })),
+    };
+    const at = navigation.findIndex((section) => section.group === 'Customers') + 1;
+
+    return [...navigation.slice(0, at), records, ...navigation.slice(at)];
+}
 
 export function useShared(): SharedProps {
     return usePage().props as unknown as SharedProps;
@@ -142,7 +171,8 @@ function QuickAdd() {
                 <kbd className="figure rounded-sm bg-white/15 px-1.5 text-[10px] leading-4">N</kbd>
             </button>
             {open && (
-                <div className="absolute inset-x-0 top-full z-40 mt-1 animate-settle rounded-md border bg-card py-1 shadow-lg shadow-black/5">
+                <div className="absolute inset-x-0 top-full z-40 mt-1 animate-settle rounded-md border bg-card pb-1 shadow-lg shadow-black/5">
+                    <MenuHeader title="Add" onClose={() => setOpen(false)} />
                     {quickAdds.map(({ key, label, href, icon: Icon }) => (
                         <Link
                             key={key}
@@ -172,17 +202,16 @@ export function useTenant() {
 }
 
 export function AppLayout({ children }: { children: ReactNode }) {
-    const { tenant, seats, auth, unread } = useShared();
+    const { tenant, seats, unread, suggestions } = useShared();
+    const counts: Record<string, number> = { '/notifications': unread ?? 0, '/suggestions': suggestions ?? 0 };
     const { url } = usePage();
-    const [drawer, setDrawer] = useState(false);
-
-    useEffect(() => router.on('navigate', () => setDrawer(false)), []);
-
     if (!tenant) return <>{children}</>;
 
     const current = url.split('?')[0] ?? '';
 
+    const sections = useNavigation();
     const isActive = (path: string) => {
+        if (path.includes('?')) return url === path || url.startsWith(`${path}&`);
         if (path === '') return current === '/' || current === '';
         if (path === '/settings') return current.startsWith('/settings');
         return current === path || current.startsWith(`${path}/`);
@@ -200,7 +229,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <AskButton />
             </div>
             <nav className="flex-1 space-y-4 overflow-y-auto px-2 py-3">
-                {navigation
+                {sections
                     .filter((section) => !section.partners || tenant.partners)
                     .map((section) => (
                         <div key={section.group ?? 'main'} className="space-y-0.5">
@@ -219,9 +248,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
                                 >
                                     <Icon className="size-4" strokeWidth={1.75} />
                                     {label}
-                                    {path === '/notifications' && (unread ?? 0) > 0 && (
+                                    {(counts[path] ?? 0) > 0 && (
                                         <span className="figure ml-auto rounded-sm bg-primary px-1.5 text-[11px] leading-5 font-medium text-primary-foreground">
-                                            {unread}
+                                            {counts[path]}
                                         </span>
                                     )}
                                 </Link>
@@ -229,71 +258,69 @@ export function AppLayout({ children }: { children: ReactNode }) {
                         </div>
                     ))}
             </nav>
-            <div className="flex items-center gap-2 border-t px-3 py-3">
-                <Link
-                    href="/account"
-                    title="Your account"
-                    className="-m-1 flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 hover:bg-accent"
-                >
-                    {auth.user && <Avatar name={auth.user.name} />}
-                    <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium">{auth.user?.name}</p>
-                        <p className="truncate text-xs text-muted-foreground capitalize">{tenant.role}</p>
-                    </div>
-                </Link>
-                {auth.user?.platform_role && (
-                    <Link
-                        href="/platform"
-                        title="Platform"
-                        className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    >
-                        <ShieldCheck className="size-4" />
-                    </Link>
-                )}
-                <a
-                    href="/capture.html"
-                    title="Quick capture, works offline"
-                    className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                >
-                    <NotebookPen className="size-4" />
-                </a>
-                <ThemeToggle />
-                <Link
-                    href="/logout"
-                    method="post"
-                    as="button"
-                    title="Sign out"
-                    className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                >
-                    <LogOut className="size-4" />
-                </Link>
+            <div className="border-t p-2">
+                <AccountMenu placement="up" />
             </div>
         </aside>
     );
 
     return (
-        <div className="flex min-h-dvh">
+        <div className="flex min-h-dvh [--bottom-inset:calc(3.5rem+env(safe-area-inset-bottom))] lg:[--bottom-inset:0px]">
             <div className="sticky top-0 hidden h-dvh lg:block">{sidebar}</div>
-            {drawer && (
-                <div className="fixed inset-0 z-50 flex lg:hidden">
-                    <div className="animate-slide-in">{sidebar}</div>
-                    <button aria-label="Close menu" className="flex-1 bg-black/30" onClick={() => setDrawer(false)} />
-                </div>
-            )}
             <div className="flex min-w-0 flex-1 flex-col">
-                <div className="flex h-12 items-center gap-3 border-b bg-card px-4 lg:hidden">
-                    <button aria-label="Open menu" onClick={() => setDrawer(true)}>
-                        <Menu className="size-5" />
+                <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b bg-card/90 px-4 backdrop-blur sm:px-6">
+                    <BrandMark className="size-6 lg:hidden" />
+                    <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new Event('noria:workspaces'))}
+                        className="flex min-w-0 items-center gap-1 rounded-md py-1 text-left text-sm font-semibold lg:hidden"
+                    >
+                        <span className="truncate">{tenant.name}</span>
+                        <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
                     </button>
-                    <BrandMark className="size-6" />
-                    <span className="truncate text-sm font-semibold">{tenant.name}</span>
-                </div>
-                <main className="flex-1">{children}</main>
+                    <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new Event('open-search'))}
+                        className="hidden h-9 w-full max-w-sm items-center gap-2 rounded-md border bg-background px-3 text-sm text-muted-foreground transition-colors hover:border-ring/40 hover:text-foreground lg:flex"
+                    >
+                        <Search className="size-4" />
+                        <span className="flex-1 text-left">Search or jump to</span>
+                        <kbd className="figure rounded border px-1 text-[10px]">{modifierKey} K</kbd>
+                    </button>
+                    <div className="ml-auto flex items-center gap-1">
+                        <button
+                            type="button"
+                            title="Search"
+                            aria-label="Search"
+                            onClick={() => window.dispatchEvent(new Event('open-search'))}
+                            className="rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground lg:hidden"
+                        >
+                            <Search className="size-[18px]" />
+                        </button>
+                        <button
+                            type="button"
+                            title="Ask the assistant"
+                            aria-label="Ask the assistant"
+                            onClick={() => window.dispatchEvent(new Event('open-ask'))}
+                            className="rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                            <Sparkles className="size-[18px]" />
+                        </button>
+                        <NotificationsBell unread={unread ?? 0} />
+                        <div className="ml-1">
+                            <AccountMenu placement="down" compact />
+                        </div>
+                    </div>
+                </header>
+                <main className="flex-1 pb-[var(--bottom-inset)]">{children}</main>
+                <MobileNav current={current} partners={tenant.partners} unread={unread ?? 0} counts={counts} />
             </div>
             <Toasts />
             <CommandPalette />
+            <ShortcutsDialog />
             <AskDrawer />
             <ScheduleNext />
+            <EditActivity />
         </div>
     );
 }
@@ -322,7 +349,8 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
                 <ChevronsUpDown className="size-4 text-muted-foreground" />
             </button>
             {open && (
-                <div className="absolute inset-x-2 top-full z-40 mt-1 animate-settle rounded-md border bg-card py-1 shadow-lg shadow-black/5">
+                <div className="absolute inset-x-2 top-full z-40 mt-1 animate-settle rounded-md border bg-card pb-1 shadow-lg shadow-black/5">
+                    <MenuHeader title="Switch workspace" onClose={() => setOpen(false)} />
                     {seats.map((seat) => (
                         <Link
                             key={seat.slug}
@@ -350,10 +378,713 @@ function WorkspaceSwitcher({ current, slug, seats }: { current: string; slug: st
     );
 }
 
+const quickCreates = [
+    { label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
+    { label: 'Person', href: '/contacts?new=1', icon: Users },
+    { label: 'Organization', href: '/organizations?new=1', icon: Building2 },
+    { label: 'Task', href: '/activities?view=table', icon: ListChecks },
+];
+
+function BottomSheet({
+    open,
+    onClose,
+    title,
+    children,
+}: {
+    open: boolean;
+    onClose: () => void;
+    title: string;
+    children: ReactNode;
+}) {
+    useEffect(() => {
+        if (!open) return;
+        const onKey = (event: globalThis.KeyboardEvent) => event.key === 'Escape' && onClose();
+        document.addEventListener('keydown', onKey);
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.removeEventListener('keydown', onKey);
+            document.body.style.overflow = '';
+        };
+    }, [open, onClose]);
+
+    if (!open) return null;
+
+    return (
+        <div className="fixed inset-0 z-[60] lg:hidden" role="dialog" aria-modal="true" aria-label={title}>
+            <button
+                type="button"
+                aria-label="Close"
+                className="absolute inset-0 animate-fade-in bg-black/40"
+                onClick={onClose}
+            />
+            <div className="absolute inset-x-0 bottom-0 max-h-[85dvh] animate-sheet-up overflow-y-auto rounded-t-2xl border-t bg-card pb-[calc(env(safe-area-inset-bottom)+1rem)] shadow-2xl">
+                <div className="sticky top-0 bg-card pt-2.5 pb-1">
+                    <span className="mx-auto block h-1 w-10 rounded-full bg-border" />
+                    <div className="flex items-center justify-between gap-2 pt-2 pr-3 pl-5">
+                        <p className="text-sm font-semibold">{title}</p>
+                        <CloseButton onClose={onClose} className="size-9" />
+                    </div>
+                </div>
+                {children}
+            </div>
+        </div>
+    );
+}
+
+function SheetTile({
+    href,
+    label,
+    icon: Icon,
+    badge,
+}: {
+    href: string;
+    label: string;
+    icon: typeof Bell;
+    badge?: number;
+}) {
+    return (
+        <Link
+            href={href}
+            className="relative flex flex-col items-center gap-1.5 rounded-xl px-1 py-3 text-center text-xs font-medium text-foreground/90 active:bg-accent"
+        >
+            <span className="flex size-11 items-center justify-center rounded-xl bg-secondary text-foreground">
+                <Icon className="size-5" strokeWidth={1.9} />
+            </span>
+            <span className="max-w-full truncate">{label}</span>
+            {!!badge && (
+                <span className="figure absolute top-2 right-[calc(50%-1.6rem)] min-w-4 rounded-full bg-primary px-1 text-[10px] leading-4 font-semibold text-primary-foreground ring-2 ring-card">
+                    {badge > 99 ? '99+' : badge}
+                </span>
+            )}
+        </Link>
+    );
+}
+
+function WorkspaceList({ seats, slug, onPick }: { seats: SharedProps['seats']; slug: string; onPick?: () => void }) {
+    return (
+        <ul className="space-y-1">
+            {seats.map((seat) => {
+                const current = seat.slug === slug;
+                return (
+                    <li key={seat.slug}>
+                        <Link
+                            href={current ? '#' : `/workspaces/${seat.id}/switch`}
+                            method={current ? undefined : 'post'}
+                            as="button"
+                            disabled={current}
+                            onClick={onPick}
+                            className={cx(
+                                'flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left',
+                                current ? 'bg-secondary' : 'active:bg-accent',
+                            )}
+                        >
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary font-display text-sm font-bold text-primary-foreground">
+                                {seat.name[0]?.toUpperCase()}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                                <span className="block truncate text-sm font-medium">{seat.name}</span>
+                                <span className="block text-xs text-muted-foreground capitalize">{seat.role}</span>
+                            </span>
+                            {current && <Check className="size-4 text-primary" />}
+                        </Link>
+                    </li>
+                );
+            })}
+            <li>
+                <Link
+                    href="/workspaces?all=1"
+                    className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-sm text-muted-foreground active:bg-accent"
+                >
+                    <span className="flex size-8 items-center justify-center rounded-md border border-dashed">
+                        <Plus className="size-4" />
+                    </span>
+                    New workspace
+                </Link>
+            </li>
+        </ul>
+    );
+}
+
+function MobileNav({
+    current,
+    partners,
+    unread,
+    counts,
+}: {
+    current: string;
+    partners: boolean;
+    unread: number;
+    counts: Record<string, number>;
+}) {
+    const { auth, tenant, seats } = useShared();
+    const sections = useNavigation();
+    const [open, setOpen] = useState<'menu' | 'add' | 'workspaces' | null>(null);
+    const close = useCallback(() => setOpen(null), []);
+
+    useEffect(() => router.on('navigate', () => setOpen(null)), []);
+
+    useEffect(() => {
+        const show = () => setOpen('workspaces');
+        window.addEventListener('noria:workspaces', show);
+        return () => window.removeEventListener('noria:workspaces', show);
+    }, []);
+
+    useEffect(() => {
+        if (open !== 'menu') return;
+        const onKey = (event: globalThis.KeyboardEvent) => event.key === 'Escape' && close();
+        document.addEventListener('keydown', onKey);
+        document.body.style.overflow = 'hidden';
+        return () => {
+            document.removeEventListener('keydown', onKey);
+            document.body.style.overflow = '';
+        };
+    }, [open, close]);
+
+    if (!tenant) return null;
+
+    const on = (path: string) =>
+        path === '' ? current === '/' || current === '' : current === path || current.startsWith(`${path}/`);
+    const tabs = [
+        { label: 'Home', href: '/', icon: House, active: on('') },
+        { label: 'Deals', href: '/deals', icon: KanbanSquare, active: on('/deals') },
+        null,
+        { label: 'Tasks', href: '/activities', icon: ListChecks, active: on('/activities') },
+    ];
+    const menuActive = !tabs.some((tab) => tab?.active) || open === 'menu';
+    const tab =
+        'flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[11px] leading-[14px] font-medium transition-colors active:opacity-70';
+    const pill = 'flex h-7 w-14 items-center justify-center rounded-full transition-colors duration-200';
+
+    return (
+        <>
+            <nav
+                aria-label="Main"
+                className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
+            >
+                <div className="mx-auto grid h-14 max-w-md grid-cols-5">
+                    {tabs.map((entry, index) =>
+                        entry ? (
+                            <Link
+                                key={entry.href}
+                                href={entry.href}
+                                aria-current={entry.active ? 'page' : undefined}
+                                className={cx(tab, entry.active ? 'text-primary' : 'text-muted-foreground')}
+                            >
+                                <span className={cx(pill, entry.active && 'bg-primary/12')}>
+                                    <entry.icon className="size-[22px]" strokeWidth={entry.active ? 2.3 : 1.9} />
+                                </span>
+                                <span className="max-w-full truncate">{entry.label}</span>
+                            </Link>
+                        ) : (
+                            <button
+                                key={`add-${index}`}
+                                type="button"
+                                aria-label="Add"
+                                onClick={() => setOpen('add')}
+                                className="flex items-center justify-center active:opacity-80"
+                            >
+                                <span className="flex size-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30">
+                                    <Plus className="size-6" strokeWidth={2.3} />
+                                </span>
+                            </button>
+                        ),
+                    )}
+                    <button
+                        type="button"
+                        onClick={() => setOpen('menu')}
+                        aria-expanded={open === 'menu'}
+                        className={cx(tab, menuActive ? 'text-primary' : 'text-muted-foreground')}
+                    >
+                        <span className={cx(pill, 'relative', menuActive && 'bg-primary/12')}>
+                            <Menu className="size-[22px]" strokeWidth={menuActive ? 2.3 : 1.9} />
+                            {unread > 0 && (
+                                <span className="absolute top-0.5 right-3 size-2 rounded-full bg-primary ring-2 ring-card" />
+                            )}
+                        </span>
+                        <span>Menu</span>
+                    </button>
+                </div>
+            </nav>
+            {open === 'menu' && (
+                <div className="fixed inset-0 z-[60] lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+                    <button
+                        type="button"
+                        aria-label="Close menu"
+                        className="absolute inset-0 animate-fade-in bg-black/40"
+                        onClick={close}
+                    />
+                    <aside className="absolute inset-y-0 left-0 flex w-[min(22rem,88vw)] animate-slide-in flex-col bg-card shadow-2xl">
+                        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b pr-2 pl-4 pt-[env(safe-area-inset-top)]">
+                            <Logo className="h-7" />
+                            <CloseButton onClose={close} label="Close menu" className="size-10" />
+                        </div>
+                        <div className="flex-1 overflow-y-auto px-3 py-3">
+                            <p className="eyebrow px-2 pb-1.5">Workspace</p>
+                            <WorkspaceList seats={seats} slug={tenant.slug} />
+                            {sections
+                                .filter((group) => !group.partners || partners)
+                                .map((group) => (
+                                    <div key={group.group ?? 'main'} className="mt-4">
+                                        {group.group && <p className="eyebrow px-2 pb-1.5">{group.group}</p>}
+                                        {group.items.map(({ label, path, icon: Icon }) => (
+                                            <Link
+                                                key={path}
+                                                href={path || '/'}
+                                                aria-current={on(path) ? 'page' : undefined}
+                                                className={cx(
+                                                    'flex h-11 items-center gap-3 rounded-lg px-2 text-[15px]',
+                                                    on(path)
+                                                        ? 'bg-secondary font-medium text-foreground'
+                                                        : 'text-foreground/85 active:bg-accent',
+                                                )}
+                                            >
+                                                <Icon className="size-5 text-muted-foreground" strokeWidth={1.75} />
+                                                <span className="flex-1">{label}</span>
+                                                {(counts[path] ?? 0) > 0 && (
+                                                    <span className="figure rounded-full bg-primary px-1.5 text-[11px] leading-5 font-semibold text-primary-foreground">
+                                                        {counts[path]}
+                                                    </span>
+                                                )}
+                                            </Link>
+                                        ))}
+                                    </div>
+                                ))}
+                        </div>
+                        {auth.user && (
+                            <div className="flex shrink-0 items-center gap-3 border-t px-4 py-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]">
+                                <Link href="/account" className="flex min-w-0 flex-1 items-center gap-3">
+                                    <Avatar user={auth.user} size="lg" />
+                                    <span className="min-w-0">
+                                        <span className="block truncate text-sm font-semibold">{auth.user.name}</span>
+                                        <span className="figure block truncate text-xs text-muted-foreground">
+                                            {auth.user.email}
+                                        </span>
+                                    </span>
+                                </Link>
+                                <Link
+                                    href="/logout"
+                                    method="post"
+                                    as="button"
+                                    title="Sign out"
+                                    className="rounded-md p-2.5 text-muted-foreground active:bg-accent"
+                                >
+                                    <LogOut className="size-5" />
+                                    <span className="sr-only">Sign out</span>
+                                </Link>
+                            </div>
+                        )}
+                    </aside>
+                </div>
+            )}
+            <BottomSheet open={open === 'add'} onClose={close} title="Add">
+                <div className="grid grid-cols-4 gap-1 px-3 pt-2">
+                    {quickCreates.map((entry) => (
+                        <SheetTile key={entry.label} {...entry} />
+                    ))}
+                </div>
+            </BottomSheet>
+            <BottomSheet open={open === 'workspaces'} onClose={close} title="Switch workspace">
+                <div className="px-3 pt-1">
+                    <WorkspaceList seats={seats} slug={tenant.slug} />
+                </div>
+            </BottomSheet>
+        </>
+    );
+}
+
+interface LatestNotification {
+    id: string;
+    title: string;
+    body: string | null;
+    read_at: string | null;
+    created_at: string;
+    workspace: string;
+}
+
+function NotificationsBell({ unread }: { unread: number }) {
+    const [open, setOpen] = useState(false);
+    const [items, setItems] = useState<LatestNotification[] | null>(null);
+    const [workspaces, setWorkspaces] = useState(1);
+    const root = useRef<HTMLDivElement>(null);
+
+    useEffect(() => router.on('navigate', () => setOpen(false)), []);
+
+    useEffect(() => {
+        if (!open) return;
+        const controller = new AbortController();
+        fetch('/notifications/latest', { headers: { Accept: 'application/json' }, signal: controller.signal })
+            .then((response) => (response.ok ? response.json() : { notifications: [], workspaces: 1 }))
+            .then((body: { notifications: LatestNotification[]; workspaces: number }) => {
+                setItems(body.notifications);
+                setWorkspaces(body.workspaces);
+            })
+            .catch(() => undefined);
+        const close = (event: MouseEvent | globalThis.KeyboardEvent) => {
+            if (
+                event instanceof globalThis.KeyboardEvent
+                    ? event.key === 'Escape'
+                    : !root.current?.contains(event.target as Node)
+            )
+                setOpen(false);
+        };
+        document.addEventListener('mousedown', close);
+        document.addEventListener('keydown', close);
+        return () => {
+            controller.abort();
+            document.removeEventListener('mousedown', close);
+            document.removeEventListener('keydown', close);
+        };
+    }, [open, unread]);
+
+    return (
+        <div ref={root} className="relative">
+            <button
+                type="button"
+                title="Notifications"
+                aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className={cx(
+                    'relative rounded-md p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                    open && 'bg-accent text-foreground',
+                )}
+            >
+                <Bell className="size-[18px]" />
+                {unread > 0 && (
+                    <span className="figure absolute top-1 right-1 min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-semibold text-primary-foreground ring-2 ring-card">
+                        {unread > 99 ? '99+' : unread}
+                    </span>
+                )}
+            </button>
+            {open && (
+                <div className="absolute top-full right-0 z-50 mt-2 w-[min(24rem,calc(100vw-2rem))] animate-settle overflow-hidden rounded-lg border bg-card shadow-xl shadow-black/10">
+                    <div className="flex items-center justify-between gap-2 border-b px-4 py-2.5">
+                        <p className="text-sm font-semibold">
+                            Notifications
+                            {unread > 0 && (
+                                <span className="ml-1.5 font-normal text-muted-foreground">{unread} unread</span>
+                            )}
+                        </p>
+                        <button
+                            type="button"
+                            disabled={unread === 0}
+                            onClick={() => router.post('/notifications/reading', {}, { preserveScroll: true })}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                        >
+                            <CheckCheck className="size-3.5" /> Mark all read
+                        </button>
+                        <CloseButton onClose={() => setOpen(false)} className="-mr-2" />
+                    </div>
+                    <ul className="max-h-[min(28rem,70vh)] overflow-y-auto">
+                        {items === null && (
+                            <li className="px-4 py-6 text-center text-sm text-muted-foreground">Loading</li>
+                        )}
+                        {items?.length === 0 && (
+                            <li className="px-4 py-8 text-center">
+                                <p className="text-sm font-medium">You are all caught up</p>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                    Deals handed to you, wins, mentions and overdue tasks show up here.
+                                </p>
+                            </li>
+                        )}
+                        {items?.map((item) => (
+                            <li key={item.id} className="border-b border-rule last:border-0">
+                                <button
+                                    type="button"
+                                    onClick={() => router.post(`/notifications/${item.id}/reading`)}
+                                    className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-accent"
+                                >
+                                    <span
+                                        className={cx(
+                                            'mt-1.5 size-2 shrink-0 rounded-full',
+                                            item.read_at ? 'bg-transparent' : 'bg-primary',
+                                        )}
+                                    />
+                                    <span className="min-w-0 flex-1">
+                                        <span className={cx('block text-sm', !item.read_at && 'font-medium')}>
+                                            {item.title}
+                                        </span>
+                                        {(item.body || workspaces > 1) && (
+                                            <span className="mt-0.5 line-clamp-2 block text-xs text-muted-foreground">
+                                                {workspaces > 1 && (
+                                                    <span className="font-medium">{item.workspace}: </span>
+                                                )}
+                                                {item.body}
+                                            </span>
+                                        )}
+                                        <span className="figure mt-1 block text-[11px] text-muted-foreground">
+                                            {ago(item.created_at)}
+                                        </span>
+                                    </span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                    <Link
+                        href="/notifications"
+                        className="flex items-center justify-center gap-1 border-t px-4 py-2.5 text-sm font-medium text-primary hover:bg-accent"
+                    >
+                        See all notifications
+                    </Link>
+                </div>
+            )}
+        </div>
+    );
+}
+
+type Theme = 'light' | 'dark' | 'system';
+
+function storedTheme(): Theme {
+    if (typeof window === 'undefined') return 'system';
+    const saved = window.localStorage.getItem('theme');
+    return saved === 'light' || saved === 'dark' ? saved : 'system';
+}
+
+function applyTheme(theme: Theme) {
+    if (theme === 'system') window.localStorage.removeItem('theme');
+    else window.localStorage.setItem('theme', theme);
+    const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.classList.toggle('dark', dark);
+    window.dispatchEvent(new Event('noria:theme'));
+}
+
+function useTheme(): [Theme, (theme: Theme) => void] {
+    const [theme, setTheme] = useState<Theme>(storedTheme);
+
+    useEffect(() => {
+        const sync = () => setTheme(storedTheme());
+        const system = window.matchMedia('(prefers-color-scheme: dark)');
+        const follow = () => storedTheme() === 'system' && applyTheme('system');
+        window.addEventListener('noria:theme', sync);
+        system.addEventListener('change', follow);
+        return () => {
+            window.removeEventListener('noria:theme', sync);
+            system.removeEventListener('change', follow);
+        };
+    }, []);
+
+    return [theme, applyTheme];
+}
+
+const shortcuts: Array<[string[], string]> = [
+    [['Ctrl', 'K'], 'Search records and run commands'],
+    [['N'], 'Quick add'],
+    [['N', 'D'], 'New deal'],
+    [['N', 'P'], 'New person'],
+    [['N', 'O'], 'New organization'],
+    [['N', 'T'], 'New task'],
+    [['/'], 'Search the list you are on'],
+    [['Esc'], 'Close a dialog, menu or search'],
+    [['?'], 'Show these shortcuts'],
+];
+
+export function ShortcutsDialog() {
+    const [open, setOpen] = useState(false);
+
+    useEffect(() => {
+        const onKey = (event: globalThis.KeyboardEvent) => {
+            if (event.key === '?' && !typing(event.target)) {
+                event.preventDefault();
+                setOpen((current) => !current);
+            }
+        };
+        const opener = () => setOpen(true);
+        document.addEventListener('keydown', onKey);
+        window.addEventListener('noria:shortcuts', opener);
+        return () => {
+            document.removeEventListener('keydown', onKey);
+            window.removeEventListener('noria:shortcuts', opener);
+        };
+    }, []);
+
+    return (
+        <Dialog open={open} onClose={() => setOpen(false)} title="Keyboard shortcuts">
+            <ul className="-my-1 divide-y">
+                {shortcuts.map(([keys, label]) => (
+                    <li key={label} className="flex items-center justify-between gap-4 py-2 text-sm">
+                        <span>{label}</span>
+                        <span className="flex items-center gap-1">
+                            {keys.map((key, index) => (
+                                <kbd
+                                    key={`${key}-${index}`}
+                                    className="figure min-w-6 rounded border bg-secondary px-1.5 py-0.5 text-center text-[11px]"
+                                >
+                                    {key === 'Ctrl' ? modifierKey : key}
+                                </kbd>
+                            ))}
+                        </span>
+                    </li>
+                ))}
+            </ul>
+        </Dialog>
+    );
+}
+
+function AccountMenu({ placement, compact }: { placement: 'up' | 'down'; compact?: boolean }) {
+    const { auth, tenant } = useShared();
+    const [open, setOpen] = useState(false);
+    const [theme, setTheme] = useTheme();
+    const root = useRef<HTMLDivElement>(null);
+
+    useEffect(() => router.on('navigate', () => setOpen(false)), []);
+
+    useEffect(() => {
+        if (!open) return;
+        const close = (event: MouseEvent | globalThis.KeyboardEvent) => {
+            if (
+                event instanceof globalThis.KeyboardEvent
+                    ? event.key === 'Escape'
+                    : !root.current?.contains(event.target as Node)
+            )
+                setOpen(false);
+        };
+        document.addEventListener('mousedown', close);
+        document.addEventListener('keydown', close);
+        return () => {
+            document.removeEventListener('mousedown', close);
+            document.removeEventListener('keydown', close);
+        };
+    }, [open]);
+
+    const user = auth.user;
+    if (!user) return null;
+
+    const item =
+        'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm text-foreground/90 transition-colors hover:bg-accent hover:text-foreground';
+    const themes: Array<{ value: Theme; label: string; icon: typeof Sun }> = [
+        { value: 'light', label: 'Light', icon: Sun },
+        { value: 'dark', label: 'Dark', icon: Moon },
+        { value: 'system', label: 'System', icon: Monitor },
+    ];
+
+    return (
+        <div ref={root} className="relative">
+            <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className={cx(
+                    'flex items-center gap-2.5 rounded-md text-left transition-colors hover:bg-accent',
+                    compact ? 'p-1' : 'w-full px-2 py-1.5',
+                    open && 'bg-accent',
+                )}
+            >
+                <Avatar user={user} />
+                {!compact && (
+                    <>
+                        <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium">{user.name}</span>
+                            <span className="block truncate text-xs text-muted-foreground">
+                                {tenant ? <span className="capitalize">{tenant.role}</span> : user.email}
+                            </span>
+                        </span>
+                        <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
+                    </>
+                )}
+            </button>
+            {open && (
+                <div
+                    role="menu"
+                    className={cx(
+                        'absolute z-50 w-64 animate-settle rounded-lg border bg-card p-1.5 shadow-xl shadow-black/10',
+                        placement === 'up' ? 'bottom-full left-0 mb-2' : 'top-full right-0 mt-2',
+                    )}
+                >
+                    <div className="relative flex items-center gap-3 px-2 pt-1.5 pb-3">
+                        <CloseButton onClose={() => setOpen(false)} className="absolute -top-0.5 -right-0.5" />
+                        <Avatar user={user} size="lg" />
+                        <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold">{user.name}</p>
+                            <p className="figure truncate text-xs text-muted-foreground">{user.email}</p>
+                            {tenant && (
+                                <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                                    <span className="capitalize">{tenant.role}</span> in {tenant.name}
+                                </p>
+                            )}
+                        </div>
+                    </div>
+                    <div className="border-t pt-1.5">
+                        <Link href="/account" className={item} role="menuitem">
+                            <UserRound className="size-4 text-muted-foreground" /> Your account
+                        </Link>
+                        <Link href="/notifications" className={item} role="menuitem">
+                            <Bell className="size-4 text-muted-foreground" /> Notifications
+                        </Link>
+                        <Link href="/workspaces?all=1" className={item} role="menuitem">
+                            <ArrowLeftRight className="size-4 text-muted-foreground" /> Your workspaces
+                        </Link>
+                        {user.platform_role && (
+                            <Link href="/platform" className={item} role="menuitem">
+                                <ShieldCheck className="size-4 text-muted-foreground" /> Platform
+                            </Link>
+                        )}
+                    </div>
+                    <div className="mt-1.5 border-t pt-1.5">
+                        <a href="/capture.html" className={item} role="menuitem">
+                            <NotebookPen className="size-4 text-muted-foreground" /> Quick capture
+                            <span className="ml-auto text-[11px] text-muted-foreground">Offline</span>
+                        </a>
+                        <button
+                            type="button"
+                            role="menuitem"
+                            className={item}
+                            onClick={() => {
+                                setOpen(false);
+                                window.dispatchEvent(new Event('noria:shortcuts'));
+                            }}
+                        >
+                            <Keyboard className="size-4 text-muted-foreground" /> Keyboard shortcuts
+                            <kbd className="figure ml-auto rounded border px-1 text-[10px] text-muted-foreground">
+                                ?
+                            </kbd>
+                        </button>
+                        <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+                            <span className="text-sm text-foreground/90">Theme</span>
+                            <div className="inline-flex rounded-md border p-0.5" role="radiogroup" aria-label="Theme">
+                                {themes.map(({ value, label, icon: Icon }) => (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={theme === value}
+                                        title={label}
+                                        aria-label={label}
+                                        onClick={() => setTheme(value)}
+                                        className={cx(
+                                            'inline-flex size-7 items-center justify-center rounded transition-colors',
+                                            theme === value
+                                                ? 'bg-secondary text-foreground'
+                                                : 'text-muted-foreground hover:text-foreground',
+                                        )}
+                                    >
+                                        <Icon className="size-3.5" />
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                    <div className="mt-1.5 border-t pt-1.5">
+                        <Link href="/logout" method="post" as="button" className={item} role="menuitem">
+                            <LogOut className="size-4 text-muted-foreground" /> Sign out
+                        </Link>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
 function ThemeToggle() {
     const [dark, setDark] = useState(() =>
         typeof document === 'undefined' ? false : document.documentElement.classList.contains('dark'),
     );
+
+    useEffect(() => {
+        const sync = () => setDark(document.documentElement.classList.contains('dark'));
+        window.addEventListener('noria:theme', sync);
+        return () => window.removeEventListener('noria:theme', sync);
+    }, []);
 
     return (
         <button
@@ -398,7 +1129,7 @@ function Toasts() {
     return (
         <div
             role="status"
-            className="fixed right-4 bottom-4 z-50 flex max-w-sm animate-settle items-center gap-4 rounded-md border bg-foreground px-4 py-3 text-sm text-background shadow-xl"
+            className="fixed right-4 bottom-[calc(var(--bottom-inset,0px)+1rem)] left-4 z-50 flex max-w-sm animate-settle sm:left-auto items-center gap-4 rounded-md border bg-foreground px-4 py-3 text-sm text-background shadow-xl"
         >
             <span>{message}</span>
             {undo && (
@@ -665,16 +1396,7 @@ export function PlatformLayout({ children }: { children: ReactNode }) {
                         >
                             Your workspaces
                         </Link>
-                        <ThemeToggle />
-                        <Link
-                            href="/logout"
-                            method="post"
-                            as="button"
-                            title="Sign out"
-                            className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                        >
-                            <LogOut className="size-4" />
-                        </Link>
+                        <AccountMenu placement="down" compact />
                     </div>
                 </div>
             </header>
@@ -700,21 +1422,64 @@ export function PlatformLayout({ children }: { children: ReactNode }) {
                 {children}
             </main>
             <Toasts />
+            <ShortcutsDialog />
         </div>
     );
 }
 
 export function PortalGuestLayout({ children }: { children: ReactNode }) {
+    const brand = (usePage().props.brand as WorkspaceBrand | undefined) ?? {
+        name: 'Noria CRM',
+        color: null,
+        logo: null,
+    };
+
     return (
-        <main className="flex min-h-dvh flex-col bg-background px-6 py-8">
-            <Logo className="mx-auto h-8" />
-            <div className="flex flex-1 items-center">
-                <div className="mx-auto w-full max-w-sm rounded-lg border bg-card p-6 shadow-sm sm:p-8">{children}</div>
-            </div>
-            <p className="text-center text-xs text-muted-foreground">
-                &copy; {new Date().getFullYear()} Noria Technologies
-            </p>
-        </main>
+        <div
+            style={brandStyle(brand)}
+            className="grid min-h-dvh bg-background lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+        >
+            <aside className="relative isolate hidden overflow-hidden bg-[var(--brand)] p-12 text-[var(--brand-ink)] lg:flex lg:flex-col">
+                <div className="absolute -top-40 -right-32 -z-10 size-[34rem] rounded-full bg-white/12 blur-3xl" />
+                <div className="absolute -bottom-48 -left-32 -z-10 size-[30rem] rounded-full bg-black/15 blur-3xl" />
+                <div className="absolute inset-0 -z-10 bg-[linear-gradient(to_right,rgb(255_255_255/0.07)_1px,transparent_1px),linear-gradient(to_bottom,rgb(255_255_255/0.07)_1px,transparent_1px)] [mask-image:radial-gradient(ellipse_at_top_left,black_10%,transparent_70%)] bg-[size:48px_48px]" />
+                {brand.logo ? (
+                    <img
+                        src={brand.logo}
+                        alt={brand.name}
+                        className="h-12 w-auto max-w-56 self-start rounded-lg bg-white/95 object-contain p-2"
+                    />
+                ) : (
+                    <span className="font-display text-xl font-semibold">{brand.name}</span>
+                )}
+                <div className="my-auto max-w-md space-y-4">
+                    <p className="text-xs font-semibold tracking-[0.18em] uppercase opacity-80">Partner portal</p>
+                    <h2 className="font-display text-5xl leading-[1.05] font-semibold tracking-tight text-balance">
+                        Your deals and commission with {brand.name}
+                    </h2>
+                    <p className="text-lg leading-relaxed opacity-85">
+                        Register new deals, follow each one through to won, and see what you have earned.
+                    </p>
+                </div>
+                <p className="text-xs opacity-70">
+                    &copy; {new Date().getFullYear()} {brand.name}
+                </p>
+            </aside>
+            <main className="relative isolate flex flex-col px-6 py-8 sm:px-12">
+                <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden lg:hidden">
+                    <div className="absolute -top-40 -left-32 size-[30rem] rounded-full bg-[color-mix(in_oklab,var(--brand)_20%,transparent)] blur-3xl" />
+                </div>
+                <div className="lg:hidden">
+                    <WorkspaceMark brand={brand} className={brand.logo ? 'h-10' : 'size-10 text-base'} />
+                </div>
+                <div className="flex flex-1 items-center">
+                    <div className="mx-auto w-full max-w-sm py-10">{children}</div>
+                </div>
+                <div className="flex justify-center">
+                    <PoweredBy />
+                </div>
+            </main>
+        </div>
     );
 }
 
@@ -723,19 +1488,24 @@ export function SettingsTabs({ current }: { current: string }) {
         { key: 'workspace', label: 'Workspace and team', href: '/settings' },
         { key: 'pipelines', label: 'Pipelines', href: '/settings/pipelines' },
         { key: 'fields', label: 'Fields and tags', href: '/settings/fields' },
+        { key: 'objects', label: 'Records', href: '/settings/objects' },
         { key: 'access', label: 'Access and integrations', href: '/settings/access' },
+        { key: 'templates', label: 'Templates', href: '/settings/templates' },
+        { key: 'forms', label: 'Forms', href: '/settings/forms' },
+        { key: 'agents', label: 'Agents', href: '/settings/agents' },
+        { key: 'knowledge', label: 'Knowledge', href: '/settings/knowledge' },
         { key: 'imports', label: 'Imports', href: '/settings/imports' },
         { key: 'trash', label: 'Deleted', href: '/settings/trash' },
     ];
 
     return (
-        <nav className="flex gap-1 overflow-x-auto">
+        <nav className="-mx-4 flex gap-1 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0">
             {tabs.map((tab) => (
                 <Link
                     key={tab.key}
                     href={tab.href}
                     className={cx(
-                        'rounded-md px-3 py-1.5 text-sm',
+                        'shrink-0 rounded-md px-3 py-1.5 text-sm whitespace-nowrap',
                         tab.key === current
                             ? 'bg-secondary font-medium'
                             : 'text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -753,11 +1523,18 @@ export function PortalLayout({ children }: { children: ReactNode }) {
         | { workspace: string; slug: string; partner: string; name: string }
         | undefined;
 
+    const brand = (usePage().props.portal_brand as WorkspaceBrand | undefined) ?? {
+        name: portal?.workspace ?? '',
+        color: null,
+        logo: null,
+    };
+
     return (
-        <div className="min-h-dvh bg-background">
+        <div style={brandStyle(brand)} className="min-h-dvh bg-background">
+            <div className="h-1 bg-[var(--brand)]" />
             <header className="border-b bg-card">
                 <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
-                    <BrandMark className="size-6" />
+                    <WorkspaceMark brand={brand} className={brand.logo ? 'h-8' : 'size-8 rounded-lg text-xs'} />
                     <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-semibold">{portal?.workspace} partner portal</p>
                         <p className="truncate text-xs text-muted-foreground">
@@ -779,6 +1556,9 @@ export function PortalLayout({ children }: { children: ReactNode }) {
                 </div>
             </header>
             <main className="mx-auto max-w-6xl">{children}</main>
+            <footer className="flex justify-center py-8">
+                <PoweredBy />
+            </footer>
             <Toasts />
         </div>
     );

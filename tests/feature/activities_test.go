@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"testing"
 	"time"
+	"uuid"
 
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
@@ -175,4 +176,135 @@ func TestTheWeekShowsEveryTaskDueInItWithoutACap(t *testing.T) {
 	client.ActingAs(&owner).Get("/activities?view=month").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("calendar", nil)
 	})
+}
+
+func TestTheTaskTableFiltersSortsAndPages(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	nairobi, err := time.LoadLocation("Africa/Nairobi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.TravelTo(time.Date(2026, 12, 2, 10, 0, 0, 0, nairobi))
+	deal := tests.Deal(t, client, workspace, owner, "Branch laptops", 50_000, nil)
+
+	plan := func(subject string, kind models.ActivityKind, due time.Time, done bool, dealID *uuid.UUID) {
+		tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+			task := models.Activity{
+				WorkspaceID: workspace.ID, Kind: kind, Subject: subject, DealID: dealID,
+				DueAt: &due, AssigneeID: &owner.ID, CreatorID: owner.ID,
+			}
+			if done {
+				task.CompletedAt = &due
+			}
+			return task, model.Create(ctx, &task)
+		})
+	}
+	yesterday := time.Date(2026, 12, 1, 9, 0, 0, 0, nairobi)
+	tomorrow := time.Date(2026, 12, 3, 9, 0, 0, 0, nairobi)
+	plan("Chase the invoice", models.ActivityTask, yesterday, false, nil)
+	plan("Send the proposal", models.ActivityTask, tomorrow, false, &deal.ID)
+	plan("Demo call", models.ActivityCall, tomorrow.Add(time.Hour), false, &deal.ID)
+	plan("Signed contract", models.ActivityTask, yesterday, true, nil)
+
+	table := func(query string, check func(props *webtest.JSON)) {
+		client.ActingAs(&owner).Get("/activities?view=table&" + query).AssertOK().AssertInertiaMatches(check)
+	}
+	table("", func(props *webtest.JSON) {
+		props.Count("table.data", 3).Equals("table.data.0.subject", "Chase the invoice")
+	})
+	table("status=overdue", func(props *webtest.JSON) {
+		props.Count("table.data", 1).Equals("table.data.0.subject", "Chase the invoice")
+	})
+	table("status=done", func(props *webtest.JSON) { props.Count("table.data", 1) })
+	table("status=all&sort=subject&dir=desc", func(props *webtest.JSON) {
+		props.Count("table.data", 4).Equals("table.data.0.subject", "Signed contract")
+	})
+	table("kind=call", func(props *webtest.JSON) { props.Count("table.data", 1) })
+	table("q=laptops+proposal", func(props *webtest.JSON) {
+		props.Count("table.data", 1).Equals("table.data.0.subject", "Send the proposal")
+	})
+	table("per_page=10&sort=assignee&dir=desc", func(props *webtest.JSON) { props.Count("table.data", 3) })
+	for _, column := range []string{"subject", "kind", "due", "assignee", "done", "created"} {
+		client.ActingAs(&owner).Get("/activities?view=table&status=all&sort=" + column).AssertOK()
+	}
+	client.ActingAs(&owner).Get("/activities?q=invoice").AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("agenda.overdue", 1).Count("agenda.upcoming", 0).Equals("table", nil)
+	})
+}
+
+func TestATaskCanBeRescheduledAndReassigned(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	colleague := tests.MemberOf(t, client, workspace, models.RoleMember)
+	task := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		due := time.Now().Add(-time.Hour)
+		task := models.Activity{
+			WorkspaceID: workspace.ID, Kind: models.ActivityTask, Subject: "Chase the invoice",
+			DueAt: &due, AssigneeID: &owner.ID, CreatorID: owner.ID,
+		}
+		return task, model.Create(ctx, &task)
+	})
+
+	client.ActingAs(&owner).From("/activities").Put("/activities/"+task.ID.String(), url.Values{
+		"kind": {"task"}, "subject": {"Chase the invoice again"}, "due_at": {"2027-01-04T09:00"},
+		"assignee_id": {colleague.ID.String()},
+	}).AssertRedirect("/activities")
+
+	moved := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("id", task.ID).First(ctx)
+	})
+	if moved.Subject != "Chase the invoice again" || moved.AssigneeID == nil || *moved.AssigneeID != colleague.ID ||
+		moved.DueAt == nil || moved.DueAt.Year() != 2027 {
+		t.Errorf("task = %+v", moved)
+	}
+}
+
+func TestACallIsLoggedWithItsOutcomeOrScheduledForLater(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	nairobi, err := time.LoadLocation("Africa/Nairobi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.TravelTo(time.Date(2026, 12, 2, 10, 0, 0, 0, nairobi))
+	deal := tests.Deal(t, client, workspace, owner, "Branch laptops", 50_000, nil)
+	log := func(values url.Values) *webtest.Response {
+		values.Set("deal_id", deal.ID.String())
+		return client.ActingAs(&owner).From("/deals/"+deal.ID.String()).Post("/activities", values)
+	}
+	find := func(subject string) models.Activity {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+			return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("subject", subject).First(ctx)
+		})
+	}
+
+	log(url.Values{"kind": {"call"}, "subject": {"Pricing questions"}, "call_outcome": {"connected"}, "call_minutes": {"12"}}).AssertRedirectBack()
+	logged := find("Pricing questions")
+	if logged.CompletedAt == nil || logged.CallOutcome == nil || *logged.CallOutcome != models.CallConnected ||
+		logged.CallDirection == nil || *logged.CallDirection != models.CallOutbound || logged.DurationSeconds == nil || *logged.DurationSeconds != 720 {
+		t.Fatalf("logged call = %+v", logged)
+	}
+
+	log(url.Values{"kind": {"call"}, "subject": {"Returned their call"}, "call_direction": {"inbound"}, "call_outcome": {"left_voicemail"}, "due_at": {"2026-12-01T16:30"}}).AssertRedirectBack()
+	earlier := find("Returned their call")
+	if earlier.CompletedAt == nil || !earlier.CompletedAt.Equal(time.Date(2026, 12, 1, 16, 30, 0, 0, nairobi)) || *earlier.CallDirection != models.CallInbound {
+		t.Fatalf("back-dated call = %+v", earlier)
+	}
+
+	log(url.Values{"kind": {"call"}, "subject": {"Call to close"}, "call_outcome": {"connected"}, "call_minutes": {"5"}, "due_at": {"2026-12-03T09:00"}}).AssertRedirectBack()
+	later := find("Call to close")
+	if later.CompletedAt != nil || later.CallOutcome != nil || later.DurationSeconds != nil || later.DueAt == nil {
+		t.Fatalf("scheduled call = %+v", later)
+	}
+	client.ActingAs(&owner).Get("/activities").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("agenda.upcoming", 1).Equals("agenda.upcoming.0.subject", "Call to close")
+	})
+
+	log(url.Values{"kind": {"call"}, "subject": {"Bad"}, "call_outcome": {"hung_up"}}).AssertInvalid("call_outcome")
+	log(url.Values{"kind": {"call"}, "subject": {"Bad"}, "call_minutes": {"5000"}}).AssertInvalid("call_minutes")
+	log(url.Values{"kind": {"note"}, "subject": {"Just a note"}, "call_outcome": {"connected"}}).AssertRedirectBack()
+	if note := find("Just a note"); note.CallOutcome != nil || note.CallDirection != nil {
+		t.Errorf("a note kept call details: %+v", note)
+	}
 }

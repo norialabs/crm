@@ -6,6 +6,7 @@ import (
 
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
@@ -13,6 +14,7 @@ import (
 	"app/handlers/access"
 	"app/handlers/accounts"
 	"app/handlers/activities"
+	"app/handlers/agents"
 	"app/handlers/api"
 	"app/handlers/assistant"
 	authhandlers "app/handlers/auth"
@@ -20,11 +22,13 @@ import (
 	"app/handlers/dashboard"
 	"app/handlers/deals"
 	"app/handlers/forecast"
+	"app/handlers/forms"
 	"app/handlers/imports"
 	"app/handlers/mailpreviews"
 	"app/handlers/mcp"
 	"app/handlers/messages"
 	notificationhandlers "app/handlers/notifications"
+	"app/handlers/objects"
 	"app/handlers/partners"
 	"app/handlers/pipelines"
 	"app/handlers/platform"
@@ -33,6 +37,7 @@ import (
 	"app/handlers/products"
 	"app/handlers/quotes"
 	"app/handlers/records"
+	"app/handlers/reports"
 	"app/handlers/workspaces"
 	"app/models"
 	"app/tenancy"
@@ -77,6 +82,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/registrations", portal.Register)
 	})
 
+	route.Get("/t/{workspace}/{token}/open.gif", messages.TrackOpen)
+	route.Get("/t/{workspace}/{token}/{signature}/{link}", messages.TrackClick)
+	route.Get("/logos/{workspace}", workspaces.Logo)
+	route.Get("/f/{token}", forms.Show)
+	route.Post("/f/{token}", forms.Submit).Without(middleware.ValidateCSRFToken{})
 	route.Get("/q/{token}", quotes.ShowPublic)
 	route.Get("/q/{token}/pdf", quotes.DownloadPublicDocument)
 	route.Post("/q/{token}", quotes.AnswerPublic)
@@ -92,6 +102,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/workspaces/{workspace}/switch", workspaces.Switch)
 		route.Get("/workspaces/{workspace}/open", workspaces.Open)
 		route.Post("/workspaces/{workspace}/keeping", workspaces.Keep)
+		route.Get("/oauth/authorize", access.Authorize)
+		route.Post("/oauth/authorize", access.Consented)
 
 		route.Middleware(web.MiddlewareFunc(platform.Gate)).Group(platformRoutes)
 		route.Middleware(web.MiddlewareFunc(tenancy.Resolve)).Group(workspaceRoutes)
@@ -123,6 +135,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Put("/deals/{deal}", deals.Update)
 	route.Delete("/deals/{deal}", deals.Destroy)
 	route.Put("/deals/{deal}/stage", deals.UpdateStage)
+	route.Patch("/deals/{deal}", deals.Patch)
 	route.Post("/deals/{deal}/outcome", deals.StoreOutcome)
 	route.Delete("/deals/{deal}/outcome", deals.DestroyOutcome)
 	route.Post("/deals/{deal}/products", deals.StoreLine)
@@ -139,6 +152,9 @@ func workspaceRoutes(route *routing.Router) {
 	route.Put("/quotes/{quote}/lines/{line}", quotes.UpdateLine)
 	route.Delete("/quotes/{quote}/lines/{line}", quotes.DestroyLine)
 	route.Post("/quotes/{quote}/sending", quotes.Send)
+	route.Post("/quotes/{quote}/approval-request", quotes.RequestApproval)
+	route.Post("/quotes/{quote}/approval", quotes.Approve)
+	route.Delete("/quotes/{quote}/approval-request", quotes.DeclineApproval)
 	route.Post("/quotes/{quote}/revision", quotes.Revise)
 	route.Get("/forecast", forecast.Show)
 	route.Put("/quotas", forecast.UpdateQuota)
@@ -164,9 +180,9 @@ func workspaceRoutes(route *routing.Router) {
 		route.Get("/partners/{partner}", partners.Show)
 		route.Put("/partners/{partner}", partners.Update)
 		route.Delete("/partners/{partner}", partners.Destroy)
-		route.Post("/partners/{partner}/products", partners.StoreAuthorisation)
-		route.Put("/partners/{partner}/products/{authorisation}", partners.UpdateAuthorisation)
-		route.Delete("/partners/{partner}/products/{authorisation}", partners.DestroyAuthorisation)
+		route.Post("/partners/{partner}/products", partners.StoreAuthorization)
+		route.Put("/partners/{partner}/products/{authorization}", partners.UpdateAuthorization)
+		route.Delete("/partners/{partner}/products/{authorization}", partners.DestroyAuthorization)
 
 		route.Get("/commissions", partners.IndexCommissions)
 		route.Get("/commissions/export", partners.ExportCommissions)
@@ -187,6 +203,7 @@ func workspaceRoutes(route *routing.Router) {
 	route.Get("/activities/export", activities.Export)
 	route.Post("/activities", activities.Store)
 	route.Post("/captures", activities.Capture)
+	route.Post("/captures/voice", assistant.StoreVoiceNote).Timeout(6 * time.Minute)
 	route.Put("/activities/{activity}", activities.Update)
 	route.Delete("/activities/{activity}", activities.Destroy)
 	route.Post("/activities/{activity}/completion", activities.StoreCompletion)
@@ -194,7 +211,12 @@ func workspaceRoutes(route *routing.Router) {
 
 	route.Get("/account", authhandlers.ShowAccount)
 	route.Put("/account", authhandlers.UpdateAccount)
+	route.Post("/account/avatar", authhandlers.StoreAvatar)
+	route.Delete("/account/avatar", authhandlers.DestroyAvatar)
+	route.Get("/avatars/{user}", authhandlers.ShowAvatar)
 	route.Delete("/account", authhandlers.DestroyAccount)
+	route.Post("/account/assistant-links", agents.StoreLink)
+	route.Delete("/account/assistant-links/{channel}", agents.DestroyLink)
 	route.Put("/account/password", authhandlers.SetPassword)
 	route.Delete("/account/password", authhandlers.RemovePassword)
 	route.Delete("/account/identities/{identity}", authhandlers.UnlinkIdentity)
@@ -210,6 +232,9 @@ func workspaceRoutes(route *routing.Router) {
 
 	route.Get("/settings", workspaces.ShowSettings)
 	route.Put("/settings", workspaces.UpdateSettings)
+	route.Put("/exchange-rates", workspaces.UpdateRate)
+	route.Post("/settings/brand", workspaces.UpdateBrand)
+	route.Delete("/exchange-rates/{currency}", workspaces.DestroyRate)
 	route.Put("/features", workspaces.UpdateFeatures)
 	route.Post("/telegram-test", workspaces.StoreTelegramTest)
 	route.Put("/members/{member}", workspaces.UpdateMember)
@@ -231,18 +256,61 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/records/{entity}/{record}/ai/summary", assistant.Summarize)
 	route.Post("/records/{entity}/{record}/ai/draft", assistant.Draft)
 	route.Post("/records/{entity}/{record}/ai/notes", assistant.Notes)
+	route.Post("/records/{entity}/{record}/ai/fit", assistant.StoreFit)
+	route.Post("/records/{entity}/{record}/ai/recording", assistant.StoreRecording).Timeout(6 * time.Minute)
 	route.Post("/deals/{deal}/ai/health", assistant.AssessHealth)
 	route.Post("/organizations/{organization}/enrichment", assistant.Enrich)
-	route.Post("/ask", assistant.Ask).Timeout(3 * time.Minute)
+	route.Post("/ask", agents.Ask).Timeout(3 * time.Minute)
+	route.Get("/suggestions", agents.Index)
+	route.Post("/agent-actions/{action}", agents.Store)
+	route.Delete("/agent-actions/{action}", agents.Destroy)
+	route.Post("/agent-actions/{action}/undo", agents.StoreUndo)
+	route.Get("/settings/agents", agents.Agents)
+	route.Get("/settings/objects", objects.Types)
+	route.Get("/settings/forms", forms.Index)
+	route.Get("/settings/templates", messages.Templates)
+	route.Get("/settings/knowledge", assistant.Knowledge)
+	route.Post("/knowledge", assistant.StoreKnowledge).Timeout(2 * time.Minute)
+	route.Delete("/knowledge/{source}", assistant.DestroyKnowledge)
+	route.Post("/message-templates", messages.StoreTemplate)
+	route.Put("/message-templates/{template}", messages.UpdateTemplate)
+	route.Delete("/message-templates/{template}", messages.DestroyTemplate)
+	route.Post("/forms", forms.Store)
+	route.Post("/forms/plan", forms.Plan).Timeout(2 * time.Minute)
+	route.Put("/forms/{form}", forms.Update)
+	route.Delete("/forms/{form}", forms.Destroy)
+	route.Post("/object-types", objects.StoreType)
+	route.Put("/object-types/{type}", objects.UpdateType)
+	route.Delete("/object-types/{type}", objects.DestroyType)
+	route.Get("/reports", reports.Index)
+	route.Post("/reports", reports.Store)
+	route.Post("/reports/preview", reports.Preview)
+	route.Post("/reports/plan", reports.Plan).Timeout(2 * time.Minute)
+	route.Get("/reports/{report}", reports.Show)
+	route.Put("/reports/{report}", reports.Update)
+	route.Delete("/reports/{report}", reports.Destroy)
+	route.Get("/objects", objects.Index)
+	route.Post("/objects", objects.Store)
+	route.Get("/objects/{object}", objects.Show)
+	route.Put("/objects/{object}", objects.Update)
+	route.Delete("/objects/{object}", objects.Destroy)
+	route.Post("/agents", agents.StoreAgent)
+	route.Put("/agents/{agent}", agents.UpdateAgent)
+	route.Delete("/agents/{agent}", agents.DestroyAgent)
+	route.Post("/agents/{agent}/runs", agents.StoreRun)
 	route.Put("/ai", assistant.UpdateSettings)
+	route.Post("/setup/plan", assistant.StorePlan).Timeout(3 * time.Minute)
+	route.Post("/setup", assistant.StoreSetup)
 	route.Post("/contacts/{contact}/consents", privacy.StoreConsent)
 	route.Get("/contacts/{contact}/personal-data", privacy.Export)
 	route.Delete("/contacts/{contact}/personal-data", privacy.Erase)
 	route.Put("/privacy", privacy.UpdateSettings)
 	route.Get("/inbox", messages.Inbox)
 	route.Get("/notifications", notificationhandlers.Index)
+	route.Get("/notifications/latest", notificationhandlers.Latest)
 	route.Post("/notifications/reading", notificationhandlers.ReadAll)
 	route.Post("/notifications/{notification}/reading", notificationhandlers.Read)
+	route.Delete("/notifications/{notification}/reading", notificationhandlers.Unread)
 	route.Put("/notification-preferences", notificationhandlers.UpdatePreference)
 	route.Put("/text-alerts", notificationhandlers.UpdateTextAlerts)
 	route.Post("/records/{entity}/{record}/messages", messages.Store)
@@ -297,6 +365,9 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/import/{kind}/{draft}/check", imports.Check).Limits(web.Limits{Body: 10 << 20, Fields: web.NoLimit})
 	route.Post("/import/{kind}/{draft}", imports.Commit).Limits(web.Limits{Body: 10 << 20, Fields: web.NoLimit}).Timeout(2 * time.Minute)
 	route.Post("/pipelines", pipelines.Store)
+	route.Post("/close-reasons", pipelines.StoreReason)
+	route.Post("/close-reasons/usual", pipelines.StoreUsualReasons)
+	route.Delete("/close-reasons/{reason}", pipelines.DestroyReason)
 	route.Put("/pipelines/{pipeline}", pipelines.Update)
 	route.Delete("/pipelines/{pipeline}", pipelines.Destroy)
 	route.Post("/pipelines/{pipeline}/stages", pipelines.StoreStage)
@@ -307,7 +378,13 @@ func workspaceRoutes(route *routing.Router) {
 
 func Bare(route *routing.Router, cfg *config.Config) {
 	route.Post("/hooks/reach/{workspace}", messages.ReachHook)
+	route.Post("/hooks/assistant", agents.AssistantHook)
 	route.Post("/hooks/calcom/{workspace}/{connection}", messages.CalcomHook)
+	route.Get("/.well-known/oauth-protected-resource", access.ProtectedResource)
+	route.Get("/.well-known/oauth-protected-resource/mcp", access.ProtectedResource)
+	route.Get("/.well-known/oauth-authorization-server", access.AuthorizationServer)
+	route.Post("/oauth/register", access.Register)
+	route.Post("/oauth/token", access.IssueOAuthToken)
 	route.Get("/mcp", mcp.Refuse)
 	route.Middleware(api.Authenticate(events.SourceMCP, models.AbilityRead, models.AbilityWrite)).Post("/mcp", mcp.Handle)
 

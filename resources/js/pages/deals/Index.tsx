@@ -1,30 +1,41 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { AlertTriangle, CalendarClock, Plus, Search, ThumbsDown, Trophy, X } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CalendarPlus, Plus, ThumbsDown, Trophy } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { scheduleTask } from '@/components/activity';
+import { confirmFirst } from '@/lib/http';
 import { DealForm } from '@/components/forms';
 import { HealthBadge } from '@/components/assistant';
-import { BulkBar, ListTools, SelectBox, TagChips, useSelection } from '@/components/records';
+import { BulkBar, CloseDialog, ListTools, SelectBox, TagChips, dealActions, useSelection } from '@/components/records';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
+    ActionsTd,
+    ActionsTh,
     Avatar,
     Badge,
     Button,
+    ClearFilters,
+    ColumnsMenu,
     Combobox,
     Dialog,
     Empty,
-    Field,
-    Input,
+    InlineEdit,
+    InlineSelect,
     PageHeader,
     Pagination,
+    RowActions,
+    SearchInput,
     Segmented,
     Select,
+    SortTh,
     StatusBadge,
     Table,
     Td,
     Th,
     cx,
+    useColumns,
+    useListQuery,
 } from '@/components/ui';
-import { count, date, dateTime, daysSince, money } from '@/lib/format';
+import { ago, count, date, dateTime, daysSince, money, toMajor } from '@/lib/format';
 import { useOpenOnNew, useTenant } from '@/layouts';
 import type { Activity, Deal, DealStatus, ListExtras, Lookups, Paginated } from '@/types';
 
@@ -55,19 +66,8 @@ interface Props {
 export default function DealsIndex(props: Props) {
     const tenant = useTenant();
     const [creating, setCreating] = useState<string | null>(null);
-    const [q, setQ] = useState(props.filters.q ?? '');
-
-    const navigate = (changes: Partial<Filters>) => {
-        const next = { ...props.filters, view: props.view, pipeline: props.pipeline_id, ...changes };
-        const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value !== null && value !== ''));
-        router.get('/deals', query, { preserveState: true, preserveScroll: true, replace: true });
-    };
-
-    useEffect(() => {
-        if (q === (props.filters.q ?? '')) return;
-        const timer = setTimeout(() => navigate({ q: q || null }), 300);
-        return () => clearTimeout(timer);
-    });
+    const { visit } = useListQuery();
+    const navigate = (changes: Partial<Filters>) => visit(changes, { replace: true });
 
     const pipeline = props.lookups.pipelines.find((entry) => entry.id === props.pipeline_id);
     const firstStage = pipeline?.stages[0]?.id;
@@ -77,6 +77,7 @@ export default function DealsIndex(props: Props) {
         <>
             <Head title="Deals" />
             <PageHeader
+                collapsible
                 eyebrow="Pipeline"
                 title="Deals"
                 actions={
@@ -148,16 +149,9 @@ export default function DealsIndex(props: Props) {
                             />
                         </div>
                     )}
-                    <div className="relative w-56">
-                        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            className="pl-9"
-                            placeholder="Search deals"
-                            value={q}
-                            onChange={(event) => setQ(event.target.value)}
-                        />
-                    </div>
+                    <SearchInput placeholder="Search deals" />
                     <ListTools entity="deal" extras={props.extras} filters={props.filters} onChange={navigate} />
+                    <ClearFilters keys={['q', 'status', 'owner', 'partner', 'tag', 'field', 'value']} />
                 </div>
             </PageHeader>
 
@@ -167,6 +161,7 @@ export default function DealsIndex(props: Props) {
                     stages={pipeline.stages}
                     nextTasks={props.next_tasks ?? {}}
                     tags={props.extras.row_tags}
+                    reasons={props.lookups.close_reasons}
                     onAdd={(stageId) => setCreating(stageId)}
                 />
             ) : (
@@ -191,20 +186,21 @@ function Board({
     stages,
     nextTasks,
     tags,
+    reasons,
     onAdd,
 }: {
     deals: Deal[];
     stages: Lookups['pipelines'][number]['stages'];
     nextTasks: Record<string, Activity>;
     tags: ListExtras['row_tags'];
+    reasons: Lookups['close_reasons'];
     onAdd: (stageId: string) => void;
 }) {
     const tenant = useTenant();
     const [placement, setPlacement] = useState<Record<string, string>>({});
     const [dragging, setDragging] = useState<string | null>(null);
     const [over, setOver] = useState<string | null>(null);
-    const [losing, setLosing] = useState<Deal | null>(null);
-    const [reason, setReason] = useState('');
+    const [closing, setClosing] = useState<{ deal: Deal; outcome: 'won' | 'lost' } | null>(null);
 
     useEffect(() => setPlacement({}), [deals]);
 
@@ -215,7 +211,7 @@ function Board({
                 return {
                     stage,
                     deals: inStage,
-                    total: inStage.reduce((sum, deal) => sum + deal.value_minor, 0),
+                    total: inStage.reduce((sum, deal) => sum + deal.base_value_minor, 0),
                 };
             }),
         [deals, stages, placement],
@@ -224,7 +220,19 @@ function Board({
     const move = (dealId: string, stageId: string) => {
         const deal = deals.find((entry) => entry.id === dealId);
         if (!deal || (placement[dealId] ?? deal.pipeline_stage_id) === stageId) return;
+        const target = stages.find((stage) => stage.id === stageId)?.name ?? 'that stage';
 
+        confirmFirst(
+            {
+                title: `Move ${deal.title} to ${target}?`,
+                description: 'The move is recorded in its history.',
+                confirmLabel: 'Move',
+            },
+            () => place(dealId, stageId),
+        );
+    };
+
+    const place = (dealId: string, stageId: string) => {
         setPlacement((current) => ({ ...current, [dealId]: stageId }));
         router.put(
             `/deals/${dealId}/stage`,
@@ -241,11 +249,11 @@ function Board({
         );
     };
 
-    const close = (dealId: string, outcome: 'won' | 'lost', lostReason?: string) => {
+    const close = (dealId: string, outcome: 'won' | 'lost', reason: string | null) => {
         setPlacement((current) => ({ ...current, [dealId]: 'closed' }));
         router.post(
             `/deals/${dealId}/outcome`,
-            { outcome, lost_reason: lostReason || null },
+            outcome === 'won' ? { outcome, won_reason: reason } : { outcome, lost_reason: reason },
             {
                 preserveScroll: true,
                 onError: () =>
@@ -264,16 +272,12 @@ function Board({
         setDragging(null);
         const deal = deals.find((entry) => entry.id === dealId);
         if (!deal) return;
-        if (outcome === 'won') close(deal.id, 'won');
-        else {
-            setReason('');
-            setLosing(deal);
-        }
+        setClosing({ deal, outcome });
     };
 
     return (
         <>
-            <div className="flex min-h-[calc(100dvh-12rem)] gap-3 overflow-x-auto p-4 sm:px-6">
+            <div className="flex min-h-[calc(100dvh-12rem)] snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto p-4 max-lg:min-h-[calc(100dvh-16rem)] sm:px-6 lg:snap-none">
                 {columns.map(({ stage, deals: stageDeals, total }) => (
                     <section
                         key={stage.id}
@@ -289,7 +293,7 @@ function Board({
                             if (dealId) move(dealId, stage.id);
                         }}
                         className={cx(
-                            'flex min-w-56 flex-1 basis-0 flex-col rounded-lg border bg-secondary/40 transition-colors 2xl:max-w-80',
+                            'flex min-w-[82%] flex-1 basis-0 snap-start flex-col rounded-lg border bg-secondary/40 transition-colors sm:min-w-64 lg:min-w-56 2xl:max-w-80',
                             over === stage.id && dragging && 'border-primary/50 bg-primary/5',
                         )}
                     >
@@ -326,17 +330,38 @@ function Board({
                                         }}
                                         onDragEnd={() => setDragging(null)}
                                         className={cx(
-                                            'cursor-grab rounded-md border bg-card p-3 shadow-xs transition-[opacity,box-shadow] hover:shadow-sm active:cursor-grabbing',
+                                            'group/card cursor-grab rounded-md border bg-card p-3 shadow-xs transition-[opacity,box-shadow] hover:shadow-sm active:cursor-grabbing',
                                             dragging === deal.id && 'opacity-40',
                                             stale && 'border-l-2 border-l-warning',
                                         )}
                                     >
-                                        <Link
-                                            href={`/deals/${deal.id}`}
-                                            className="line-clamp-2 text-sm font-medium hover:text-primary"
-                                        >
-                                            {deal.title}
-                                        </Link>
+                                        <div className="-mt-1 -mr-1.5 flex items-start gap-1">
+                                            <Link
+                                                href={`/deals/${deal.id}`}
+                                                className="mt-1 line-clamp-2 min-w-0 flex-1 text-sm font-medium hover:text-primary"
+                                            >
+                                                {deal.title}
+                                            </Link>
+                                            <span className="opacity-0 transition-opacity group-hover/card:opacity-100 focus-within:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100">
+                                                <RowActions
+                                                    label={`Actions for ${deal.title}`}
+                                                    actions={[
+                                                        ...dealActions(deal).slice(0, 1),
+                                                        {
+                                                            label: 'Schedule a task',
+                                                            icon: CalendarPlus,
+                                                            onSelect: () =>
+                                                                scheduleTask({
+                                                                    deal_id: deal.id,
+                                                                    organization_id: deal.organization_id,
+                                                                    contact_id: deal.contact_id,
+                                                                }),
+                                                        },
+                                                        ...dealActions(deal).slice(1),
+                                                    ]}
+                                                />
+                                            </span>
+                                        </div>
                                         <p className="mt-0.5 truncate text-xs text-muted-foreground">
                                             {deal.organization?.name ?? deal.contact?.first_name ?? 'No organization'}
                                         </p>
@@ -359,7 +384,7 @@ function Board({
                                                 {tenant.partners && deal.partner && (
                                                     <Badge tone="primary">{deal.partner.name}</Badge>
                                                 )}
-                                                {deal.owner && <Avatar name={deal.owner.name} size="sm" />}
+                                                {deal.owner && <Avatar user={deal.owner} size="sm" />}
                                             </div>
                                         </div>
                                         <div className="mt-2 flex items-center justify-between gap-2 border-t border-rule pt-2 text-[11px]">
@@ -387,7 +412,7 @@ function Board({
                 ))}
             </div>
             {dragging && (
-                <div className="fixed inset-x-0 bottom-0 z-40 flex animate-settle justify-center gap-3 p-4 lg:left-60">
+                <div className="fixed inset-x-0 bottom-[var(--bottom-inset,0px)] z-40 flex animate-settle justify-center gap-3 p-4 lg:left-60">
                     {(
                         [
                             ['won', 'Won', Trophy, 'border-success/40 bg-success/10 text-success'],
@@ -413,36 +438,16 @@ function Board({
                     ))}
                 </div>
             )}
-            <Dialog
-                open={losing !== null}
-                onClose={() => setLosing(null)}
-                title={`Mark ${losing?.title ?? 'deal'} lost`}
-            >
-                <form
-                    className="space-y-4"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        if (losing) close(losing.id, 'lost', reason);
-                        setLosing(null);
-                    }}
-                >
-                    <Field label="Why was it lost?" hint="Optional, but it makes the win rate report useful.">
-                        <Input
-                            placeholder="Went with a competitor, no budget, timing"
-                            value={reason}
-                            onChange={(event) => setReason(event.target.value)}
-                        />
-                    </Field>
-                    <div className="flex justify-end gap-2">
-                        <Button tone="ghost" icon={<X />} onClick={() => setLosing(null)}>
-                            Cancel
-                        </Button>
-                        <Button type="submit" tone="danger" icon={<ThumbsDown />}>
-                            Mark lost
-                        </Button>
-                    </div>
-                </form>
-            </Dialog>
+            <CloseDialog
+                deal={closing?.deal ?? null}
+                outcome={closing?.outcome ?? 'lost'}
+                reasons={reasons}
+                onClose={() => setClosing(null)}
+                onConfirm={(reason) => {
+                    if (closing) close(closing.deal.id, closing.outcome, reason);
+                    setClosing(null);
+                }}
+            />
         </>
     );
 }
@@ -496,6 +501,36 @@ function NextStep({ task, timezone }: { task?: Activity; timezone: string }) {
 function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: Lookups; extras: ListExtras }) {
     const tenant = useTenant();
     const selection = useSelection(page.data.map((deal) => deal.id));
+    const [editing, setEditing] = useState<Deal | null>(null);
+    const picker = useColumns('deals', [
+        { key: 'stage', label: 'Stage' },
+        { key: 'status', label: 'Status' },
+        { key: 'owner', label: 'Owner' },
+        { key: 'close', label: 'Expected close' },
+        { key: 'value', label: 'Value' },
+        { key: 'updated', label: 'Updated' },
+    ]);
+    const shows = picker.shows;
+    const bulk = (deal: Deal, change: Record<string, string>) => {
+        const stage = lookups.pipelines
+            .flatMap((pipeline) => pipeline.stages)
+            .find((entry) => entry.id === change.stage_id);
+        const owner = lookups.members.find((member) => member.id === change.owner_id);
+        confirmFirst(
+            stage
+                ? {
+                      title: `Move ${deal.title} to ${stage.name}?`,
+                      description: 'The move is recorded in its history.',
+                      confirmLabel: 'Move',
+                  }
+                : {
+                      title: `Hand ${deal.title} to ${owner?.label ?? 'them'}?`,
+                      description: 'They become its owner and are told.',
+                      confirmLabel: 'Change owner',
+                  },
+            () => router.post('/bulk', { entity: 'deal', ids: [deal.id], ...change }, { preserveScroll: true }),
+        );
+    };
     const stages = lookups.pipelines.flatMap((pipeline) =>
         pipeline.stages.map((stage) => ({
             id: stage.id,
@@ -508,6 +543,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
             <div className="p-4 sm:p-6">
                 <div className="rounded-lg border bg-card">
                     <Empty title="No deals match">Try another filter, or add a deal.</Empty>
+                    <Pagination page={page} />
                 </div>
             </div>
         );
@@ -516,18 +552,34 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
     return (
         <div className="p-4 sm:p-6">
             <div className="rounded-lg border bg-card">
-                <Table>
+                <div className="flex items-center justify-between gap-2 border-b px-4 py-1.5">
+                    <span className="figure text-xs text-muted-foreground">
+                        {count(page.total)} {page.total === 1 ? 'deal' : 'deals'}
+                    </span>
+                    <ColumnsMenu picker={picker} />
+                </div>
+                <Table scroll>
                     <thead>
                         <tr>
                             <Th>
                                 <SelectBox label="Select all" checked={selection.all} onChange={selection.toggleAll} />
                             </Th>
-                            <Th>Deal</Th>
-                            <Th>Stage</Th>
-                            <Th>Status</Th>
-                            <Th>Owner</Th>
-                            <Th>Expected close</Th>
-                            <Th align="right">Value</Th>
+                            <SortTh column="title">Deal</SortTh>
+                            {shows('stage') && <SortTh column="stage">Stage</SortTh>}
+                            {shows('status') && <SortTh column="status">Status</SortTh>}
+                            {shows('owner') && <SortTh column="owner">Owner</SortTh>}
+                            {shows('close') && <SortTh column="close">Expected close</SortTh>}
+                            {shows('updated') && (
+                                <SortTh column="updated" first="desc">
+                                    Updated
+                                </SortTh>
+                            )}
+                            {shows('value') && (
+                                <SortTh column="value" align="right" first="desc">
+                                    Value
+                                </SortTh>
+                            )}
+                            <ActionsTh />
                         </tr>
                     </thead>
                     <tbody>
@@ -540,7 +592,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                         onChange={() => selection.toggle(deal.id)}
                                     />
                                 </Td>
-                                <Td>
+                                <Td className="min-w-60">
                                     <Link href={`/deals/${deal.id}`} className="font-medium hover:text-primary">
                                         {deal.title}
                                     </Link>
@@ -550,15 +602,91 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                     </span>
                                     <TagChips tags={extras.row_tags[deal.id]} />
                                 </Td>
-                                <Td className="text-muted-foreground">{deal.pipeline_stage?.name}</Td>
-                                <Td>
-                                    <StatusBadge status={deal.status} />
-                                </Td>
-                                <Td>{deal.owner?.name}</Td>
-                                <Td className="figure text-xs">{date(deal.expected_close_on)}</Td>
-                                <Td align="right" className="figure">
-                                    {money(deal.value_minor, deal.currency)}
-                                </Td>
+                                {shows('stage') && (
+                                    <Td className="text-muted-foreground">
+                                        {deal.status === 'open' ? (
+                                            <InlineSelect
+                                                label={`Stage of ${deal.title}`}
+                                                value={deal.pipeline_stage_id}
+                                                choices={(
+                                                    lookups.pipelines.find((entry) => entry.id === deal.pipeline_id)
+                                                        ?.stages ?? []
+                                                ).map((stage) => ({ id: stage.id, label: stage.name }))}
+                                                onChange={(stage_id) => bulk(deal, { action: 'stage', stage_id })}
+                                            >
+                                                {deal.pipeline_stage?.name}
+                                            </InlineSelect>
+                                        ) : (
+                                            deal.pipeline_stage?.name
+                                        )}
+                                    </Td>
+                                )}
+                                {shows('status') && (
+                                    <Td>
+                                        <StatusBadge status={deal.status} />
+                                    </Td>
+                                )}
+                                {shows('owner') && (
+                                    <Td>
+                                        <InlineSelect
+                                            label={`Owner of ${deal.title}`}
+                                            value={deal.owner_id}
+                                            choices={lookups.members}
+                                            onChange={(owner_id) => bulk(deal, { action: 'owner', owner_id })}
+                                        >
+                                            {deal.owner?.name ?? '-'}
+                                        </InlineSelect>
+                                    </Td>
+                                )}
+                                {shows('close') && (
+                                    <Td className="figure text-xs whitespace-nowrap">
+                                        <InlineEdit
+                                            label={`Expected close of ${deal.title}`}
+                                            type="date"
+                                            placeholder="Pick a date"
+                                            value={deal.expected_close_on ?? ''}
+                                            onSave={(expected_close_on) =>
+                                                router.patch(
+                                                    `/deals/${deal.id}`,
+                                                    { expected_close_on: expected_close_on || null },
+                                                    { preserveScroll: true },
+                                                )
+                                            }
+                                        >
+                                            {date(deal.expected_close_on)}
+                                        </InlineEdit>
+                                    </Td>
+                                )}
+                                {shows('updated') && (
+                                    <Td className="figure text-xs whitespace-nowrap text-muted-foreground">
+                                        {ago(deal.updated_at)}
+                                    </Td>
+                                )}
+                                {shows('value') && (
+                                    <Td align="right" className="figure whitespace-nowrap">
+                                        <InlineEdit
+                                            label={`Value of ${deal.title}`}
+                                            numeric
+                                            placeholder="0"
+                                            value={toMajor(deal.value_minor, deal.currency)}
+                                            onSave={(value) =>
+                                                router.patch(
+                                                    `/deals/${deal.id}`,
+                                                    { value: value.replaceAll(',', '') || '0' },
+                                                    { preserveScroll: true },
+                                                )
+                                            }
+                                        >
+                                            {money(deal.value_minor, deal.currency)}
+                                        </InlineEdit>
+                                    </Td>
+                                )}
+                                <ActionsTd>
+                                    <RowActions
+                                        label={`Actions for ${deal.title}`}
+                                        actions={dealActions(deal, () => setEditing(deal))}
+                                    />
+                                </ActionsTd>
                             </tr>
                         ))}
                     </tbody>
@@ -573,6 +701,9 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                 tags={extras.tags}
                 stages={stages}
             />
+            <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit deal" side>
+                {editing && <DealForm lookups={lookups} deal={editing} onDone={() => setEditing(null)} />}
+            </Dialog>
         </div>
     );
 }

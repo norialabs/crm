@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/model"
 
 	"app/actions"
+	"app/ai"
 	"app/models"
 	"app/tenancy"
 )
@@ -142,9 +143,16 @@ func (*DemoSeed) Run(ctx context.Context, c *console.Console) error {
 			return err
 		}
 
-		return fillDemo(ctx, workspace.ID, owner, colleague)
+		if err := fillDemo(ctx, workspace.ID, owner, colleague); err != nil {
+			return err
+		}
+
+		return actions.ScoreWorkspace(ctx, workspace.ID)
 	})
 	if err != nil {
+		return err
+	}
+	if err := teachDemo(ctx, workspace.ID, owner); err != nil {
 		return err
 	}
 
@@ -209,6 +217,30 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 		products = append(products, product)
 	}
 
+	tags := make([]models.Tag, 0, 3)
+	for _, seed := range [][2]string{{"Key account", "blue"}, {"Renewal due", "amber"}, {"At risk", "red"}} {
+		tag := models.Tag{WorkspaceID: workspaceID, Name: seed[0], Color: seed[1]}
+		if err := model.Create(ctx, &tag); err != nil {
+			return err
+		}
+		tags = append(tags, tag)
+	}
+
+	source := models.CustomField{WorkspaceID: workspaceID, Entity: models.EntityDeal, Key: "lead_source", Label: "Lead source", Kind: models.FieldChoice}
+	if err := model.Create(ctx, &source); err != nil {
+		return err
+	}
+	for position, label := range []string{"Referral", "Website", "Event", "Cold outreach"} {
+		option := models.CustomFieldOption{WorkspaceID: workspaceID, CustomFieldID: source.ID, Label: label, Position: int32(position)}
+		if err := model.Create(ctx, &option); err != nil {
+			return err
+		}
+	}
+
+	if err := demoAutomations(ctx, workspaceID, owner); err != nil {
+		return err
+	}
+
 	organizations := make([]models.Organization, 0, len(demoOrganizations))
 	for index, seed := range demoOrganizations {
 		organizationOwner := owner.ID
@@ -241,6 +273,13 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 		}
 
 		organizations = append(organizations, organization)
+
+		if index%4 == 0 {
+			tagging := models.Tagging{WorkspaceID: workspaceID, TagID: tags[0].ID, OrganizationID: &organization.ID}
+			if err := model.Create(ctx, &tagging); err != nil {
+				return err
+			}
+		}
 	}
 
 	for index, plan := range demoDeals {
@@ -271,6 +310,13 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 			return err
 		}
 
+		if index%3 == 1 {
+			tagging := models.Tagging{WorkspaceID: workspaceID, TagID: tags[1+index%2].ID, DealID: &deal.ID}
+			if err := model.Create(ctx, &tagging); err != nil {
+				return err
+			}
+		}
+
 		for _, line := range plan.lines {
 			product := products[line[0]]
 			dealProduct := models.DealProduct{
@@ -295,7 +341,7 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 
 		switch plan.outcome {
 		case "won":
-			won, err := actions.Win(ctx, deal, dealOwner)
+			won, err := actions.Win(ctx, deal, new("Relationship"), dealOwner)
 			if err != nil {
 				return err
 			}
@@ -326,14 +372,18 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 			}
 
 			call := models.Activity{
-				WorkspaceID:    workspaceID,
-				Kind:           models.ActivityCall,
-				Subject:        "Discovery call",
-				Body:           new("Walked through their current process and where it hurts."),
-				CompletedAt:    &openedAt,
-				CreatorID:      dealOwner,
-				DealID:         &deal.ID,
-				OrganizationID: deal.OrganizationID,
+				WorkspaceID:     workspaceID,
+				Kind:            models.ActivityCall,
+				Subject:         "Discovery call",
+				Body:            new("Walked through their current process and where it hurts."),
+				CallDirection:   new(models.CallOutbound),
+				CallOutcome:     new(models.CallConnected),
+				DurationSeconds: new(int32(25 * 60)),
+				DueAt:           &openedAt,
+				CompletedAt:     &openedAt,
+				CreatorID:       dealOwner,
+				DealID:          &deal.ID,
+				OrganizationID:  deal.OrganizationID,
 			}
 			if err := model.Create(ctx, &call); err != nil {
 				return err
@@ -342,4 +392,121 @@ func fillDemo(ctx context.Context, workspaceID uuid.UUID, owner, colleague model
 	}
 
 	return nil
+}
+
+func demoAutomations(ctx context.Context, workspaceID uuid.UUID, owner models.User) error {
+	welcome := models.Sequence{WorkspaceID: workspaceID, Name: "New lead follow-up", Active: true, StopOnReply: true, CreatorID: owner.ID}
+	if err := model.Create(ctx, &welcome); err != nil {
+		return err
+	}
+	steps := []models.SequenceStep{
+		{WaitDays: 0, Channel: "email", Subject: new("Thanks for your time"), Body: "Hi {{first_name}}, thanks for speaking with us. Here is what we covered."},
+		{WaitDays: 3, Channel: "email", Subject: new("Any questions?"), Body: "Hi {{first_name}}, just checking whether anything is unclear."},
+		{WaitDays: 7, Channel: "task", Body: "Call to see where they stand"},
+	}
+	for position, step := range steps {
+		step.WorkspaceID, step.SequenceID, step.Position = workspaceID, welcome.ID, int32(position)
+		if err := model.Create(ctx, &step); err != nil {
+			return err
+		}
+	}
+
+	plans := []struct {
+		name    string
+		trigger string
+		action  models.AutomationAction
+	}{
+		{"Kick-off after a win", "deal.won", models.AutomationAction{Kind: "create_task", Subject: new("Kick-off call with the customer"), DueInDays: new(int32(2))}},
+		{"Nudge the owner when a deal goes quiet", "deal.rotting", models.AutomationAction{Kind: "notify_owner", Body: new("This deal has had no activity for a while.")}},
+	}
+	for _, plan := range plans {
+		automation := models.Automation{WorkspaceID: workspaceID, Name: plan.name, Trigger: plan.trigger, Active: true, CreatorID: owner.ID}
+		if err := model.Create(ctx, &automation); err != nil {
+			return err
+		}
+		action := plan.action
+		action.WorkspaceID, action.AutomationID = workspaceID, automation.ID
+		if err := model.Create(ctx, &action); err != nil {
+			return err
+		}
+	}
+
+	agents := []models.Agent{
+		{Kind: models.AgentCapture, Name: "Capture", Cadence: models.CadenceDaily, Enabled: true, OwnerID: &owner.ID},
+		{Kind: models.AgentBrief, Name: "Morning brief", Cadence: models.CadenceWeekdays, RunHour: 7, Enabled: true},
+		{Kind: models.AgentHygiene, Name: "Data hygiene", Cadence: models.CadenceDaily, RunHour: 2, Enabled: true, OwnerID: &owner.ID},
+	}
+	for _, agent := range agents {
+		agent.WorkspaceID, agent.Currency = workspaceID, "USD"
+		if err := model.Create(ctx, &agent); err != nil {
+			return err
+		}
+	}
+
+	if _, err := db.Exec(ctx, "INSERT INTO exchange_rates (id, workspace_id, currency, minor_rate, created_at, updated_at) VALUES (?, ?, 'USD', 1.295, ?, ?)",
+		uuid.NewV7(), workspaceID, date.Now(ctx), date.Now(ctx)); err != nil {
+		return err
+	}
+
+	intro := "Tell us what your office needs, from printers and laptops to a full branch fit-out, and the right person on our team will get back to you."
+	thanks := "We have your message and will be in touch within one working day."
+	consent := "Send me occasional offers and new stock by email."
+	contactForm := models.Form{WorkspaceID: workspaceID, Name: "Website contact", Token: "a1b2c3d4e5f6a7b8c9d0e1f2", Title: "Let's equip your office",
+		Intro: &intro, Thanks: &thanks, ConsentText: &consent, OwnerID: &owner.ID}
+	if err := model.Create(ctx, &contactForm); err != nil {
+		return err
+	}
+	if err := actions.DefaultFormFields(ctx, workspaceID, contactForm.ID); err != nil {
+		return err
+	}
+	staff := models.CustomField{WorkspaceID: workspaceID, Entity: models.EntityOrganization, Key: "staff_on_site", Label: "Staff on site", Kind: models.FieldChoice}
+	if err := model.Create(ctx, &staff); err != nil {
+		return err
+	}
+	for position, label := range []string{"1 to 10", "11 to 50", "51 to 200", "Over 200"} {
+		option := models.CustomFieldOption{WorkspaceID: workspaceID, CustomFieldID: staff.ID, Label: label, Position: int32(position)}
+		if err := model.Create(ctx, &option); err != nil {
+			return err
+		}
+	}
+	if _, err := db.Exec(ctx, "UPDATE form_fields SET position = 6 WHERE workspace_id = ? AND form_id = ? AND kind = 'message'", workspaceID, contactForm.ID); err != nil {
+		return err
+	}
+	staffQuestion := models.FormField{WorkspaceID: workspaceID, FormID: contactForm.ID, Position: 5, Kind: models.FormCustom, CustomFieldID: &staff.ID,
+		Label: "How many people work at your office?", CreatedAt: date.Now(ctx), UpdatedAt: date.Now(ctx)}
+	if err := model.Create(ctx, &staffQuestion); err != nil {
+		return err
+	}
+	if _, err := db.Exec(ctx, "UPDATE workspaces SET brand_color = '#c2410c' WHERE id = ?", workspaceID); err != nil {
+		return err
+	}
+
+	subject := "Your quote from {{workspace}}"
+	templates := []models.MessageTemplate{
+		{Name: "Quote follow-up", Channel: models.ChannelEmail, Subject: &subject,
+			Body: "Hi {{first_name}},\n\nFollowing up on the quote for {{organization}}. Happy to adjust quantities or delivery dates.\n\n{{my_name}}"},
+		{Name: "Delivery reminder", Channel: models.ChannelWhatsApp, Body: "Hi {{first_name}}, your order is out for delivery today. Reply here if anything changes."},
+	}
+	for _, template := range templates {
+		template.WorkspaceID, template.CreatorID, template.Shared = workspaceID, owner.ID, true
+		if err := model.Create(ctx, &template); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func teachDemo(ctx context.Context, workspaceID uuid.UUID, owner models.User) error {
+	source, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.KnowledgeSource, error) {
+		source := models.KnowledgeSource{WorkspaceID: workspaceID, Title: "Delivery and payment terms", Kind: "text", CreatorID: owner.ID}
+		return source, model.Create(ctx, &source)
+	})
+	if err != nil {
+		return err
+	}
+
+	return ai.Ingest(ctx, source, `Orders above Ksh 50,000 are delivered free within Nairobi. Upcountry delivery takes three working days and costs Ksh 1,500.
+
+Invoices are due in 30 days. Schools and county offices may pay against an LPO. Prices hold for 14 days from the quote date.`)
 }

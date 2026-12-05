@@ -33,9 +33,19 @@ func createWorkspaceTables(ctx context.Context) error {
         member_visibility varchar(16) NOT NULL DEFAULT 'everyone',
         tax_bps integer NOT NULL DEFAULT 0,
         quote_terms text,
+        last_quote_number integer NOT NULL DEFAULT 0,
         reach_signing_secret text,
         ai_enabled boolean NOT NULL DEFAULT false,
         ai_model varchar(64),
+        ai_quick_model varchar(64),
+        ai_applies_changes boolean NOT NULL DEFAULT false,
+        ai_sends_messages boolean NOT NULL DEFAULT false,
+        ai_budget_minor bigint,
+        ai_budget_currency varchar(3) NOT NULL DEFAULT 'USD',
+        ideal_customer text,
+        brand_color varchar(8),
+        logo_path varchar(512),
+        quote_approval_bps integer CHECK (quote_approval_bps BETWEEN 0 AND 10000),
         message_retention_days integer,
         outreach_needs_consent boolean NOT NULL DEFAULT false,
         partners_enabled boolean NOT NULL DEFAULT false,
@@ -58,6 +68,7 @@ func createWorkspaceTables(ctx context.Context) error {
         email varchar(256) NOT NULL,
         email_verified_at timestamptz,
         phone varchar(16),
+        avatar_path varchar(256),
         password varchar(256),
         remember_token varchar(128),
         two_factor_secret text,
@@ -65,6 +76,8 @@ func createWorkspaceTables(ctx context.Context) error {
         two_factor_confirmed_at timestamptz,
         two_factor_last_step bigint,
         current_workspace_id uuid REFERENCES workspaces (id) ON DELETE SET NULL,
+        telegram_chat varchar(32),
+        whatsapp_phone varchar(16),
         platform_role varchar(16),
         retired_at timestamptz,
         created_at timestamptz NOT NULL,
@@ -72,6 +85,8 @@ func createWorkspaceTables(ctx context.Context) error {
     )`,
 		`CREATE UNIQUE INDEX users_email_unique ON users (email)`,
 		`CREATE INDEX users_current_workspace_id_index ON users (current_workspace_id)`,
+		`CREATE UNIQUE INDEX users_telegram_chat_unique ON users (telegram_chat) WHERE telegram_chat IS NOT NULL`,
+		`CREATE UNIQUE INDEX users_whatsapp_phone_unique ON users (whatsapp_phone) WHERE whatsapp_phone IS NOT NULL`,
 		`CREATE TABLE user_identities (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -177,6 +192,14 @@ func createWorkspaceTables(ctx context.Context) error {
             ELSE true
         END
     $$`,
+		`CREATE TABLE oauth_clients (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        client_id varchar(64) NOT NULL UNIQUE,
+        name varchar(128) NOT NULL,
+        redirect_uris text NOT NULL,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL
+    )`,
 		`CREATE TABLE api_tokens (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -188,6 +211,10 @@ func createWorkspaceTables(ctx context.Context) error {
         last_used_at timestamptz,
         expires_at timestamptz,
         revoked_at timestamptz,
+        oauth_client_id uuid REFERENCES oauth_clients (id) ON DELETE CASCADE,
+        oauth_resource varchar(2048),
+        refresh_hash varchar(64),
+        refresh_expires_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT api_tokens_workspace_id_id_unique UNIQUE (workspace_id, id),
@@ -197,6 +224,24 @@ func createWorkspaceTables(ctx context.Context) error {
 		`CREATE UNIQUE INDEX api_tokens_token_hash_unique ON api_tokens (token_hash)`,
 		`CREATE INDEX api_tokens_workspace_id_user_id_index ON api_tokens (workspace_id, user_id)`,
 		`CREATE POLICY api_tokens_by_hash ON api_tokens FOR SELECT USING (token_hash = app_token_hash())`,
+		`CREATE UNIQUE INDEX api_tokens_refresh_hash_unique ON api_tokens (refresh_hash) WHERE refresh_hash IS NOT NULL`,
+		`CREATE POLICY api_tokens_by_refresh ON api_tokens FOR SELECT USING (refresh_hash = app_token_hash())`,
+		`CREATE TABLE oauth_codes (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        oauth_client_id uuid NOT NULL REFERENCES oauth_clients (id) ON DELETE CASCADE,
+        code_hash varchar(64) NOT NULL UNIQUE,
+        redirect_uri varchar(2048) NOT NULL,
+        code_challenge varchar(128) NOT NULL,
+        ability varchar(16) NOT NULL,
+        resource varchar(2048),
+        expires_at timestamptz NOT NULL,
+        used_at timestamptz,
+        created_at timestamptz NOT NULL,
+        CONSTRAINT oauth_codes_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE POLICY oauth_codes_by_hash ON oauth_codes FOR SELECT USING (code_hash = app_token_hash())`,
 		`CREATE TABLE webhook_endpoints (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -228,5 +273,5 @@ func createWorkspaceTables(ctx context.Context) error {
     )`,
 		`CREATE INDEX imports_workspace_id_created_at_index ON imports (workspace_id, created_at)`,
 		`CREATE INDEX imports_workspace_id_importer_id_index ON imports (workspace_id, importer_id)`,
-	}, "memberships", "invitations", "teams", "team_members", "api_tokens", "webhook_endpoints", "imports")
+	}, "memberships", "invitations", "teams", "team_members", "api_tokens", "webhook_endpoints", "imports", "oauth_codes")
 }

@@ -1,11 +1,11 @@
 import { Link, router, usePage } from '@inertiajs/react';
-import { Activity, FileText, ListPlus, Send, Sparkles, Wand2 } from 'lucide-react';
+import { Activity, Check, FileText, ListPlus, Send, Sparkles, Undo2, Wand2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Dialog, Field, Panel, Textarea, cx } from '@/components/ui';
 import { ago } from '@/lib/format';
-import { RequestError, postJSON } from '@/lib/http';
+import { RequestError, confirmFirst, postJSON } from '@/lib/http';
 import { useShared, useTenant } from '@/layouts';
-import type { AISuggestion, Channel, Entity, Insight } from '@/types';
+import type { AISuggestion, AgentAction, AgentActionStatus, Channel, Entity, Insight } from '@/types';
 
 interface HealthContent {
     score: number;
@@ -231,18 +231,22 @@ function Suggestions({
     );
 }
 
+const audioTypes = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'webm', 'mp4'];
+
 function NotesForm({ entity, id, onDone }: { entity: Entity; id: string; onDone: () => void }) {
     const { errors } = useShared();
     const [transcript, setTranscript] = useState('');
     const [file, setFile] = useState<File | null>(null);
     const [busy, setBusy] = useState(false);
+    const audio = file ? audioTypes.includes(file.name.split('.').pop()?.toLowerCase() ?? '') : false;
 
     return (
         <form
             className="space-y-3"
             onSubmit={(event) => {
                 event.preventDefault();
-                router.post(`/records/${entity}/${id}/ai/notes`, file ? { file } : { transcript }, {
+                const target = audio ? `/records/${entity}/${id}/ai/recording` : `/records/${entity}/${id}/ai/notes`;
+                router.post(target, file ? { file } : { transcript }, {
                     forceFormData: !!file,
                     preserveScroll: true,
                     onStart: () => setBusy(true),
@@ -254,7 +258,7 @@ function NotesForm({ entity, id, onDone }: { entity: Entity; id: string; onDone:
             <Field
                 label="Transcript"
                 error={errors.transcript ?? errors.ai}
-                hint="Paste a call or meeting transcript, or attach a .txt, .vtt or .srt file."
+                hint="Paste a transcript, or attach a .txt, .vtt or .srt file, or a call recording up to 20 MB to transcribe."
             >
                 <Textarea
                     placeholder="Paste the call or meeting transcript"
@@ -265,14 +269,14 @@ function NotesForm({ entity, id, onDone }: { entity: Entity; id: string; onDone:
             </Field>
             <input
                 type="file"
-                accept=".txt,.vtt,.srt,.md"
+                accept=".txt,.vtt,.srt,.md,.mp3,.wav,.m4a,.aac,.ogg,.flac,.webm,.mp4"
                 onChange={(event) => setFile(event.target.files?.[0] ?? null)}
                 className="text-sm"
             />
             {errors.file && <p className="text-xs text-destructive">{errors.file}</p>}
             <div className="flex justify-end">
                 <Button type="submit" tone="primary" loading={busy} disabled={!transcript.trim() && !file}>
-                    Write notes
+                    {audio ? 'Transcribe and write notes' : 'Write notes'}
                 </Button>
             </div>
         </form>
@@ -283,11 +287,13 @@ export function DraftButton({
     entity,
     id,
     channel,
+    seed,
     onDraft,
 }: {
     entity: Entity;
     id: string;
     channel: Channel;
+    seed?: string;
     onDraft: (draft: { subject: string; body: string }) => void;
 }) {
     const [busy, setBusy] = useState(false);
@@ -320,6 +326,19 @@ export function DraftButton({
             </Button>
             <Dialog open={open} onClose={() => setOpen(false)} title="Draft with AI">
                 <div className="space-y-3">
+                    {seed?.trim() && (
+                        <Button
+                            size="sm"
+                            icon={<Wand2 />}
+                            onClick={() =>
+                                setInstruction(
+                                    `Tailor this message to them from what we know, keeping its meaning and any links:\n\n${seed.slice(0, 1800)}`,
+                                )
+                            }
+                        >
+                            Tailor what is in the box
+                        </Button>
+                    )}
                     <Field
                         label="What should it say?"
                         hint="Leave blank for the most useful follow-up."
@@ -346,11 +365,116 @@ export function DraftButton({
 interface Turn {
     role: 'user' | 'assistant';
     content: string;
+    actions?: AgentAction[];
+}
+
+const actionTones: Record<AgentActionStatus, 'warning' | 'success' | 'neutral' | 'destructive'> = {
+    proposed: 'warning',
+    applying: 'warning',
+    applied: 'success',
+    dismissed: 'neutral',
+    failed: 'destructive',
+    undoing: 'warning',
+    undone: 'neutral',
+};
+
+const actionLabels: Record<AgentActionStatus, string> = {
+    proposed: 'Waiting',
+    applying: 'Working',
+    applied: 'Done',
+    dismissed: 'Dismissed',
+    failed: 'Failed',
+    undoing: 'Undoing',
+    undone: 'Undone',
+};
+
+export function ActionCard({ action, onChange }: { action: AgentAction; onChange: (next: AgentAction) => void }) {
+    const [busy, setBusy] = useState<'apply' | 'dismiss' | 'undo' | null>(null);
+    const [error, setError] = useState<string | null>(null);
+
+    const decide = async (kind: 'apply' | 'dismiss' | 'undo') => {
+        setBusy(kind);
+        setError(null);
+        try {
+            const url = `/agent-actions/${action.id}${kind === 'undo' ? '/undo' : ''}`;
+            onChange(await postJSON<AgentAction>(url, {}, kind === 'dismiss' ? 'DELETE' : 'POST'));
+        } catch (failure) {
+            setError(failure instanceof RequestError ? failure.message : 'That did not work. Try again.');
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    return (
+        <div className="space-y-2 rounded-md border bg-background px-3 py-2">
+            <div className="flex items-start gap-2">
+                <p className="flex-1 text-xs leading-5">
+                    {action.path ? (
+                        <Link href={action.path} className="hover:underline">
+                            {action.summary}
+                        </Link>
+                    ) : (
+                        action.summary
+                    )}
+                </p>
+                <Badge tone={actionTones[action.status]}>{actionLabels[action.status]}</Badge>
+            </div>
+            {action.error && <p className="text-xs text-destructive">{action.error}</p>}
+            {error && <p className="text-xs text-destructive">{error}</p>}
+            {action.status === 'proposed' && (
+                <div className="flex gap-2">
+                    <Button
+                        size="sm"
+                        tone="primary"
+                        icon={<Check />}
+                        loading={busy === 'apply'}
+                        disabled={busy !== null}
+                        onClick={() => void decide('apply')}
+                    >
+                        Confirm
+                    </Button>
+                    <Button
+                        size="sm"
+                        tone="ghost"
+                        icon={<X />}
+                        loading={busy === 'dismiss'}
+                        disabled={busy !== null}
+                        onClick={() => void decide('dismiss')}
+                    >
+                        Dismiss
+                    </Button>
+                </div>
+            )}
+            {action.undoable && (
+                <Button
+                    size="sm"
+                    tone="ghost"
+                    icon={<Undo2 />}
+                    loading={busy === 'undo'}
+                    disabled={busy !== null}
+                    onClick={() =>
+                        confirmFirst(
+                            {
+                                title: 'Undo this change?',
+                                description:
+                                    'Anything it created moves to Settings, Deleted, where it can be restored.',
+                                confirmLabel: 'Undo',
+                                destructive: true,
+                            },
+                            () => void decide('undo'),
+                        )
+                    }
+                >
+                    Undo
+                </Button>
+            )}
+        </div>
+    );
 }
 
 function Answer({ text }: { text: string }) {
     const parts: ReactNode[] = [];
-    const pattern = /\[([^\]]+)\]\((\/w\/[^)\s]+)\)/g;
+    const pattern = /\[([^\]]+)\]\((\/[^)\s]+)\)/g;
     let last = 0;
     for (const match of text.matchAll(pattern)) {
         parts.push(text.slice(last, match.index));
@@ -366,6 +490,12 @@ function Answer({ text }: { text: string }) {
     return <p className="whitespace-pre-line">{parts}</p>;
 }
 
+function spoken(turn: Turn): string {
+    if (!turn.actions?.length) return turn.content;
+    const states = turn.actions.map((action) => `${actionLabels[action.status]}: ${action.summary}`);
+    return `${turn.content}\n\n${states.join('\n')}`;
+}
+
 export function AskDrawer() {
     const { tenant } = useShared();
     const [open, setOpen] = useState(false);
@@ -373,10 +503,16 @@ export function AskDrawer() {
     const [question, setQuestion] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [queued, setQueued] = useState<string | null>(null);
     const end = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
-        const opener = () => setOpen(true);
+        const opener = (event: Event) => {
+            const detail = (event as CustomEvent<string | { text: string; send: boolean } | undefined>).detail;
+            if (typeof detail === 'string') setQuestion(detail);
+            if (typeof detail === 'object' && detail.send) setQueued(detail.text);
+            setOpen(true);
+        };
         window.addEventListener('open-ask', opener);
         return () => window.removeEventListener('open-ask', opener);
     }, []);
@@ -385,28 +521,37 @@ export function AskDrawer() {
         end.current?.scrollIntoView({ behavior: 'smooth' });
     }, [turns, busy]);
 
+    useEffect(() => {
+        if (!queued || busy) return;
+        setQueued(null);
+        void ask(queued);
+    });
+
     if (!tenant) return null;
 
-    const ask = async () => {
-        const text = question.trim();
+    async function ask(typed?: string) {
+        const text = (typed ?? question).trim();
         if (!text) return;
-        setQuestion('');
+        if (typed === undefined) setQuestion('');
         setError(null);
         setBusy(true);
-        const history = turns.slice(-10);
+        const history = turns.slice(-10).map((turn) => ({ role: turn.role, content: spoken(turn) }));
         setTurns([...turns, { role: 'user', content: text }]);
         try {
-            const result = await postJSON<{ answer: string }>('/ask', { question: text, history });
-            setTurns((current) => [...current, { role: 'assistant', content: result.answer }]);
+            const result = await postJSON<{ answer: string; actions: AgentAction[] }>('/ask', {
+                question: text,
+                history,
+            });
+            setTurns((current) => [...current, { role: 'assistant', content: result.answer, actions: result.actions }]);
         } catch (failure) {
             setError(failure instanceof RequestError ? failure.message : 'The assistant could not answer.');
         } finally {
             setBusy(false);
         }
-    };
+    }
 
     return (
-        <Dialog open={open} onClose={() => setOpen(false)} title="Ask about your pipeline" side>
+        <Dialog open={open} onClose={() => setOpen(false)} title="Ask or tell the assistant" side>
             <div className="flex h-full flex-col gap-3">
                 <div className="flex-1 space-y-3 overflow-y-auto text-sm">
                     {turns.length === 0 && (
@@ -415,7 +560,7 @@ export function AskDrawer() {
                             {[
                                 'Which deals over 500k have gone quiet?',
                                 'What is overdue for me this week?',
-                                'How are we tracking against quota this month?',
+                                'Move the biggest open deal to the next stage and remind me to call them Friday',
                             ].map((example) => (
                                 <button
                                     key={example}
@@ -437,6 +582,30 @@ export function AskDrawer() {
                             )}
                         >
                             {turn.role === 'assistant' ? <Answer text={turn.content} /> : <p>{turn.content}</p>}
+                            {turn.actions && turn.actions.length > 0 && (
+                                <div className="mt-2 space-y-2">
+                                    {turn.actions.map((action) => (
+                                        <ActionCard
+                                            key={action.id}
+                                            action={action}
+                                            onChange={(next) =>
+                                                setTurns((current) =>
+                                                    current.map((entry, at) =>
+                                                        at === index
+                                                            ? {
+                                                                  ...entry,
+                                                                  actions: entry.actions?.map((old) =>
+                                                                      old.id === next.id ? next : old,
+                                                                  ),
+                                                              }
+                                                            : entry,
+                                                    ),
+                                                )
+                                            }
+                                        />
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     ))}
                     {busy && <p className="text-xs text-muted-foreground">Looking through the CRM...</p>}
@@ -453,7 +622,7 @@ export function AskDrawer() {
                     <Textarea
                         rows={2}
                         value={question}
-                        placeholder="Ask a question"
+                        placeholder="Ask a question or say what to change"
                         onChange={(event) => setQuestion(event.target.value)}
                         onKeyDown={(event) => {
                             if (event.key === 'Enter' && !event.shiftKey) {

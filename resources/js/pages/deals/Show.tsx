@@ -1,12 +1,26 @@
+import { confirmFirst } from '@/lib/http';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { ArrowRightLeft, Building2, Check, Mail, Pencil, Phone, Plus, RotateCcw, Trophy, X } from 'lucide-react';
+import {
+    ArrowRightLeft,
+    Building2,
+    Check,
+    Mail,
+    Pencil,
+    Phone,
+    Plus,
+    RotateCcw,
+    Trash2,
+    Trophy,
+    X,
+} from 'lucide-react';
 import { useState } from 'react';
 import { DealForm } from '@/components/forms';
 import {
+    ActionsTd,
+    ActionsTh,
     Avatar,
     Badge,
     Button,
-    ConfirmButton,
     Dialog,
     Empty,
     Field,
@@ -14,6 +28,7 @@ import {
     Input,
     PageHeader,
     Panel,
+    RowActions,
     Select,
     StatusBadge,
     Table,
@@ -24,7 +39,7 @@ import {
 import { ago, date, dateTime, fullName, lineTotal, money, percent, toMajor } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import { HealthBadge } from '@/components/assistant';
-import { RecordPage } from '@/components/records';
+import { CloseDialog, RecordPage, RetroPanel } from '@/components/records';
 import type { Extras, Activity, Commission, Deal, DealLine, Lookups, Quote, StageChange } from '@/types';
 import { quoteTone } from '@/pages/quotes/Show';
 
@@ -53,7 +68,7 @@ export default function DealShow({
 }: Props) {
     const tenant = useTenant();
     const [editing, setEditing] = useState(false);
-    const [losing, setLosing] = useState(false);
+    const [closing, setClosing] = useState<'won' | 'lost' | null>(null);
     const stages = lookups.pipelines.find((pipeline) => pipeline.id === deal.pipeline_id)?.stages ?? [];
     const currentIndex = stages.findIndex((stage) => stage.id === deal.pipeline_stage_id);
     const open = deal.status === 'open';
@@ -68,7 +83,7 @@ export default function DealShow({
                     </Link>
                 }
                 title={
-                    <span className="flex items-center gap-3">
+                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 whitespace-normal">
                         {deal.title} <StatusBadge status={deal.status} />
                         {deal.status === 'open' && (
                             <HealthBadge score={deal.health_score} reasons={deal.health_reasons} />
@@ -77,25 +92,15 @@ export default function DealShow({
                 }
                 actions={
                     <>
-                        <span className="figure mr-2 text-xl font-medium">
+                        <span className="figure mr-auto text-lg font-medium sm:mr-2 sm:text-xl">
                             {money(deal.value_minor, deal.currency)}
                         </span>
                         {open ? (
                             <>
-                                <Button
-                                    tone="primary"
-                                    icon={<Trophy />}
-                                    onClick={() =>
-                                        router.post(
-                                            `/deals/${deal.id}/outcome`,
-                                            { outcome: 'won' },
-                                            { preserveScroll: true },
-                                        )
-                                    }
-                                >
+                                <Button tone="primary" icon={<Trophy />} onClick={() => setClosing('won')}>
                                     Won
                                 </Button>
-                                <Button icon={<X />} onClick={() => setLosing(true)}>
+                                <Button icon={<X />} onClick={() => setClosing('lost')}>
                                     Lost
                                 </Button>
                             </>
@@ -107,9 +112,23 @@ export default function DealShow({
                                 Reopen
                             </Button>
                         )}
-                        <Button tone="ghost" icon={<Pencil />} onClick={() => setEditing(true)}>
-                            Edit
-                        </Button>
+                        <RowActions
+                            variant="page"
+                            actions={[
+                                { label: 'Edit', icon: Pencil, onSelect: () => setEditing(true) },
+                                {
+                                    label: 'Delete',
+                                    icon: Trash2,
+                                    destructive: true,
+                                    onSelect: () => router.delete(`/deals/${deal.id}`),
+                                    confirm: {
+                                        title: `Delete ${deal.title}?`,
+                                        description: 'It moves to Settings, Deleted, where you can restore it.',
+                                        confirmLabel: 'Delete',
+                                    },
+                                },
+                            ]}
+                        />
                     </>
                 }
             >
@@ -123,10 +142,18 @@ export default function DealShow({
                                 <button
                                     disabled={!open || current}
                                     onClick={() =>
-                                        router.put(
-                                            `/deals/${deal.id}/stage`,
-                                            { pipeline_stage_id: stage.id },
-                                            { preserveScroll: true },
+                                        confirmFirst(
+                                            {
+                                                title: `Move ${deal.title} to ${stage.name}?`,
+                                                description: 'The move is recorded in its history.',
+                                                confirmLabel: 'Move',
+                                            },
+                                            () =>
+                                                router.put(
+                                                    `/deals/${deal.id}/stage`,
+                                                    { pipeline_stage_id: stage.id },
+                                                    { preserveScroll: true },
+                                                ),
                                         )
                                     }
                                     className={cx(
@@ -146,21 +173,27 @@ export default function DealShow({
                         );
                     })}
                 </ol>
-                {deal.status === 'lost' && deal.lost_reason && (
+                {deal.status !== 'open' && (deal.lost_reason || deal.won_reason) && (
                     <p className="text-sm text-muted-foreground">
-                        Lost {ago(deal.closed_at)}: <span className="text-foreground">{deal.lost_reason}</span>
+                        {deal.status === 'won' ? 'Won' : 'Lost'} {ago(deal.closed_at)}:{' '}
+                        <span className="text-foreground">{deal.won_reason ?? deal.lost_reason}</span>
                     </p>
                 )}
             </PageHeader>
 
             <RecordPage
                 entity="deal"
+                phone={deal.contact?.phone ?? deal.organization?.phone}
                 id={deal.id}
-                extras={extras}
+                extras={{
+                    ...extras,
+                    history: extras.history.filter(
+                        (event) => !stageEvents.has(event.type.slice(event.type.indexOf('.') + 1)),
+                    ),
+                }}
                 lookups={lookups}
                 activities={activities}
                 links={{ deal_id: deal.id, organization_id: deal.organization_id, contact_id: deal.contact_id }}
-                onDelete={() => router.delete(`/deals/${deal.id}`)}
                 history={history.map((change) => ({
                     id: change.id,
                     at: change.changed_at,
@@ -177,6 +210,7 @@ export default function DealShow({
                 }
                 main={
                     <>
+                        {deal.status !== 'open' && <RetroPanel retro={extras.retro} outcome={deal.status} />}
                         <Lines deal={deal} lines={lines} lookups={lookups} />
                         <QuotesPanel deal={deal} quotes={quotes} />
                     </>
@@ -186,10 +220,26 @@ export default function DealShow({
             <Dialog open={editing} onClose={() => setEditing(false)} title="Edit deal" side>
                 <DealForm lookups={lookups} deal={deal} onDone={() => setEditing(false)} />
             </Dialog>
-            <LoseDialog deal={deal} open={losing} onClose={() => setLosing(false)} />
+            <CloseDialog
+                deal={closing ? deal : null}
+                outcome={closing ?? 'lost'}
+                reasons={lookups.close_reasons}
+                onClose={() => setClosing(null)}
+                onConfirm={(reason) =>
+                    router.post(
+                        `/deals/${deal.id}/outcome`,
+                        closing === 'won'
+                            ? { outcome: 'won', won_reason: reason }
+                            : { outcome: 'lost', lost_reason: reason },
+                        { preserveScroll: true, onSuccess: () => setClosing(null) },
+                    )
+                }
+            />
         </>
     );
 }
+
+const stageEvents = new Set(['created', 'stage_changed', 'won', 'lost', 'reopened']);
 
 function describeChange(change: StageChange, names: Record<string, string>): string {
     const to = names[change.to_stage_id] ?? 'a stage';
@@ -211,12 +261,15 @@ function StageChangeItem({ change, names }: { change: StageChange; names: Record
             <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
                 <ArrowRightLeft className="size-3.5" />
             </span>
-            <div className="min-w-0 flex-1">
-                <p className="text-sm">{describeChange(change, names)}</p>
-                <p className="figure text-[11px] text-muted-foreground">
-                    {change.changer.name} - {dateTime(change.changed_at, tenant.timezone)}
-                </p>
-            </div>
+            <p className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 self-center">
+                <span className="text-sm">{describeChange(change, names)}</span>
+                <span
+                    className="figure text-[11px] text-muted-foreground"
+                    title={dateTime(change.changed_at, tenant.timezone)}
+                >
+                    {change.changer.name}, {ago(change.changed_at)}
+                </span>
+            </p>
         </li>
     );
 }
@@ -250,7 +303,7 @@ function SummaryPanel({ deal, stage }: { deal: Deal; stage?: { name: string; pro
                 <Detail label="Owner">
                     {deal.owner ? (
                         <span className="flex items-center gap-2">
-                            <Avatar name={deal.owner.name} size="sm" />
+                            <Avatar user={deal.owner} size="sm" />
                             <span className="truncate">{deal.owner.name}</span>
                         </span>
                     ) : (
@@ -406,61 +459,12 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
     );
 }
 
-function LoseDialog({ deal, open, onClose }: { deal: Deal; open: boolean; onClose: () => void }) {
-    const form = useForm({ outcome: 'lost', lost_reason: '' });
-    const reasons = ['Price', 'Went with a competitor', 'No budget', 'No decision', 'Timing', 'Not a fit'];
-
-    return (
-        <Dialog open={open} onClose={onClose} title="Mark as lost">
-            <form
-                className="space-y-4"
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    form.post(`/deals/${deal.id}/outcome`, { preserveScroll: true, onSuccess: onClose });
-                }}
-            >
-                <div className="flex flex-wrap gap-1.5">
-                    {reasons.map((reason) => (
-                        <button
-                            key={reason}
-                            type="button"
-                            onClick={() => form.setData('lost_reason', reason)}
-                            className={cx(
-                                'h-8 rounded-md border px-2.5 text-xs',
-                                form.data.lost_reason === reason
-                                    ? 'border-primary bg-primary/10 text-primary'
-                                    : 'hover:bg-accent',
-                            )}
-                        >
-                            {reason}
-                        </button>
-                    ))}
-                </div>
-                <Field label="Reason" error={form.errors.lost_reason}>
-                    <Input
-                        placeholder="Why it was lost"
-                        autoFocus
-                        value={form.data.lost_reason}
-                        onChange={(event) => form.setData('lost_reason', event.target.value)}
-                    />
-                </Field>
-                <div className="flex justify-end gap-2">
-                    <Button tone="ghost" onClick={onClose}>
-                        Cancel
-                    </Button>
-                    <Button type="submit" tone="danger" icon={<X />} loading={form.processing}>
-                        Lost
-                    </Button>
-                </div>
-            </form>
-        </Dialog>
-    );
-}
-
 function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookups: Lookups }) {
     const [adding, setAdding] = useState(false);
+    const [editing, setEditing] = useState<DealLine | null>(null);
     const form = useForm({ product_id: '', quantity: '1', unit_price: '', discount_percent: '' });
     const total = lines.reduce((sum, line) => sum + lineTotal(line), 0);
+    const discounted = lines.some((line) => line.discount_bps > 0);
 
     const pickProduct = (productId: string) => {
         const product = lookups.products.find((entry) => entry.id === productId);
@@ -489,7 +493,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                 <Empty title="No products on this deal">
                     {lookups.products.length > 0
                         ? 'Add the products being sold and the deal value adds itself up.'
-                        : 'Add products to the catalogue to itemise deals.'}
+                        : 'Add products to the catalog to itemize deals.'}
                 </Empty>
             ) : (
                 <Table>
@@ -498,17 +502,17 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                             <Th>Product</Th>
                             <Th align="right">Qty</Th>
                             <Th align="right">Unit price</Th>
-                            <Th align="right">Discount</Th>
+                            {discounted && <Th align="right">Discount</Th>}
                             <Th align="right">Total</Th>
-                            <Th />
+                            <ActionsTh />
                         </tr>
                     </thead>
                     <tbody>
                         {lines.map((line) => (
                             <tr key={line.id}>
                                 <Td>
-                                    {line.product.name}
-                                    <span className="figure ml-2 text-xs text-muted-foreground">
+                                    <span className="block">{line.product.name}</span>
+                                    <span className="figure block text-[11px] text-muted-foreground">
                                         {line.product.code}
                                     </span>
                                 </Td>
@@ -518,23 +522,36 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                                 <Td align="right" className="figure">
                                     {money(line.unit_price_minor, line.currency)}
                                 </Td>
-                                <Td align="right" className="figure text-muted-foreground">
-                                    {line.discount_bps > 0 ? percent(line.discount_bps) : '-'}
-                                </Td>
+                                {discounted && (
+                                    <Td align="right" className="figure text-muted-foreground">
+                                        {line.discount_bps > 0 ? percent(line.discount_bps) : '-'}
+                                    </Td>
+                                )}
                                 <Td align="right" className="figure">
                                     {money(lineTotal(line), line.currency)}
                                 </Td>
-                                <Td align="right">
-                                    <ConfirmButton
-                                        icon={<X />}
-                                        aria-label="Remove line"
-                                        onConfirm={() =>
-                                            router.delete(`/deals/${deal.id}/products/${line.id}`, {
-                                                preserveScroll: true,
-                                            })
-                                        }
+                                <ActionsTd>
+                                    <RowActions
+                                        label={`Actions for ${line.product.name}`}
+                                        actions={[
+                                            { label: 'Edit line', icon: Pencil, onSelect: () => setEditing(line) },
+                                            {
+                                                label: 'Remove line',
+                                                icon: Trash2,
+                                                destructive: true,
+                                                onSelect: () =>
+                                                    router.delete(`/deals/${deal.id}/products/${line.id}`, {
+                                                        preserveScroll: true,
+                                                    }),
+                                                confirm: {
+                                                    title: `Remove ${line.product.name}?`,
+                                                    description: 'The deal value drops by this line.',
+                                                    confirmLabel: 'Remove',
+                                                },
+                                            },
+                                        ]}
                                     />
-                                </Td>
+                                </ActionsTd>
                             </tr>
                         ))}
                         {lines.length > 0 && (
@@ -542,11 +559,11 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                                 <Td className="font-medium">Total</Td>
                                 <Td />
                                 <Td />
-                                <Td />
+                                {discounted && <Td />}
                                 <Td align="right" className="figure font-medium">
                                     {money(total, deal.currency)}
                                 </Td>
-                                <Td />
+                                <ActionsTd>{null}</ActionsTd>
                             </tr>
                         )}
                     </tbody>
@@ -624,7 +641,72 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                     </FieldAction>
                 </form>
             )}
+            <Dialog
+                open={editing !== null}
+                onClose={() => setEditing(null)}
+                title={`Edit ${editing?.product.name ?? 'line'}`}
+            >
+                {editing && <LineEditor deal={deal} line={editing} onDone={() => setEditing(null)} />}
+            </Dialog>
         </Panel>
+    );
+}
+
+function LineEditor({ deal, line, onDone }: { deal: Deal; line: DealLine; onDone: () => void }) {
+    const form = useForm({
+        product_id: line.product_id,
+        quantity: String(line.quantity),
+        unit_price: toMajor(line.unit_price_minor, line.currency),
+        discount_percent: line.discount_bps > 0 ? String(line.discount_bps / 100) : '',
+    });
+
+    return (
+        <form
+            className="space-y-4"
+            onSubmit={(event) => {
+                event.preventDefault();
+                form.transform((data) => ({ ...data, discount_percent: data.discount_percent || null }));
+                form.put(`/deals/${deal.id}/products/${line.id}`, { preserveScroll: true, onSuccess: onDone });
+            }}
+        >
+            <div className="grid gap-3 sm:grid-cols-3">
+                <Field label="Qty" error={form.errors.quantity}>
+                    <Input
+                        placeholder="1"
+                        inputMode="numeric"
+                        className="figure"
+                        value={form.data.quantity}
+                        onChange={(event) => form.setData('quantity', event.target.value)}
+                    />
+                </Field>
+                <Field label="Unit price" error={form.errors.unit_price}>
+                    <Input
+                        placeholder="List price"
+                        inputMode="decimal"
+                        className="figure"
+                        value={form.data.unit_price}
+                        onChange={(event) => form.setData('unit_price', event.target.value)}
+                    />
+                </Field>
+                <Field label="Discount %" error={form.errors.discount_percent}>
+                    <Input
+                        placeholder="0"
+                        inputMode="decimal"
+                        className="figure"
+                        value={form.data.discount_percent}
+                        onChange={(event) => form.setData('discount_percent', event.target.value)}
+                    />
+                </Field>
+            </div>
+            <div className="flex justify-end gap-2">
+                <Button tone="ghost" onClick={onDone}>
+                    Cancel
+                </Button>
+                <Button type="submit" tone="primary" icon={<Check />} loading={form.processing}>
+                    Save
+                </Button>
+            </div>
+        </form>
     );
 }
 

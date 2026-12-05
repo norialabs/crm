@@ -1,6 +1,7 @@
 import { Head, useForm } from '@inertiajs/react';
 import { ArrowRight } from 'lucide-react';
-import { Button, Field, Input } from '@/components/ui';
+import { BrandButton } from '@/components/brand';
+import { Field, Input } from '@/components/ui';
 
 export default function PortalLogin({ workspace, slug }: { workspace: string; slug: string }) {
     const form = useForm({ email: '' });
@@ -34,15 +35,9 @@ export default function PortalLogin({ workspace, slug }: { workspace: string; sl
                             onChange={(event) => form.setData('email', event.target.value)}
                         />
                     </Field>
-                    <Button
-                        type="submit"
-                        tone="primary"
-                        className="w-full"
-                        loading={form.processing}
-                        iconAfter={<ArrowRight />}
-                    >
-                        Get OTP
-                    </Button>
+                    <BrandButton type="submit" className="w-full" busy={form.processing}>
+                        Get OTP <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+                    </BrandButton>
                 </form>
             </div>
         </>

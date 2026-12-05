@@ -2,10 +2,10 @@ import { Head, Link, router, useForm } from '@inertiajs/react';
 import { Building2, Download, Handshake, Mail, Pencil, Phone, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ContactForm, DealForm } from '@/components/forms';
-import { Badge, Button, Dialog, Empty, Field, Input, PageHeader, Panel, Select, StatusBadge } from '@/components/ui';
-import { date, dateTime, fullName, money } from '@/lib/format';
+import { Badge, Button, Dialog, Field, Input, PageHeader, Panel, RowActions, Select } from '@/components/ui';
+import { date, dateTime, fullName } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import { RecordPage } from '@/components/records';
+import { RecordDeals, RecordPage } from '@/components/records';
 import type { Extras, Activity, Contact, Deal, Lookups } from '@/types';
 
 interface Props {
@@ -71,9 +71,35 @@ export default function ContactShow({
                         <Button tone="primary" icon={<Plus />} onClick={() => setSheet('deal')}>
                             New deal
                         </Button>
-                        <Button tone="ghost" icon={<Pencil />} onClick={() => setSheet('edit')}>
-                            Edit
-                        </Button>
+                        <RowActions
+                            variant="page"
+                            actions={[
+                                { label: 'Edit', icon: Pencil, onSelect: () => setSheet('edit') },
+                                contact.email && {
+                                    label: 'Email',
+                                    icon: Mail,
+                                    href: `mailto:${contact.email}`,
+                                    external: true,
+                                },
+                                contact.phone && {
+                                    label: 'Call',
+                                    icon: Phone,
+                                    href: `tel:${contact.phone}`,
+                                    external: true,
+                                },
+                                {
+                                    label: 'Delete',
+                                    icon: Trash2,
+                                    destructive: true,
+                                    onSelect: () => router.delete(`/contacts/${contact.id}`),
+                                    confirm: {
+                                        title: `Delete ${fullName(contact)}?`,
+                                        description: 'They moves to Settings, Deleted, where you can restore them.',
+                                        confirmLabel: 'Delete',
+                                    },
+                                },
+                            ]}
+                        />
                     </>
                 }
             >
@@ -113,6 +139,7 @@ export default function ContactShow({
 
             <RecordPage
                 entity="contact"
+                phone={contact.phone}
                 id={contact.id}
                 extras={extras}
                 lookups={lookups}
@@ -122,41 +149,9 @@ export default function ContactShow({
                     organization_id: contact.organization_id,
                     partner_id: contact.partner_id,
                 }}
-                onDelete={() => router.delete(`/contacts/${contact.id}`)}
                 side={
                     <>
-                        <Panel title="Deals" flush>
-                            {deals.length === 0 ? (
-                                <Empty title="Not on any deal" />
-                            ) : (
-                                <ul>
-                                    {deals.map((deal) => (
-                                        <li
-                                            key={deal.id}
-                                            className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
-                                        >
-                                            <div className="min-w-0 flex-1">
-                                                <Link
-                                                    href={`/deals/${deal.id}`}
-                                                    className="block truncate text-sm hover:text-primary"
-                                                >
-                                                    {deal.title}
-                                                </Link>
-                                                <span className="text-xs text-muted-foreground">
-                                                    {deal.pipeline_stage?.name}
-                                                </span>
-                                            </div>
-                                            <div className="text-right">
-                                                <span className="figure block text-xs">
-                                                    {money(deal.value_minor, deal.currency, { compact: true })}
-                                                </span>
-                                                <StatusBadge status={deal.status} />
-                                            </div>
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
-                        </Panel>
+                        <RecordDeals deals={deals} empty="Not on any deal" />
                         {contact.notes && (
                             <Panel title="Notes">
                                 <p className="text-sm whitespace-pre-line text-muted-foreground">{contact.notes}</p>

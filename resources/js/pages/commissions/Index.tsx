@@ -1,13 +1,13 @@
-import { Head, router } from '@inertiajs/react';
+import { Head } from '@inertiajs/react';
 import { CommissionLedger } from '@/components/commissions';
 import { ExportMenu } from '@/components/transfer';
-import { Combobox, PageHeader, Readout, ReadoutGrid, Segmented } from '@/components/ui';
+import { Combobox, PageHeader, Readout, ReadoutGrid, Segmented, useListQuery } from '@/components/ui';
 import { money } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import type { Choice, Commission, CommissionStatus } from '@/types';
+import type { Choice, Commission, CommissionStatus, Paginated } from '@/types';
 
 interface Props {
-    commissions: Commission[];
+    commissions: Paginated<Commission>;
     totals: { accrued_minor: number; approved_minor: number; paid_minor: number };
     partners: Choice[];
     filters: { status: CommissionStatus | null; partner: string | null };
@@ -16,16 +16,13 @@ interface Props {
 export default function CommissionsIndex({ commissions, totals, partners, filters }: Props) {
     const tenant = useTenant();
 
-    const navigate = (changes: Partial<Props['filters']>) => {
-        const next = { ...filters, ...changes };
-        const query = Object.fromEntries(Object.entries(next).filter(([, value]) => value));
-        router.get('/commissions', query, { preserveState: true, replace: true });
-    };
+    const { visit } = useListQuery();
+    const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
 
     return (
         <>
             <Head title="Commissions" />
-            <PageHeader eyebrow="Partners" title="Commissions" actions={<ExportMenu list="commissions" />}>
+            <PageHeader collapsible eyebrow="Partners" title="Commissions" actions={<ExportMenu list="commissions" />}>
                 <div className="flex flex-wrap gap-2">
                     <Segmented<'all' | CommissionStatus>
                         value={filters.status ?? 'all'}
@@ -63,7 +60,7 @@ export default function CommissionsIndex({ commissions, totals, partners, filter
                     />
                     <Readout label="Paid" value={money(totals.paid_minor, tenant.currency)} tone="success" />
                 </ReadoutGrid>
-                <CommissionLedger commissions={commissions} showPartner />
+                <CommissionLedger commissions={commissions.data} page={commissions} showPartner />
             </div>
         </>
     );

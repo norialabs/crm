@@ -16,6 +16,7 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
+	"go.laravel.com/storage"
 	"go.laravel.com/urls"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
@@ -60,6 +61,7 @@ type WorkspaceSettings struct {
 	TelegramAutomations validation.Sometimes[*string]          `json:"telegram_automations_topic"`
 	TaxPercent          validation.Sometimes[*numeric.Decimal] `json:"tax_percent"`
 	QuoteTerms          validation.Sometimes[*string]          `json:"quote_terms"`
+	ApprovalPercent     validation.Sometimes[*numeric.Decimal] `json:"quote_approval_percent"`
 }
 
 func (f *WorkspaceSettings) topics() map[models.AlertTopic]validation.Sometimes[*string] {
@@ -84,6 +86,7 @@ func (f *WorkspaceSettings) Rules() validation.Rules {
 		rule.Field(&f.TelegramAutomations, rule.Max(512)).Label("Automations topic"),
 		rule.Field(&f.TaxPercent, rule.Min(0), rule.Max(100)),
 		rule.Field(&f.QuoteTerms, rule.Max(20000)),
+		rule.Field(&f.ApprovalPercent, rule.Min(0), rule.Max(100)).Label("Approval above"),
 	)
 }
 
@@ -139,6 +142,7 @@ type member struct {
 	Name     string      `json:"name"`
 	Email    string      `json:"email"`
 	Phone    *string     `json:"phone"`
+	Avatar   *string     `json:"avatar"`
 	Role     models.Role `json:"role"`
 	JoinedAt time.Time   `json:"joined_at"`
 }
@@ -320,6 +324,7 @@ func ShowSettings(r *web.Request) *web.Response {
 			Name:     membership.User.Name,
 			Email:    membership.User.Email,
 			Phone:    membership.User.Phone,
+			Avatar:   membership.User.AvatarPath,
 			Role:     membership.Role,
 			JoinedAt: membership.CreatedAt,
 		})
@@ -342,18 +347,31 @@ func ShowSettings(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	rates, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]Rate, error) {
+		return Rates(ctx, tenant)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("settings/Workspace", inertia.Props{
+		"rates":      rates,
+		"currencies": money.Codes(),
 		"privacy": map[string]any{
 			"message_retention_days": workspace.MessageRetentionDays,
 			"outreach_needs_consent": workspace.OutreachNeedsConsent,
 			"requests":               requests,
 		},
 		"ai": map[string]any{
-			"configured": ai.Configured(r),
-			"enabled":    workspace.AIEnabled,
-			"model":      workspace.AIModel,
-			"models":     ai.Catalogue(r),
-			"usage":      usage,
+			"configured":      ai.Configured(r),
+			"enabled":         workspace.AIEnabled,
+			"model":           workspace.AIModel,
+			"quick_model":     workspace.AIQuickModel,
+			"applies_changes": workspace.AIAppliesChanges,
+			"sends_messages":  workspace.AISendsMessages,
+			"budget_minor":    workspace.AIBudgetMinor,
+			"models":          ai.Catalog(r),
+			"usage":           usage,
 		},
 		"messaging": map[string]any{
 			"reach_hook":       config.From(r).App.URL + "/hooks/reach/" + workspace.ID.String(),
@@ -361,6 +379,7 @@ func ShowSettings(r *web.Request) *web.Response {
 			"whatsapp_ready":   notifications.WhatsAppReady(r),
 		},
 		"workspace":   workspace,
+		"brand":       workspace.Brand(),
 		"members":     members,
 		"invitations": invitations,
 	})
@@ -400,7 +419,7 @@ func UpdateSettings(r *web.Request) *web.Response {
 		for topic, field := range form.topics() {
 			raw, sent := field.Get()
 			switch {
-			case chat == "":
+			case !telegram.IsGroup(chat):
 				change[topic.Column()] = nil
 			case sent:
 				value := ""
@@ -423,6 +442,16 @@ func UpdateSettings(r *web.Request) *web.Response {
 				return lookups.Invalid("tax_percent", "Enter a tax rate between 0 and 100.")
 			}
 			change["tax_bps"] = bps
+		}
+		if percent, sent := form.ApprovalPercent.Get(); sent {
+			change["quote_approval_bps"] = nil
+			if percent != nil {
+				bps, ok := money.BpsFromPercent(*percent)
+				if !ok {
+					return lookups.Invalid("quote_approval_percent", "Enter a discount between 0 and 100.")
+				}
+				change["quote_approval_bps"] = bps
+			}
 		}
 
 		return model.Update(ctx, &workspace, change)
@@ -965,4 +994,208 @@ func UpdateFeatures(r *web.Request) *web.Response {
 	}
 
 	return web.Back()
+}
+
+type Rate struct {
+	Currency string `json:"currency"`
+	Rate     string `json:"rate"`
+	Deals    int64  `json:"deals"`
+}
+
+func Rates(ctx context.Context, tenant tenancy.Tenant) ([]Rate, error) {
+	rows, err := db.Select[struct {
+		Currency  string          `json:"currency"`
+		MinorRate numeric.Decimal `json:"minor_rate"`
+		Deals     int64           `json:"deals"`
+	}](ctx, `SELECT r.currency, r.minor_rate,
+            (SELECT count(*) FROM deals d WHERE d.workspace_id = r.workspace_id AND d.currency = r.currency) AS deals
+        FROM exchange_rates r WHERE r.workspace_id = ? ORDER BY r.currency`, tenant.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+
+	rates := make([]Rate, 0, len(rows))
+	for _, row := range rows {
+		major := shift(row.MinorRate, money.Exponent(row.Currency)-money.Exponent(tenant.Currency)).Round(6)
+		rates = append(rates, Rate{Currency: row.Currency, Rate: trimZeros(major.String()), Deals: row.Deals})
+	}
+
+	return rates, nil
+}
+
+func shift(value numeric.Decimal, places int) numeric.Decimal {
+	factor := numeric.FromInt(1)
+	for range max(places, -places) {
+		factor = factor.Mul(numeric.FromInt(10))
+	}
+	if places >= 0 {
+		return value.Mul(factor)
+	}
+
+	return value.Div(factor, 12)
+}
+
+func trimZeros(text string) string {
+	if !strings.Contains(text, ".") {
+		return text
+	}
+
+	return strings.TrimSuffix(strings.TrimRight(text, "0"), ".")
+}
+
+type RateForm struct {
+	Currency string           `json:"currency" transform:"uppercase"`
+	Rate     *numeric.Decimal `json:"rate"`
+}
+
+func (f *RateForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Currency, rule.Required, rule.In(money.Codes()...)),
+		rule.Field(&f.Rate, rule.Required, rule.Min(0), rule.Max(1_000_000_000)).Label("Rate"),
+	)
+}
+
+func UpdateRate(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[RateForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if form.Currency == tenant.Currency {
+		return web.Fail(lookups.Invalid("currency", form.Currency+" is this workspace's own currency."))
+	}
+	if form.Rate.IsZero() {
+		return web.Fail(lookups.Invalid("rate", "Enter a rate above zero."))
+	}
+
+	minor := shift(*form.Rate, money.Exponent(tenant.Currency)-money.Exponent(form.Currency))
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		now := date.Now(ctx)
+		if _, err := db.Exec(ctx, `INSERT INTO exchange_rates (id, workspace_id, currency, minor_rate, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (workspace_id, currency) DO UPDATE SET minor_rate = excluded.minor_rate, updated_at = excluded.updated_at`,
+			uuid.NewV7(), tenant.WorkspaceID, form.Currency, minor, now, now); err != nil {
+			return err
+		}
+		_, err := db.Exec(ctx, "UPDATE deals SET base_value_minor = deal_base_value(workspace_id, currency, value_minor) WHERE workspace_id = ? AND currency = ? AND status = 'open'",
+			tenant.WorkspaceID, form.Currency)
+		return err
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Rate for "+form.Currency+" saved. Open deals in it are re-totalled.")
+
+	return web.Back()
+}
+
+func DestroyRate(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	currency := strings.ToUpper(r.PathValue("currency"))
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		used, err := db.SelectOne[bool](ctx, "SELECT EXISTS (SELECT 1 FROM deals WHERE workspace_id = ? AND currency = ?)", tenant.WorkspaceID, currency)
+		if err != nil {
+			return err
+		}
+		if used {
+			return lookups.Invalid("currency", "Deals are priced in "+currency+", so its rate has to stay.")
+		}
+		removed, err := db.Exec(ctx, "DELETE FROM exchange_rates WHERE workspace_id = ? AND currency = ?", tenant.WorkspaceID, currency)
+		if err != nil {
+			return err
+		}
+		if rows, _ := removed.RowsAffected(); rows == 0 {
+			return &web.Error{Status: http.StatusNotFound}
+		}
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+
+type BrandForm struct {
+	Color      *string     `json:"brand_color"`
+	Logo       *web.Upload `json:"logo"`
+	RemoveLogo bool        `json:"remove_logo"`
+}
+
+func (f *BrandForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Color, rule.Regex(`\A#[0-9a-fA-F]{6}\z`)).Label("Brand color"),
+		rule.Field(&f.Logo, rule.Extensions("png", "jpg", "jpeg", "webp"), rule.Max(1024)).Label("Logo"),
+	)
+}
+
+func UpdateBrand(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[BrandForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		change := db.Values{"brand_color": nil}
+		if form.Color != nil {
+			change["brand_color"] = strings.ToLower(*form.Color)
+		}
+		disk := storage.From(ctx)
+		if (form.Logo != nil || form.RemoveLogo) && workspace.LogoPath != nil {
+			_ = disk.Delete(ctx, *workspace.LogoPath)
+			change["logo_path"] = nil
+		}
+		if form.Logo != nil {
+			stored, err := form.Logo.Store(ctx, disk, "brand/"+tenant.WorkspaceID.String())
+			if err != nil {
+				return err
+			}
+			change["logo_path"] = stored
+		}
+		return model.Update(ctx, &workspace, change)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Brand saved. Your forms, quotes and portal use it now.")
+
+	return web.Back()
+}
+
+func Logo(r *web.Request) *web.Response {
+	id, err := uuid.Parse(r.PathValue("workspace"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+	workspace, err := model.Find[models.Workspace](tenancy.Without(r), id)
+	if err != nil || workspace.LogoPath == nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	return web.DiskFile(storage.From(r), *workspace.LogoPath).WithHeader("Cache-Control", "public, max-age=31536000, immutable")
 }

@@ -3,10 +3,12 @@ package feature_test
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
@@ -102,7 +104,8 @@ func TestASentQuoteIsAnsweredOnItsPublicPage(t *testing.T) {
 	visitor.Get("/q/not-a-real-token").AssertNotFound()
 
 	visitor.From(path).Post(path, url.Values{"decision": {"accept"}}).AssertInvalid("name", "email")
-	visitor.From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Jane Buyer"}, "email": {"jane@client.co.ke"}}).AssertRedirectBack()
+	visitor.From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Jane Buyer"}, "email": {"jane@client.co.ke"}}).AssertInvalid("agree")
+	visitor.From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Jane Buyer"}, "email": {"jane@client.co.ke"}, "agree": {"1"}}).AssertRedirectBack()
 	visitor.From(path).Post(path, url.Values{"decision": {"decline"}}).AssertInvalid("decision")
 
 	accepted := latestQuote(t, client, workspace)
@@ -131,7 +134,7 @@ func TestAnExpiredQuoteCannotBeAccepted(t *testing.T) {
 	path := "/q/" + sent.PublicToken.Value
 	client.Travel(31 * 24 * time.Hour)
 
-	client.NewBrowser().From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Late"}, "email": {"late@client.co.ke"}}).
+	client.NewBrowser().From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Late"}, "email": {"late@client.co.ke"}, "agree": {"1"}}).
 		AssertInvalid("decision")
 
 	client.ActingAs(&owner).Post(editor+"/revision", nil).AssertRedirectContains(tests.Path(workspace, "/quotes/"))
@@ -139,6 +142,93 @@ func TestAnExpiredQuoteCannotBeAccepted(t *testing.T) {
 	if revised.Number != 2 || revised.Status != models.QuoteDraft || len(revised.Lines) != 1 {
 		t.Errorf("revision = #%d %s with %d lines", revised.Number, revised.Status, len(revised.Lines))
 	}
+}
+
+func TestOnlyOneBuyerAnswerWinsAndOnlyItNotifies(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"APP_URL": "https://crm.example.com"}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 15_000, nil)
+	quote := draftQuote(t, client, owner, workspace, deal)
+	editor := tests.Path(workspace, "/quotes/"+quote.ID.String())
+	client.ActingAs(&owner).From(editor).Post(editor+"/sending", nil).AssertRedirectBack()
+	path := "/q/" + latestQuote(t, client, workspace).PublicToken.Value
+
+	buyer, colleague := client.NewBrowser(), client.NewBrowser()
+	buyer.From(path).Post(path, url.Values{"decision": {"decline"}, "reason": {"Too dear"}}).AssertRedirectBack()
+	colleague.From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Jane"}, "email": {"jane@client.co.ke"}, "agree": {"1"}}).
+		AssertInvalid("decision")
+	buyer.From(path).Post(path, url.Values{"decision": {"decline"}}).AssertInvalid("decision")
+
+	answered := latestQuote(t, client, workspace)
+	if answered.Status != models.QuoteDeclined || answered.AcceptedAt != nil || answered.AcceptedName != nil {
+		t.Errorf("the decline should stand alone: %s accepted %v by %v", answered.Status, answered.AcceptedAt, answered.AcceptedName)
+	}
+	if told := notificationsOf(t, client, workspace, owner, "quote_answered"); len(told) != 1 {
+		t.Errorf("the owner should hear one answer, got %d", len(told))
+	}
+
+	client.ActingAs(&owner).From(editor).Post(editor+"/sending", nil).AssertInvalid("quote")
+	client.ActingAs(&owner).From(editor).Put(editor, url.Values{"title": {"Changed"}, "valid_until": {"2027-01-31"}}).AssertInvalid("quote")
+	client.ActingAs(&owner).From(editor).Post(editor+"/lines", url.Values{"name": {"Extra"}, "quantity": {"1"}, "unit_price": {"1"}}).AssertInvalid("quote")
+	if after := latestQuote(t, client, workspace); after.TotalMinor != answered.TotalMinor || len(after.Lines) != len(answered.Lines) {
+		t.Errorf("an answered quote changed: total %d lines %d", after.TotalMinor, len(after.Lines))
+	}
+}
+
+func TestAMemberReachesOnlyTheQuotesOfDealsTheyCanSee(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"APP_URL": "https://crm.example.com"}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	theirs := tests.Deal(t, client, workspace, owner, "Theirs", 15_000, nil)
+	mine := tests.Deal(t, client, workspace, member, "Mine", 9_000, nil)
+	hidden := draftQuote(t, client, owner, workspace, theirs)
+	editor := tests.Path(workspace, "/quotes/"+hidden.ID.String())
+	client.ActingAs(&owner).From(editor).Post(editor+"/sending", nil).AssertRedirectBack()
+	visible := draftQuote(t, client, member, workspace, mine)
+	setVisibility(t, client, workspace, models.VisibleToOwner)
+
+	client.ActingAs(&member).Get(editor).AssertNotFound()
+	client.ActingAs(&member).Get(editor + "/print").AssertNotFound()
+	client.ActingAs(&member).Get(editor + "/pdf").AssertNotFound()
+	client.ActingAs(&member).From(editor).Put(editor, url.Values{"title": {"Mine now"}, "valid_until": {"2027-01-31"}}).AssertNotFound()
+	client.ActingAs(&member).From(editor).Post(editor+"/lines", url.Values{"name": {"Extra"}, "quantity": {"1"}, "unit_price": {"1"}}).AssertNotFound()
+	client.ActingAs(&member).From(editor).Post(editor+"/revision", nil).AssertNotFound()
+	client.ActingAs(&member).From(editor).Delete(editor).AssertNotFound()
+	client.ActingAs(&member).Get(tests.Path(workspace, "/quotes/"+visible.ID.String()+"/pdf")).AssertOK()
+
+	api := client.WithToken(apiToken(t, client, workspace, member, models.AbilityWrite))
+	api.GetJSON("/api/v1/quotes").AssertOK().AssertJSONCount("data", 1).AssertJSONPath("data.0.id", visible.ID.String())
+	api.GetJSON("/api/v1/quotes/" + hidden.ID.String()).AssertNotFound()
+	api.PatchJSON("/api/v1/quotes/"+hidden.ID.String(), map[string]any{"title": "Mine now"}).AssertNotFound()
+	api.PostJSON("/api/v1/quotes/"+hidden.ID.String()+"/lines", map[string]any{"name": "Extra", "quantity": 1, "unit_price": "1"}).AssertNotFound()
+	if quote := quoteByID(t, client, workspace, hidden.ID); quote.Title != hidden.Title || quote.DeletedAt != nil || len(quote.Lines) != len(hidden.Lines) {
+		t.Errorf("a member changed a quote they cannot see: %+v", quote)
+	}
+
+	path := "/q/" + quoteByID(t, client, workspace, hidden.ID).PublicToken.Value
+	visitor := client.NewBrowser()
+	visitor.Get(path).AssertOK().AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("document.reference", hidden.Reference()).Count("document.quote.lines", len(hidden.Lines))
+	})
+	assertWellFormedPDF(t, visitor.Get(path+"/pdf").AssertOK().Body)
+	visitor.From(path).Post(path, url.Values{"decision": {"accept"}, "name": {"Jane"}, "email": {"jane@client.co.ke"}, "agree": {"1"}}).AssertRedirectBack()
+	if accepted := quoteByID(t, client, workspace, hidden.ID); accepted.Status != models.QuoteAccepted {
+		t.Errorf("the buyer's link should still answer the quote, status = %s", accepted.Status)
+	}
+
+	latest := draftQuote(t, client, owner, workspace, theirs)
+	memberDraft := draftQuote(t, client, member, workspace, mine)
+	if memberDraft.Number != latest.Number+1 {
+		t.Errorf("member quote number = %d, want %d", memberDraft.Number, latest.Number+1)
+	}
+}
+
+func quoteByID(t *testing.T, client *laraveltest.Client, workspace models.Workspace, id uuid.UUID) models.Quote {
+	t.Helper()
+
+	return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Quote, error) {
+		return model.Query[models.Quote]().With("lines").WhereEq("workspace_id", workspace.ID).WhereEq("id", id).First(ctx)
+	})
 }
 
 func TestTheForecastCountsWinsCategoriesAndQuotas(t *testing.T) {
@@ -276,4 +366,92 @@ func TestALongQuoteRunsOntoMorePages(t *testing.T) {
 	if text := pdf.Text([]byte(body)); !strings.Contains(text, "Vehicle tracker 60") || !strings.Contains(text, "Ksh 60,000") {
 		t.Error("the last line or the total is missing")
 	}
+}
+
+func TestBigDiscountsWaitForAManagersApproval(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	client.ActingAs(&owner).From("/settings").PutJSON("/settings", map[string]any{"name": "Acme", "timezone": "Africa/Nairobi", "quote_approval_percent": "150"}).
+		AssertInvalid("quote_approval_percent")
+	client.ActingAs(&owner).From("/settings").PutJSON("/settings", map[string]any{"name": "Acme", "timezone": "Africa/Nairobi", "quote_approval_percent": "10"}).
+		AssertRedirect("/settings")
+
+	deal := tests.Deal(t, client, workspace, member, "Payroll", 10_000, nil)
+	quote := draftQuote(t, client, member, workspace, deal)
+	editor := tests.Path(workspace, "/quotes/"+quote.ID.String())
+	discount := func(user models.User, amount string) {
+		client.ActingAs(&user).From(editor).PutJSON(editor, map[string]any{"title": "Payroll", "valid_until": "2027-01-31", "discount": amount}).AssertRedirect(editor)
+	}
+
+	discount(member, "500")
+	client.ActingAs(&member).Get(editor).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("approval.needed", false).Equals("approval.discount_bps", float64(500))
+	})
+	discount(member, "2000")
+	client.ActingAs(&member).From(editor).PostJSON(editor+"/sending", map[string]any{}).AssertInvalid("quote")
+	client.ActingAs(&member).From(editor).PostJSON(editor+"/approval", map[string]any{}).AssertForbidden()
+	client.ActingAs(&owner).From(editor).PostJSON(editor+"/approval", map[string]any{}).AssertInvalid("quote")
+
+	client.ActingAs(&member).From(editor).PostJSON(editor+"/approval-request", map[string]any{}).AssertRedirect(editor)
+	if asked := notificationsOf(t, client, workspace, owner, "quote_approval"); len(asked) != 1 || !strings.Contains(asked[0].Title, "needs your approval") {
+		t.Fatalf("the owner is asked to approve: %+v", asked)
+	}
+	client.ActingAs(&owner).From(editor).PostJSON(editor+"/approval", map[string]any{}).AssertRedirect(editor)
+	if told := notificationsOf(t, client, workspace, member, "quote_approval"); len(told) != 1 || !strings.Contains(told[0].Title, "was approved") {
+		t.Errorf("the requester hears back: %+v", told)
+	}
+
+	discount(member, "3000")
+	client.ActingAs(&member).Get(editor).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("approval.needed", true).Equals("quote.approved_discount_bps", float64(2000))
+	})
+	discount(member, "2000")
+	client.ActingAs(&member).From(editor).PostJSON(editor+"/sending", map[string]any{}).AssertRedirect(editor)
+
+	other := draftQuote(t, client, member, workspace, deal)
+	otherEditor := tests.Path(workspace, "/quotes/"+other.ID.String())
+	client.ActingAs(&member).From(otherEditor).PutJSON(otherEditor, map[string]any{"title": "Payroll", "valid_until": "2027-01-31", "discount": "4000"}).AssertRedirect(otherEditor)
+	client.ActingAs(&owner).From(otherEditor).PostJSON(otherEditor+"/sending", map[string]any{}).AssertRedirect(otherEditor)
+	sent := latestQuote(t, client, workspace)
+	if sent.Status != models.QuoteSent || sent.ApproverID == nil || *sent.ApproverID != owner.ID || sent.ApprovedDiscountBps == nil || *sent.ApprovedDiscountBps != 4000 {
+		t.Errorf("a manager sending a big discount approves it: %+v", sent)
+	}
+}
+
+func TestTheForecastPredictsFromHowDealsInEachStageHaveClosed(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	stage := tests.Stages(t, client, workspace)[0]
+	month := date.Today(client.Context())
+	for index, outcome := range []string{"won", "won", "won", "won", "lost"} {
+		closed := tests.Deal(t, client, workspace, owner, fmt.Sprintf("Closed %d", index), 1_000, nil)
+		page := tests.Path(workspace, "/deals/"+closed.ID.String())
+		client.ActingAs(&owner).From(page).Post(page+"/outcome", url.Values{"outcome": {outcome}}).AssertRedirectBack()
+	}
+	healthy := tests.Deal(t, client, workspace, owner, "Healthy", 10_000, nil)
+	sick := tests.Deal(t, client, workspace, owner, "Sick", 10_000, nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+		if err := model.Update(ctx, &healthy, db.Values{"expected_close_on": month}); err != nil {
+			return healthy, err
+		}
+		return sick, model.Update(ctx, &sick, db.Values{"expected_close_on": month, "health_score": 30})
+	})
+
+	rate := (4 + 5*float64(stage.Probability)/100) / 10
+	want := map[string]float64{"Healthy": math.Round(rate * 100), "Sick": math.Round(rate * 0.55 * 100)}
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/forecast?month="+month.Format("2006-01"))).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Where("deals", func(deals []map[string]any) bool {
+			for _, deal := range deals {
+				title := deal["title"].(string)
+				if deal["predicted"] != want[title] || !strings.Contains(deal["predicted_why"].(string), "closed won 4 of 5") {
+					t.Errorf("%s predicted %v (%v), want %v", title, deal["predicted"], deal["predicted_why"], want[title])
+				}
+			}
+			return len(deals) == 2
+		})
+		props.Where("rows", func(rows []map[string]any) bool {
+			return rows[0]["predicted_minor"] == float64(int64(want["Healthy"])*100+int64(want["Sick"])*100)
+		})
+	})
 }

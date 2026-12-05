@@ -2,6 +2,7 @@ package partners
 
 import (
 	"context"
+	"net/url"
 	"uuid"
 
 	"go.laravel.com/date"
@@ -9,6 +10,7 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
+	"go.laravel.com/pagination"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -24,11 +26,31 @@ import (
 )
 
 type PartnerFilters struct {
-	Q      *string               `json:"q"`
-	Status *models.PartnerStatus `json:"status"`
-	Tag    *uuid.UUID            `json:"tag"`
-	Field  *uuid.UUID            `json:"field"`
-	Value  *string               `json:"value"`
+	Q             *string               `json:"q"`
+	Status        *models.PartnerStatus `json:"status"`
+	Tag           *uuid.UUID            `json:"tag"`
+	Field         *uuid.UUID            `json:"field"`
+	Value         *string               `json:"value"`
+	lookups.Table `json:",inline"`
+}
+
+var partnerSorting = lookups.Sorting{
+	Table: "partners",
+	Columns: map[string]string{
+		"name":    "lower(partners.name)",
+		"status":  "partners.status",
+		"rate":    "partners.commission_bps",
+		"manager": "(SELECT lower(u.name) FROM users u WHERE u.id = partners.owner_id)",
+		"open": "(SELECT coalesce(sum(d.base_value_minor), 0) FROM deals d WHERE d.workspace_id = partners.workspace_id " +
+			"AND d.partner_id = partners.id AND d.status = 'open' AND d.deleted_at IS NULL)",
+		"won": "(SELECT coalesce(sum(d.base_value_minor), 0) FROM deals d WHERE d.workspace_id = partners.workspace_id " +
+			"AND d.partner_id = partners.id AND d.status = 'won' AND d.deleted_at IS NULL)",
+		"owed": "(SELECT coalesce(sum(c.amount_minor), 0) FROM commissions c WHERE c.workspace_id = partners.workspace_id " +
+			"AND c.partner_id = partners.id AND c.status IN ('accrued', 'approved'))",
+		"joined":  "partners.joined_on",
+		"created": "partners.created_at",
+	},
+	Fallback: "name",
 }
 
 func (f *PartnerFilters) Rules() validation.Rules {
@@ -67,12 +89,12 @@ func (f *PartnerForm) Rules() validation.Rules {
 	)
 }
 
-type Authorisation struct {
+type Authorization struct {
 	ProductID         uuid.UUID        `json:"product_id"`
 	CommissionPercent *numeric.Decimal `json:"commission_percent"`
 }
 
-func (f *Authorisation) Rules() validation.Rules {
+func (f *Authorization) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.ProductID, rule.Required),
 		rule.Field(&f.CommissionPercent, rule.Min(0), rule.Max(100)).Label("commission"),
@@ -80,8 +102,23 @@ func (f *Authorisation) Rules() validation.Rules {
 }
 
 type CommissionFilters struct {
-	Status  *models.CommissionStatus `json:"status"`
-	Partner *uuid.UUID               `json:"partner"`
+	Status        *models.CommissionStatus `json:"status"`
+	Partner       *uuid.UUID               `json:"partner"`
+	lookups.Table `json:",inline"`
+}
+
+var commissionSorting = lookups.Sorting{
+	Table: "commissions",
+	Columns: map[string]string{
+		"deal":    "(SELECT lower(d.title) FROM deals d WHERE d.workspace_id = commissions.workspace_id AND d.id = commissions.deal_id)",
+		"partner": "(SELECT lower(p.name) FROM partners p WHERE p.workspace_id = commissions.workspace_id AND p.id = commissions.partner_id)",
+		"status":  "commissions.status",
+		"rate":    "commissions.rate_bps",
+		"amount":  "commissions.amount_minor",
+		"created": "commissions.created_at",
+	},
+	Fallback: "created",
+	Desc:     true,
 }
 
 func (f *CommissionFilters) Rules() validation.Rules {
@@ -135,16 +172,22 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	var rows []partnerRow
+	var page *pagination.Paginator[partnerRow]
 	var members []lookups.Choice
 	var extras records.ListExtras
 	err = tenant.Scope(r, func(ctx context.Context) error {
-		partners, err := listing(tenant, filters).With("owner").Get(ctx)
+		found, err := listing(tenant, filters).
+			With("owner").
+			Scope(func(q *model.Builder[models.Partner]) *model.Builder[models.Partner] {
+				return lookups.Sorted(q, filters.Table, partnerSorting)
+			}).
+			Paginate(ctx, r.Page(filters.Size()))
 		if err != nil {
 			return err
 		}
+		partners := found.Items()
 
-		rows = make([]partnerRow, 0, len(partners))
+		rows := make([]partnerRow, 0, len(partners))
 		partnerIDs := make([]uuid.UUID, 0, len(partners))
 		for _, partner := range partners {
 			figures, err := figuresOf(ctx, tenant, partner.ID)
@@ -154,6 +197,7 @@ func Index(r *web.Request) *web.Response {
 			rows = append(rows, partnerRow{Partner: partner, Figures: figures})
 			partnerIDs = append(partnerIDs, partner.ID)
 		}
+		page = pagination.New(rows, found.Total(), r.Page(filters.Size())).Appends(filters.Table.Append(url.Values{}))
 
 		if members, err = lookups.Members(ctx, tenant); err != nil {
 			return err
@@ -168,7 +212,7 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("partners/Index", inertia.Props{
-		"partners": rows,
+		"partners": page,
 		"members":  members,
 		"filters":  filters,
 		"extras":   extras,
@@ -217,7 +261,7 @@ func Show(r *web.Request) *web.Response {
 			return err
 		}
 
-		authorised, err := model.Query[models.PartnerProduct]().
+		authorized, err := model.Query[models.PartnerProduct]().
 			With("product").
 			WhereEq("workspace_id", tenant.WorkspaceID).
 			WhereEq("partner_id", partner.ID).
@@ -301,7 +345,7 @@ func Show(r *web.Request) *web.Response {
 		props["portal_users"] = portalUsers
 		props["registrations"] = registrations
 		props["figures"] = figures
-		props["authorised"] = authorised
+		props["authorized"] = authorized
 		props["deals"] = deals
 		props["commissions"] = commissions
 		props["contacts"] = contacts
@@ -488,7 +532,7 @@ func Remove(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) error {
 	})
 }
 
-func StoreAuthorisation(r *web.Request) *web.Response {
+func StoreAuthorization(r *web.Request) *web.Response {
 	tenant, err := tenancy.Current(r)
 	if err != nil {
 		return web.Fail(err)
@@ -499,7 +543,7 @@ func StoreAuthorisation(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	form, err := r.Validate[Authorisation]()
+	form, err := r.Validate[Authorization]()
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -524,17 +568,17 @@ func StoreAuthorisation(r *web.Request) *web.Response {
 			return err
 		}
 		if !productExists {
-			return lookups.Invalid("product_id", "Pick a product from the catalogue.")
+			return lookups.Invalid("product_id", "Pick a product from the catalog.")
 		}
 
-		authorisation := models.PartnerProduct{
+		authorization := models.PartnerProduct{
 			WorkspaceID:   tenant.WorkspaceID,
 			PartnerID:     partner.ID,
 			ProductID:     form.ProductID,
 			CommissionBps: overrideBps,
 		}
 
-		return model.Create(ctx, &authorisation)
+		return model.Create(ctx, &authorization)
 	})
 	if db.IsUniqueViolation(err) {
 		return web.Invalid("product_id", "This partner already resells that product.")
@@ -543,23 +587,23 @@ func StoreAuthorisation(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "toast", "Product authorised for this partner.")
+	inertia.Flash(r, "toast", "Product authorized for this partner.")
 
 	return web.Back()
 }
 
-func UpdateAuthorisation(r *web.Request) *web.Response {
+func UpdateAuthorization(r *web.Request) *web.Response {
 	tenant, err := tenancy.Current(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	partnerID, authorisationID, err := authorisationIDs(r)
+	partnerID, authorizationID, err := authorizationIDs(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	form, err := r.Validate[Authorisation]()
+	form, err := r.Validate[Authorization]()
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -570,12 +614,12 @@ func UpdateAuthorisation(r *web.Request) *web.Response {
 	}
 
 	err = tenant.Scope(r, func(ctx context.Context) error {
-		authorisation, err := findAuthorisation(ctx, tenant, partnerID, authorisationID)
+		authorization, err := findAuthorization(ctx, tenant, partnerID, authorizationID)
 		if err != nil {
 			return err
 		}
 
-		return model.Update(ctx, &authorisation, db.Values{"commission_bps": overrideBps})
+		return model.Update(ctx, &authorization, db.Values{"commission_bps": overrideBps})
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -586,24 +630,24 @@ func UpdateAuthorisation(r *web.Request) *web.Response {
 	return web.Back()
 }
 
-func DestroyAuthorisation(r *web.Request) *web.Response {
+func DestroyAuthorization(r *web.Request) *web.Response {
 	tenant, err := tenancy.Current(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	partnerID, authorisationID, err := authorisationIDs(r)
+	partnerID, authorizationID, err := authorizationIDs(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
 	err = tenant.Scope(r, func(ctx context.Context) error {
-		authorisation, err := findAuthorisation(ctx, tenant, partnerID, authorisationID)
+		authorization, err := findAuthorization(ctx, tenant, partnerID, authorizationID)
 		if err != nil {
 			return err
 		}
 
-		return model.Update(ctx, &authorisation, db.Values{"deleted_at": date.Now(ctx)})
+		return model.Update(ctx, &authorization, db.Values{"deleted_at": date.Now(ctx)})
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -620,7 +664,7 @@ func IndexCommissions(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	var commissions []models.Commission
+	var commissions *pagination.Paginator[models.Commission]
 	var totals commissionTotals
 	var partners []lookups.Choice
 	err = tenant.Scope(r, func(ctx context.Context) error {
@@ -638,10 +682,10 @@ func IndexCommissions(r *web.Request) *web.Response {
 			When(filters.Status != nil, func(q *model.Builder[models.Commission]) *model.Builder[models.Commission] {
 				return q.WhereEq("status", *filters.Status)
 			}).
-			OrderByDesc("created_at").
-			OrderByDesc("id").
-			Limit(500).
-			Get(ctx)
+			Scope(func(q *model.Builder[models.Commission]) *model.Builder[models.Commission] {
+				return lookups.Sorted(q, filters.Table, commissionSorting)
+			}).
+			Paginate(ctx, r.Page(filters.Size()))
 		if err != nil {
 			return err
 		}
@@ -807,11 +851,8 @@ func listing(tenant tenancy.Tenant, filters PartnerFilters) *model.Builder[model
 		WhereEq("workspace_id", tenant.WorkspaceID).
 		Scope(models.LivePartners).
 		When(filters.Q != nil, func(q *model.Builder[models.Partner]) *model.Builder[models.Partner] {
-			pattern := lookups.Containing(*filters.Q)
-
-			return q.WhereGroup(func(q *model.Builder[models.Partner]) *model.Builder[models.Partner] {
-				return q.WhereLike("name", pattern, false).OrWhereLike("city", pattern, false)
-			})
+			return lookups.MatchingEveryWord[models.Partner](*filters.Q,
+				"partners.name", "partners.city", "partners.email", "partners.phone")(q)
 		}).
 		When(filters.Status != nil, func(q *model.Builder[models.Partner]) *model.Builder[models.Partner] {
 			return q.WhereEq("status", *filters.Status)
@@ -841,13 +882,13 @@ func figuresOf(ctx context.Context, tenant tenancy.Tenant, partnerID uuid.UUID) 
 	if figures.OpenDeals, err = deals(models.DealOpen).Count(ctx); err != nil {
 		return figures, err
 	}
-	if figures.OpenValueMinor, err = deals(models.DealOpen).Sum[int64](ctx, "value_minor"); err != nil {
+	if figures.OpenValueMinor, err = deals(models.DealOpen).Sum[int64](ctx, "base_value_minor"); err != nil {
 		return figures, err
 	}
 	if figures.WonDeals, err = deals(models.DealWon).Count(ctx); err != nil {
 		return figures, err
 	}
-	if figures.WonValueMinor, err = deals(models.DealWon).Sum[int64](ctx, "value_minor"); err != nil {
+	if figures.WonValueMinor, err = deals(models.DealWon).Sum[int64](ctx, "base_value_minor"); err != nil {
 		return figures, err
 	}
 	if figures.UnpaidCommissionMinor, err = commissions().Scope(models.UnpaidCommissions).Sum[int64](ctx, "amount_minor"); err != nil {
@@ -879,16 +920,16 @@ func find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Part
 		First(ctx)
 }
 
-func authorisationIDs(r *web.Request) (partnerID, authorisationID uuid.UUID, err error) {
+func authorizationIDs(r *web.Request) (partnerID, authorizationID uuid.UUID, err error) {
 	if partnerID, err = lookups.RouteID(r, "partner"); err != nil {
-		return partnerID, authorisationID, err
+		return partnerID, authorizationID, err
 	}
-	authorisationID, err = lookups.RouteID(r, "authorisation")
+	authorizationID, err = lookups.RouteID(r, "authorization")
 
-	return partnerID, authorisationID, err
+	return partnerID, authorizationID, err
 }
 
-func findAuthorisation(ctx context.Context, tenant tenancy.Tenant, partnerID, id uuid.UUID) (models.PartnerProduct, error) {
+func findAuthorization(ctx context.Context, tenant tenancy.Tenant, partnerID, id uuid.UUID) (models.PartnerProduct, error) {
 	return model.Query[models.PartnerProduct]().
 		WhereEq("workspace_id", tenant.WorkspaceID).
 		WhereEq("partner_id", partnerID).

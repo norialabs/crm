@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -14,6 +15,8 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/numeric"
+	"go.laravel.com/queue"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -21,10 +24,11 @@ import (
 	"app/ai"
 	engine "app/automations"
 	"app/events"
+	"app/handlers/activities"
 	"app/handlers/deals"
-	"app/handlers/forecast"
 	"app/handlers/lookups"
 	"app/handlers/records"
+	"app/mailboxes"
 	"app/models"
 	"app/money"
 	"app/tenancy"
@@ -43,10 +47,32 @@ func Summarize(r *web.Request) *web.Response {
 	}
 
 	if _, err := ai.Summarize(r, tenant, entity, id); err != nil {
-		return web.Fail(explain(err))
+		return web.Fail(Explain(err))
 	}
 
 	inertia.Flash(r, "toast", "Summary written.")
+
+	return web.Back()
+}
+
+func StoreFit(r *web.Request) *web.Response {
+	tenant, entity, id, err := subject(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if entity != models.EntityContact && entity != models.EntityOrganization {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	fit, err := ai.JudgeFit(r, tenant, entity, id)
+	if errors.Is(err, ai.ErrNoIdealCustomer) {
+		return web.Fail(lookups.Invalid("ai", "Describe a good customer under Settings, Forms first."))
+	}
+	if err != nil {
+		return web.Fail(Explain(err))
+	}
+
+	inertia.Flash(r, "toast", "Fit: "+fit.Fit+".")
 
 	return web.Back()
 }
@@ -65,7 +91,7 @@ func AssessHealth(r *web.Request) *web.Response {
 	}
 
 	if _, err := ai.AssessDeal(r, tenant, id, &tenant.UserID); err != nil {
-		return web.Fail(explain(err))
+		return web.Fail(Explain(err))
 	}
 
 	inertia.Flash(r, "toast", "Deal assessed.")
@@ -103,7 +129,7 @@ func Draft(r *web.Request) *web.Response {
 
 	draft, err := ai.DraftMessage(r, tenant, entity, id, form.Channel, instruction)
 	if err != nil {
-		return web.Fail(explain(err))
+		return web.Fail(Explain(err))
 	}
 
 	return web.JSON(draft)
@@ -161,7 +187,7 @@ func Notes(r *web.Request) *web.Response {
 
 	notes, err := ai.MeetingNotes(r, tenant, entity, id, transcript)
 	if err != nil {
-		return web.Fail(explain(err))
+		return web.Fail(Explain(err))
 	}
 
 	body := notes.Summary
@@ -193,6 +219,407 @@ func Notes(r *web.Request) *web.Response {
 	return web.Back()
 }
 
+type Recording struct {
+	File *web.Upload `json:"file"`
+	ID   string      `json:"id"`
+}
+
+func (f *Recording) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.File, rule.Required, rule.Extensions(ai.AudioFormats...), rule.Max(20480)),
+		rule.Field(&f.ID, rule.UUID),
+	)
+}
+
+func StoreRecording(r *web.Request) *web.Response {
+	tenant, entity, id, err := subject(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[Recording]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	transcript, err := listen(r, tenant, form.File)
+	if err != nil {
+		return web.Fail(Explain(err))
+	}
+	notes, err := ai.MeetingNotes(r, tenant, entity, id, transcript)
+	if err != nil {
+		return web.Fail(Explain(err))
+	}
+
+	body := notes.Summary
+	if len(notes.ActionItems) > 0 {
+		body += "\n\nFollow-ups:"
+		for _, item := range notes.ActionItems {
+			body += "\n- " + item.Subject
+		}
+	}
+	body += "\n\nTranscript:\n" + transcript
+
+	err = tenancy.Run(r, tenant.WorkspaceID, func(ctx context.Context) error {
+		link := models.LinkTo(entity, id)
+		now := date.Now(ctx)
+		activity := models.Activity{
+			WorkspaceID: tenant.WorkspaceID, Kind: models.ActivityCall, Subject: "Call recording",
+			Body: &body, CompletedAt: &now, CreatorID: tenant.UserID,
+			DealID: link.DealID, OrganizationID: link.OrganizationID, ContactID: link.ContactID, PartnerID: link.PartnerID,
+		}
+		return model.Create(ctx, &activity)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "ai_notes", noteResult{ActionItems: notes.ActionItems, Value: notes.Value, CloseDate: notes.CloseDate})
+	inertia.Flash(r, "toast", "Recording transcribed and saved to the timeline.")
+
+	return web.Back()
+}
+
+func StoreVoiceNote(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[Recording]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if form.ID == "" {
+		return web.Fail(lookups.Invalid("id", "Send the voice note's id."))
+	}
+
+	transcript, err := listen(r, tenant, form.File)
+	if err != nil {
+		return web.Fail(Explain(err))
+	}
+	if err := activities.SaveCapture(r, tenant, activities.Captured{ID: form.ID, Kind: models.ActivityNote, Text: "Voice note\n" + transcript}); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"saved": []string{form.ID}, "transcript": transcript})
+}
+
+func listen(ctx context.Context, tenant tenancy.Tenant, upload *web.Upload) (string, error) {
+	file, err := upload.Open()
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	audio, err := io.ReadAll(io.LimitReader(file, 21<<20))
+	if err != nil {
+		return "", err
+	}
+	format := upload.Extension()
+
+	return ai.Transcribe(ctx, tenant.WorkspaceID, &tenant.UserID, audio, format)
+}
+
+type SetupDescription struct {
+	Description string `json:"description"`
+}
+
+func (f *SetupDescription) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Description, rule.Required, rule.Max(2000)))
+}
+
+func StorePlan(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[SetupDescription]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	plan, err := ai.PlanWorkspace(r, tenant, form.Description)
+	if err != nil {
+		return web.Fail(Explain(err))
+	}
+
+	return web.JSON(plan)
+}
+
+type SetupForm struct {
+	Plan ai.SetupPlan `json:"plan"`
+}
+
+func (f *SetupForm) Rules() validation.Rules {
+	return validation.For(f)
+}
+
+func StoreSetup(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[SetupForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	pipelines, err := applyPipelines(r, tenant, form.Plan.Pipelines)
+	if err != nil {
+		return web.Fail(err)
+	}
+	fields, err := applyFields(r, tenant, form.Plan.Fields)
+	if err != nil {
+		return web.Fail(err)
+	}
+	tags := 0
+	for _, name := range form.Plan.Tags {
+		name = strings.TrimSpace(name)
+		if name == "" || len([]rune(name)) > 64 || tags == 20 {
+			continue
+		}
+		err := tenant.Scope(r, func(ctx context.Context) error {
+			_, err := records.EnsureTag(ctx, tenant, name)
+			return err
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+		tags++
+	}
+	if pipelines+fields+tags == 0 {
+		return web.Fail(lookups.Invalid("plan", "Keep at least one pipeline, field or tag to set up."))
+	}
+
+	inertia.Flash(r, "toast", fmt.Sprintf("Set up %d %s, %d %s and %d %s.",
+		pipelines, plural(pipelines, "pipeline"), fields, plural(fields, "field"), tags, plural(tags, "tag")))
+
+	return web.Back()
+}
+
+func applyPipelines(ctx context.Context, tenant tenancy.Tenant, planned []ai.PlannedPipeline) (int, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (int, error) {
+		existing, err := model.Query[models.Pipeline]().WhereEq("workspace_id", tenant.WorkspaceID).OrderBy("position").OrderBy("id").Get(ctx)
+		if err != nil {
+			return 0, err
+		}
+		dealt, err := db.SelectOne[bool](ctx, "SELECT EXISTS (SELECT 1 FROM deals WHERE workspace_id = ?)", tenant.WorkspaceID)
+		if err != nil {
+			return 0, err
+		}
+
+		made := 0
+		for _, plan := range planned {
+			name := strings.TrimSpace(plan.Name)
+			var stages []ai.PlannedStage
+			for _, stage := range plan.Stages {
+				if title := strings.TrimSpace(stage.Name); title != "" && len([]rune(title)) <= 64 && len(stages) < 10 {
+					stage.Name = title
+					stages = append(stages, stage)
+				}
+			}
+			if name == "" || len([]rune(name)) > 64 || len(stages) < 2 || made == 3 {
+				continue
+			}
+
+			var pipeline models.Pipeline
+			if made == 0 && len(existing) == 1 && !dealt {
+				pipeline = existing[0]
+				if _, err := db.Exec(ctx, "DELETE FROM pipeline_stages WHERE workspace_id = ? AND pipeline_id = ?", tenant.WorkspaceID, pipeline.ID); err != nil {
+					return made, err
+				}
+				if err := model.Update(ctx, &pipeline, db.Values{"name": name}); err != nil {
+					return made, err
+				}
+			} else {
+				pipeline = models.Pipeline{WorkspaceID: tenant.WorkspaceID, Name: name, Position: int32(len(existing) + made)}
+				if err := model.Create(ctx, &pipeline); err != nil {
+					return made, err
+				}
+			}
+
+			for position, stage := range stages {
+				created := models.PipelineStage{
+					WorkspaceID: tenant.WorkspaceID, PipelineID: pipeline.ID, Name: stage.Name, Position: int32(position),
+					Probability: int16(min(max(stage.Probability, 0), 100)),
+				}
+				if stage.RotDays > 0 {
+					created.RotDays = new(int16(min(stage.RotDays, 365)))
+				}
+				if err := model.Create(ctx, &created); err != nil {
+					return made, err
+				}
+			}
+			made++
+		}
+
+		return made, nil
+	})
+}
+
+func applyFields(ctx context.Context, tenant tenancy.Tenant, planned []ai.PlannedField) (int, error) {
+	made := 0
+	for _, plan := range planned {
+		entity := models.Entity(plan.Entity)
+		kind := models.FieldKind(plan.Kind)
+		label := strings.TrimSpace(plan.Label)
+		usable := entity == models.EntityDeal || entity == models.EntityContact || entity == models.EntityOrganization
+		if !usable || !slices.Contains(models.FieldKinds, kind) || label == "" || len([]rune(label)) > 128 || made == 12 {
+			continue
+		}
+		taken, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (bool, error) {
+			return model.Query[models.CustomField]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("entity", entity).
+				WhereRaw("lower(label) = lower(?)", label).Exists(ctx)
+		})
+		if err != nil {
+			return made, err
+		}
+		if taken {
+			continue
+		}
+		options := plan.Options
+		if !kind.HasOptions() {
+			options = nil
+		} else if len(options) == 0 {
+			continue
+		}
+		if _, err := records.CreateField(ctx, tenant, records.NewField{Entity: entity, Label: label, Kind: kind, Options: options}); err != nil {
+			return made, err
+		}
+		made++
+	}
+
+	return made, nil
+}
+
+func plural(count int, word string) string {
+	if count == 1 {
+		return word
+	}
+
+	return word + "s"
+}
+
+func Knowledge(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	sources, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]models.KnowledgeSource, error) {
+		return model.Query[models.KnowledgeSource]().With("creator").WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveKnowledge).
+			OrderByDesc("created_at").OrderByDesc("id").Get(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("settings/Knowledge", inertia.Props{"sources": sources, "ai_ready": ai.Ready(r, tenant.WorkspaceID) == nil})
+}
+
+type KnowledgeForm struct {
+	Title string      `json:"title"`
+	Kind  string      `json:"kind"`
+	Text  *string     `json:"text"`
+	URL   *string     `json:"url"`
+	File  *web.Upload `json:"file"`
+}
+
+func (f *KnowledgeForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Title, rule.Required, rule.Max(256)),
+		rule.Field(&f.Kind, rule.Required, rule.In("text", "url", "file")),
+		rule.Field(&f.Text, rule.When(f.Kind == "text", rule.Required), rule.Max(200000)),
+		rule.Field(&f.URL, rule.When(f.Kind == "url", rule.Required), rule.URL, rule.Max(2048)),
+		rule.Field(&f.File, rule.When(f.Kind == "file", rule.Required), rule.Extensions("txt", "md", "csv", "html", "htm", "json"), rule.Max(2048)),
+	)
+}
+
+func StoreKnowledge(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[KnowledgeForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	text := ""
+	switch form.Kind {
+	case "text":
+		text = *form.Text
+	case "file":
+		file, err := form.File.Open()
+		if err != nil {
+			return web.Fail(err)
+		}
+		raw, err := io.ReadAll(io.LimitReader(file, 2<<20))
+		_ = file.Close()
+		if err != nil {
+			return web.Fail(err)
+		}
+		text = string(raw)
+		if extension := form.File.Extension(); extension == "html" || extension == "htm" {
+			text = mailboxes.StripHTML(text)
+		}
+	}
+
+	source, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.KnowledgeSource, error) {
+		source := models.KnowledgeSource{WorkspaceID: tenant.WorkspaceID, Title: strings.TrimSpace(form.Title), Kind: form.Kind, URL: form.URL, CreatorID: tenant.UserID}
+		return source, model.Create(ctx, &source)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	if _, err := queue.Dispatch(r, ai.KnowledgeJob{WorkspaceID: tenant.WorkspaceID, SourceID: source.ID, Text: text}); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", source.Title+" added. The assistant can use it in a moment.")
+
+	return web.Back()
+}
+
+func DestroyKnowledge(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	id, err := lookups.RouteID(r, "source")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		source, err := model.Query[models.KnowledgeSource]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveKnowledge).First(ctx)
+		if db.IsNotFound(err) {
+			return &web.Error{Status: http.StatusNotFound}
+		}
+		if err != nil {
+			return err
+		}
+		if source.CreatorID != tenant.UserID && !tenant.Role.CanManageWorkspace() {
+			return &web.Error{Status: http.StatusForbidden}
+		}
+		if _, err := db.Exec(ctx, "DELETE FROM embeddings WHERE workspace_id = ? AND entity = 'knowledge' AND record_id IN (SELECT id FROM knowledge_chunks WHERE workspace_id = ? AND source_id = ?)",
+			tenant.WorkspaceID, tenant.WorkspaceID, source.ID); err != nil {
+			return err
+		}
+		return model.Update(ctx, &source, db.Values{"deleted_at": date.Now(ctx)})
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Removed. The assistant no longer uses it.")
+
+	return web.Back()
+}
+
 func Enrich(r *web.Request) *web.Response {
 	tenant, err := tenancy.Current(r)
 	if err != nil {
@@ -203,20 +630,35 @@ func Enrich(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	organization, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Organization, error) {
+	filled, err := EnrichOrganization(r, tenant, id)
+	if err != nil {
+		return web.Fail(Explain(err))
+	}
+
+	if filled == 0 {
+		inertia.Flash(r, "toast", "Nothing new found on their website.")
+	} else {
+		inertia.Flash(r, "toast", fmt.Sprintf("Filled in %d details from their website.", filled))
+	}
+
+	return web.Back()
+}
+
+func EnrichOrganization(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (int, error) {
+	organization, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Organization, error) {
 		return model.Query[models.Organization]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveOrganizations).First(ctx)
 	})
 	if err != nil {
-		return web.Fail(err)
+		return 0, err
 	}
 
-	profile, err := ai.Enrich(r, tenant, organization)
+	profile, err := ai.Enrich(ctx, tenant, organization)
 	if err != nil {
-		return web.Fail(explain(err))
+		return 0, err
 	}
 
 	filled := 0
-	err = tenancy.Run(events.As(r, &tenant.UserID, events.SourceAI), tenant.WorkspaceID, func(ctx context.Context) error {
+	err = tenancy.Run(events.As(ctx, &tenant.UserID, events.SourceAI), tenant.WorkspaceID, func(ctx context.Context) error {
 		change := db.Values{}
 		fill := func(column string, current *string, value string, limit int) {
 			value = strings.TrimSpace(value)
@@ -251,280 +693,22 @@ func Enrich(r *web.Request) *web.Response {
 
 		return model.Update(ctx, &organization, change)
 	})
-	if err != nil {
-		return web.Fail(err)
-	}
 
-	if filled == 0 {
-		inertia.Flash(r, "toast", "Nothing new found on their website.")
-	} else {
-		inertia.Flash(r, "toast", fmt.Sprintf("Filled in %d details from their website.", filled))
-	}
-
-	return web.Back()
-}
-
-type AskRequest struct {
-	Question string    `json:"question"`
-	History  []ai.Turn `json:"history"`
-}
-
-func (f *AskRequest) Rules() validation.Rules {
-	return validation.For(f,
-		rule.Field(&f.Question, rule.Required, rule.Max(4000)),
-		rule.Field(&f.History, rule.Max(20)),
-	)
-}
-
-func Ask(r *web.Request) *web.Response {
-	tenant, err := tenancy.Current(r)
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	form, err := r.Validate[AskRequest]()
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	answer, err := Answer(r, tenant, form.Question, form.History)
-	if err != nil {
-		return web.Fail(explain(err))
-	}
-
-	return web.JSON(map[string]string{"answer": answer})
-}
-
-func Answer(ctx context.Context, tenant tenancy.Tenant, question string, history []ai.Turn) (string, error) {
-	return ai.Converse(ctx, ai.Call{
-		WorkspaceID: tenant.WorkspaceID,
-		UserID:      &tenant.UserID,
-		Feature:     "ask",
-		System: fmt.Sprintf(`Answer questions about the %s workspace using the tools. Look things up rather than guessing.
-Amounts are in %s. When you mention a record, link it as a markdown link using the path the tools return, like [Deal title](/w/%s/deals/ID).
-Keep answers short: a sentence or two, or a short list.`, tenant.Name, tenant.Currency, tenant.Slug),
-		Prompt: question,
-	}, history, Tools(tenant))
-}
-
-type searchInput struct {
-	Query string `json:"query" jsonschema:"required,description=Words to look for in names\\, titles\\, emails and phones"`
-}
-
-type DealsInput struct {
-	Status        string `json:"status,omitempty" jsonschema:"enum=open,enum=won,enum=lost,description=Defaults to open"`
-	Owner         string `json:"owner,omitempty" jsonschema:"description=Part of the owner's name"`
-	Stage         string `json:"stage,omitempty" jsonschema:"description=Part of the stage name"`
-	ClosingBefore string `json:"closing_before,omitempty" jsonschema:"description=Expected close on or before this date\\, YYYY-MM-DD"`
-	ClosedAfter   string `json:"closed_after,omitempty" jsonschema:"description=For won or lost deals\\, closed on or after this date\\, YYYY-MM-DD"`
-	MinValue      int64  `json:"min_value,omitempty" jsonschema:"description=Minimum value in major currency units"`
-	Unhealthy     bool   `json:"unhealthy,omitempty" jsonschema:"description=Only deals with a health score under 60"`
-	Limit         int    `json:"limit,omitempty" jsonschema:"description=At most this many\\, default 25"`
-}
-
-type recordInput struct {
-	Entity string `json:"entity" jsonschema:"required,enum=deal,enum=organization,enum=contact,enum=partner"`
-	ID     string `json:"id" jsonschema:"required"`
-}
-
-type forecastInput struct {
-	Month string `json:"month,omitempty" jsonschema:"description=YYYY-MM\\, defaults to this month"`
-}
-
-type TasksInput struct {
-	Scope    string `json:"scope" jsonschema:"required,enum=overdue,enum=today,enum=next_7_days"`
-	Assignee string `json:"assignee,omitempty" jsonschema:"description=Part of the assignee's name"`
-}
-
-type empty struct{}
-
-func Tools(tenant tenancy.Tenant) []ai.Tool {
-	return []ai.Tool{
-		ai.NewTool("search_crm", "Find deals, organizations, contacts, partners, products, notes and messages by words, and by meaning when the workspace is indexed.",
-			func(ctx context.Context, input searchInput) (any, error) {
-				return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]records.Hit, error) {
-					return records.Find(ctx, tenant, input.Query, 15)
-				})
-			}),
-		ai.NewTool("list_deals", "List deals with filters. Returns title, value, stage, owner, expected close, health and path.",
-			func(ctx context.Context, input DealsInput) (any, error) {
-				return ListDeals(ctx, tenant, input)
-			}),
-		ai.NewTool("get_record", "Read one record in full, with its recent activity and messages.",
-			func(ctx context.Context, input recordInput) (any, error) {
-				id, err := uuid.Parse(input.ID)
-				entity := models.Entity(input.Entity)
-				if err != nil || !entity.Linkable() {
-					return nil, errors.New("give an entity and the record's id")
-				}
-				brief, err := ai.Brief(ctx, tenant, entity, id)
-				return map[string]string{"path": tenant.Path("/" + entity.Table() + "/" + id.String()), "record": brief}, err
-			}),
-		ai.NewTool("pipeline_summary", "Open deals by pipeline stage: count, total value and weighted value.",
-			func(ctx context.Context, _ empty) (any, error) {
-				return PipelineSummary(ctx, tenant)
-			}),
-		ai.NewTool("forecast", "This month's (or a given month's) quota, wins, commit, best case and pipeline per person.",
-			func(ctx context.Context, input forecastInput) (any, error) {
-				return ForecastSummary(ctx, tenant, input.Month)
-			}),
-		ai.NewTool("list_tasks", "Open tasks that are overdue, due today or due in the next 7 days.",
-			func(ctx context.Context, input TasksInput) (any, error) {
-				return ListTasks(ctx, tenant, input)
-			}),
-	}
-}
-
-func ListDeals(ctx context.Context, tenant tenancy.Tenant, input DealsInput) ([]map[string]any, error) {
-	type row struct {
-		ID              uuid.UUID  `json:"id"`
-		Title           string     `json:"title"`
-		ValueMinor      int64      `json:"value_minor"`
-		Stage           string     `json:"stage"`
-		Owner           string     `json:"owner"`
-		Status          string     `json:"status"`
-		ExpectedCloseOn *date.Date `json:"expected_close_on"`
-		HealthScore     *int16     `json:"health_score"`
-		HealthReasons   *string    `json:"health_reasons"`
-	}
-
-	status := input.Status
-	if status == "" {
-		status = "open"
-	}
-	limit := input.Limit
-	if limit <= 0 || limit > 100 {
-		limit = 25
-	}
-
-	sql := `SELECT d.id, d.title, d.value_minor, s.name AS stage, u.name AS owner, d.status, d.expected_close_on, d.health_score, d.health_reasons
-        FROM deals d JOIN pipeline_stages s ON s.workspace_id = d.workspace_id AND s.id = d.pipeline_stage_id
-        JOIN users u ON u.id = d.owner_id
-        WHERE d.workspace_id = ? AND d.deleted_at IS NULL AND d.status = ?`
-	args := []any{tenant.WorkspaceID, status}
-	if input.Owner != "" {
-		sql += " AND u.name ILIKE ?"
-		args = append(args, lookups.Containing(input.Owner))
-	}
-	if input.Stage != "" {
-		sql += " AND s.name ILIKE ?"
-		args = append(args, lookups.Containing(input.Stage))
-	}
-	if day, err := date.Parse(input.ClosingBefore); err == nil {
-		sql += " AND d.expected_close_on <= ?"
-		args = append(args, day)
-	}
-	if day, err := date.Parse(input.ClosedAfter); err == nil {
-		sql += " AND d.closed_at >= ?"
-		args = append(args, day)
-	}
-	if input.MinValue > 0 {
-		sql += " AND d.value_minor >= ?"
-		args = append(args, input.MinValue*unit(tenant.Currency))
-	}
-	if input.Unhealthy {
-		sql += " AND d.health_score < 60"
-	}
-	sql += " ORDER BY d.value_minor DESC, d.id LIMIT ?"
-	args = append(args, limit)
-
-	rows, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]row, error) {
-		return db.Select[row](ctx, sql, args...)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	out := make([]map[string]any, 0, len(rows))
-	for _, deal := range rows {
-		entry := map[string]any{
-			"title": deal.Title, "value": money.Display(deal.ValueMinor, tenant.Currency), "stage": deal.Stage,
-			"owner": deal.Owner, "status": deal.Status, "path": tenant.Path("/deals/" + deal.ID.String()), "id": deal.ID,
-		}
-		if deal.ExpectedCloseOn != nil {
-			entry["expected_close"] = deal.ExpectedCloseOn.String()
-		}
-		if deal.HealthScore != nil {
-			entry["health"] = *deal.HealthScore
-			entry["health_reasons"] = deal.HealthReasons
-		}
-		out = append(out, entry)
-	}
-
-	return out, nil
-}
-
-func ListTasks(ctx context.Context, tenant tenancy.Tenant, input TasksInput) ([]map[string]any, error) {
-	zone, err := time.LoadLocation(tenant.Timezone)
-	if err != nil {
-		zone = time.UTC
-	}
-	now := date.Now(ctx).In(zone)
-	startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
-
-	sql := `SELECT a.id, a.subject, a.due_at, coalesce(u.name, '') AS assignee, a.deal_id FROM activities a
-        LEFT JOIN users u ON u.id = a.assignee_id
-        WHERE a.workspace_id = ? AND a.deleted_at IS NULL AND a.completed_at IS NULL AND a.due_at IS NOT NULL`
-	args := []any{tenant.WorkspaceID}
-	switch input.Scope {
-	case "overdue":
-		sql += " AND a.due_at < ?"
-		args = append(args, now)
-	case "today":
-		sql += " AND a.due_at >= ? AND a.due_at < ?"
-		args = append(args, startOfDay, startOfDay.AddDate(0, 0, 1))
-	default:
-		sql += " AND a.due_at >= ? AND a.due_at < ?"
-		args = append(args, now, startOfDay.AddDate(0, 0, 8))
-	}
-	if input.Assignee != "" {
-		sql += " AND u.name ILIKE ?"
-		args = append(args, lookups.Containing(input.Assignee))
-	}
-	sql += " ORDER BY a.due_at LIMIT 50"
-
-	type row struct {
-		ID       uuid.UUID  `json:"id"`
-		Subject  string     `json:"subject"`
-		DueAt    time.Time  `json:"due_at"`
-		Assignee string     `json:"assignee"`
-		DealID   *uuid.UUID `json:"deal_id"`
-	}
-	rows, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]row, error) {
-		return db.Select[row](ctx, sql, args...)
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	out := make([]map[string]any, 0, len(rows))
-	for _, task := range rows {
-		entry := map[string]any{"subject": task.Subject, "due": task.DueAt.In(zone).Format("Mon 2 Jan 15:04"), "assignee": task.Assignee}
-		if task.DealID != nil {
-			entry["deal_path"] = tenant.Path("/deals/" + task.DealID.String())
-		}
-		out = append(out, entry)
-	}
-
-	return out, nil
-}
-
-func unit(currency string) int64 {
-	value := int64(1)
-	for range money.Exponent(currency) {
-		value *= 10
-	}
-
-	return value
+	return filled, err
 }
 
 type Settings struct {
-	Enabled *bool   `json:"enabled"`
-	Model   *string `json:"model"`
+	Enabled        *bool                         `json:"enabled"`
+	Model          validation.Sometimes[*string] `json:"model"`
+	QuickModel     validation.Sometimes[*string] `json:"quick_model"`
+	AppliesChanges *bool                         `json:"applies_changes"`
+	SendsMessages  *bool                         `json:"sends_messages"`
+	Budget         validation.Sometimes[*string] `json:"budget"`
+	IdealCustomer  validation.Sometimes[*string] `json:"ideal_customer"`
 }
 
 func (f *Settings) Rules() validation.Rules {
-	return validation.For(f, rule.Field(&f.Model, rule.Max(64)))
+	return validation.For(f, rule.Field(&f.Model, rule.Max(64)), rule.Field(&f.QuickModel, rule.Max(64)), rule.Field(&f.IdealCustomer, rule.Max(2000)))
 }
 
 func UpdateSettings(r *web.Request) *web.Response {
@@ -551,13 +735,39 @@ func UpdateSettings(r *web.Request) *web.Response {
 		if form.Enabled != nil {
 			change["ai_enabled"] = *form.Enabled
 		}
-		if form.Model != nil {
-			if *form.Model == "" {
-				change["ai_model"] = nil
-			} else if ai.Offers(*form.Model) {
-				change["ai_model"] = *form.Model
-			} else {
-				return lookups.Invalid("model", "Pick one of the offered models.")
+		for column, picked := range map[string]validation.Sometimes[*string]{"ai_model": form.Model, "ai_quick_model": form.QuickModel} {
+			switch {
+			case !picked.Present:
+			case picked.Value == nil:
+				change[column] = nil
+			case ai.Offers(*picked.Value):
+				change[column] = *picked.Value
+			default:
+				return lookups.Invalid(strings.TrimPrefix(column, "ai_"), "Pick one of the offered models.")
+			}
+		}
+		if form.AppliesChanges != nil {
+			change["ai_applies_changes"] = *form.AppliesChanges
+		}
+		if form.SendsMessages != nil {
+			change["ai_sends_messages"] = *form.SendsMessages
+		}
+		if form.IdealCustomer.Present {
+			change["ideal_customer"] = form.IdealCustomer.Value
+		}
+		if form.Budget.Present {
+			change["ai_budget_minor"] = nil
+			if typed := strings.TrimSpace(valueOr(form.Budget.Value)); typed != "" {
+				invalid := lookups.Invalid("budget", "Enter a monthly budget in dollars, such as 25.")
+				var amount numeric.Decimal
+				if err := amount.UnmarshalText([]byte(strings.ReplaceAll(typed, ",", ""))); err != nil {
+					return invalid
+				}
+				budget, ok := money.FromDecimal(amount, workspace.AIBudgetCurrency)
+				if !ok || budget.Minor < 0 {
+					return invalid
+				}
+				change["ai_budget_minor"] = budget.Minor
 			}
 		}
 		if len(change) == 0 {
@@ -571,8 +781,20 @@ func UpdateSettings(r *web.Request) *web.Response {
 	}
 
 	switch {
-	case form.Model != nil:
+	case form.Model.Present, form.QuickModel.Present:
 		inertia.Flash(r, "toast", "AI model saved.")
+	case form.IdealCustomer.Present:
+		inertia.Flash(r, "toast", "Saved. New leads are judged against it.")
+	case form.Budget.Present:
+		inertia.Flash(r, "toast", "AI budget saved.")
+	case form.AppliesChanges != nil && *form.AppliesChanges:
+		inertia.Flash(r, "toast", "The assistant now makes changes without asking.")
+	case form.AppliesChanges != nil:
+		inertia.Flash(r, "toast", "The assistant now asks before making changes.")
+	case form.SendsMessages != nil && *form.SendsMessages:
+		inertia.Flash(r, "toast", "The assistant now sends messages and quotes without asking.")
+	case form.SendsMessages != nil:
+		inertia.Flash(r, "toast", "The assistant now asks before sending anything.")
 	case form.Enabled != nil && *form.Enabled:
 		inertia.Flash(r, "toast", "AI features are on.")
 	case form.Enabled != nil:
@@ -608,6 +830,7 @@ func Assist(ctx context.Context, automation models.Automation, action models.Aut
 	if err != nil {
 		return err
 	}
+	ctx = tenancy.With(ctx, tenant)
 
 	entity, id := subject.Entity, subject.RecordID
 	switch {
@@ -701,7 +924,15 @@ func subject(r *web.Request) (tenancy.Tenant, models.Entity, uuid.UUID, error) {
 	return tenant, entity, id, err
 }
 
-func explain(err error) error {
+func valueOr(text *string) string {
+	if text == nil {
+		return ""
+	}
+
+	return *text
+}
+
+func Explain(err error) error {
 	switch {
 	case errors.Is(err, ai.ErrNotConfigured):
 		return lookups.Invalid("ai", "AI isn't set up on this server yet.")
@@ -709,6 +940,12 @@ func explain(err error) error {
 		return lookups.Invalid("ai", "An admin needs to turn on AI features in settings first.")
 	case errors.Is(err, ai.ErrRefused):
 		return lookups.Invalid("ai", "The assistant declined this one.")
+	case errors.Is(err, ai.ErrNoListener):
+		return lookups.Invalid("ai", "None of the offered models can listen to recordings right now.")
+	case errors.Is(err, ai.ErrOverBudget):
+		return lookups.Invalid("ai", "This month's AI budget is spent. A manager can raise it in settings.")
+	case errors.Is(err, ai.ErrUnpriced):
+		return lookups.Invalid("ai", "AI prices can't be read right now, so the budget can't be checked. Try again in a few minutes.")
 	}
 	var apiErr *ai.APIError
 	if errors.As(err, &apiErr) {
@@ -724,44 +961,4 @@ func explain(err error) error {
 	}
 
 	return err
-}
-
-func PipelineSummary(ctx context.Context, tenant tenancy.Tenant) ([]map[string]any, error) {
-	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]map[string]any, error) {
-		type stage struct {
-			Pipeline string `json:"pipeline"`
-			Stage    string `json:"stage"`
-			Deals    int64  `json:"deals"`
-			Value    int64  `json:"value"`
-			Weighted int64  `json:"weighted"`
-		}
-		stages, err := db.Select[stage](ctx, `SELECT p.name AS pipeline, s.name AS stage, count(d.id) AS deals,
-                    coalesce(sum(d.value_minor), 0)::bigint AS value, coalesce(sum(d.value_minor * s.probability / 100), 0)::bigint AS weighted
-                    FROM pipeline_stages s JOIN pipelines p ON p.workspace_id = s.workspace_id AND p.id = s.pipeline_id
-                    LEFT JOIN deals d ON d.workspace_id = s.workspace_id AND d.pipeline_stage_id = s.id AND d.status = 'open' AND d.deleted_at IS NULL
-                    WHERE s.workspace_id = ? AND s.archived_at IS NULL AND p.archived_at IS NULL
-                    GROUP BY p.name, p.position, s.name, s.position ORDER BY p.position, s.position`, tenant.WorkspaceID)
-		out := make([]map[string]any, 0, len(stages))
-		for _, row := range stages {
-			out = append(out, map[string]any{"pipeline": row.Pipeline, "stage": row.Stage, "deals": row.Deals,
-				"value": money.Display(row.Value, tenant.Currency), "weighted": money.Display(row.Weighted, tenant.Currency)})
-		}
-		return out, err
-	})
-}
-
-func ForecastSummary(ctx context.Context, tenant tenancy.Tenant, month string) (map[string]any, error) {
-	period := forecast.PeriodFor(ctx, tenant, month, "month")
-	rows, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]forecast.Row, error) {
-		rows, _, err := forecast.Build(ctx, tenant, period)
-		return rows, err
-	})
-	out := make([]map[string]any, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, map[string]any{"person": row.Name, "quota": money.Display(row.QuotaMinor, tenant.Currency),
-			"won": money.Display(row.WonMinor, tenant.Currency), "commit": money.Display(row.CommitMinor, tenant.Currency),
-			"best_case": money.Display(row.BestCaseMinor, tenant.Currency), "pipeline": money.Display(row.PipelineMinor, tenant.Currency)})
-	}
-
-	return map[string]any{"period": period.Label, "people": out}, err
 }

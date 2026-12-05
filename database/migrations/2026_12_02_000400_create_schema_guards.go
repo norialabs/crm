@@ -3,11 +3,13 @@ package migrations
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 )
 
 var amountColumns = map[string][]string{
 	"products":            {"price_minor"},
-	"deals":               {"value_minor"},
+	"deals":               {"value_minor", "base_value_minor"},
 	"deal_products":       {"unit_price_minor"},
 	"commissions":         {"base_minor", "amount_minor"},
 	"quotes":              {"subtotal_minor", "discount_minor", "tax_minor", "total_minor"},
@@ -15,20 +17,33 @@ var amountColumns = map[string][]string{
 	"quotas":              {"amount_minor"},
 	"deal_registrations":  {"estimated_value_minor"},
 	"custom_field_values": {"minor_value"},
+	"workspaces":          {"ai_budget_minor"},
+	"agents":              {"budget_minor"},
 }
 
 var appendOnlyTables = []string{
-	"deal_stage_changes", "record_events", "automation_runs", "ai_usage", "contact_consents", "data_requests",
+	"deal_stage_changes", "record_events", "automation_runs", "ai_usage", "agent_runs", "contact_consents", "data_requests",
+}
+
+var derivedColumns = map[string]string{
+	"deals.base_value_minor": `UPDATE deals SET base_value_minor = deal_base_value(workspace_id, currency, value_minor);
+        IF EXISTS (SELECT 1 FROM deals WHERE base_value_minor IS DISTINCT FROM deal_base_value(workspace_id, currency, value_minor)) THEN
+            RAISE EXCEPTION 'restored deal base values do not match';
+        END IF`,
+	"workspaces.last_quote_number": `UPDATE workspaces w SET last_quote_number =
+        coalesce((SELECT max(q.number) FROM quotes q WHERE q.workspace_id = w.id), 0)`,
 }
 
 var searchIndexes = map[string]string{
-	"organizations": `name || ' ' || coalesce(website, '') || ' ' || coalesce(email, '')`,
-	"contacts":      `first_name || ' ' || coalesce(last_name, '') || ' ' || coalesce(email, '') || ' ' || coalesce(phone, '')`,
-	"deals":         `title`,
-	"partners":      `name`,
-	"products":      `name || ' ' || code`,
-	"activities":    `subject`,
-	"messages":      `coalesce(subject, '') || ' ' || coalesce(snippet, '')`,
+	"organizations":    `name || ' ' || coalesce(website, '') || ' ' || coalesce(email, '')`,
+	"contacts":         `first_name || ' ' || coalesce(last_name, '') || ' ' || coalesce(email, '') || ' ' || coalesce(phone, '')`,
+	"deals":            `title`,
+	"partners":         `name`,
+	"products":         `name || ' ' || code`,
+	"activities":       `subject`,
+	"messages":         `coalesce(subject, '') || ' ' || coalesce(snippet, '')`,
+	"objects":          `name`,
+	"knowledge_chunks": `content`,
 }
 
 func createSchemaGuards(ctx context.Context) error {
@@ -71,5 +86,26 @@ func createSchemaGuards(ctx context.Context) error {
 		statements = append(statements, fmt.Sprintf(`CREATE INDEX %[1]s_search_index ON %[1]s USING gin (workspace_id, (%[2]s) gin_trgm_ops)`, table, expression))
 	}
 
+	statements = append(statements, restoreDerivedColumns())
+
 	return run(ctx, statements)
+}
+
+func restoreDerivedColumns() string {
+	columns := make([]string, 0, len(derivedColumns))
+	for column := range derivedColumns {
+		columns = append(columns, column)
+	}
+	sort.Strings(columns)
+
+	var body strings.Builder
+	for _, column := range columns {
+		fmt.Fprintf(&body, "IF '%s' = ANY(restored) THEN\n%s;\nEND IF;\n", column, derivedColumns[column])
+	}
+
+	return fmt.Sprintf(`CREATE FUNCTION restore_derived_columns(restored text[]) RETURNS void LANGUAGE plpgsql AS $$
+        BEGIN
+        %s
+        END
+    $$`, body.String())
 }

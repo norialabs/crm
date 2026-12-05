@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
@@ -188,14 +189,14 @@ func TestWinningAPartnerDealAccruesCommissionAtThePartnerRates(t *testing.T) {
 
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.PartnerProduct, error) {
 		rate := int32(2_000)
-		authorised := models.PartnerProduct{
+		authorized := models.PartnerProduct{
 			WorkspaceID:   workspace.ID,
 			PartnerID:     reseller.ID,
 			ProductID:     tracking.ID,
 			CommissionBps: &rate,
 		}
 
-		return authorised, model.Create(ctx, &authorised)
+		return authorized, model.Create(ctx, &authorized)
 	})
 
 	client.ActingAs(&owner).
@@ -554,4 +555,154 @@ func TestPipelinesAndStagesOfAnotherWorkspaceAreNotFound(t *testing.T) {
 	client.ActingAs(&outsider).Post("/pipelines/"+theirs.ID.String()+"/stages", url.Values{"name": {"Mine"}, "probability": {"10"}}).AssertNotFound()
 	client.ActingAs(&outsider).Put("/stages/"+stage, url.Values{"name": {"Mine"}, "probability": {"10"}}).AssertNotFound()
 	client.ActingAs(&outsider).Delete("/stages/" + stage).AssertNotFound()
+}
+
+func TestDealsCloseWithTheWorkspacesOwnReasonsAndReportOnThem(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	otherOwner, other := tests.OwnerWithWorkspace(t, client, "Globex")
+	settings := tests.Path(workspace, "/settings/pipelines")
+
+	client.ActingAs(&owner).Get(settings).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("close_reasons.0.outcome", "lost").Equals("close_reasons.0.label", "Price")
+	})
+	client.ActingAs(&member).From(settings).PostJSON(tests.Path(workspace, "/close-reasons"), map[string]any{"outcome": "won", "label": "Faster delivery"}).AssertForbidden()
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/close-reasons"), map[string]any{"outcome": "won", "label": "Faster delivery"}).AssertRedirect(settings)
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/close-reasons"), map[string]any{"outcome": "won", "label": "faster DELIVERY"}).AssertInvalid("label")
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/close-reasons"), map[string]any{"outcome": "open", "label": "Nope"}).AssertInvalid("outcome")
+
+	won := tests.Deal(t, client, workspace, owner, "Payroll", 500_000, nil)
+	lostDeal := tests.Deal(t, client, workspace, owner, "Fleet", 200_000, nil)
+	tests.Deal(t, client, workspace, owner, "Open one", 100_000, nil)
+	wonPage := tests.Path(workspace, "/deals/"+won.ID.String())
+	client.ActingAs(&owner).From(wonPage).PostJSON(wonPage+"/outcome", map[string]any{"outcome": "won", "won_reason": "Faster delivery", "lost_reason": "ignored"}).AssertRedirect(wonPage)
+	lostPage := tests.Path(workspace, "/deals/"+lostDeal.ID.String())
+	client.ActingAs(&owner).From(lostPage).PostJSON(lostPage+"/outcome", map[string]any{"outcome": "lost", "lost_reason": "Price"}).AssertRedirect(lostPage)
+
+	client.ActingAs(&owner).Get(wonPage).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("deal.won_reason", "Faster delivery").Equals("deal.lost_reason", nil).Has("lookups.close_reasons")
+	})
+	byReason := client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/reports/preview"), map[string]any{"spec": map[string]any{"object": "deals", "measure": "count", "group_by": "reason", "status": "any"}}).
+		AssertOK().JSON[reportResult]()
+	labels := map[string]float64{}
+	for _, row := range byReason.Rows {
+		labels[row.Label] = row.Value
+	}
+	if labels["Faster delivery"] != 1 || labels["Price"] != 1 || labels["No reason given"] != 1 {
+		t.Errorf("deals by reason = %v", labels)
+	}
+
+	reason := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.CloseReason, error) {
+		return model.Query[models.CloseReason]().WhereEq("workspace_id", workspace.ID).WhereEq("label", "Faster delivery").First(ctx)
+	})
+	client.ActingAs(&otherOwner).From(tests.Path(other, "/settings/pipelines")).Delete(tests.Path(other, "/close-reasons/"+reason.ID.String())).AssertNotFound()
+	client.ActingAs(&owner).From(settings).Delete(tests.Path(workspace, "/close-reasons/"+reason.ID.String())).AssertRedirect(settings)
+	client.ActingAs(&owner).Get(wonPage).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("deal.won_reason", "Faster delivery")
+	})
+
+	if _, err := db.Exec(client.Context(), "DELETE FROM close_reasons WHERE workspace_id = ?", workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	client.ActingAs(&owner).From(settings).Post(tests.Path(workspace, "/close-reasons/usual"), url.Values{}).AssertRedirect(settings)
+	client.ActingAs(&owner).From(settings).Post(tests.Path(workspace, "/close-reasons/usual"), url.Values{}).AssertRedirect(settings)
+	client.ActingAs(&owner).Get(settings).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("close_reasons", len(models.DefaultCloseReasons[models.DealWon])+len(models.DefaultCloseReasons[models.DealLost]))
+	})
+}
+
+func TestDealsInOtherCurrenciesTotalInTheWorkspaceCurrency(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	stage := tests.Stages(t, client, workspace)[0]
+	deals := tests.Path(workspace, "/deals")
+	create := func(title, value, currency string) models.Deal {
+		client.ActingAs(&owner).From(deals).PostJSON(deals, map[string]any{"title": title, "pipeline_stage_id": stage.ID, "value": value, "currency": currency, "stay": true}).AssertRedirect(deals)
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+			return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).WhereEq("title", title).First(ctx)
+		})
+	}
+
+	client.ActingAs(&owner).From(deals).PostJSON(deals, map[string]any{"title": "Too soon", "pipeline_stage_id": stage.ID, "value": "10", "currency": "USD"}).AssertInvalid("currency")
+	client.ActingAs(&member).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "129.5"}).AssertForbidden()
+	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "KES", "rate": "1"}).AssertInvalid("currency")
+	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "0"}).AssertInvalid("rate")
+	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "129.5"}).AssertRedirect("/settings")
+	client.ActingAs(&owner).Get("/settings").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals("rates.0.currency", "USD").Equals("rates.0.rate", "129.5")
+	})
+
+	local := create("Local", "100000", "KES")
+	open := create("Open in dollars", "1000.50", "USD")
+	won := create("Won in dollars", "1000", "USD")
+	if open.ValueMinor != 100_050 || open.Currency != "USD" || open.BaseValueMinor != 129_565 || local.BaseValueMinor != 100_000 {
+		t.Fatalf("open = %d %s -> %d, local -> %d", open.ValueMinor, open.Currency, open.BaseValueMinor, local.BaseValueMinor)
+	}
+	wonPage := tests.Path(workspace, "/deals/"+won.ID.String())
+	client.ActingAs(&owner).From(wonPage).PostJSON(wonPage+"/outcome", map[string]any{"outcome": "won"}).AssertRedirect(wonPage)
+
+	client.ActingAs(&owner).From("/settings").PutJSON("/exchange-rates", map[string]any{"currency": "USD", "rate": "130"}).AssertRedirect("/settings")
+	reload := func(deal models.Deal) models.Deal {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+			return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).WhereEq("id", deal.ID).First(ctx)
+		})
+	}
+	if got := reload(open).BaseValueMinor; got != 130_065 {
+		t.Errorf("open deals follow a new rate, got %d", got)
+	}
+	if got := reload(won).BaseValueMinor; got != 129_500 {
+		t.Errorf("closed deals keep the rate they closed at, got %d", got)
+	}
+
+	total := client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/reports/preview"), map[string]any{"spec": map[string]any{"object": "deals", "measure": "value", "group_by": "none", "status": "open"}}).
+		AssertOK().JSON[reportResult]()
+	if total.Total != 230_065 {
+		t.Errorf("open pipeline totals %v, want 230065 in KES", total.Total)
+	}
+
+	product := tests.Product(t, client, workspace, "LAP", 50_000)
+	openPage := tests.Path(workspace, "/deals/"+open.ID.String())
+	client.ActingAs(&owner).From(openPage).PostJSON(openPage+"/products", map[string]any{"product_id": product.ID, "quantity": 1}).AssertInvalid("unit_price")
+	client.ActingAs(&owner).From(openPage).PostJSON(openPage+"/products", map[string]any{"product_id": product.ID, "quantity": 2, "unit_price": "400"}).AssertRedirect(openPage)
+	if got := reload(open); got.ValueMinor != 80_000 || got.BaseValueMinor != 104_000 {
+		t.Errorf("a dollar deal's products total in dollars: %d -> %d", got.ValueMinor, got.BaseValueMinor)
+	}
+	client.ActingAs(&owner).From(openPage).PutJSON(openPage, map[string]any{"title": "Open in dollars", "owner_id": owner.ID, "currency": "KES"}).AssertInvalid("currency")
+
+	client.ActingAs(&owner).From("/settings").Delete("/exchange-rates/USD").AssertInvalid("currency")
+}
+
+func TestOneFieldOfADealChangesInPlace(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	otherOwner, other := tests.OwnerWithWorkspace(t, client, "Globex")
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
+	page := tests.Path(workspace, "/deals")
+	path := tests.Path(workspace, "/deals/"+deal.ID.String())
+	reload := func() models.Deal {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+			return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).WhereEq("id", deal.ID).First(ctx)
+		})
+	}
+
+	client.ActingAs(&owner).From(page).PatchJSON(path, map[string]any{"expected_close_on": "2027-03-31"}).AssertRedirect(page)
+	if got := reload(); got.ExpectedCloseOn == nil || got.ExpectedCloseOn.String() != "2027-03-31" || got.ValueMinor != 5_000 {
+		t.Fatalf("after the date = %v / %d", got.ExpectedCloseOn, got.ValueMinor)
+	}
+	client.ActingAs(&owner).From(page).PatchJSON(path, map[string]any{"value": "12500"}).AssertRedirect(page)
+	if got := reload(); got.ValueMinor != 12_500 || got.ExpectedCloseOn == nil || got.Title != "Payroll" {
+		t.Errorf("after the value = %d, %v", got.ValueMinor, got.ExpectedCloseOn)
+	}
+	client.ActingAs(&owner).From(page).PatchJSON(path, map[string]any{"expected_close_on": nil}).AssertRedirect(page)
+	if got := reload(); got.ExpectedCloseOn != nil {
+		t.Errorf("a cleared date stays cleared: %v", got.ExpectedCloseOn)
+	}
+	client.ActingAs(&owner).From(page).PatchJSON(path, map[string]any{"value": "-4"}).AssertInvalid("value")
+	client.ActingAs(&otherOwner).From(tests.Path(other, "/deals")).PatchJSON(tests.Path(other, "/deals/"+deal.ID.String()), map[string]any{"value": "1"}).AssertNotFound()
+
+	product := tests.Product(t, client, workspace, "PAY", 3_000)
+	client.ActingAs(&owner).From(path).PostJSON(path+"/products", map[string]any{"product_id": product.ID, "quantity": 2}).AssertRedirect(path)
+	client.ActingAs(&owner).From(page).PatchJSON(path, map[string]any{"value": "1"}).AssertInvalid("value")
 }

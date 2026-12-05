@@ -112,6 +112,7 @@ type SequenceStep struct {
 	Channel     string    `json:"channel"`
 	Subject     *string   `json:"subject"`
 	Body        string    `json:"body"`
+	WrittenByAI bool      `json:"written_by_ai" db:"written_by_ai,default"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }

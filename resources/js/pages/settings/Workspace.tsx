@@ -1,15 +1,19 @@
-import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Check, Copy, Crown, LogOut, Send, Trash2, UserMinus, X } from 'lucide-react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Check, Copy, Crown, LogOut, Mail, Phone, Plus, Send, Trash2, Upload, UserMinus, X } from 'lucide-react';
+import { WorkspaceMark, brandStyle, type WorkspaceBrand } from '@/components/brand';
 import { useState } from 'react';
 import {
+    ActionsTd,
+    Avatar,
+    ActionsTh,
     Badge,
     Button,
-    ConfirmButton,
     Field,
     FieldAction,
     Input,
     PageHeader,
     Panel,
+    RowActions,
     Select,
     Table,
     Td,
@@ -26,6 +30,7 @@ interface Member {
     name: string;
     email: string;
     phone: string | null;
+    avatar: string | null;
     role: Role;
     joined_at: string;
 }
@@ -39,7 +44,16 @@ interface Invitation {
     inviter?: { name: string };
 }
 
+interface Rate {
+    currency: string;
+    rate: string;
+    deals: number;
+}
+
 interface Props {
+    brand: WorkspaceBrand;
+    rates: Rate[];
+    currencies: string[];
     workspace: Workspace;
     members: Member[];
     invitations: Invitation[];
@@ -48,6 +62,10 @@ interface Props {
         configured: boolean;
         enabled: boolean;
         model: string | null;
+        quick_model: string | null;
+        applies_changes: boolean;
+        sends_messages: boolean;
+        budget_minor: number | null;
         models: AIModel[];
         usage: Array<{ feature: string; model: string; calls: number; input_tokens: number; output_tokens: number }>;
     };
@@ -95,7 +113,17 @@ function perMillion(price: number) {
     return `${currencySymbol('USD')}${price < 1 ? price.toFixed(3).replace(/0$/, '') : price.toFixed(2)}`;
 }
 
-export default function WorkspaceSettings({ workspace, members, invitations, messaging, ai, privacy }: Props) {
+export default function WorkspaceSettings({
+    brand,
+    rates,
+    currencies,
+    workspace,
+    members,
+    invitations,
+    messaging,
+    ai,
+    privacy,
+}: Props) {
     const tenant = useTenant();
     const canManage = tenant.role !== 'member';
     const page = usePage();
@@ -191,12 +219,12 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                         }}
                     >
                         <Field
-                            label="Group chat ID"
+                            label="Chat ID"
                             error={general.errors.telegram_chat}
-                            hint="Add the Noria CRM bot to your team's Telegram group, then paste the group's chat ID. Group IDs start with -100."
+                            hint="A group: add the Noria CRM bot to it and paste the group's ID, which starts with a minus sign, or its @username if public. A person: send the bot /start and paste their numeric ID."
                         >
                             <Input
-                                placeholder="-1001234567890"
+                                placeholder="123456789, -1001234567890 or @channel"
                                 disabled={!canManage}
                                 className="figure"
                                 value={general.data.telegram_chat}
@@ -223,7 +251,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                 </Button>
                             </FieldAction>
                         )}
-                        {general.data.telegram_chat && (
+                        {/^\s*[-@]/.test(general.data.telegram_chat) && (
                             <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 lg:grid-cols-3">
                                 <p className="text-sm text-muted-foreground sm:col-span-2 lg:col-span-3">
                                     If the group uses topics, send each kind of alert to its own one: in Telegram, copy
@@ -255,7 +283,9 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
 
                 <Features partners={tenant.partners} canManage={canManage} />
                 <TextAlerts workspace={workspace} whatsappReady={messaging.whatsapp_ready} canManage={canManage} />
+                {canManage && <BrandPanel brand={brand} />}
                 {canManage && <QuoteDefaults workspace={workspace} />}
+                {canManage && <ExchangeRates workspace={workspace} rates={rates} currencies={currencies} />}
                 {canManage && <Messaging messaging={messaging} />}
                 {canManage && <Assistant ai={ai} />}
                 {canManage && <Privacy privacy={privacy} />}
@@ -267,7 +297,7 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                 <Th>Member</Th>
                                 <Th>Role</Th>
                                 <Th>Joined</Th>
-                                <Th />
+                                <ActionsTh />
                             </tr>
                         </thead>
                         <tbody>
@@ -279,11 +309,24 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                 return (
                                     <tr key={member.id}>
                                         <Td>
-                                            <span className="font-medium">{member.name}</span>
-                                            {isMe && <span className="ml-2 text-xs text-muted-foreground">you</span>}
-                                            <span className="figure block text-xs text-muted-foreground">
-                                                {member.email}
-                                                {member.phone && <> - {member.phone}</>}
+                                            <span className="flex items-center gap-3">
+                                                <Avatar
+                                                    user={{
+                                                        id: member.user_id,
+                                                        name: member.name,
+                                                        avatar: member.avatar,
+                                                    }}
+                                                />
+                                                <span className="min-w-0">
+                                                    <span className="font-medium">{member.name}</span>
+                                                    {isMe && (
+                                                        <span className="ml-2 text-xs text-muted-foreground">you</span>
+                                                    )}
+                                                    <span className="figure block text-xs text-muted-foreground">
+                                                        {member.email}
+                                                        {member.phone && <> - {member.phone}</>}
+                                                    </span>
+                                                </span>
                                             </span>
                                         </Td>
                                         <Td>
@@ -315,35 +358,60 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                         <Td className="figure text-xs text-muted-foreground">
                                             {date(member.joined_at, tenant.timezone)}
                                         </Td>
-                                        <Td align="right" className="whitespace-nowrap">
-                                            {tenant.role === 'owner' && !isMe && (
-                                                <ConfirmButton
-                                                    icon={<Crown />}
-                                                    confirmLabel="Step down?"
-                                                    onConfirm={() =>
-                                                        router.post(
-                                                            `/members/${member.id}/ownership`,
-                                                            {},
-                                                            { preserveScroll: true },
-                                                        )
-                                                    }
-                                                >
-                                                    Hand over
-                                                </ConfirmButton>
-                                            )}
-                                            {(editable || isMe) && (
-                                                <ConfirmButton
-                                                    icon={isMe ? <LogOut /> : <UserMinus />}
-                                                    onConfirm={() =>
-                                                        router.delete(`/members/${member.id}`, {
-                                                            preserveScroll: true,
-                                                        })
-                                                    }
-                                                >
-                                                    {isMe ? 'Leave' : 'Remove'}
-                                                </ConfirmButton>
-                                            )}
-                                        </Td>
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${member.name}`}
+                                                actions={[
+                                                    {
+                                                        label: 'Email',
+                                                        icon: Mail,
+                                                        href: `mailto:${member.email}`,
+                                                        external: true,
+                                                    },
+                                                    member.phone && {
+                                                        label: 'Call',
+                                                        icon: Phone,
+                                                        href: `tel:${member.phone}`,
+                                                        external: true,
+                                                    },
+                                                    tenant.role === 'owner' &&
+                                                        !isMe && {
+                                                            label: 'Hand the workspace over',
+                                                            icon: Crown,
+                                                            onSelect: () =>
+                                                                router.post(
+                                                                    `/members/${member.id}/ownership`,
+                                                                    {},
+                                                                    { preserveScroll: true },
+                                                                ),
+                                                            confirm: {
+                                                                title: `Hand ${tenant.name} to ${member.name}?`,
+                                                                description:
+                                                                    'They become an owner and you step down to admin.',
+                                                                confirmLabel: 'Hand over',
+                                                            },
+                                                        },
+                                                    (editable || isMe) && {
+                                                        label: isMe ? 'Leave workspace' : 'Remove from workspace',
+                                                        icon: isMe ? LogOut : UserMinus,
+                                                        destructive: true,
+                                                        onSelect: () =>
+                                                            router.delete(`/members/${member.id}`, {
+                                                                preserveScroll: true,
+                                                            }),
+                                                        confirm: {
+                                                            title: isMe
+                                                                ? `Leave ${tenant.name}?`
+                                                                : `Remove ${member.name}?`,
+                                                            description: isMe
+                                                                ? 'Your deals pass to an owner, and you lose access until invited again.'
+                                                                : 'Their deals pass to you. They keep their account and can be invited again.',
+                                                            confirmLabel: isMe ? 'Leave' : 'Remove',
+                                                        },
+                                                    },
+                                                ]}
+                                            />
+                                        </ActionsTd>
                                     </tr>
                                 );
                             })}
@@ -430,16 +498,46 @@ export default function WorkspaceSettings({ workspace, members, invitations, mes
                                         </p>
                                     </div>
                                     {canManage && (
-                                        <ConfirmButton
-                                            icon={<X />}
-                                            onConfirm={() =>
-                                                router.delete(`/invitations/${invitation.id}`, {
-                                                    preserveScroll: true,
-                                                })
-                                            }
-                                        >
-                                            Revoke
-                                        </ConfirmButton>
+                                        <RowActions
+                                            label={`Actions for ${invitation.email}`}
+                                            actions={[
+                                                {
+                                                    label: 'Send a new link',
+                                                    icon: Send,
+                                                    onSelect: () =>
+                                                        router.post(
+                                                            '/invitations',
+                                                            { email: invitation.email, role: invitation.role },
+                                                            { preserveScroll: true },
+                                                        ),
+                                                    confirm: {
+                                                        title: `Send ${invitation.email} a new link?`,
+                                                        description:
+                                                            'The link they have stops working, and the new one lasts 14 days.',
+                                                        confirmLabel: 'Send',
+                                                    },
+                                                },
+                                                {
+                                                    label: 'Copy email',
+                                                    icon: Copy,
+                                                    onSelect: () => navigator.clipboard?.writeText(invitation.email),
+                                                },
+                                                {
+                                                    label: 'Revoke',
+                                                    icon: X,
+                                                    destructive: true,
+                                                    onSelect: () =>
+                                                        router.delete(`/invitations/${invitation.id}`, {
+                                                            preserveScroll: true,
+                                                        }),
+                                                    confirm: {
+                                                        title: `Revoke the invitation to ${invitation.email}?`,
+                                                        description: 'Their link stops working.',
+                                                        confirmLabel: 'Revoke',
+                                                    },
+                                                },
+                                            ]}
+                                        />
                                     )}
                                 </li>
                             ))}
@@ -573,16 +671,243 @@ function DeleteWorkspace({ name }: { name: string }) {
     );
 }
 
+function BrandPanel({ brand }: { brand: WorkspaceBrand }) {
+    const [color, setColor] = useState(brand.color ?? '#1d4ed8');
+    const [custom, setCustom] = useState(brand.color !== null);
+    const [logo, setLogo] = useState<File | null>(null);
+    const [preview, setPreview] = useState<string | null>(brand.logo);
+    const [errors, setErrors] = useState<Record<string, string>>({});
+    const [busy, setBusy] = useState(false);
+    const shown: WorkspaceBrand = { name: brand.name, color: custom ? color : null, logo: preview };
+    const save = (data: Record<string, string | boolean | File>) =>
+        router.post('/settings/brand', data, {
+            forceFormData: true,
+            preserveScroll: true,
+            onStart: () => setBusy(true),
+            onFinish: () => setBusy(false),
+            onError: setErrors,
+            onSuccess: () => {
+                setErrors({});
+                setLogo(null);
+            },
+        });
+
+    return (
+        <Panel title="Brand" note="Your web forms, quotes and partner portal wear it">
+            <div className="grid gap-5 sm:grid-cols-[1fr_16rem]">
+                <form
+                    className="space-y-4"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        save({ brand_color: custom ? color : '', ...(logo ? { logo } : {}) });
+                    }}
+                >
+                    <Field
+                        label="Logo"
+                        error={errors.logo}
+                        hint="PNG, JPG or WebP up to 1 MB. A wide logo on a clear background works best."
+                    >
+                        <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-sm hover:bg-accent">
+                                <Upload className="size-3.5" /> {preview ? 'Replace' : 'Upload'}
+                                <input
+                                    type="file"
+                                    accept=".png,.jpg,.jpeg,.webp"
+                                    className="sr-only"
+                                    onChange={(event) => {
+                                        const file = event.target.files?.[0] ?? null;
+                                        setLogo(file);
+                                        if (file) setPreview(URL.createObjectURL(file));
+                                    }}
+                                />
+                            </span>
+                            {brand.logo && !logo && (
+                                <Button
+                                    size="sm"
+                                    tone="ghost"
+                                    icon={<Trash2 />}
+                                    onClick={() => save({ brand_color: brand.color ?? '', remove_logo: true })}
+                                >
+                                    Remove
+                                </Button>
+                            )}
+                        </div>
+                    </Field>
+                    <Field label="Brand color" error={errors.brand_color}>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <input
+                                type="color"
+                                aria-label="Pick a brand color"
+                                value={/^#[0-9a-f]{6}$/i.test(color) ? color : '#1d4ed8'}
+                                onChange={(event) => {
+                                    setColor(event.target.value);
+                                    setCustom(true);
+                                }}
+                                className="h-9 w-12 cursor-pointer rounded-md border bg-card p-1"
+                            />
+                            <div className="w-28">
+                                <Input
+                                    dense
+                                    className="figure"
+                                    placeholder="#1d4ed8"
+                                    value={custom ? color : ''}
+                                    onChange={(event) => {
+                                        setColor(event.target.value);
+                                        setCustom(event.target.value !== '');
+                                    }}
+                                />
+                            </div>
+                            {custom && (
+                                <Button size="sm" tone="ghost" onClick={() => setCustom(false)}>
+                                    Use Noria blue
+                                </Button>
+                            )}
+                        </div>
+                    </Field>
+                    <Button type="submit" tone="primary" icon={<Check />} loading={busy}>
+                        Save
+                    </Button>
+                </form>
+                <div style={brandStyle(shown)} className="relative overflow-hidden rounded-xl border bg-background p-4">
+                    <div className="absolute -top-16 -left-16 size-48 rounded-full bg-[color-mix(in_oklab,var(--brand)_22%,transparent)] blur-2xl" />
+                    <div className="relative space-y-3">
+                        <WorkspaceMark brand={shown} className="h-9 min-w-9" />
+                        <p className="font-display text-base leading-tight font-semibold">Let's talk</p>
+                        <div className="h-7 rounded-md border bg-card" />
+                        <div className="flex h-8 items-center justify-center rounded-md bg-[var(--brand)] text-xs font-semibold text-[var(--brand-ink)]">
+                            Send message
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </Panel>
+    );
+}
+
+function ExchangeRates({
+    workspace,
+    rates,
+    currencies,
+}: {
+    workspace: Workspace;
+    rates: Rate[];
+    currencies: string[];
+}) {
+    const open = currencies.filter(
+        (code) => code !== workspace.currency && !rates.some((rate) => rate.currency === code),
+    );
+    const form = useForm({ currency: open[0] ?? '', rate: '' });
+
+    return (
+        <Panel title="Currencies" note={`Deals in other currencies total in ${workspace.currency} at these rates`}>
+            <div className="space-y-3">
+                {rates.length > 0 && (
+                    <ul className="divide-y rounded-md border">
+                        {rates.map((rate) => (
+                            <RateRow key={rate.currency} rate={rate} base={workspace.currency} />
+                        ))}
+                    </ul>
+                )}
+                {open.length > 0 ? (
+                    <form
+                        className="grid gap-3 sm:grid-cols-[8rem_1fr_auto] sm:items-start"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            form.put('/exchange-rates', { preserveScroll: true, onSuccess: () => form.reset('rate') });
+                        }}
+                    >
+                        <Field label="Currency" error={form.errors.currency}>
+                            <Select
+                                value={form.data.currency}
+                                onChange={(event) => form.setData('currency', event.target.value)}
+                            >
+                                {open.map((code) => (
+                                    <option key={code} value={code}>
+                                        {code}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                        <Field label={`1 ${form.data.currency} in ${workspace.currency}`} error={form.errors.rate}>
+                            <Input
+                                inputMode="decimal"
+                                className="figure"
+                                placeholder="129.50"
+                                value={form.data.rate}
+                                onChange={(event) => form.setData('rate', event.target.value)}
+                            />
+                        </Field>
+                        <FieldAction>
+                            <Button
+                                type="submit"
+                                icon={<Plus />}
+                                loading={form.processing}
+                                disabled={!form.data.rate.trim()}
+                            >
+                                Add
+                            </Button>
+                        </FieldAction>
+                    </form>
+                ) : (
+                    <p className="text-xs text-muted-foreground">Every supported currency has a rate.</p>
+                )}
+            </div>
+        </Panel>
+    );
+}
+
+function RateRow({ rate, base }: { rate: Rate; base: string }) {
+    const form = useForm({ currency: rate.currency, rate: rate.rate });
+
+    return (
+        <li className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
+            <span className="figure">1 {rate.currency} =</span>
+            <form
+                className="flex flex-1 items-center gap-2"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    form.put('/exchange-rates', { preserveScroll: true });
+                }}
+            >
+                <Input
+                    inputMode="decimal"
+                    className="figure max-w-40"
+                    placeholder="129.50"
+                    aria-label={`${rate.currency} rate`}
+                    value={form.data.rate}
+                    onChange={(event) => form.setData('rate', event.target.value)}
+                />
+                <span className="text-muted-foreground">{base}</span>
+                <Button type="submit" size="sm" icon={<Check />} loading={form.processing} disabled={!form.isDirty}>
+                    Save
+                </Button>
+            </form>
+            <span className="text-xs text-muted-foreground">{rate.deals === 1 ? '1 deal' : `${rate.deals} deals`}</span>
+            {rate.deals === 0 && (
+                <Button
+                    size="sm"
+                    tone="ghost"
+                    icon={<X />}
+                    aria-label={`Remove ${rate.currency}`}
+                    onClick={() => router.delete(`/exchange-rates/${rate.currency}`, { preserveScroll: true })}
+                />
+            )}
+            {form.errors.rate && <p className="w-full text-xs text-destructive">{form.errors.rate}</p>}
+        </li>
+    );
+}
+
 function QuoteDefaults({ workspace }: { workspace: Workspace }) {
     const form = useForm({
         tax_percent: String((workspace.tax_bps ?? 0) / 100),
         quote_terms: workspace.quote_terms ?? '',
+        quote_approval_percent: workspace.quote_approval_bps === null ? '' : String(workspace.quote_approval_bps / 100),
     });
 
     return (
         <Panel title="Quotes" note="Defaults for new quotes">
             <form
-                className="grid gap-4 sm:grid-cols-[10rem_1fr_auto] sm:items-start"
+                className="grid gap-4 sm:grid-cols-[10rem_10rem_1fr_auto] sm:items-start"
                 onSubmit={(event) => {
                     event.preventDefault();
                     form.transform((data) => ({
@@ -591,6 +916,7 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
                         telegram_chat: workspace.telegram_chat,
                         tax_percent: data.tax_percent || '0',
                         quote_terms: data.quote_terms || null,
+                        quote_approval_percent: data.quote_approval_percent.trim() || null,
                     }));
                     form.put('/settings', { preserveScroll: true });
                 }}
@@ -601,6 +927,14 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
                         inputMode="decimal"
                         value={form.data.tax_percent}
                         onChange={(event) => form.setData('tax_percent', event.target.value)}
+                    />
+                </Field>
+                <Field label="Approval above %" error={form.errors.quote_approval_percent} hint="Blank for no limit">
+                    <Input
+                        placeholder="15"
+                        inputMode="decimal"
+                        value={form.data.quote_approval_percent}
+                        onChange={(event) => form.setData('quote_approval_percent', event.target.value)}
                     />
                 </Field>
                 <Field label="Terms" error={form.errors.quote_terms}>
@@ -727,27 +1061,46 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                         </span>
                     </span>
                 </label>
-                <Field label="Model">
-                    <Select
-                        disabled={!ai.configured}
-                        value={ai.model ?? ''}
-                        onChange={(event) => router.put('/ai', { model: event.target.value }, { preserveScroll: true })}
-                    >
-                        <option value="">Cheapest available{ai.models[0] ? ` (${ai.models[0].name})` : ''}</option>
-                        {ai.models.map((option) => (
-                            <option key={option.id} value={option.id}>
-                                {providerNames[option.provider] ?? option.provider} {option.name}
-                                {option.priced
-                                    ? ` - ${perMillion(option.input_price)} in, ${perMillion(option.output_price)} out`
-                                    : ''}
-                            </option>
-                        ))}
-                    </Select>
-                </Field>
+                <ModelChoice
+                    label="Model for writing and reasoning"
+                    note="Ask, drafts, summaries, notes and deal assessments"
+                    field="model"
+                    value={ai.model}
+                    ai={ai}
+                />
+                <ModelChoice
+                    label="Model for quick work"
+                    note="Sorting incoming messages and reading websites"
+                    field="quick_model"
+                    value={ai.quick_model}
+                    ai={ai}
+                />
                 <p className="text-xs text-muted-foreground">
                     Cheapest first. Prices are per million tokens, as OpenRouter lists them. If{' '}
-                    {chosen?.name ?? 'the model'} is down, the next cheapest models from two other providers answer
+                    {chosen?.name ?? 'a model'} is down, the next cheapest models from two other providers answer
                     instead.
+                </p>
+                <Autonomy
+                    field="applies_changes"
+                    checked={ai.applies_changes}
+                    disabled={!ai.configured}
+                    label="Let the assistant make changes without asking"
+                    note="Creating and updating deals, contacts, organizations and tasks, moving stages and logging activity. Each change is recorded in the record's history as made by the assistant, and can be undone."
+                />
+                <Autonomy
+                    field="sends_messages"
+                    checked={ai.sends_messages}
+                    disabled={!ai.configured}
+                    label="Let the assistant send messages and quotes without asking"
+                    note="Email, WhatsApp, SMS and quotes reach your customers and cannot be taken back. Leave this off to confirm each one."
+                />
+                <Budget budget={ai.budget_minor} disabled={!ai.configured} />
+                <p className="text-xs text-muted-foreground">
+                    Agents that brief people each morning, tidy the data and run your own instructions are set up in{' '}
+                    <Link href="/settings/agents" className="text-primary hover:underline">
+                        Agents
+                    </Link>
+                    .
                 </p>
                 {ai.usage.length > 0 && (
                     <table className="w-full text-xs">
@@ -785,6 +1138,103 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                 )}
             </div>
         </Panel>
+    );
+}
+
+function ModelChoice({
+    label,
+    note,
+    field,
+    value,
+    ai,
+}: {
+    label: string;
+    note: string;
+    field: 'model' | 'quick_model';
+    value: string | null;
+    ai: Props['ai'];
+}) {
+    return (
+        <Field label={label} hint={note}>
+            <Select
+                disabled={!ai.configured}
+                value={value ?? ''}
+                onChange={(event) => router.put('/ai', { [field]: event.target.value }, { preserveScroll: true })}
+            >
+                <option value="">Cheapest available{ai.models[0] ? ` (${ai.models[0].name})` : ''}</option>
+                {ai.models.map((option) => (
+                    <option key={option.id} value={option.id}>
+                        {providerNames[option.provider] ?? option.provider} {option.name}
+                        {option.priced
+                            ? ` - ${perMillion(option.input_price)} in, ${perMillion(option.output_price)} out`
+                            : ''}
+                    </option>
+                ))}
+            </Select>
+        </Field>
+    );
+}
+
+function Budget({ budget, disabled }: { budget: number | null; disabled: boolean }) {
+    const form = useForm({ budget: budget === null ? '' : (budget / 100).toFixed(2) });
+
+    return (
+        <form
+            className="space-y-1.5"
+            onSubmit={(event) => {
+                event.preventDefault();
+                form.transform((data) => ({ budget: data.budget || null }));
+                form.put('/ai', { preserveScroll: true });
+            }}
+        >
+            <div className="flex items-end gap-2">
+                <Field label="Monthly AI budget in dollars" error={form.errors.budget} className="w-48">
+                    <Input
+                        inputMode="decimal"
+                        disabled={disabled}
+                        value={form.data.budget}
+                        placeholder="No cap"
+                        onChange={(event) => form.setData('budget', event.target.value)}
+                    />
+                </Field>
+                <Button type="submit" disabled={disabled} loading={form.processing}>
+                    Save
+                </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+                Every AI feature stops for the month once spending reaches this. Leave empty for no cap.
+            </p>
+        </form>
+    );
+}
+
+function Autonomy({
+    field,
+    checked,
+    disabled,
+    label,
+    note,
+}: {
+    field: 'applies_changes' | 'sends_messages';
+    checked: boolean;
+    disabled: boolean;
+    label: string;
+    note: string;
+}) {
+    return (
+        <label className="flex items-start gap-2">
+            <input
+                type="checkbox"
+                className="mt-1"
+                disabled={disabled}
+                checked={checked}
+                onChange={(event) => router.put('/ai', { [field]: event.target.checked }, { preserveScroll: true })}
+            />
+            <span>
+                {label}
+                <span className="block text-xs text-muted-foreground">{note}</span>
+            </span>
+        </label>
     );
 }
 

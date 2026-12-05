@@ -259,17 +259,18 @@ func Destroy(r *web.Request) *web.Response {
 }
 
 type StepInput struct {
-	WaitDays int32   `json:"wait_days"`
-	Channel  string  `json:"channel"`
-	Subject  *string `json:"subject"`
-	Body     string  `json:"body"`
+	WaitDays    int32   `json:"wait_days"`
+	Channel     string  `json:"channel"`
+	Subject     *string `json:"subject"`
+	Body        string  `json:"body"`
+	WrittenByAI bool    `json:"written_by_ai"`
 }
 
 func (f *StepInput) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.WaitDays, rule.Min(0), rule.Max(365)),
 		rule.Field(&f.Channel, rule.Required, rule.In("email", "whatsapp", "sms", "task")),
-		rule.Field(&f.Subject, rule.When(f.Channel == "email", rule.Required), rule.Max(256)),
+		rule.Field(&f.Subject, rule.When(f.Channel == "email" && !f.WrittenByAI, rule.Required), rule.Max(256)),
 		rule.Field(&f.Body, rule.Required, rule.Max(20000)),
 	)
 }
@@ -332,7 +333,15 @@ func UpdateSequence(r *web.Request) *web.Response {
 		if err := model.Update(ctx, &sequence, db.Values{"name": strings.TrimSpace(form.Name), "active": form.Active, "stop_on_reply": form.StopOnReply}); err != nil {
 			return err
 		}
-
+		enrollments := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("sequence_id", sequence.ID).WhereEq("status", "active").WhereNull("next_run_at")
+		reason := "The sequence was paused."
+		if form.Active {
+			reason = "The sequence changed while this step was held."
+		}
+		if _, err := enrollments.Update(ctx, db.Values{"status": "stopped", "next_run_at": nil, "stopped_reason": reason}); err != nil {
+			return err
+		}
 		return replaceSequenceSteps(ctx, tenant, sequence, form.Steps)
 	})
 	if err != nil {
@@ -532,6 +541,7 @@ func replaceSequenceSteps(ctx context.Context, tenant tenancy.Tenant, sequence m
 		step := models.SequenceStep{
 			WorkspaceID: tenant.WorkspaceID, SequenceID: sequence.ID, Position: int32(position),
 			WaitDays: input.WaitDays, Channel: input.Channel, Subject: input.Subject, Body: input.Body,
+			WrittenByAI: input.WrittenByAI && input.Channel != "task",
 		}
 		if err := model.Create(ctx, &step); err != nil {
 			return err
@@ -546,7 +556,7 @@ func findAutomation(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (m
 }
 
 func findSequence(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Sequence, error) {
-	return model.Query[models.Sequence]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveSequences).First(ctx)
+	return model.Query[models.Sequence]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveSequences).LockForUpdate().First(ctx)
 }
 
 func manager(r *web.Request) (tenancy.Tenant, error) {

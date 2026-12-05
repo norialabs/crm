@@ -1,30 +1,45 @@
 package migrations
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 const recordParents = `deal_id uuid,
         organization_id uuid,
         contact_id uuid,
-        partner_id uuid`
+        partner_id uuid,
+        object_id uuid`
 
 func recordParentKeys(table, onDelete string) string {
 	keys := ""
-	for _, parent := range []string{"deal", "organization", "contact", "partner"} {
+	for _, parent := range []string{"deal", "organization", "contact", "partner", "object"} {
 		keys += `CONSTRAINT ` + table + `_` + parent + `_id_foreign FOREIGN KEY (workspace_id, ` + parent + `_id)
             REFERENCES ` + parent + `s (workspace_id, id) ON DELETE ` + onDelete + `,
         `
 	}
 
-	return keys + `CONSTRAINT ` + table + `_one_record CHECK (num_nonnulls(deal_id, organization_id, contact_id, partner_id) = 1)`
+	return keys + `CONSTRAINT ` + table + `_one_record CHECK (num_nonnulls(deal_id, organization_id, contact_id, partner_id, object_id) = 1)`
 }
 
 func recordParentIndexes(table string) []string {
 	indexes := make([]string, 0, 4)
-	for _, parent := range []string{"deal", "organization", "contact", "partner"} {
+	for _, parent := range []string{"deal", "organization", "contact", "partner", "object"} {
 		indexes = append(indexes, `CREATE INDEX `+table+`_workspace_id_`+parent+`_id_index ON `+table+` (workspace_id, `+parent+`_id)`)
 	}
 
 	return indexes
+}
+
+func parentsVisible(table string, parents ...string) string {
+	conditions := make([]string, 0, len(parents))
+	for _, parent := range parents {
+		conditions = append(conditions, `(`+parent+`_id IS NULL OR EXISTS (SELECT 1 FROM `+parent+`s p
+            WHERE p.workspace_id = `+table+`.workspace_id AND p.id = `+table+`.`+parent+`_id))`)
+	}
+
+	return `CREATE POLICY ` + table + `_visible ON ` + table + ` AS RESTRICTIVE FOR SELECT USING (app_viewer_scope() = 'everyone'
+        OR (` + strings.Join(conditions, "\n        AND ") + `))`
 }
 
 func createEngagementTables(ctx context.Context) error {
@@ -60,6 +75,7 @@ func createEngagementTables(ctx context.Context) error {
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
         entity varchar(16) NOT NULL,
+        object_type_id uuid,
         key varchar(64) NOT NULL,
         label varchar(128) NOT NULL,
         kind varchar(16) NOT NULL,
@@ -67,9 +83,12 @@ func createEngagementTables(ctx context.Context) error {
         archived_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
-        CONSTRAINT custom_fields_workspace_id_id_unique UNIQUE (workspace_id, id)
+        CONSTRAINT custom_fields_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT custom_fields_object_type_id_foreign FOREIGN KEY (workspace_id, object_type_id)
+            REFERENCES object_types (workspace_id, id) ON DELETE RESTRICT
     )`,
-		`CREATE UNIQUE INDEX custom_fields_workspace_id_entity_key_unique ON custom_fields (workspace_id, entity, key)`,
+		`CREATE UNIQUE INDEX custom_fields_workspace_id_entity_key_unique ON custom_fields (workspace_id, entity, object_type_id, key) NULLS NOT DISTINCT`,
+		`CREATE INDEX custom_fields_workspace_id_object_type_id_index ON custom_fields (workspace_id, object_type_id)`,
 		`CREATE TABLE custom_field_options (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -164,6 +183,7 @@ func createEngagementTables(ctx context.Context) error {
         ` + recordParentKeys("attachments", "RESTRICT") + `
     )`,
 		`CREATE INDEX attachments_workspace_id_uploader_id_index ON attachments (workspace_id, uploader_id)`,
+		parentsVisible("attachments", "deal", "organization", "contact", "partner", "object"),
 		`CREATE TABLE webhook_deliveries (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -236,6 +256,11 @@ func createEngagementTables(ctx context.Context) error {
         partner_id uuid,
         mailbox_connection_id uuid,
         user_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        tracking_token varchar(32),
+        opens integer NOT NULL DEFAULT 0,
+        clicks integer NOT NULL DEFAULT 0,
+        opened_at timestamptz,
+        clicked_at timestamptz,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
@@ -254,15 +279,14 @@ func createEngagementTables(ctx context.Context) error {
 		`CREATE UNIQUE INDEX messages_workspace_id_provider_external_id_unique ON messages (workspace_id, provider, external_id)
         WHERE external_id IS NOT NULL`,
 		`CREATE INDEX messages_workspace_id_contact_id_index ON messages (workspace_id, contact_id, sent_at)`,
+		`CREATE UNIQUE INDEX messages_tracking_token_unique ON messages (tracking_token) WHERE tracking_token IS NOT NULL`,
 		`CREATE INDEX messages_workspace_id_organization_id_index ON messages (workspace_id, organization_id, sent_at)`,
 		`CREATE INDEX messages_workspace_id_deal_id_index ON messages (workspace_id, deal_id, sent_at)`,
 		`CREATE INDEX messages_workspace_id_partner_id_index ON messages (workspace_id, partner_id)`,
 		`CREATE INDEX messages_workspace_id_mailbox_connection_id_index ON messages (workspace_id, mailbox_connection_id)`,
 		`CREATE INDEX messages_workspace_id_user_id_index ON messages (workspace_id, user_id)`,
 		`CREATE INDEX messages_workspace_id_sent_at_index ON messages (workspace_id, sent_at)`,
-		`CREATE POLICY messages_visible ON messages AS RESTRICTIVE FOR SELECT USING (
-        (contact_id IS NULL OR EXISTS (SELECT 1 FROM contacts c WHERE c.workspace_id = messages.workspace_id AND c.id = messages.contact_id))
-        AND (deal_id IS NULL OR EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = messages.workspace_id AND d.id = messages.deal_id)))`,
+		parentsVisible("messages", "deal", "organization", "contact", "partner"),
 		`CREATE TABLE sequences (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -285,6 +309,7 @@ func createEngagementTables(ctx context.Context) error {
         channel varchar(16) NOT NULL,
         subject varchar(256),
         body text NOT NULL,
+        written_by_ai boolean NOT NULL DEFAULT false,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT sequence_steps_sequence_id_foreign FOREIGN KEY (workspace_id, sequence_id)
@@ -305,6 +330,7 @@ func createEngagementTables(ctx context.Context) error {
         stopped_reason varchar(256),
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
+        CONSTRAINT sequence_enrollments_workspace_id_id_unique UNIQUE (workspace_id, id),
         CONSTRAINT sequence_enrollments_sequence_id_foreign FOREIGN KEY (workspace_id, sequence_id)
             REFERENCES sequences (workspace_id, id) ON DELETE RESTRICT,
         CONSTRAINT sequence_enrollments_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
@@ -414,20 +440,251 @@ func createEngagementTables(ctx context.Context) error {
         ` + recordParentKeys("ai_insights", "CASCADE") + `
     )`,
 		`CREATE UNIQUE INDEX ai_insights_record_kind_unique ON ai_insights
-        (workspace_id, kind, coalesce(deal_id, organization_id, contact_id, partner_id))`,
+        (workspace_id, kind, coalesce(deal_id, organization_id, contact_id, partner_id, object_id))`,
 		`CREATE INDEX ai_insights_workspace_id_requester_id_index ON ai_insights (workspace_id, requester_id)`,
+		`CREATE TABLE agents (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        kind varchar(16) NOT NULL,
+        name varchar(128) NOT NULL,
+        instructions text NOT NULL DEFAULT '',
+        owner_id uuid,
+        cadence varchar(16) NOT NULL,
+        run_hour smallint NOT NULL DEFAULT 7,
+        run_weekday smallint,
+        applies_changes boolean NOT NULL DEFAULT false,
+        enabled boolean NOT NULL DEFAULT false,
+        budget_minor bigint,
+        currency varchar(3) NOT NULL DEFAULT 'USD',
+        next_run_at timestamptz,
+        last_run_at timestamptz,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT agents_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT agents_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id)
+    )`,
+		`CREATE UNIQUE INDEX agents_workspace_id_kind_unique ON agents (workspace_id, kind) WHERE kind <> 'custom' AND deleted_at IS NULL`,
+		`CREATE INDEX agents_workspace_id_owner_id_index ON agents (workspace_id, owner_id)`,
+		`CREATE INDEX agents_due_index ON agents (workspace_id, next_run_at) WHERE enabled AND deleted_at IS NULL`,
+		`CREATE TABLE agent_runs (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        agent_id uuid NOT NULL,
+        user_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        status varchar(16) NOT NULL,
+        summary text,
+        error varchar(1024),
+        proposed integer NOT NULL DEFAULT 0,
+        applied integer NOT NULL DEFAULT 0,
+        started_at timestamptz NOT NULL,
+        finished_at timestamptz NOT NULL,
+        CONSTRAINT agent_runs_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT agent_runs_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id)
+    )`,
+		`CREATE INDEX agent_runs_workspace_id_agent_id_started_at_index ON agent_runs (workspace_id, agent_id, started_at)`,
+		`CREATE INDEX agent_runs_workspace_id_user_id_index ON agent_runs (workspace_id, user_id)`,
 		`CREATE TABLE ai_usage (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
         user_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        agent_id uuid,
         feature varchar(32) NOT NULL,
         model varchar(64) NOT NULL,
         input_tokens integer NOT NULL,
         output_tokens integer NOT NULL,
-        created_at timestamptz NOT NULL
+        cost_usd numeric(24, 12),
+        created_at timestamptz NOT NULL,
+        CONSTRAINT ai_usage_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id)
     )`,
 		`CREATE INDEX ai_usage_workspace_id_created_at_index ON ai_usage (workspace_id, created_at)`,
+		`CREATE TABLE knowledge_sources (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        title varchar(256) NOT NULL,
+        kind varchar(16) NOT NULL,
+        url varchar(2048),
+        status varchar(16) NOT NULL DEFAULT 'pending',
+        error varchar(1024),
+        chunks integer NOT NULL DEFAULT 0,
+        creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT knowledge_sources_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX knowledge_sources_workspace_id_creator_id_index ON knowledge_sources (workspace_id, creator_id)`,
+		`CREATE TABLE knowledge_chunks (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        source_id uuid NOT NULL,
+        position integer NOT NULL,
+        content text NOT NULL,
+        created_at timestamptz NOT NULL,
+        CONSTRAINT knowledge_chunks_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT knowledge_chunks_source_id_foreign FOREIGN KEY (workspace_id, source_id)
+            REFERENCES knowledge_sources (workspace_id, id) ON DELETE CASCADE
+    )`,
+		`CREATE INDEX knowledge_chunks_workspace_id_source_id_index ON knowledge_chunks (workspace_id, source_id, position)`,
+		`CREATE TABLE message_templates (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        name varchar(128) NOT NULL,
+        channel varchar(16) NOT NULL,
+        subject varchar(256),
+        body text NOT NULL,
+        creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        shared boolean NOT NULL DEFAULT true,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT message_templates_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX message_templates_workspace_id_creator_id_index ON message_templates (workspace_id, creator_id)`,
+		`CREATE TABLE forms (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        name varchar(128) NOT NULL,
+        token varchar(32) NOT NULL,
+        title varchar(128) NOT NULL,
+        intro varchar(1024),
+        thanks varchar(512),
+        submit_label varchar(64),
+        consent_text varchar(512),
+        creates_deal boolean NOT NULL DEFAULT false,
+        pipeline_stage_id uuid,
+        assignment varchar(16) NOT NULL DEFAULT 'fixed',
+        owner_id uuid,
+        team_id uuid,
+        last_assignee_id uuid,
+        active boolean NOT NULL DEFAULT true,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT forms_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT forms_pipeline_stage_id_foreign FOREIGN KEY (workspace_id, pipeline_stage_id)
+            REFERENCES pipeline_stages (workspace_id, id) ON DELETE SET NULL (pipeline_stage_id),
+        CONSTRAINT forms_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id),
+        CONSTRAINT forms_team_id_foreign FOREIGN KEY (workspace_id, team_id)
+            REFERENCES teams (workspace_id, id) ON DELETE SET NULL (team_id),
+        CONSTRAINT forms_last_assignee_id_foreign FOREIGN KEY (workspace_id, last_assignee_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (last_assignee_id)
+    )`,
+		`CREATE TABLE form_fields (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        form_id uuid NOT NULL,
+        position integer NOT NULL DEFAULT 0,
+        kind varchar(16) NOT NULL,
+        custom_field_id uuid,
+        label varchar(128) NOT NULL,
+        placeholder varchar(256),
+        required boolean NOT NULL DEFAULT false,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT form_fields_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT form_fields_form_id_foreign FOREIGN KEY (workspace_id, form_id)
+            REFERENCES forms (workspace_id, id) ON DELETE CASCADE,
+        CONSTRAINT form_fields_custom_field_id_foreign FOREIGN KEY (workspace_id, custom_field_id)
+            REFERENCES custom_fields (workspace_id, id) ON DELETE CASCADE
+    )`,
+		`CREATE UNIQUE INDEX form_fields_form_id_kind_unique ON form_fields (workspace_id, form_id, kind) WHERE kind <> 'custom'`,
+		`CREATE UNIQUE INDEX form_fields_form_id_custom_field_id_unique ON form_fields (workspace_id, form_id, custom_field_id) WHERE custom_field_id IS NOT NULL`,
+		`CREATE UNIQUE INDEX forms_token_unique ON forms (token)`,
+		`CREATE INDEX forms_workspace_id_pipeline_stage_id_index ON forms (workspace_id, pipeline_stage_id)`,
+		`CREATE INDEX forms_workspace_id_owner_id_index ON forms (workspace_id, owner_id)`,
+		`CREATE INDEX forms_workspace_id_team_id_index ON forms (workspace_id, team_id)`,
+		`CREATE INDEX forms_workspace_id_last_assignee_id_index ON forms (workspace_id, last_assignee_id)`,
+		`CREATE POLICY forms_by_token ON forms FOR SELECT USING (token = app_token_hash())`,
+		`CREATE TABLE form_submissions (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        form_id uuid NOT NULL,
+        contact_id uuid,
+        deal_id uuid,
+        created_at timestamptz NOT NULL,
+        CONSTRAINT form_submissions_form_id_foreign FOREIGN KEY (workspace_id, form_id)
+            REFERENCES forms (workspace_id, id) ON DELETE CASCADE,
+        CONSTRAINT form_submissions_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
+            REFERENCES contacts (workspace_id, id) ON DELETE SET NULL (contact_id),
+        CONSTRAINT form_submissions_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
+            REFERENCES deals (workspace_id, id) ON DELETE SET NULL (deal_id)
+    )`,
+		`CREATE INDEX form_submissions_workspace_id_form_id_index ON form_submissions (workspace_id, form_id, created_at)`,
+		`CREATE INDEX form_submissions_workspace_id_contact_id_index ON form_submissions (workspace_id, contact_id)`,
+		`CREATE INDEX form_submissions_workspace_id_deal_id_index ON form_submissions (workspace_id, deal_id)`,
+		`CREATE TABLE reports (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        name varchar(128) NOT NULL,
+        spec jsonb NOT NULL,
+        creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        shared boolean NOT NULL DEFAULT false,
+        pinned boolean NOT NULL DEFAULT false,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT reports_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE INDEX reports_workspace_id_creator_id_index ON reports (workspace_id, creator_id)`,
+		`CREATE TABLE agent_actions (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        requester_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        agent_id uuid,
+        tool varchar(64) NOT NULL,
+        arguments jsonb NOT NULL,
+        summary varchar(512) NOT NULL,
+        status varchar(16) NOT NULL,
+        model varchar(64),
+        entity varchar(32),
+        record_id uuid,
+        previous_value text,
+        applied_value text,
+        enrollment_id uuid,
+        step_position integer,
+        step_id uuid,
+        error varchar(1024),
+        decider_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        decided_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT agent_actions_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT agent_actions_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id),
+        CONSTRAINT agent_actions_enrollment_id_foreign FOREIGN KEY (workspace_id, enrollment_id)
+            REFERENCES sequence_enrollments (workspace_id, id) ON DELETE RESTRICT
+    )`,
+		`CREATE INDEX agent_actions_workspace_id_enrollment_id_index ON agent_actions (workspace_id, enrollment_id) WHERE enrollment_id IS NOT NULL`,
+		`CREATE FUNCTION dismiss_enrollment_proposals() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            UPDATE agent_actions SET status = 'dismissed', decided_at = NEW.updated_at, updated_at = NEW.updated_at
+            WHERE workspace_id = NEW.workspace_id AND enrollment_id = NEW.id AND status = 'proposed';
+            RETURN NEW;
+        END
+    $$`,
+		`CREATE TRIGGER sequence_enrollments_dismiss_proposals AFTER UPDATE OF status ON sequence_enrollments
+        FOR EACH ROW WHEN (OLD.status = 'active' AND NEW.status <> 'active') EXECUTE FUNCTION dismiss_enrollment_proposals()`,
+		`CREATE TABLE ai_reservations (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        agent_id uuid,
+        model varchar(64) NOT NULL,
+        input_tokens integer NOT NULL,
+        output_tokens integer NOT NULL,
+        cost_usd numeric(24, 12) NOT NULL,
+        expires_at timestamptz NOT NULL,
+        created_at timestamptz NOT NULL,
+        CONSTRAINT ai_reservations_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT ai_reservations_agent_id_foreign FOREIGN KEY (workspace_id, agent_id) REFERENCES agents (workspace_id, id)
+    )`,
+		`CREATE INDEX ai_reservations_workspace_id_expires_at_index ON ai_reservations (workspace_id, expires_at)`,
+		`CREATE INDEX agent_actions_workspace_id_agent_id_index ON agent_actions (workspace_id, agent_id)`,
+		`CREATE INDEX agent_actions_workspace_id_requester_id_status_index ON agent_actions (workspace_id, requester_id, status)`,
+		`CREATE INDEX agent_actions_workspace_id_decider_id_index ON agent_actions (workspace_id, decider_id)`,
 		`CREATE INDEX ai_usage_workspace_id_user_id_index ON ai_usage (workspace_id, user_id)`,
+		`CREATE INDEX ai_usage_workspace_id_agent_id_created_at_index ON ai_usage (workspace_id, agent_id, created_at)`,
 		`CREATE TABLE booking_connections (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -488,6 +745,7 @@ func createEngagementTables(ctx context.Context) error {
         email boolean NOT NULL,
         sms boolean NOT NULL DEFAULT false,
         whatsapp boolean NOT NULL DEFAULT false,
+        telegram boolean NOT NULL DEFAULT false,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
         CONSTRAINT notification_preferences_workspace_id_id_unique UNIQUE (workspace_id, id),
@@ -502,6 +760,6 @@ func createEngagementTables(ctx context.Context) error {
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
 		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
-		"automation_actions", "automation_runs", "ai_insights", "ai_usage", "notifications", "notification_preferences", "embeddings", "booking_connections",
+		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "knowledge_sources", "knowledge_chunks", "message_templates", "forms", "form_fields", "form_submissions", "reports", "agent_actions", "ai_reservations", "notifications", "notification_preferences", "embeddings", "booking_connections",
 	)
 }

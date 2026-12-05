@@ -23,6 +23,7 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/rate"
+	"go.laravel.com/storage"
 	"go.laravel.com/str"
 	"go.laravel.com/urls"
 	"go.laravel.com/validation"
@@ -37,6 +38,7 @@ import (
 	"app/models"
 	"app/money"
 	"app/notifications"
+	"app/services"
 	"app/tenancy"
 )
 
@@ -133,7 +135,7 @@ func (f *NewPasswordReset) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Token, rule.Required),
 		rule.Field(&f.Email, rule.Required, rule.Email),
-		rule.Field(&f.Password, rule.Required, rule.Password, hash.Password, rule.Confirmed),
+		rule.Field(&f.Password, rule.Required, rule.Password, hash.Password),
 	)
 }
 
@@ -172,7 +174,7 @@ func (NewPassword) Authorize(r *web.Request) error {
 
 func (f *NewPassword) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Password, rule.Required, rule.Password, hash.Password, rule.Confirmed),
+		rule.Field(&f.Password, rule.Required, rule.Password, hash.Password),
 	)
 }
 
@@ -699,6 +701,12 @@ func ShowAccount(r *web.Request) *web.Response {
 		"notifications": preferences,
 		"text_channels": notifications.TextChannelsFor(r, workspace, *current),
 		"booking":       booking,
+		"assistant": map[string]bool{
+			"telegram_linked":    current.TelegramChat != nil,
+			"whatsapp_linked":    current.WhatsAppPhone != nil,
+			"telegram_available": services.From(r).Reach.TelegramBot != "",
+			"whatsapp_available": services.From(r).Reach.WhatsAppNumber != "",
+		},
 	})
 }
 
@@ -721,6 +729,99 @@ func UpdateAccount(r *web.Request) *web.Response {
 	inertia.Flash(r, "toast", "Profile saved.")
 
 	return web.Back()
+}
+
+type NewAvatar struct {
+	Photo *web.Upload `json:"photo"`
+}
+
+func (f *NewAvatar) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Photo, rule.Required, rule.File, rule.Mimes("jpg", "png", "webp"), rule.Max(4*1024)).Label("photo"),
+	)
+}
+
+func StoreAvatar(r *web.Request) *web.Response {
+	form, err := r.Validate[NewAvatar]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	user, err := model.Find[models.User](r, models.CurrentUser(r).ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	disk := storage.From(r)
+	path, err := form.Photo.Store(r, disk, "avatars/"+user.ID.String())
+	if err != nil {
+		return web.Fail(err)
+	}
+	previous := user.AvatarPath
+	if err := model.Update(r, &user, db.Values{"avatar_path": path}); err != nil {
+		return web.Fail(err)
+	}
+	if previous != nil {
+		_ = disk.Delete(r, *previous)
+	}
+
+	inertia.Flash(r, "toast", "Photo saved.")
+
+	return web.Back()
+}
+
+func DestroyAvatar(r *web.Request) *web.Response {
+	user, err := model.Find[models.User](r, models.CurrentUser(r).ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if user.AvatarPath != nil {
+		previous := *user.AvatarPath
+		if err := model.Update(r, &user, db.Values{"avatar_path": nil}); err != nil {
+			return web.Fail(err)
+		}
+		_ = storage.From(r).Delete(r, previous)
+	}
+
+	inertia.Flash(r, "toast", "Photo removed.")
+
+	return web.Back()
+}
+
+func ShowAvatar(r *web.Request) *web.Response {
+	id, err := lookups.RouteID(r, "user")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	viewer := models.CurrentUser(r)
+	if id != viewer.ID {
+		tenant, err := tenancy.Current(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		shared, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (bool, error) {
+			return model.Query[models.Membership]().
+				WhereEq("workspace_id", tenant.WorkspaceID).
+				WhereEq("user_id", id).
+				Exists(ctx)
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+		if !shared {
+			return web.Abort(http.StatusNotFound)
+		}
+	}
+
+	owner, err := model.Find[models.User](r, id)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if owner.AvatarPath == nil {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	return web.DiskFile(storage.From(r), *owner.AvatarPath)
 }
 
 func SetPassword(r *web.Request) *web.Response {

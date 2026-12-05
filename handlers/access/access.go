@@ -6,7 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -15,6 +19,7 @@ import (
 	"time"
 	"uuid"
 
+	"go.laravel.com/cache"
 	"go.laravel.com/config"
 	"go.laravel.com/crypt"
 	"go.laravel.com/date"
@@ -22,6 +27,7 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
+	"go.laravel.com/rate"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -654,4 +660,452 @@ func checkTarget(ctx context.Context, target string) error {
 	}
 
 	return nil
+}
+
+const (
+	accessLife  = time.Hour
+	refreshLife = 60 * 24 * time.Hour
+	codeLife    = 5 * time.Minute
+)
+
+var oauthScopes = []string{"crm:read", "crm:write"}
+
+func issuer(ctx context.Context) string {
+	return strings.TrimRight(config.From(ctx).App.URL, "/")
+}
+
+func MCPResource(ctx context.Context) string {
+	return issuer(ctx) + "/mcp"
+}
+
+func ResourceMetadataURL(ctx context.Context) string {
+	return issuer(ctx) + "/.well-known/oauth-protected-resource"
+}
+
+func ProtectedResource(r *web.Request) *web.Response {
+	return web.JSON(map[string]any{
+		"resource":                 MCPResource(r),
+		"resource_name":            "Noria CRM",
+		"authorization_servers":    []string{issuer(r)},
+		"scopes_supported":         oauthScopes,
+		"bearer_methods_supported": []string{"header"},
+	})
+}
+
+func AuthorizationServer(r *web.Request) *web.Response {
+	base := issuer(r)
+
+	return web.JSON(map[string]any{
+		"issuer":                                base,
+		"authorization_endpoint":                base + "/oauth/authorize",
+		"token_endpoint":                        base + "/oauth/token",
+		"registration_endpoint":                 base + "/oauth/register",
+		"response_types_supported":              []string{"code"},
+		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":      []string{"S256"},
+		"token_endpoint_auth_methods_supported": []string{"none"},
+		"scopes_supported":                      oauthScopes,
+	})
+}
+
+func oauthError(status int, code, description string) *web.Response {
+	return web.JSON(map[string]string{"error": code, "error_description": description}).WithStatus(status).WithHeader("Cache-Control", "no-store")
+}
+
+func allowedRedirect(raw string) bool {
+	target, err := url.Parse(raw)
+	if err != nil || target.Fragment != "" || target.Host == "" || len(raw) > 2048 {
+		return false
+	}
+	if target.Scheme == "https" {
+		return true
+	}
+	host := target.Hostname()
+
+	return target.Scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1")
+}
+
+func Register(r *web.Request) *web.Response {
+	if _, err := rate.Attempt(r, "oauth-register:"+r.IP(), rate.PerHour(20)); err != nil {
+		return oauthError(http.StatusTooManyRequests, "slow_down", "Too many registrations from this address.")
+	}
+	var body struct {
+		RedirectURIs []string `json:"redirect_uris"`
+		ClientName   string   `json:"client_name"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
+		return oauthError(http.StatusBadRequest, "invalid_client_metadata", "Send the client metadata as JSON.")
+	}
+	if len(body.RedirectURIs) == 0 || len(body.RedirectURIs) > 10 {
+		return oauthError(http.StatusBadRequest, "invalid_redirect_uri", "Register between one and ten redirect URIs.")
+	}
+	for _, redirect := range body.RedirectURIs {
+		if !allowedRedirect(redirect) {
+			return oauthError(http.StatusBadRequest, "invalid_redirect_uri", "Redirect URIs must use https, or http on localhost.")
+		}
+	}
+	name := strings.TrimSpace(body.ClientName)
+	if name == "" {
+		name = "An MCP client"
+	}
+	name = string([]rune(name)[:min(len([]rune(name)), 64)])
+
+	raw := make([]byte, 18)
+	_, _ = rand.Read(raw)
+	client := models.OAuthClient{ClientID: "mcp_" + base64.RawURLEncoding.EncodeToString(raw), Name: name, RedirectURIs: strings.Join(body.RedirectURIs, "\n")}
+	if err := model.Create(r, &client); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{
+		"client_id":                  client.ClientID,
+		"client_name":                client.Name,
+		"redirect_uris":              body.RedirectURIs,
+		"token_endpoint_auth_method": "none",
+		"grant_types":                []string{"authorization_code", "refresh_token"},
+		"response_types":             []string{"code"},
+	}).WithStatus(http.StatusCreated)
+}
+
+func findClient(ctx context.Context, clientID, redirect string) (models.OAuthClient, bool) {
+	client, err := model.Query[models.OAuthClient]().WhereEq("client_id", clientID).First(ctx)
+	if err != nil {
+		return client, false
+	}
+
+	return client, redirect == "" || slices.Contains(strings.Split(client.RedirectURIs, "\n"), redirect)
+}
+
+func redirectWith(redirect string, values url.Values) string {
+	target, _ := url.Parse(redirect)
+	query := target.Query()
+	for key, list := range values {
+		for _, value := range list {
+			if value != "" {
+				query.Set(key, value)
+			}
+		}
+	}
+	target.RawQuery = query.Encode()
+
+	return target.String()
+}
+
+type AuthorizeQuery struct {
+	ResponseType        string `json:"response_type"`
+	ClientID            string `json:"client_id"`
+	RedirectURI         string `json:"redirect_uri"`
+	CodeChallenge       string `json:"code_challenge"`
+	CodeChallengeMethod string `json:"code_challenge_method"`
+	State               string `json:"state"`
+	Scope               string `json:"scope"`
+	Resource            string `json:"resource"`
+}
+
+func Authorize(r *web.Request) *web.Response {
+	query := r.URL.Query()
+	request := AuthorizeQuery{
+		ResponseType: query.Get("response_type"), ClientID: query.Get("client_id"), RedirectURI: query.Get("redirect_uri"),
+		CodeChallenge: query.Get("code_challenge"), CodeChallengeMethod: query.Get("code_challenge_method"),
+		State: query.Get("state"), Scope: query.Get("scope"), Resource: query.Get("resource"),
+	}
+	client, ok := findClient(r, request.ClientID, request.RedirectURI)
+	if !ok || request.RedirectURI == "" {
+		return inertia.Render("oauth/Authorize", inertia.Props{"problem": "This app is not registered with Noria CRM, or it asked to return somewhere it did not register. Add the connector again from the app."})
+	}
+	fail := func(code, description string) *web.Response {
+		return web.Redirect(redirectWith(request.RedirectURI, url.Values{"error": {code}, "error_description": {description}, "state": {request.State}, "iss": {issuer(r)}}))
+	}
+	if request.ResponseType != "code" {
+		return fail("unsupported_response_type", "Only the code flow is supported.")
+	}
+	if request.CodeChallengeMethod != "S256" || len(request.CodeChallenge) < 43 || len(request.CodeChallenge) > 128 {
+		return fail("invalid_request", "A PKCE S256 code challenge is required.")
+	}
+	if !targetsMCP(r, request.Resource) {
+		return fail("invalid_target", "This server only issues tokens for "+MCPResource(r)+".")
+	}
+
+	user := models.CurrentUser(r)
+	memberships, err := tenancy.AsUser(r, user.ID, func(ctx context.Context) ([]models.Membership, error) {
+		return model.Query[models.Membership]().With("workspace").WhereEq("user_id", user.ID).Scope(models.LiveMemberships).Get(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	choices := make([]map[string]any, 0, len(memberships))
+	for _, membership := range memberships {
+		if membership.Workspace != nil && membership.Workspace.Available() {
+			choices = append(choices, map[string]any{"id": membership.WorkspaceID, "name": membership.Workspace.Name})
+		}
+	}
+	chosen, err := tenancy.Chosen(r, user.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	current := ""
+	if chosen != nil {
+		current = chosen.String()
+	}
+	request.Resource = MCPResource(r)
+	requestID := uuid.NewV7().String()
+	r.Session().Put("oauth:request:"+requestID, consentRequest{Query: request, ExpiresAt: date.Now(r).Add(10 * time.Minute)})
+
+	return inertia.Render("oauth/Authorize", inertia.Props{
+		"client":     map[string]string{"name": client.Name, "host": hostOf(request.RedirectURI)},
+		"request_id": requestID,
+		"workspaces": choices,
+		"current":    current,
+		"write":      wantsWrite(request.Scope),
+	})
+}
+
+func targetsMCP(ctx context.Context, resource string) bool {
+	return strings.TrimRight(resource, "/") == MCPResource(ctx)
+}
+
+// The grant is already bound to the MCP resource, so a token request that omits it loses nothing.
+func boundTarget(ctx context.Context, resource string) bool {
+	return resource == "" || targetsMCP(ctx, resource)
+}
+
+func wantsWrite(scope string) bool {
+	return slices.Contains(strings.Fields(scope), "crm:write")
+}
+
+func hostOf(raw string) string {
+	target, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+
+	return target.Host
+}
+
+type consentRequest struct {
+	Query     AuthorizeQuery `json:"query"`
+	ExpiresAt time.Time      `json:"expires_at"`
+}
+
+type Consent struct {
+	RequestID   uuid.UUID           `json:"request_id"`
+	WorkspaceID uuid.UUID           `json:"workspace_id"`
+	Ability     models.TokenAbility `json:"ability"`
+	Allow       bool                `json:"allow"`
+}
+
+func (f *Consent) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.RequestID, rule.Required),
+		rule.Field(&f.Ability, rule.Required, rule.In(models.AbilityRead, models.AbilityWrite)),
+	)
+}
+
+func Consented(r *web.Request) *web.Response {
+	form, err := r.Validate[Consent]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	key := "oauth:request:" + form.RequestID.String()
+	saved, ok := r.Session().Value[consentRequest](key)
+	if !ok || !saved.ExpiresAt.After(date.Now(r)) {
+		return web.Fail(lookups.Invalid("request_id", "This authorization expired. Reconnect the app."))
+	}
+	request := saved.Query
+	client, ok := findClient(r, request.ClientID, request.RedirectURI)
+	if !ok {
+		return web.Abort(http.StatusBadRequest)
+	}
+	back := url.Values{"state": {request.State}, "iss": {issuer(r)}}
+	if !targetsMCP(r, request.Resource) {
+		back.Set("error", "invalid_target")
+		return inertia.Location(redirectWith(request.RedirectURI, back))
+	}
+
+	user := models.CurrentUser(r)
+	if form.Allow {
+		if _, _, err := tenancy.Member(r, form.WorkspaceID, user.ID); err != nil {
+			return web.Fail(lookups.Invalid("workspace_id", "Pick one of your workspaces."))
+		}
+	}
+	fresh, err := cache.Add(r, key+":used", true, 10*time.Minute)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !fresh {
+		return web.Fail(lookups.Invalid("request_id", "This authorization was already used. Reconnect the app."))
+	}
+	r.Session().Forget(key)
+	if !form.Allow {
+		back.Set("error", "access_denied")
+		return inertia.Location(redirectWith(request.RedirectURI, back))
+	}
+
+	ability := form.Ability
+	if !wantsWrite(request.Scope) {
+		ability = models.AbilityRead
+	}
+	raw := make([]byte, 32)
+	_, _ = rand.Read(raw)
+	code := base64.RawURLEncoding.EncodeToString(raw)
+	err = tenancy.Run(r, form.WorkspaceID, func(ctx context.Context) error {
+		if err := tenancy.LockMember(ctx, form.WorkspaceID, user.ID); err != nil {
+			return err
+		}
+		now := date.Now(ctx)
+		grant := models.OAuthCode{
+			WorkspaceID: form.WorkspaceID, UserID: user.ID, OAuthClientID: client.ID, CodeHash: HashToken(code),
+			RedirectURI: request.RedirectURI, CodeChallenge: request.CodeChallenge, Ability: ability, Resource: &request.Resource,
+			ExpiresAt: now.Add(codeLife), CreatedAt: now,
+		}
+		return model.Create(ctx, &grant)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	slog.InfoContext(r, "connector authorized", "client", client.Name, "workspace", form.WorkspaceID, "user", user.ID)
+	back.Set("code", code)
+
+	return inertia.Location(redirectWith(request.RedirectURI, back))
+}
+
+func IssueOAuthToken(r *web.Request) *web.Response {
+	if err := r.ParseForm(); err != nil {
+		return oauthError(http.StatusBadRequest, "invalid_request", "Send the request form-encoded.")
+	}
+	if _, err := rate.Attempt(r, "oauth-token:"+r.IP(), rate.PerMinute(30)); err != nil {
+		return oauthError(http.StatusTooManyRequests, "slow_down", "Too many requests.")
+	}
+	switch r.PostForm.Get("grant_type") {
+	case "authorization_code":
+		return exchangeCode(r)
+	case "refresh_token":
+		return refresh(r)
+	}
+
+	return oauthError(http.StatusBadRequest, "unsupported_grant_type", "Use authorization_code or refresh_token.")
+}
+
+func exchangeCode(r *web.Request) *web.Response {
+	form := r.PostForm
+	client, ok := findClient(r, form.Get("client_id"), form.Get("redirect_uri"))
+	if !ok {
+		return oauthError(http.StatusUnauthorized, "invalid_client", "This client is not registered.")
+	}
+	hash := HashToken(form.Get("code"))
+	grant, err := tenancy.ByTokenHash(r, hash, func(ctx context.Context) (models.OAuthCode, error) {
+		return model.Query[models.OAuthCode]().WhereEq("code_hash", hash).First(ctx)
+	})
+	if err != nil || grant.OAuthClientID != client.ID || grant.RedirectURI != form.Get("redirect_uri") || grant.UsedAt != nil || grant.ExpiresAt.Before(date.Now(r)) {
+		return oauthError(http.StatusBadRequest, "invalid_grant", "The code is wrong, used or expired.")
+	}
+	verifier := sha256.Sum256([]byte(form.Get("code_verifier")))
+	if base64.RawURLEncoding.EncodeToString(verifier[:]) != grant.CodeChallenge {
+		return oauthError(http.StatusBadRequest, "invalid_grant", "The code verifier does not match.")
+	}
+	if grant.Resource == nil || *grant.Resource != MCPResource(r) || !boundTarget(r, form.Get("resource")) {
+		return oauthError(http.StatusBadRequest, "invalid_target", "This server only issues tokens for "+MCPResource(r)+".")
+	}
+	if _, _, err := tenancy.Member(r, grant.WorkspaceID, grant.UserID); err != nil {
+		return oauthError(http.StatusBadRequest, "invalid_grant", "The person who approved this is no longer in the workspace.")
+	}
+
+	var plain, refreshToken string
+	err = tenancy.Run(r, grant.WorkspaceID, func(ctx context.Context) error {
+		if err := tenancy.LockMember(ctx, grant.WorkspaceID, grant.UserID); err != nil {
+			return err
+		}
+		used, err := db.Exec(ctx, "UPDATE oauth_codes SET used_at = ? WHERE workspace_id = ? AND id = ? AND used_at IS NULL", date.Now(ctx), grant.WorkspaceID, grant.ID)
+		if err != nil {
+			return err
+		}
+		if rows, _ := used.RowsAffected(); rows == 0 {
+			return errCodeUsed
+		}
+		var token models.APIToken
+		plain, token = IssueToken(grant.WorkspaceID, grant.UserID, client.Name, grant.Ability)
+		refreshToken = newRefreshToken()
+		now := date.Now(ctx)
+		expires, refreshExpires, hash := now.Add(accessLife), now.Add(refreshLife), HashToken(refreshToken)
+		token.ExpiresAt, token.RefreshExpiresAt, token.RefreshHash, token.OAuthClientID = &expires, &refreshExpires, &hash, &client.ID
+		token.OAuthResource = grant.Resource
+		return model.Create(ctx, &token)
+	})
+	if errors.Is(err, errCodeUsed) || db.IsNotFound(err) {
+		return oauthError(http.StatusBadRequest, "invalid_grant", "The code is wrong, used or expired.")
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return tokenResponse(plain, refreshToken, grant.Ability)
+}
+
+var errCodeUsed = errors.New("the code was already used")
+
+func newRefreshToken() string {
+	raw := make([]byte, 32)
+	_, _ = rand.Read(raw)
+
+	return "noria_rt_" + base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func tokenResponse(access, refreshToken string, ability models.TokenAbility) *web.Response {
+	scope := "crm:read"
+	if ability == models.AbilityWrite {
+		scope = "crm:read crm:write"
+	}
+
+	return web.JSON(map[string]any{
+		"access_token": access, "token_type": "Bearer", "expires_in": int(accessLife.Seconds()), "refresh_token": refreshToken, "scope": scope,
+	}).WithHeader("Cache-Control", "no-store")
+}
+
+func refresh(r *web.Request) *web.Response {
+	form := r.PostForm
+	client, ok := findClient(r, form.Get("client_id"), "")
+	if !ok {
+		return oauthError(http.StatusUnauthorized, "invalid_client", "This client is not registered.")
+	}
+	hash := HashToken(form.Get("refresh_token"))
+	token, err := tenancy.ByTokenHash(r, hash, func(ctx context.Context) (models.APIToken, error) {
+		return model.Query[models.APIToken]().WhereEq("refresh_hash", hash).First(ctx)
+	})
+	if err != nil || token.RevokedAt != nil || token.OAuthClientID == nil || *token.OAuthClientID != client.ID ||
+		token.RefreshExpiresAt == nil || token.RefreshExpiresAt.Before(date.Now(r)) {
+		return oauthError(http.StatusBadRequest, "invalid_grant", "The refresh token is wrong, revoked or expired.")
+	}
+	if !boundTarget(r, form.Get("resource")) || token.OAuthResource != nil && *token.OAuthResource != MCPResource(r) {
+		return oauthError(http.StatusBadRequest, "invalid_target", "This server only issues tokens for "+MCPResource(r)+".")
+	}
+	if _, _, err := tenancy.Member(r, token.WorkspaceID, token.UserID); err != nil {
+		return oauthError(http.StatusBadRequest, "invalid_grant", "The person who approved this is no longer in the workspace.")
+	}
+
+	plain, fresh := IssueToken(token.WorkspaceID, token.UserID, token.Name, token.Ability)
+	refreshToken := newRefreshToken()
+	err = tenancy.Run(r, token.WorkspaceID, func(ctx context.Context) error {
+		if err := tenancy.LockMember(ctx, token.WorkspaceID, token.UserID); err != nil {
+			return err
+		}
+		now := date.Now(ctx)
+		rotated, err := db.Exec(ctx, `UPDATE api_tokens SET token_hash = ?, prefix = ?, refresh_hash = ?, expires_at = ?, refresh_expires_at = ?, updated_at = ?, oauth_resource = ?
+            WHERE workspace_id = ? AND id = ? AND refresh_hash = ? AND revoked_at IS NULL`,
+			fresh.TokenHash, fresh.Prefix, HashToken(refreshToken), now.Add(accessLife), now.Add(refreshLife), now, MCPResource(r), token.WorkspaceID, token.ID, hash)
+		if err != nil {
+			return err
+		}
+		if rows, _ := rotated.RowsAffected(); rows == 0 {
+			return errCodeUsed
+		}
+		return nil
+	})
+	if errors.Is(err, errCodeUsed) || db.IsNotFound(err) {
+		return oauthError(http.StatusBadRequest, "invalid_grant", "The refresh token was already used.")
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return tokenResponse(plain, refreshToken, token.Ability)
 }

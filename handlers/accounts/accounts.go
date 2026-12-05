@@ -25,12 +25,43 @@ import (
 )
 
 type AccountFilters struct {
-	Q     *string    `json:"q"`
-	Owner *uuid.UUID `json:"owner"`
-	Tag   *uuid.UUID `json:"tag"`
-	Field *uuid.UUID `json:"field"`
-	Value *string    `json:"value"`
-	Page  int        `json:"page"`
+	Q             *string    `json:"q"`
+	Owner         *uuid.UUID `json:"owner"`
+	Tag           *uuid.UUID `json:"tag"`
+	Field         *uuid.UUID `json:"field"`
+	Value         *string    `json:"value"`
+	Hot           bool       `json:"hot"`
+	Page          int        `json:"page"`
+	lookups.Table `json:",inline"`
+}
+
+var organizationSorting = lookups.Sorting{
+	Table: "organizations",
+	Columns: map[string]string{
+		"name":    "lower(organizations.name)",
+		"city":    "lower(organizations.city)",
+		"contact": "lower(coalesce(organizations.email, organizations.phone))",
+		"owner":   "(SELECT lower(u.name) FROM users u WHERE u.id = organizations.owner_id)",
+		"score":   "coalesce(organizations.score, -1)",
+		"updated": "organizations.updated_at",
+		"created": "organizations.created_at",
+	},
+	Fallback: "name",
+}
+
+var contactSorting = lookups.Sorting{
+	Table: "contacts",
+	Columns: map[string]string{
+		"name":         "lower(contacts.first_name || ' ' || coalesce(contacts.last_name, ''))",
+		"organization": "(SELECT lower(o.name) FROM organizations o WHERE o.workspace_id = contacts.workspace_id AND o.id = contacts.organization_id)",
+		"email":        "lower(contacts.email)",
+		"phone":        "contacts.phone",
+		"owner":        "(SELECT lower(u.name) FROM users u WHERE u.id = contacts.owner_id)",
+		"score":        "coalesce(contacts.score, -1)",
+		"updated":      "contacts.updated_at",
+		"created":      "contacts.created_at",
+	},
+	Fallback: "name",
 }
 
 func (f *AccountFilters) Rules() validation.Rules {
@@ -42,7 +73,7 @@ func (f *AccountFilters) Rules() validation.Rules {
 }
 
 func (f AccountFilters) appended() url.Values {
-	values := url.Values{}
+	values := f.Table.Append(url.Values{})
 	if f.Q != nil {
 		values.Set("q", *f.Q)
 	}
@@ -143,7 +174,12 @@ func IndexOrganizations(r *web.Request) *web.Response {
 	var members []lookups.Choice
 	var extras records.ListExtras
 	err = tenant.Scope(r, func(ctx context.Context) error {
-		page, err := organizationListing(tenant, filters).With("owner").Paginate(ctx, r.Page(50))
+		page, err := organizationListing(tenant, filters).
+			With("owner").
+			Scope(func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+				return lookups.Sorted(q, filters.Table, organizationSorting)
+			}).
+			Paginate(ctx, r.Page(filters.Size()))
 		if err != nil {
 			return err
 		}
@@ -429,10 +465,16 @@ func IndexContacts(r *web.Request) *web.Response {
 	var choices lookups.Lookups
 	var extras records.ListExtras
 	err = tenant.Scope(r, func(ctx context.Context) error {
-		page, err := contactListing(tenant, filters).With("organization", "partner", "owner").Paginate(ctx, r.Page(50))
+		page, err := contactListing(tenant, filters).
+			With("organization", "partner", "owner").
+			Scope(func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
+				return lookups.Sorted(q, filters.Table, contactSorting)
+			}).
+			Paginate(ctx, r.Page(filters.Size()))
 		if err != nil {
 			return err
 		}
+		HideContactPartners(tenant, page.Items())
 		contacts = page.Appends(filters.appended())
 
 		if choices, err = lookups.Load(ctx, tenant); err != nil {
@@ -475,6 +517,7 @@ func ExportContacts(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	HideContactPartners(tenant, records)
 
 	return transfer.Download(r, tenant, models.TransferContacts, export.Format, transfer.NewExporter(tenant).Contacts(records))
 }
@@ -498,6 +541,9 @@ func ShowContact(r *web.Request) *web.Response {
 		}
 		if err := model.Load(ctx, &contact, "organization", "partner", "owner"); err != nil {
 			return err
+		}
+		if !tenant.Partners {
+			contact.ForgetPartner()
 		}
 
 		deals, err := model.Query[models.Deal]().
@@ -664,8 +710,24 @@ func FindContact(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (mode
 			return contact, err
 		}
 
-		return contact, model.Load(ctx, &contact, "organization", "partner", "owner")
+		if err := model.Load(ctx, &contact, "organization", "partner", "owner"); err != nil {
+			return contact, err
+		}
+		if !tenant.Partners {
+			contact.ForgetPartner()
+		}
+
+		return contact, nil
 	})
+}
+
+func HideContactPartners(tenant tenancy.Tenant, contacts []models.Contact) {
+	if tenant.Partners {
+		return
+	}
+	for index := range contacts {
+		contacts[index].ForgetPartner()
+	}
 }
 
 func ContactListing(tenant tenancy.Tenant, filters AccountFilters) *model.Builder[models.Contact] {
@@ -732,16 +794,14 @@ func organizationListing(tenant tenancy.Tenant, filters AccountFilters) *model.B
 		WhereEq("workspace_id", tenant.WorkspaceID).
 		Scope(models.LiveOrganizations).
 		When(filters.Q != nil, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
-			pattern := lookups.Containing(*filters.Q)
-
-			return q.WhereGroup(func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
-				return q.WhereLike("name", pattern, false).
-					OrWhereLike("city", pattern, false).
-					OrWhereLike("email", pattern, false)
-			})
+			return lookups.MatchingEveryWord[models.Organization](*filters.Q,
+				"organizations.name", "organizations.city", "organizations.email", "organizations.phone", "organizations.website")(q)
 		}).
 		When(filters.Owner != nil, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
 			return q.WhereEq("owner_id", *filters.Owner)
+		}).
+		When(filters.Hot, func(q *model.Builder[models.Organization]) *model.Builder[models.Organization] {
+			return q.WhereGe("score", 60)
 		}).
 		Scope(records.Narrowed[models.Organization](models.EntityOrganization, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value)).
 		OrderBy("name").
@@ -753,17 +813,15 @@ func contactListing(tenant tenancy.Tenant, filters AccountFilters) *model.Builde
 		WhereEq("workspace_id", tenant.WorkspaceID).
 		Scope(models.LiveContacts).
 		When(filters.Q != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
-			pattern := lookups.Containing(*filters.Q)
-
-			return q.WhereGroup(func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
-				return q.WhereLike("first_name", pattern, false).
-					OrWhereLike("last_name", pattern, false).
-					OrWhereLike("email", pattern, false).
-					OrWhereLike("phone", pattern, false)
-			})
+			return lookups.MatchingEveryWord[models.Contact](*filters.Q,
+				"contacts.first_name", "contacts.last_name", "contacts.email", "contacts.phone", "contacts.job_title",
+				"(SELECT o.name FROM organizations o WHERE o.workspace_id = contacts.workspace_id AND o.id = contacts.organization_id)")(q)
 		}).
 		When(filters.Owner != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
 			return q.WhereEq("owner_id", *filters.Owner)
+		}).
+		When(filters.Hot, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
+			return q.WhereGe("score", 60)
 		}).
 		Scope(records.Narrowed[models.Contact](models.EntityContact, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value)).
 		OrderBy("first_name").

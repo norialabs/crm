@@ -2,9 +2,10 @@ package deals
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/url"
-	"strings"
+	"strconv"
 	"uuid"
 
 	"go.laravel.com/date"
@@ -12,11 +13,13 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
+	"go.laravel.com/queue"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/ai"
 	"app/handlers/lookups"
 	"app/handlers/records"
 	"app/models"
@@ -43,16 +46,34 @@ const (
 const typeMismatch = "The :attribute field is invalid."
 
 type DealFilters struct {
-	View     *DealView          `json:"view"`
-	Pipeline *uuid.UUID         `json:"pipeline"`
-	Owner    *uuid.UUID         `json:"owner"`
-	Partner  *uuid.UUID         `json:"partner"`
-	Status   *models.DealStatus `json:"status"`
-	Q        *string            `json:"q"`
-	Tag      *uuid.UUID         `json:"tag"`
-	Field    *uuid.UUID         `json:"field"`
-	Value    *string            `json:"value"`
-	Page     int                `json:"page"`
+	View          *DealView          `json:"view"`
+	Pipeline      *uuid.UUID         `json:"pipeline"`
+	Owner         *uuid.UUID         `json:"owner"`
+	Partner       *uuid.UUID         `json:"partner"`
+	Status        *models.DealStatus `json:"status"`
+	Q             *string            `json:"q"`
+	Tag           *uuid.UUID         `json:"tag"`
+	Field         *uuid.UUID         `json:"field"`
+	Value         *string            `json:"value"`
+	Page          int                `json:"page"`
+	lookups.Table `json:",inline"`
+}
+
+var dealSorting = lookups.Sorting{
+	Table: "deals",
+	Columns: map[string]string{
+		"title":        "lower(deals.title)",
+		"organization": "(SELECT lower(o.name) FROM organizations o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.organization_id)",
+		"stage":        "(SELECT s.position FROM pipeline_stages s WHERE s.workspace_id = deals.workspace_id AND s.id = deals.pipeline_stage_id)",
+		"status":       "deals.status",
+		"owner":        "(SELECT lower(u.name) FROM users u WHERE u.id = deals.owner_id)",
+		"close":        "deals.expected_close_on",
+		"value":        "deals.base_value_minor",
+		"updated":      "deals.updated_at",
+		"created":      "deals.created_at",
+	},
+	Fallback: "updated",
+	Desc:     true,
 }
 
 func (f *DealFilters) Rules() validation.Rules {
@@ -73,6 +94,7 @@ type NewDeal struct {
 	PartnerID       *uuid.UUID       `json:"partner_id"`
 	OwnerID         *uuid.UUID       `json:"owner_id"`
 	Value           *numeric.Decimal `json:"value"`
+	Currency        *string          `json:"currency" transform:"uppercase"`
 	ExpectedCloseOn *date.Date       `json:"expected_close_on"`
 	Description     *string          `json:"description"`
 	Stay            bool             `json:"stay"`
@@ -95,6 +117,7 @@ type DealDetails struct {
 	PartnerID       *uuid.UUID       `json:"partner_id"`
 	OwnerID         uuid.UUID        `json:"owner_id"`
 	Value           *numeric.Decimal `json:"value"`
+	Currency        *string          `json:"currency" transform:"uppercase"`
 	ExpectedCloseOn *date.Date       `json:"expected_close_on"`
 	Description     *string          `json:"description"`
 }
@@ -122,12 +145,14 @@ func (f *StageMove) Rules() validation.Rules {
 type Closing struct {
 	Outcome    Outcome `json:"outcome"`
 	LostReason *string `json:"lost_reason"`
+	WonReason  *string `json:"won_reason"`
 }
 
 func (f *Closing) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Outcome, rule.Required, rule.In(Won, Lost)),
 		rule.Field(&f.LostReason, rule.Max(256)),
+		rule.Field(&f.WonReason, rule.Max(256)),
 	)
 }
 
@@ -157,6 +182,9 @@ func Export(r *web.Request) *web.Response {
 	if err := r.QueryInto(&filters); err != nil {
 		return web.Fail(err)
 	}
+	if !tenant.Partners {
+		filters.Partner = nil
+	}
 
 	export := transfer.ExportQuery{Format: transfer.FormatCSV}
 	if err := r.QueryInto(&export); err != nil {
@@ -180,6 +208,7 @@ func Export(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	HidePartners(tenant, records)
 
 	return transfer.Download(r, tenant, models.TransferDeals, export.Format, transfer.NewExporter(tenant).Deals(records))
 }
@@ -193,6 +222,9 @@ func Index(r *web.Request) *web.Response {
 	filters := DealFilters{Page: 1}
 	if err := r.QueryInto(&filters); err != nil {
 		return web.Fail(err)
+	}
+	if !tenant.Partners {
+		filters.Partner = nil
 	}
 
 	view := Board
@@ -224,6 +256,7 @@ func Index(r *web.Request) *web.Response {
 			if err != nil {
 				return nil, err
 			}
+			HidePartners(tenant, deals)
 
 			tasks, err := nextTasks(ctx, tenant, model.Keys(deals))
 			if err != nil {
@@ -253,12 +286,14 @@ func Index(r *web.Request) *web.Response {
 			When(filters.Pipeline != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 				return q.WhereEq("pipeline_id", *filters.Pipeline)
 			}).
-			OrderByDesc("updated_at").
-			OrderByDesc("id").
-			Paginate(ctx, r.Page(50))
+			Scope(func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+				return lookups.Sorted(q, filters.Table, dealSorting)
+			}).
+			Paginate(ctx, r.Page(filters.Size()))
 		if err != nil {
 			return nil, err
 		}
+		HidePartners(tenant, deals.Items())
 
 		extras, err := records.LoadList(ctx, tenant, models.EntityDeal, dealIDs(deals.Items()))
 		if err != nil {
@@ -301,6 +336,9 @@ func Show(r *web.Request) *web.Response {
 		err = model.Load(ctx, &deal, "organization", "contact", "partner", "owner", "pipeline", "pipeline_stage")
 		if err != nil {
 			return nil, err
+		}
+		if !tenant.Partners {
+			deal.ForgetPartner()
 		}
 
 		lines, err := model.Query[models.DealProduct]().
@@ -359,15 +397,18 @@ func Show(r *web.Request) *web.Response {
 			return nil, err
 		}
 
-		commissions, err := model.Query[models.Commission]().
-			With("partner").
-			WhereEq("workspace_id", tenant.WorkspaceID).
-			WhereEq("deal_id", deal.ID).
-			OrderByDesc("created_at").
-			OrderByDesc("id").
-			Get(ctx)
-		if err != nil {
-			return nil, err
+		commissions := []models.Commission{}
+		if tenant.Partners {
+			commissions, err = model.Query[models.Commission]().
+				With("partner").
+				WhereEq("workspace_id", tenant.WorkspaceID).
+				WhereEq("deal_id", deal.ID).
+				OrderByDesc("created_at").
+				OrderByDesc("id").
+				Get(ctx)
+			if err != nil {
+				return nil, err
+			}
 		}
 
 		choices, err := lookups.Load(ctx, tenant)
@@ -435,12 +476,15 @@ func Store(r *web.Request) *web.Response {
 }
 
 func Create(ctx context.Context, tenant tenancy.Tenant, form NewDeal) (models.Deal, error) {
-	value, err := amount(form.Value, tenant)
-	if err != nil {
-		return models.Deal{}, err
-	}
-
 	deal, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Deal, error) {
+		currency, err := Priceable(ctx, tenant, form.Currency)
+		if err != nil {
+			return models.Deal{}, err
+		}
+		value, err := amount(form.Value, currency)
+		if err != nil {
+			return models.Deal{}, err
+		}
 		stage, err := findStage(ctx, tenant, form.PipelineStageID)
 		if err != nil {
 			return models.Deal{}, err
@@ -512,11 +556,6 @@ func Update(r *web.Request) *web.Response {
 }
 
 func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDetails) (models.Deal, error) {
-	value, err := amount(form.Value, tenant)
-	if err != nil {
-		return models.Deal{}, err
-	}
-
 	var reassigned bool
 	deal, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Deal, error) {
 		partnerID := form.PartnerID
@@ -533,6 +572,16 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDet
 			return deal, err
 		}
 		reassigned = deal.OwnerID != form.OwnerID
+		currency := deal.Currency
+		if form.Currency != nil {
+			if currency, err = Priceable(ctx, tenant, form.Currency); err != nil {
+				return deal, err
+			}
+		}
+		value, err := amount(form.Value, currency)
+		if err != nil {
+			return deal, err
+		}
 
 		hasLines, err := model.Query[models.DealProduct]().
 			WhereEq("workspace_id", tenant.WorkspaceID).
@@ -553,7 +602,9 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDet
 			"description":       form.Description,
 		}
 		if !hasLines {
-			change["value_minor"] = value.Minor
+			change["value_minor"], change["currency"] = value.Minor, currency
+		} else if currency != deal.Currency {
+			return deal, lookups.Invalid("currency", "This deal's value comes from its products. Remove them to price it in another currency.")
 		}
 		if !tenant.Partners {
 			delete(change, "partner_id")
@@ -570,6 +621,70 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form DealDet
 	}
 
 	return deal, nil
+}
+
+type DealField struct {
+	Value           validation.Sometimes[*numeric.Decimal] `json:"value"`
+	ExpectedCloseOn validation.Sometimes[*date.Date]       `json:"expected_close_on"`
+}
+
+func (f *DealField) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Value, rule.Min(0)).Invalid(typeMismatch),
+		rule.Field(&f.ExpectedCloseOn).Invalid(typeMismatch),
+	)
+}
+
+func Patch(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	id, err := routeID(r, "deal")
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[DealField]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		deal, err := find(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+		change := db.Values{}
+		if closeOn, sent := form.ExpectedCloseOn.Get(); sent {
+			change["expected_close_on"] = closeOn
+		}
+		if raw, sent := form.Value.Get(); sent {
+			hasLines, err := model.Query[models.DealProduct]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("deal_id", deal.ID).
+				Scope(models.LiveDealProducts).Exists(ctx)
+			if err != nil {
+				return err
+			}
+			if hasLines {
+				return lookups.Invalid("value", "This deal's value comes from its products.")
+			}
+			value, err := amount(raw, deal.Currency)
+			if err != nil {
+				return err
+			}
+			change["value_minor"] = value.Minor
+		}
+		if len(change) == 0 {
+			return nil
+		}
+		return model.Update(ctx, &deal, change)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", "Deal saved.")
+
+	return web.Back()
 }
 
 func Destroy(r *web.Request) *web.Response {
@@ -693,7 +808,7 @@ func Close(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Closin
 		}
 
 		if form.Outcome == Won {
-			return actions.Win(ctx, deal, tenant.UserID)
+			return actions.Win(ctx, deal, form.WonReason, tenant.UserID)
 		}
 
 		return actions.Lose(ctx, deal, form.LostReason, tenant.UserID)
@@ -706,6 +821,11 @@ func Close(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Closin
 		notifications.Settle(ctx, notifications.DealWon(ctx, tenant.WorkspaceID, deal.ID, tenant.UserID))
 	} else {
 		notifications.Settle(ctx, notifications.DealLost(ctx, tenant.WorkspaceID, deal.ID))
+	}
+	if ai.Ready(ctx, tenant.WorkspaceID) == nil {
+		if _, err := queue.Dispatch(ctx, ai.RetroJob{WorkspaceID: tenant.WorkspaceID, DealID: deal.ID, UserID: tenant.UserID}); err != nil {
+			slog.WarnContext(ctx, "the deal review could not be queued", "deal", deal.ID, "error", err)
+		}
 	}
 
 	return deal, nil
@@ -748,9 +868,24 @@ func Find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Deal
 		if err != nil {
 			return deal, err
 		}
+		if err := model.Load(ctx, &deal, "organization", "contact", "partner", "owner", "pipeline", "pipeline_stage"); err != nil {
+			return deal, err
+		}
+		if !tenant.Partners {
+			deal.ForgetPartner()
+		}
 
-		return deal, model.Load(ctx, &deal, "organization", "contact", "partner", "owner", "pipeline", "pipeline_stage")
+		return deal, nil
 	})
+}
+
+func HidePartners(tenant tenancy.Tenant, deals []models.Deal) {
+	if tenant.Partners {
+		return
+	}
+	for index := range deals {
+		deals[index].ForgetPartner()
+	}
 }
 
 func Listing(tenant tenancy.Tenant, filters DealFilters) *model.Builder[models.Deal] {
@@ -789,19 +924,22 @@ func StoreLine(r *web.Request) *web.Response {
 }
 
 func AddLine(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Line) (models.DealProduct, error) {
-	discountBps, unitPrice, err := pricing(form, tenant)
-	if err != nil {
-		return models.DealProduct{}, err
-	}
-
 	var line models.DealProduct
-	err = tenant.Scope(ctx, func(ctx context.Context) error {
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
 		deal, err := find(ctx, tenant, id)
+		if err != nil {
+			return err
+		}
+		discountBps, unitPrice, err := pricing(form, deal.Currency)
 		if err != nil {
 			return err
 		}
 
 		product, err := findProduct(ctx, tenant, form.ProductID)
+		if err != nil {
+			return err
+		}
+		price, err := unitPriceMinor(unitPrice, product, deal.Currency)
 		if err != nil {
 			return err
 		}
@@ -811,7 +949,7 @@ func AddLine(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Line
 			DealID:         deal.ID,
 			ProductID:      product.ID,
 			Quantity:       form.Quantity,
-			UnitPriceMinor: unitPriceMinor(unitPrice, product),
+			UnitPriceMinor: price,
 			Currency:       deal.Currency,
 			DiscountBps:    discountBps,
 		}
@@ -853,14 +991,13 @@ func UpdateLine(r *web.Request) *web.Response {
 }
 
 func EditLine(ctx context.Context, tenant tenancy.Tenant, dealID, lineID uuid.UUID, form Line) (models.DealProduct, error) {
-	discountBps, unitPrice, err := pricing(form, tenant)
-	if err != nil {
-		return models.DealProduct{}, err
-	}
-
 	var line models.DealProduct
-	err = tenant.Scope(ctx, func(ctx context.Context) error {
+	err := tenant.Scope(ctx, func(ctx context.Context) error {
 		deal, err := find(ctx, tenant, dealID)
+		if err != nil {
+			return err
+		}
+		discountBps, unitPrice, err := pricing(form, deal.Currency)
 		if err != nil {
 			return err
 		}
@@ -875,10 +1012,14 @@ func EditLine(ctx context.Context, tenant tenancy.Tenant, dealID, lineID uuid.UU
 			return err
 		}
 
+		price, err := unitPriceMinor(unitPrice, product, deal.Currency)
+		if err != nil {
+			return err
+		}
 		err = model.Update(ctx, &line, db.Values{
 			"product_id":       product.ID,
 			"quantity":         form.Quantity,
-			"unit_price_minor": unitPriceMinor(unitPrice, product),
+			"unit_price_minor": price,
 			"discount_bps":     discountBps,
 		})
 		if err != nil {
@@ -958,17 +1099,20 @@ func listing(tenant tenancy.Tenant, filters DealFilters) *model.Builder[models.D
 		When(filters.Owner != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 			return q.WhereEq("owner_id", *filters.Owner)
 		}).
-		When(filters.Partner != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
+		When(filters.Partner != nil && tenant.Partners, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 			return q.WhereEq("partner_id", *filters.Partner)
 		}).
 		When(filters.Q != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
-			return q.WhereLike("title", containing(*filters.Q), false)
+			return lookups.MatchingEveryWord[models.Deal](*filters.Q,
+				"deals.title",
+				"(SELECT o.name FROM organizations o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.organization_id)",
+				"(SELECT c.first_name || ' ' || coalesce(c.last_name, '') FROM contacts c WHERE c.workspace_id = deals.workspace_id AND c.id = deals.contact_id)")(q)
 		}).
 		Scope(records.Narrowed[models.Deal](models.EntityDeal, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value))
 }
 
 func (f DealFilters) query() url.Values {
-	values := url.Values{}
+	values := f.Table.Append(url.Values{})
 	if f.View != nil {
 		values.Set("view", string(*f.View))
 	}
@@ -996,20 +1140,6 @@ func (f DealFilters) query() url.Values {
 	}
 
 	return values
-}
-
-func containing(text string) string {
-	var pattern strings.Builder
-	pattern.WriteByte('%')
-	for _, character := range text {
-		if character == '\\' || character == '%' || character == '_' {
-			pattern.WriteByte('\\')
-		}
-		pattern.WriteRune(character)
-	}
-	pattern.WriteByte('%')
-
-	return pattern.String()
 }
 
 func chosenPipeline(requested *uuid.UUID, pipelines []lookups.PipelineChoice) *uuid.UUID {
@@ -1119,18 +1249,33 @@ func findProduct(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (mode
 		WhereEq("id", id).
 		First(ctx)
 	if db.IsNotFound(err) {
-		return product, lookups.Invalid("product_id", "Pick a product from the catalogue.")
+		return product, lookups.Invalid("product_id", "Pick a product from the catalog.")
 	}
 
 	return product, err
 }
 
-func amount(value *numeric.Decimal, tenant tenancy.Tenant) (money.Money, error) {
-	if value == nil {
-		return money.New(0, tenant.Currency), nil
+func Priceable(ctx context.Context, tenant tenancy.Tenant, currency *string) (string, error) {
+	if currency == nil || *currency == "" || *currency == tenant.Currency {
+		return tenant.Currency, nil
+	}
+	rated, err := model.Query[models.ExchangeRate]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("currency", *currency).Exists(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !rated {
+		return "", lookups.Invalid("currency", "Add an exchange rate for "+*currency+" under Settings before pricing deals in it.")
 	}
 
-	parsed, ok := money.FromDecimal(*value, tenant.Currency)
+	return *currency, nil
+}
+
+func amount(value *numeric.Decimal, currency string) (money.Money, error) {
+	if value == nil {
+		return money.New(0, currency), nil
+	}
+
+	parsed, ok := money.FromDecimal(*value, currency)
 	if !ok {
 		return parsed, lookups.Invalid("value", "Enter an amount with at most two decimal places.")
 	}
@@ -1138,7 +1283,7 @@ func amount(value *numeric.Decimal, tenant tenancy.Tenant) (money.Money, error) 
 	return parsed, nil
 }
 
-func pricing(form Line, tenant tenancy.Tenant) (int32, *money.Money, error) {
+func pricing(form Line, currency string) (int32, *money.Money, error) {
 	var discountBps int32
 	if form.DiscountPercent != nil {
 		bps, ok := money.BpsFromPercent(*form.DiscountPercent)
@@ -1152,20 +1297,23 @@ func pricing(form Line, tenant tenancy.Tenant) (int32, *money.Money, error) {
 		return discountBps, nil, nil
 	}
 
-	price, err := amount(form.UnitPrice, tenant)
+	price, err := amount(form.UnitPrice, currency)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, lookups.Invalid("unit_price", "Enter a price with at most "+strconv.Itoa(money.Exponent(currency))+" decimal places.")
 	}
 
 	return discountBps, &price, nil
 }
 
-func unitPriceMinor(price *money.Money, product models.Product) int64 {
-	if price == nil {
-		return product.PriceMinor
+func unitPriceMinor(price *money.Money, product models.Product, currency string) (int64, error) {
+	if price != nil {
+		return price.Minor, nil
+	}
+	if product.Currency != currency {
+		return 0, lookups.Invalid("unit_price", product.Name+" is priced in "+product.Currency+". Enter its price in "+currency+".")
 	}
 
-	return price.Minor
+	return product.PriceMinor, nil
 }
 
 func routeID(r *web.Request, name string) (uuid.UUID, error) {

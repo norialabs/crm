@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/pagination"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -32,18 +33,50 @@ const (
 )
 
 type TaskFilters struct {
-	Whose    *Whose     `json:"whose"`
-	Assignee *uuid.UUID `json:"assignee"`
-	View     *string    `json:"view"`
-	Week     *string    `json:"week"`
+	Whose         *Whose               `json:"whose"`
+	Assignee      *uuid.UUID           `json:"assignee"`
+	View          *string              `json:"view"`
+	Week          *string              `json:"week"`
+	Q             *string              `json:"q"`
+	Kind          *models.ActivityKind `json:"kind"`
+	Status        *string              `json:"status"`
+	lookups.Table `json:",inline"`
 }
 
 func (f *TaskFilters) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Whose, rule.In(WhoseMine, WhoseEveryone)),
-		rule.Field(&f.View, rule.In("list", "week")),
+		rule.Field(&f.View, rule.In("list", "table", "week")),
 		rule.Field(&f.Week, rule.Regex(`\A\d{4}-\d{2}-\d{2}\z`)),
+		rule.Field(&f.Q, rule.Max(128)),
+		rule.Field(&f.Kind, rule.In(models.ActivityKinds...)),
+		rule.Field(&f.Status, rule.In("open", "overdue", "done", "all")),
 	)
+}
+
+var taskSorting = lookups.Sorting{
+	Table: "activities",
+	Columns: map[string]string{
+		"subject":  "lower(activities.subject)",
+		"kind":     "activities.kind",
+		"due":      "activities.due_at",
+		"assignee": "(SELECT lower(u.name) FROM users u WHERE u.id = activities.assignee_id)",
+		"done":     "activities.completed_at",
+		"created":  "activities.created_at",
+	},
+	Fallback: "due",
+}
+
+func (f TaskFilters) tabular() bool {
+	return f.View != nil && *f.View == "table"
+}
+
+func (f TaskFilters) status() string {
+	if f.Status == nil {
+		return "open"
+	}
+
+	return *f.Status
 }
 
 func (f TaskFilters) weekly() bool {
@@ -113,18 +146,21 @@ func (t *LocalDateTime) UnmarshalText(text []byte) error {
 }
 
 type ActivityForm struct {
-	Kind           models.ActivityKind `json:"kind"`
-	Subject        string              `json:"subject"`
-	Body           *string             `json:"body"`
-	DueAt          *LocalDateTime      `json:"due_at"`
-	EndsAt         *LocalDateTime      `json:"ends_at"`
-	InviteContact  bool                `json:"invite_contact"`
-	AssigneeID     *uuid.UUID          `json:"assignee_id"`
-	DealID         *uuid.UUID          `json:"deal_id"`
-	OrganizationID *uuid.UUID          `json:"organization_id"`
-	ContactID      *uuid.UUID          `json:"contact_id"`
-	PartnerID      *uuid.UUID          `json:"partner_id"`
-	Done           bool                `json:"done"`
+	Kind           models.ActivityKind   `json:"kind"`
+	Subject        string                `json:"subject"`
+	Body           *string               `json:"body"`
+	DueAt          *LocalDateTime        `json:"due_at"`
+	EndsAt         *LocalDateTime        `json:"ends_at"`
+	InviteContact  bool                  `json:"invite_contact"`
+	CallDirection  *models.CallDirection `json:"call_direction"`
+	CallOutcome    *models.CallOutcome   `json:"call_outcome"`
+	CallMinutes    *int32                `json:"call_minutes"`
+	AssigneeID     *uuid.UUID            `json:"assignee_id"`
+	DealID         *uuid.UUID            `json:"deal_id"`
+	OrganizationID *uuid.UUID            `json:"organization_id"`
+	ContactID      *uuid.UUID            `json:"contact_id"`
+	PartnerID      *uuid.UUID            `json:"partner_id"`
+	Done           bool                  `json:"done"`
 
 	captureID *string
 }
@@ -134,7 +170,37 @@ func (f *ActivityForm) Rules() validation.Rules {
 		rule.Field(&f.Kind, rule.Required, rule.In(models.ActivityKinds...)),
 		rule.Field(&f.Subject, rule.Required, rule.Max(256)),
 		rule.Field(&f.Body, rule.Max(20000)),
+		rule.Field(&f.CallDirection, rule.In(models.CallDirections...)).Label("direction"),
+		rule.Field(&f.CallOutcome, rule.In(models.CallOutcomes...)).Label("outcome"),
+		rule.Field(&f.CallMinutes, rule.Min(0), rule.Max(1440)).Label("duration"),
 	)
+}
+
+type callDetails struct {
+	direction *models.CallDirection
+	outcome   *models.CallOutcome
+	seconds   *int32
+}
+
+func callOf(form ActivityForm, dueAt *time.Time, now time.Time) callDetails {
+	if form.Kind != models.ActivityCall {
+		return callDetails{}
+	}
+	direction := form.CallDirection
+	if direction == nil {
+		outbound := models.CallOutbound
+		direction = &outbound
+	}
+	if dueAt != nil && dueAt.After(now) {
+		return callDetails{direction: direction}
+	}
+	var seconds *int32
+	if form.CallMinutes != nil {
+		total := *form.CallMinutes * 60
+		seconds = &total
+	}
+
+	return callDetails{direction: direction, outcome: form.CallOutcome, seconds: seconds}
 }
 
 type agenda struct {
@@ -154,6 +220,7 @@ func Index(r *web.Request) *web.Response {
 
 	var tasks agenda
 	var week *calendar
+	var table *pagination.Paginator[models.Activity]
 	var choices lookups.Lookups
 	err = tenant.Scope(r, func(ctx context.Context) error {
 		zone, err := time.LoadLocation(tenant.Timezone)
@@ -171,7 +238,33 @@ func Index(r *web.Request) *web.Response {
 				Scope(models.LiveActivities).
 				When(assignee != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
 					return q.WhereEq("assignee_id", *assignee)
+				}).
+				When(filters.Kind != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+					return q.WhereEq("kind", *filters.Kind)
+				}).
+				When(filters.Q != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+					return lookups.MatchingEveryWord[models.Activity](*filters.Q,
+						"activities.subject", "activities.body",
+						"(SELECT d.title FROM deals d WHERE d.workspace_id = activities.workspace_id AND d.id = activities.deal_id)",
+						"(SELECT o.name FROM organizations o WHERE o.workspace_id = activities.workspace_id AND o.id = activities.organization_id)",
+						"(SELECT c.first_name || ' ' || coalesce(c.last_name, '') FROM contacts c WHERE c.workspace_id = activities.workspace_id AND c.id = activities.contact_id)")(q)
 				})
+		}
+
+		if filters.tabular() {
+			scheduled := all().WhereNotNull("due_at")
+			switch filters.status() {
+			case "open":
+				scheduled = scheduled.WhereNull("completed_at")
+			case "overdue":
+				scheduled = scheduled.WhereNull("completed_at").WhereLt("due_at", startOfToday)
+			case "done":
+				scheduled = scheduled.WhereNotNull("completed_at")
+			}
+			table, err = lookups.Sorted(scheduled, filters.Table, taskSorting).Paginate(ctx, r.Page(filters.Size()))
+			if err != nil {
+				return err
+			}
 		}
 		open := func() *model.Builder[models.Activity] {
 			return all().Scope(models.OpenTasks).OrderBy("due_at").OrderBy("id")
@@ -225,6 +318,7 @@ func Index(r *web.Request) *web.Response {
 	return inertia.Render("activities/Index", inertia.Props{
 		"agenda":   tasks,
 		"calendar": week,
+		"table":    table,
 		"lookups":  choices,
 		"whose":    filters.whose(),
 		"filters":  filters,
@@ -316,31 +410,35 @@ func Create(ctx context.Context, tenant tenancy.Tenant, form ActivityForm) (mode
 			now := date.Now(ctx)
 			completedAt = &now
 		}
-		if form.Kind == models.ActivityMeeting && dueAt != nil && completedAt == nil {
+		if form.Kind != models.ActivityTask && dueAt != nil && completedAt == nil {
 			finish := *dueAt
 			if endsAt != nil {
 				finish = *endsAt
 			}
-			if finish.Before(date.Now(ctx)) {
+			if !finish.After(date.Now(ctx)) {
 				completedAt = &finish
 			}
 		}
+		call := callOf(form, dueAt, date.Now(ctx))
 
 		activity := models.Activity{
-			WorkspaceID:    tenant.WorkspaceID,
-			Kind:           form.Kind,
-			Subject:        form.Subject,
-			Body:           form.Body,
-			DueAt:          dueAt,
-			EndsAt:         endsAt,
-			InviteContact:  form.InviteContact && form.Kind == models.ActivityMeeting,
-			CompletedAt:    completedAt,
-			AssigneeID:     assigneeID,
-			CreatorID:      tenant.UserID,
-			DealID:         form.DealID,
-			OrganizationID: form.OrganizationID,
-			ContactID:      form.ContactID,
-			PartnerID:      form.PartnerID,
+			WorkspaceID:     tenant.WorkspaceID,
+			Kind:            form.Kind,
+			Subject:         form.Subject,
+			Body:            form.Body,
+			DueAt:           dueAt,
+			EndsAt:          endsAt,
+			InviteContact:   form.InviteContact && form.Kind == models.ActivityMeeting,
+			CallDirection:   call.direction,
+			CallOutcome:     call.outcome,
+			DurationSeconds: call.seconds,
+			CompletedAt:     completedAt,
+			AssigneeID:      assigneeID,
+			CreatorID:       tenant.UserID,
+			DealID:          form.DealID,
+			OrganizationID:  form.OrganizationID,
+			ContactID:       form.ContactID,
+			PartnerID:       form.PartnerID,
 		}
 		if form.captureID != nil {
 			source := "capture"
@@ -399,19 +497,23 @@ func Edit(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID, form Activit
 			return activity, err
 		}
 		before := activity.Body
+		call := callOf(form, dueAt, date.Now(ctx))
 
 		err = model.Update(ctx, &activity, db.Values{
-			"kind":            form.Kind,
-			"subject":         form.Subject,
-			"body":            form.Body,
-			"due_at":          dueAt,
-			"ends_at":         endsAt,
-			"invite_contact":  form.InviteContact && form.Kind == models.ActivityMeeting,
-			"assignee_id":     form.AssigneeID,
-			"deal_id":         form.DealID,
-			"organization_id": form.OrganizationID,
-			"contact_id":      form.ContactID,
-			"partner_id":      form.PartnerID,
+			"call_direction":   call.direction,
+			"call_outcome":     call.outcome,
+			"duration_seconds": call.seconds,
+			"kind":             form.Kind,
+			"subject":          form.Subject,
+			"body":             form.Body,
+			"due_at":           dueAt,
+			"ends_at":          endsAt,
+			"invite_contact":   form.InviteContact && form.Kind == models.ActivityMeeting,
+			"assignee_id":      form.AssigneeID,
+			"deal_id":          form.DealID,
+			"organization_id":  form.OrganizationID,
+			"contact_id":       form.ContactID,
+			"partner_id":       form.PartnerID,
 		})
 		if err != nil {
 			return activity, err
@@ -770,34 +872,37 @@ func Capture(r *web.Request) *web.Response {
 
 	saved := make([]string, 0, len(batch.Items))
 	for _, item := range batch.Items {
-		exists, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (bool, error) {
-			return model.Query[models.Activity]().
-				WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("source", "capture").WhereEq("external_id", item.ID).Exists(ctx)
-		})
-		if err != nil {
+		if err := SaveCapture(r, tenant, item); err != nil {
 			return web.Fail(err)
 		}
-
-		if !exists {
-			subject, body := splitCapture(item.Text)
-			form := ActivityForm{Kind: item.Kind, Subject: subject, Body: body, DueAt: item.DueAt, captureID: &item.ID}
-			if form.Kind == models.ActivityTask && form.DueAt == nil {
-				zone, err := time.LoadLocation(tenant.Timezone)
-				if err != nil {
-					return web.Fail(err)
-				}
-				local := date.Now(r).In(zone)
-				form.DueAt = &LocalDateTime{wall: time.Date(local.Year(), local.Month(), local.Day(), 23, 59, 0, 0, time.UTC)}
-			}
-			if _, err := Create(r, tenant, form); err != nil {
-				return web.Fail(err)
-			}
-		}
-
 		saved = append(saved, item.ID)
 	}
 
 	return web.JSON(map[string]any{"saved": saved})
+}
+
+func SaveCapture(ctx context.Context, tenant tenancy.Tenant, item Captured) error {
+	exists, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (bool, error) {
+		return model.Query[models.Activity]().
+			WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("source", "capture").WhereEq("external_id", item.ID).Exists(ctx)
+	})
+	if err != nil || exists {
+		return err
+	}
+
+	subject, body := splitCapture(item.Text)
+	form := ActivityForm{Kind: item.Kind, Subject: subject, Body: body, DueAt: item.DueAt, captureID: &item.ID}
+	if form.Kind == models.ActivityTask && form.DueAt == nil {
+		zone, err := time.LoadLocation(tenant.Timezone)
+		if err != nil {
+			return err
+		}
+		local := date.Now(ctx).In(zone)
+		form.DueAt = &LocalDateTime{wall: time.Date(local.Year(), local.Month(), local.Day(), 23, 59, 0, 0, time.UTC)}
+	}
+	_, err = Create(ctx, tenant, form)
+
+	return err
 }
 
 func splitCapture(text string) (string, *string) {

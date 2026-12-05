@@ -47,7 +47,7 @@ token_hash = { width = 64, standard = "hex-encoded SHA-256" }
 content_hash = { width = 64, standard = "hex-encoded SHA-256" }
 
 [columns.json]
-allowed = []
+allowed = ["agent_actions.arguments", "reports.spec"]
 
 [lifecycle]
 soft_delete = [
@@ -71,6 +71,12 @@ soft_delete = [
     "automations",
     "quotes",
     "portal_users",
+    "agents",
+    "objects",
+    "reports",
+    "forms",
+    "message_templates",
+    "knowledge_sources",
 ]
 append_only = [
     "deal_stage_changes",
@@ -79,6 +85,7 @@ append_only = [
     "ai_usage",
     "contact_consents",
     "data_requests",
+    "agent_runs",
 ]
 retire = [
     "imports",
@@ -93,8 +100,15 @@ retire = [
     "api_tokens",
     "sequence_enrollments",
     "deal_registrations",
+    "agent_actions",
+    "object_types",
 ]
 composed = [
+    "close_reasons",
+    "form_fields",
+    "exchange_rates",
+    "form_submissions",
+    "knowledge_chunks",
     "user_identities",
     "passkeys",
     "team_members",
@@ -111,7 +125,7 @@ composed = [
     "ai_insights",
     "notification_preferences",
 ]
-ephemeral = ["notifications", "embeddings"]
+ephemeral = ["notifications", "embeddings", "oauth_codes", "oauth_clients", "ai_reservations"]
 
 [uniqueness.exceptions]
 users_email_unique = "users are retired, never soft deleted"

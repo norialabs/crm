@@ -28,10 +28,28 @@ type entry struct {
 }
 
 func Index(r *web.Request) *web.Response {
+	list, seats, err := latest(r, listed)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return inertia.Render("notifications/Index", inertia.Props{"notifications": list, "workspaces": seats})
+}
+
+func Latest(r *web.Request) *web.Response {
+	list, seats, err := latest(r, 8)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	return web.JSON(map[string]any{"notifications": list, "workspaces": seats})
+}
+
+func latest(r *web.Request, limit int) ([]entry, int, error) {
 	user := models.CurrentUser(r)
 	seats, err := alerts.SeatsOf(r, user.ID)
 	if err != nil {
-		return web.Fail(err)
+		return nil, 0, err
 	}
 
 	list := []entry{}
@@ -42,11 +60,11 @@ func Index(r *web.Request) *web.Response {
 				WhereEq("user_id", user.ID).
 				OrderByDesc("created_at").
 				OrderByDesc("id").
-				Limit(listed).
+				Limit(limit).
 				Get(ctx)
 		})
 		if err != nil {
-			return web.Fail(err)
+			return nil, 0, err
 		}
 		for _, notice := range found {
 			list = append(list, entry{Notification: notice, Workspace: seat.Name})
@@ -56,22 +74,39 @@ func Index(r *web.Request) *web.Response {
 	slices.SortFunc(list, func(a, b entry) int {
 		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), cmp.Compare(b.ID.String(), a.ID.String()))
 	})
-	if len(list) > listed {
-		list = list[:listed]
+	if len(list) > limit {
+		list = list[:limit]
 	}
 
-	return inertia.Render("notifications/Index", inertia.Props{"notifications": list, "workspaces": len(seats)})
+	return list, len(seats), nil
 }
 
 func Read(r *web.Request) *web.Response {
-	user := models.CurrentUser(r)
-	id, err := lookups.RouteID(r, "notification")
+	notice, err := markNotice(r, func(ctx context.Context) any { return date.Now(ctx) })
 	if err != nil {
 		return web.Fail(err)
 	}
+
+	return inertia.Location(notice.URL)
+}
+
+func Unread(r *web.Request) *web.Response {
+	if _, err := markNotice(r, func(context.Context) any { return nil }); err != nil {
+		return web.Fail(err)
+	}
+
+	return web.Back()
+}
+
+func markNotice(r *web.Request, readAt func(context.Context) any) (models.Notification, error) {
+	user := models.CurrentUser(r)
+	id, err := lookups.RouteID(r, "notification")
+	if err != nil {
+		return models.Notification{}, err
+	}
 	seats, err := alerts.SeatsOf(r, user.ID)
 	if err != nil {
-		return web.Fail(err)
+		return models.Notification{}, err
 	}
 
 	for _, seat := range seats {
@@ -81,23 +116,20 @@ func Read(r *web.Request) *web.Response {
 				WhereEq("user_id", user.ID).
 				WhereEq("id", id).
 				First(ctx)
-			if err != nil || notice.ReadAt != nil {
+			if err != nil {
 				return notice, err
 			}
 
-			return notice, model.Update(ctx, &notice, db.Values{"read_at": date.Now(ctx)})
+			return notice, model.Update(ctx, &notice, db.Values{"read_at": readAt(ctx)})
 		})
 		if db.IsNotFound(err) {
 			continue
 		}
-		if err != nil {
-			return web.Fail(err)
-		}
 
-		return inertia.Location(notice.URL)
+		return notice, err
 	}
 
-	return web.Abort(http.StatusNotFound)
+	return models.Notification{}, &web.Error{Status: http.StatusNotFound}
 }
 
 func ReadAll(r *web.Request) *web.Response {
@@ -127,6 +159,7 @@ type PreferenceChange struct {
 	Email    bool        `json:"email"`
 	SMS      bool        `json:"sms"`
 	WhatsApp bool        `json:"whatsapp"`
+	Telegram bool        `json:"telegram"`
 }
 
 func (f *PreferenceChange) Rules() validation.Rules {
@@ -149,7 +182,7 @@ func UpdatePreference(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	choice := alerts.Choice{InApp: form.InApp, Email: form.Email, SMS: form.SMS, WhatsApp: form.WhatsApp}
+	choice := alerts.Choice{InApp: form.InApp, Email: form.Email, SMS: form.SMS, WhatsApp: form.WhatsApp, Telegram: form.Telegram}
 	if err := alerts.SavePreference(r, tenant.WorkspaceID, tenant.UserID, form.Kind, choice); err != nil {
 		return web.Fail(err)
 	}

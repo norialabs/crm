@@ -55,7 +55,7 @@ services:
 
     worker:
         <<: *app
-        command: ['queue:work']
+        command: ['queue:work', '--concurrency', '4']
         stop_grace_period: 60s
         healthcheck:
             disable: true

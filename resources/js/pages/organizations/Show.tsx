@@ -1,11 +1,11 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { Globe, Mail, MapPin, Pencil, Phone, Plus, Sparkles } from 'lucide-react';
+import { Globe, Mail, MapPin, Pencil, Phone, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ContactForm, DealForm, OrganizationForm } from '@/components/forms';
-import { Button, Dialog, Empty, PageHeader, Panel, Readout, ReadoutGrid, StatusBadge } from '@/components/ui';
+import { Button, Dialog, Empty, PageHeader, Panel, Readout, ReadoutGrid, RowActions } from '@/components/ui';
 import { fullName, money } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import { RecordPage } from '@/components/records';
+import { RecordDeals, RecordPage, contactActions } from '@/components/records';
 import type { Extras, Activity, Contact, Deal, Lookups, Organization } from '@/types';
 
 interface Props {
@@ -21,7 +21,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
     const tenant = useTenant();
     const [sheet, setSheet] = useState<'edit' | 'deal' | 'contact' | null>(null);
     const sum = (status: Deal['status']) =>
-        deals.filter((deal) => deal.status === status).reduce((total, deal) => total + deal.value_minor, 0);
+        deals.filter((deal) => deal.status === status).reduce((total, deal) => total + deal.base_value_minor, 0);
 
     return (
         <>
@@ -34,9 +34,23 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                         <Button tone="primary" icon={<Plus />} onClick={() => setSheet('deal')}>
                             New deal
                         </Button>
-                        <Button tone="ghost" icon={<Pencil />} onClick={() => setSheet('edit')}>
-                            Edit
-                        </Button>
+                        <RowActions
+                            variant="page"
+                            actions={[
+                                { label: 'Edit', icon: Pencil, onSelect: () => setSheet('edit') },
+                                {
+                                    label: 'Delete',
+                                    icon: Trash2,
+                                    destructive: true,
+                                    onSelect: () => router.delete(`/organizations/${organization.id}`),
+                                    confirm: {
+                                        title: `Delete ${organization.name}?`,
+                                        description: 'It moves to Settings, Deleted, where you can restore it.',
+                                        confirmLabel: 'Delete',
+                                    },
+                                },
+                            ]}
+                        />
                         {organization.website && (
                             <Button
                                 tone="ghost"
@@ -93,12 +107,12 @@ export default function OrganizationShow({ organization, contacts, deals, activi
 
             <RecordPage
                 entity="organization"
+                phone={organization.phone}
                 id={organization.id}
                 extras={extras}
                 lookups={lookups}
                 activities={activities}
                 links={{ organization_id: organization.id }}
-                onDelete={() => router.delete(`/organizations/${organization.id}`)}
                 side={
                     <>
                         <Panel
@@ -115,18 +129,27 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                             ) : (
                                 <ul>
                                     {contacts.map((contact) => (
-                                        <li key={contact.id} className="border-b border-rule px-4 py-2.5 last:border-0">
-                                            <Link
-                                                href={`/contacts/${contact.id}`}
-                                                className="text-sm hover:text-primary"
-                                            >
-                                                {fullName(contact)}
-                                            </Link>
-                                            <p className="text-xs text-muted-foreground">
-                                                {[contact.job_title, contact.email ?? contact.phone]
-                                                    .filter(Boolean)
-                                                    .join(' - ') || '-'}
-                                            </p>
+                                        <li
+                                            key={contact.id}
+                                            className="flex items-center gap-2 border-b border-rule py-2.5 pr-2 pl-4 last:border-0"
+                                        >
+                                            <div className="min-w-0 flex-1">
+                                                <Link
+                                                    href={`/contacts/${contact.id}`}
+                                                    className="text-sm hover:text-primary"
+                                                >
+                                                    {fullName(contact)}
+                                                </Link>
+                                                <p className="truncate text-xs text-muted-foreground">
+                                                    {[contact.job_title, contact.email ?? contact.phone]
+                                                        .filter(Boolean)
+                                                        .join(' - ') || '-'}
+                                                </p>
+                                            </div>
+                                            <RowActions
+                                                label={`Actions for ${fullName(contact)}`}
+                                                actions={contactActions(contact)}
+                                            />
                                         </li>
                                     ))}
                                 </ul>
@@ -152,38 +175,7 @@ export default function OrganizationShow({ organization, contacts, deals, activi
                             />
                             <Readout label="Lost" value={money(sum('lost'), tenant.currency, { compact: true })} />
                         </ReadoutGrid>
-                        <Panel title="Deals" flush>
-                            {deals.length === 0 ? (
-                                <Empty title="No deals yet" />
-                            ) : (
-                                <ul>
-                                    {deals.map((deal) => (
-                                        <li
-                                            key={deal.id}
-                                            className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
-                                        >
-                                            <div className="min-w-0 flex-1">
-                                                <Link
-                                                    href={`/deals/${deal.id}`}
-                                                    className="block truncate text-sm hover:text-primary"
-                                                >
-                                                    {deal.title}
-                                                </Link>
-                                                <span className="text-xs text-muted-foreground">
-                                                    {deal.pipeline_stage?.name}
-                                                </span>
-                                            </div>
-                                            <div className="text-right">
-                                                <span className="figure block text-xs">
-                                                    {money(deal.value_minor, deal.currency, { compact: true })}
-                                                </span>
-                                                <StatusBadge status={deal.status} />
-                                            </div>
-                                        </li>
-                                    ))}
-                                </ul>
-                            )}
-                        </Panel>
+                        <RecordDeals deals={deals} empty="No deals yet" />
                     </>
                 }
             />

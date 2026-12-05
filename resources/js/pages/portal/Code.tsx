@@ -1,6 +1,7 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import { ArrowRight } from 'lucide-react';
-import { Button, Field, Input } from '@/components/ui';
+import { BrandButton } from '@/components/brand';
+import { Field, Input } from '@/components/ui';
 
 export default function PortalCode({ workspace, slug, email }: { workspace: string; slug: string; email: string }) {
     const form = useForm({ code: '' });
@@ -37,15 +38,9 @@ export default function PortalCode({ workspace, slug, email }: { workspace: stri
                             }
                         />
                     </Field>
-                    <Button
-                        type="submit"
-                        tone="primary"
-                        className="w-full"
-                        loading={form.processing}
-                        iconAfter={<ArrowRight />}
-                    >
-                        Sign in
-                    </Button>
+                    <BrandButton type="submit" className="w-full" busy={form.processing}>
+                        Sign in <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+                    </BrandButton>
                 </form>
                 <p className="border-t pt-6 text-sm text-muted-foreground">
                     <Link

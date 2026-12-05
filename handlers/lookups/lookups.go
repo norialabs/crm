@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"uuid"
 
@@ -42,12 +44,14 @@ type PipelineChoice struct {
 }
 
 type Lookups struct {
-	Members       []Choice         `json:"members"`
-	Organizations []Choice         `json:"organizations"`
-	Contacts      []Choice         `json:"contacts"`
-	Partners      []Choice         `json:"partners"`
-	Products      []ProductChoice  `json:"products"`
-	Pipelines     []PipelineChoice `json:"pipelines"`
+	Members       []Choice             `json:"members"`
+	Organizations []Choice             `json:"organizations"`
+	Contacts      []Choice             `json:"contacts"`
+	Partners      []Choice             `json:"partners"`
+	Products      []ProductChoice      `json:"products"`
+	Pipelines     []PipelineChoice     `json:"pipelines"`
+	CloseReasons  []models.CloseReason `json:"close_reasons"`
+	Currencies    []string             `json:"currencies"`
 }
 
 func Invalid(field, message string) error {
@@ -67,6 +71,39 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func Containing(text string) string {
 	return "%" + likeEscaper.Replace(text) + "%"
+}
+
+func SearchWords(text string) []string {
+	words := strings.Fields(text)
+	if len(words) > 8 {
+		words = words[:8]
+	}
+	patterns := make([]string, 0, len(words))
+	for _, word := range words {
+		patterns = append(patterns, Containing(word))
+	}
+
+	return patterns
+}
+
+func MatchingEveryWord[T any](text string, columns ...string) func(*model.Builder[T]) *model.Builder[T] {
+	return func(q *model.Builder[T]) *model.Builder[T] {
+		for _, pattern := range SearchWords(text) {
+			q = q.WhereGroup(func(q *model.Builder[T]) *model.Builder[T] {
+				for index, column := range columns {
+					if index == 0 {
+						q = q.WhereRaw(column+" ILIKE ?", pattern)
+					} else {
+						q = q.OrWhereRaw(column+" ILIKE ?", pattern)
+					}
+				}
+
+				return q
+			})
+		}
+
+		return q
+	}
 }
 
 // rule.Regex reads the submitted text before a transform tag applies, so a transformed field matches with this instead...
@@ -132,17 +169,19 @@ func Load(ctx context.Context, tenant tenancy.Tenant) (Lookups, error) {
 		})
 	}
 
-	partners, err := model.Query[models.Partner]().
-		WhereEq("workspace_id", tenant.WorkspaceID).
-		Scope(models.LivePartners).
-		OrderBy("name").
-		Get(ctx)
-	if err != nil {
-		return lookups, err
-	}
-	lookups.Partners = make([]Choice, 0, len(partners))
-	for _, partner := range partners {
-		lookups.Partners = append(lookups.Partners, Choice{ID: partner.ID, Label: partner.Name})
+	lookups.Partners = []Choice{}
+	if tenant.Partners {
+		partners, err := model.Query[models.Partner]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			Scope(models.LivePartners).
+			OrderBy("name").
+			Get(ctx)
+		if err != nil {
+			return lookups, err
+		}
+		for _, partner := range partners {
+			lookups.Partners = append(lookups.Partners, Choice{ID: partner.ID, Label: partner.Name})
+		}
 	}
 
 	products, err := model.Query[models.Product]().
@@ -164,9 +203,21 @@ func Load(ctx context.Context, tenant tenancy.Tenant) (Lookups, error) {
 		})
 	}
 
-	lookups.Pipelines, err = Pipelines(ctx, tenant)
+	if lookups.Pipelines, err = Pipelines(ctx, tenant); err != nil {
+		return lookups, err
+	}
+	if lookups.CloseReasons, err = CloseReasons(ctx, tenant); err != nil {
+		return lookups, err
+	}
+	rated, err := db.Select[string](ctx, "SELECT currency FROM exchange_rates WHERE workspace_id = ? ORDER BY currency", tenant.WorkspaceID)
+	lookups.Currencies = append([]string{tenant.Currency}, rated...)
 
 	return lookups, err
+}
+
+func CloseReasons(ctx context.Context, tenant tenancy.Tenant) ([]models.CloseReason, error) {
+	return model.Query[models.CloseReason]().WhereEq("workspace_id", tenant.WorkspaceID).
+		OrderBy("outcome").OrderBy("position").OrderBy("label").Get(ctx)
 }
 
 func Members(ctx context.Context, tenant tenancy.Tenant) ([]Choice, error) {
@@ -311,4 +362,60 @@ func EnsurePartner(ctx context.Context, tenant tenancy.Tenant, id *uuid.UUID) er
 func Deleted(r *web.Request, entity models.Entity, id uuid.UUID, toast string) {
 	inertia.Flash(r, "toast", toast)
 	inertia.Flash(r, "undo", "/records/"+string(entity)+"/"+id.String()+"/restoration")
+}
+
+var PageSizes = []int{10, 25, 50, 100}
+
+const DefaultPageSize = 25
+
+type Table struct {
+	Sort    *string `json:"sort"`
+	Dir     *string `json:"dir"`
+	PerPage *int    `json:"per_page"`
+}
+
+func (t Table) Size() int {
+	if t.PerPage != nil && slices.Contains(PageSizes, *t.PerPage) {
+		return *t.PerPage
+	}
+
+	return DefaultPageSize
+}
+
+func (t Table) Append(values url.Values) url.Values {
+	if t.Sort != nil {
+		values.Set("sort", *t.Sort)
+	}
+	if t.Dir != nil {
+		values.Set("dir", *t.Dir)
+	}
+	if t.PerPage != nil {
+		values.Set("per_page", strconv.Itoa(t.Size()))
+	}
+
+	return values
+}
+
+type Sorting struct {
+	Table    string
+	Columns  map[string]string
+	Fallback string
+	Desc     bool
+}
+
+func Sorted[T any](q *model.Builder[T], table Table, sorting Sorting) *model.Builder[T] {
+	key, desc := sorting.Fallback, sorting.Desc
+	if table.Sort != nil {
+		if _, ok := sorting.Columns[*table.Sort]; ok {
+			key, desc = *table.Sort, table.Dir != nil && *table.Dir == "desc"
+		}
+	}
+	direction := "ASC"
+	if desc {
+		direction = "DESC"
+	}
+
+	return q.Reorder().
+		OrderByRaw(sorting.Columns[key] + " " + direction + " NULLS LAST").
+		OrderByRaw(sorting.Table + ".id " + direction)
 }

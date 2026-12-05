@@ -1,6 +1,6 @@
 import { Head, router, useForm } from '@inertiajs/react';
-import { Check, KeyRound, Link2, Mail, Trash2, Unlink } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Camera, Check, KeyRound, Link2, Mail, Trash2, Unlink } from 'lucide-react';
+import { type ReactNode, useRef, useState } from 'react';
 import { ProviderMark, type SignInProvider } from '@/components/auth';
 import {
     BookingPanel,
@@ -11,11 +11,14 @@ import {
     SessionsPanel,
     TwoFactorPanel,
 } from '@/components/security';
+import { RequestError, postJSON } from '@/lib/http';
 import type { MailboxConnection } from '@/types';
 import {
+    Avatar,
     Badge,
     Button,
     ConfirmButton,
+    RowActions,
     cx,
     Field,
     FieldAction,
@@ -27,7 +30,7 @@ import {
     Td,
     Th,
 } from '@/components/ui';
-import { useTenant } from '@/layouts';
+import { useShared, useTenant } from '@/layouts';
 
 interface LinkedIdentity {
     id: string;
@@ -48,6 +51,12 @@ interface Props {
     notifications: NotificationPreference[];
     text_channels: TextChannels;
     booking: BookingConnection | null;
+    assistant: {
+        telegram_linked: boolean;
+        whatsapp_linked: boolean;
+        telegram_available: boolean;
+        whatsapp_available: boolean;
+    };
 }
 
 export default function Account({
@@ -62,6 +71,7 @@ export default function Account({
     notifications,
     text_channels,
     booking,
+    assistant,
 }: Props) {
     const tenant = useTenant();
     const profile = useForm({ name: account.name, phone: account.phone ?? '' });
@@ -75,6 +85,7 @@ export default function Account({
             <PageHeader eyebrow={tenant.name} title="Your account" />
             <div className="grid max-w-4xl gap-4 p-4 sm:p-6">
                 <Panel title="Profile">
+                    <PhotoField path={path} />
                     <form
                         className="grid gap-4 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-start"
                         onSubmit={(event) => {
@@ -138,14 +149,26 @@ export default function Account({
                                 title={identity.label}
                                 detail={identity.email ?? 'Linked'}
                                 action={
-                                    <ConfirmButton
-                                        icon={<Unlink />}
-                                        onConfirm={() =>
-                                            router.delete(`${path}/identities/${identity.id}`, { preserveScroll: true })
-                                        }
-                                    >
-                                        Unlink
-                                    </ConfirmButton>
+                                    <RowActions
+                                        label={`Actions for ${identity.label}`}
+                                        actions={[
+                                            {
+                                                label: 'Unlink',
+                                                icon: Unlink,
+                                                destructive: true,
+                                                onSelect: () =>
+                                                    router.delete(`${path}/identities/${identity.id}`, {
+                                                        preserveScroll: true,
+                                                    }),
+                                                confirm: {
+                                                    title: `Unlink ${identity.label}?`,
+                                                    description:
+                                                        'You can still sign in with an email code, and link it again later.',
+                                                    confirmLabel: 'Unlink',
+                                                },
+                                            },
+                                        ]}
+                                    />
                                 }
                             />
                         ))}
@@ -172,6 +195,7 @@ export default function Account({
                 <PasswordPanel hasPassword={has_password} path={path} />
                 <MailboxesPanel mailboxes={mailboxes} providers={mailbox_providers} path={path} />
                 <BookingPanel booking={booking} />
+                <AssistantChats assistant={assistant} />
                 <TwoFactorPanel security={security} path={path} />
                 <PasskeysPanel security={security} path={path} />
                 <SessionsPanel security={security} path={path} />
@@ -192,11 +216,13 @@ interface NotificationPreference {
     email: boolean;
     sms: boolean;
     whatsapp: boolean;
+    telegram: boolean;
 }
 
 interface TextChannels {
     sms: boolean;
     whatsapp: boolean;
+    telegram: boolean;
 }
 
 function NotificationsPanel({
@@ -208,7 +234,7 @@ function NotificationsPanel({
 }) {
     const save = (
         preference: NotificationPreference,
-        change: Partial<Pick<NotificationPreference, 'in_app' | 'email' | 'sms' | 'whatsapp'>>,
+        change: Partial<Pick<NotificationPreference, 'in_app' | 'email' | 'sms' | 'whatsapp' | 'telegram'>>,
     ) =>
         router.put(
             '/notification-preferences',
@@ -218,6 +244,7 @@ function NotificationsPanel({
                 email: preference.email,
                 sms: preference.sms,
                 whatsapp: preference.whatsapp,
+                telegram: preference.telegram,
                 ...change,
             },
             { preserveScroll: true },
@@ -225,6 +252,7 @@ function NotificationsPanel({
     const texts = [
         { key: 'sms', label: 'SMS', on: channels.sms },
         { key: 'whatsapp', label: 'WhatsApp', on: channels.whatsapp },
+        { key: 'telegram', label: 'Telegram', on: channels.telegram },
     ] as const;
 
     return (
@@ -361,7 +389,7 @@ function Method({
 }
 
 function PasswordPanel({ hasPassword, path }: { hasPassword: boolean; path: string }) {
-    const form = useForm({ current_password: '', password: '', password_confirmation: '' });
+    const form = useForm({ current_password: '', password: '' });
 
     const remove = () =>
         router.delete(`${path}/password`, {
@@ -388,7 +416,7 @@ function PasswordPanel({ hasPassword, path }: { hasPassword: boolean; path: stri
             <form
                 className={cx(
                     'grid gap-4 sm:items-start',
-                    hasPassword ? 'sm:grid-cols-[1fr_1fr_1fr_auto]' : 'sm:grid-cols-[1fr_1fr_auto]',
+                    hasPassword ? 'sm:grid-cols-[1fr_1fr_auto]' : 'sm:grid-cols-[1fr_auto]',
                 )}
                 onSubmit={(event) => {
                     event.preventDefault();
@@ -413,14 +441,6 @@ function PasswordPanel({ hasPassword, path }: { hasPassword: boolean; path: stri
                         onChange={(event) => form.setData('password', event.target.value)}
                     />
                 </Field>
-                <Field label="Confirm password" error={form.errors.password_confirmation}>
-                    <PasswordInput
-                        placeholder="Repeat it"
-                        autoComplete="new-password"
-                        value={form.data.password_confirmation}
-                        onChange={(event) => form.setData('password_confirmation', event.target.value)}
-                    />
-                </Field>
                 <FieldAction>
                     <Button
                         type="submit"
@@ -433,6 +453,144 @@ function PasswordPanel({ hasPassword, path }: { hasPassword: boolean; path: stri
                     </Button>
                 </FieldAction>
             </form>
+        </Panel>
+    );
+}
+
+function PhotoField({ path }: { path: string }) {
+    const user = useShared().auth.user;
+    const picker = useRef<HTMLInputElement>(null);
+    const upload = useForm<{ photo: File | null }>({ photo: null });
+
+    if (!user) return null;
+
+    return (
+        <div className="mb-5 flex items-center gap-4 border-b pb-5">
+            <Avatar user={user} size="xl" />
+            <div className="min-w-0 flex-1 space-y-2">
+                <p className="text-sm text-muted-foreground">
+                    A photo helps your team spot what is yours on the board and in lists. JPG, PNG or WebP, up to 4 MB.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                    <input
+                        ref={picker}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        aria-label="Choose a photo"
+                        onChange={(event) => {
+                            const photo = event.target.files?.[0];
+                            event.target.value = '';
+                            if (!photo) return;
+                            upload.transform(() => ({ photo }));
+                            upload.post(`${path}/avatar`, { preserveScroll: true, forceFormData: true });
+                        }}
+                    />
+                    <Button
+                        size="sm"
+                        icon={<Camera />}
+                        loading={upload.processing}
+                        onClick={() => picker.current?.click()}
+                    >
+                        {user.avatar ? 'Change photo' : 'Upload photo'}
+                    </Button>
+                    {user.avatar && (
+                        <ConfirmButton
+                            size="sm"
+                            icon={<Trash2 />}
+                            confirmLabel="Remove"
+                            onConfirm={() => router.delete(`${path}/avatar`, { preserveScroll: true })}
+                        >
+                            Remove
+                        </ConfirmButton>
+                    )}
+                </div>
+                {upload.errors.photo && <p className="text-xs text-destructive">{upload.errors.photo}</p>}
+            </div>
+        </div>
+    );
+}
+
+function AssistantChats({ assistant }: { assistant: Props['assistant'] }) {
+    const [link, setLink] = useState<{ channel: string; code: string; url: string; number?: string } | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    if (!assistant.telegram_available && !assistant.whatsapp_available) return null;
+
+    const start = async (channel: 'telegram' | 'whatsapp') => {
+        setError(null);
+        try {
+            const made = await postJSON<{ code: string; url: string; number?: string }>('/account/assistant-links', {
+                channel,
+            });
+            setLink({ channel, ...made });
+            window.open(made.url, '_blank', 'noopener');
+        } catch (failure) {
+            setError(failure instanceof RequestError ? failure.message : 'The link could not be made.');
+        }
+    };
+    const rows = [
+        {
+            channel: 'whatsapp' as const,
+            label: 'WhatsApp',
+            available: assistant.whatsapp_available,
+            linked: assistant.whatsapp_linked,
+        },
+        {
+            channel: 'telegram' as const,
+            label: 'Telegram',
+            available: assistant.telegram_available,
+            linked: assistant.telegram_linked,
+        },
+    ].filter((row) => row.available);
+
+    return (
+        <Panel title="Talk to the assistant" note="From your phone, in your current workspace">
+            <div className="space-y-3 text-sm">
+                <p className="text-muted-foreground">
+                    Send a text or a question and it answers as in Ask: look things up, or tell it what changed and
+                    confirm with YES. Turn on morning briefs and alerts for these apps under Notifications below.
+                </p>
+                <ul className="divide-y rounded-md border">
+                    {rows.map((row) => (
+                        <li key={row.channel} className="flex items-center gap-2 px-3 py-2">
+                            <span className="flex-1">{row.label}</span>
+                            {row.linked ? (
+                                <>
+                                    <Badge tone="success">Linked</Badge>
+                                    <Button
+                                        size="sm"
+                                        tone="ghost"
+                                        icon={<Unlink />}
+                                        onClick={() =>
+                                            router.delete(`/account/assistant-links/${row.channel}`, {
+                                                preserveScroll: true,
+                                            })
+                                        }
+                                    >
+                                        Unlink
+                                    </Button>
+                                </>
+                            ) : (
+                                <Button size="sm" icon={<Link2 />} onClick={() => void start(row.channel)}>
+                                    Link
+                                </Button>
+                            )}
+                        </li>
+                    ))}
+                </ul>
+                {link && (
+                    <p className="text-xs text-muted-foreground">
+                        {link.channel === 'whatsapp'
+                            ? `Send "LINK ${link.code}" to ${link.number} from your phone. `
+                            : `Press Start in the Telegram chat that opened, or send "/start LINK-${link.code}". `}
+                        The code works for 30 minutes.{' '}
+                        <a href={link.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                            Open again
+                        </a>
+                    </p>
+                )}
+                {error && <p className="text-xs text-destructive">{error}</p>}
+            </div>
         </Panel>
     );
 }

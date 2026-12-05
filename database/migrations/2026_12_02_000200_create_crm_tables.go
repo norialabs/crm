@@ -35,6 +35,8 @@ func createCRMTables(ctx context.Context) error {
         country varchar(2),
         owner_id uuid,
         notes text,
+        score smallint,
+        score_reasons varchar(256),
         import_id uuid,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
@@ -91,6 +93,8 @@ func createCRMTables(ctx context.Context) error {
         phone varchar(16),
         owner_id uuid,
         notes text,
+        score smallint,
+        score_reasons varchar(256),
         import_id uuid,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
@@ -164,6 +168,29 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX pipeline_stages_workspace_id_pipeline_id_index ON pipeline_stages (workspace_id, pipeline_id)`,
 		`CREATE INDEX pipeline_stages_workspace_id_pipeline_id_position_index
         ON pipeline_stages (workspace_id, pipeline_id, position)`,
+		`CREATE TABLE exchange_rates (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        currency varchar(3) NOT NULL,
+        minor_rate numeric(24, 12) NOT NULL CHECK (minor_rate > 0),
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT exchange_rates_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT exchange_rates_workspace_id_currency_unique UNIQUE (workspace_id, currency)
+    )`,
+		`CREATE FUNCTION deal_base_value(workspace uuid, currency varchar, minor bigint) RETURNS bigint LANGUAGE sql STABLE AS $$
+        SELECT coalesce((SELECT round(minor * r.minor_rate)::bigint FROM exchange_rates r
+            WHERE r.workspace_id = workspace AND r.currency = deal_base_value.currency), minor)
+    $$`,
+		`CREATE FUNCTION set_deal_base_value() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF TG_OP = 'INSERT' OR NEW.status = 'open' OR NEW.status IS DISTINCT FROM OLD.status
+                OR NEW.value_minor IS DISTINCT FROM OLD.value_minor OR NEW.currency IS DISTINCT FROM OLD.currency THEN
+                NEW.base_value_minor := deal_base_value(NEW.workspace_id, NEW.currency, NEW.value_minor);
+            END IF;
+            RETURN NEW;
+        END
+    $$`,
 		`CREATE TABLE deals (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -176,12 +203,14 @@ func createCRMTables(ctx context.Context) error {
         owner_id uuid NOT NULL,
         value_minor bigint NOT NULL DEFAULT 0,
         currency varchar(3) NOT NULL,
+        base_value_minor bigint NOT NULL DEFAULT 0,
         expected_close_on date,
         status varchar(8) NOT NULL DEFAULT 'open',
         forecast_category varchar(16),
         stage_entered_at timestamptz NOT NULL,
         closed_at timestamptz,
         lost_reason varchar(256),
+        won_reason varchar(256),
         description text,
         rot_alerted_at timestamptz,
         health_score smallint,
@@ -208,6 +237,7 @@ func createCRMTables(ctx context.Context) error {
         CONSTRAINT deals_import_id_foreign FOREIGN KEY (workspace_id, import_id)
             REFERENCES imports (workspace_id, id) ON DELETE SET NULL (import_id)
     )`,
+		`CREATE TRIGGER deals_base_value BEFORE INSERT OR UPDATE ON deals FOR EACH ROW EXECUTE FUNCTION set_deal_base_value()`,
 		`CREATE INDEX deals_workspace_id_import_id_index ON deals (workspace_id, import_id)`,
 		`CREATE INDEX deals_workspace_id_status_closed_at_index ON deals (workspace_id, status, closed_at)`,
 		`CREATE INDEX deals_workspace_id_expected_close_on_index ON deals (workspace_id, expected_close_on)`,
@@ -298,6 +328,9 @@ func createCRMTables(ctx context.Context) error {
         due_at timestamptz,
         ends_at timestamptz,
         invite_contact boolean NOT NULL DEFAULT false,
+        call_direction varchar(8),
+        call_outcome varchar(16),
+        duration_seconds integer,
         completed_at timestamptz,
         overdue_alerted_at timestamptz,
         assignee_id uuid,
@@ -365,6 +398,11 @@ func createCRMTables(ctx context.Context) error {
         accepted_ip varchar(64),
         declined_at timestamptz,
         declined_reason varchar(256),
+        approval_requested_at timestamptz,
+        approval_requester_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        approved_at timestamptz,
+        approver_id uuid REFERENCES users (id) ON DELETE RESTRICT,
+        approved_discount_bps integer,
         deleted_at timestamptz,
         created_at timestamptz NOT NULL,
         updated_at timestamptz NOT NULL,
@@ -379,6 +417,8 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX quotes_workspace_id_deal_id_index ON quotes (workspace_id, deal_id)`,
 		`CREATE INDEX quotes_workspace_id_creator_id_index ON quotes (workspace_id, creator_id)`,
 		`CREATE POLICY quotes_by_token ON quotes FOR SELECT USING (token_hash = app_token_hash())`,
+		`CREATE POLICY quotes_visible ON quotes AS RESTRICTIVE FOR SELECT USING (app_viewer_scope() = 'everyone'
+        OR EXISTS (SELECT 1 FROM deals d WHERE d.workspace_id = quotes.workspace_id AND d.id = quotes.deal_id))`,
 		`CREATE TABLE quote_lines (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -403,6 +443,8 @@ func createCRMTables(ctx context.Context) error {
     )`,
 		`CREATE INDEX quote_lines_workspace_id_quote_id_index ON quote_lines (workspace_id, quote_id, position)`,
 		`CREATE INDEX quote_lines_workspace_id_product_id_index ON quote_lines (workspace_id, product_id)`,
+		`CREATE POLICY quote_lines_visible ON quote_lines AS RESTRICTIVE FOR SELECT USING (app_viewer_scope() = 'everyone'
+        OR EXISTS (SELECT 1 FROM quotes q WHERE q.workspace_id = quote_lines.workspace_id AND q.id = quote_lines.quote_id))`,
 		`CREATE TABLE quotas (
         id uuid PRIMARY KEY DEFAULT uuidv7(),
         workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
@@ -497,9 +539,64 @@ func createCRMTables(ctx context.Context) error {
 		`CREATE INDEX data_requests_workspace_id_completed_at_index ON data_requests (workspace_id, completed_at)`,
 		`CREATE INDEX data_requests_workspace_id_contact_id_index ON data_requests (workspace_id, contact_id)`,
 		`CREATE INDEX data_requests_workspace_id_handler_id_index ON data_requests (workspace_id, handler_id)`,
+		`CREATE TABLE object_types (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        key varchar(64) NOT NULL,
+        singular varchar(64) NOT NULL,
+        plural varchar(64) NOT NULL,
+        position integer NOT NULL DEFAULT 0,
+        archived_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT object_types_workspace_id_id_unique UNIQUE (workspace_id, id)
+    )`,
+		`CREATE UNIQUE INDEX object_types_workspace_id_key_unique ON object_types (workspace_id, key)`,
+		`CREATE TABLE objects (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        object_type_id uuid NOT NULL,
+        name varchar(256) NOT NULL,
+        owner_id uuid,
+        organization_id uuid,
+        contact_id uuid,
+        deal_id uuid,
+        notes text,
+        deleted_at timestamptz,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT objects_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT objects_object_type_id_foreign FOREIGN KEY (workspace_id, object_type_id)
+            REFERENCES object_types (workspace_id, id) ON DELETE RESTRICT,
+        CONSTRAINT objects_owner_id_foreign FOREIGN KEY (workspace_id, owner_id)
+            REFERENCES memberships (workspace_id, user_id) ON DELETE SET NULL (owner_id),
+        CONSTRAINT objects_organization_id_foreign FOREIGN KEY (workspace_id, organization_id)
+            REFERENCES organizations (workspace_id, id) ON DELETE SET NULL (organization_id),
+        CONSTRAINT objects_contact_id_foreign FOREIGN KEY (workspace_id, contact_id)
+            REFERENCES contacts (workspace_id, id) ON DELETE SET NULL (contact_id),
+        CONSTRAINT objects_deal_id_foreign FOREIGN KEY (workspace_id, deal_id)
+            REFERENCES deals (workspace_id, id) ON DELETE SET NULL (deal_id)
+    )`,
+		`CREATE INDEX objects_workspace_id_object_type_id_index ON objects (workspace_id, object_type_id, created_at)`,
+		`CREATE INDEX objects_workspace_id_owner_id_index ON objects (workspace_id, owner_id)`,
+		`CREATE INDEX objects_workspace_id_organization_id_index ON objects (workspace_id, organization_id)`,
+		`CREATE INDEX objects_workspace_id_contact_id_index ON objects (workspace_id, contact_id)`,
+		`CREATE INDEX objects_workspace_id_deal_id_index ON objects (workspace_id, deal_id)`,
+		`CREATE POLICY objects_visible ON objects AS RESTRICTIVE FOR SELECT USING (app_can_see(owner_id))`,
+		`CREATE TABLE close_reasons (
+        id uuid PRIMARY KEY DEFAULT uuidv7(),
+        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+        outcome varchar(8) NOT NULL,
+        label varchar(128) NOT NULL,
+        position integer NOT NULL DEFAULT 0,
+        created_at timestamptz NOT NULL,
+        updated_at timestamptz NOT NULL,
+        CONSTRAINT close_reasons_workspace_id_id_unique UNIQUE (workspace_id, id),
+        CONSTRAINT close_reasons_workspace_id_outcome_label_unique UNIQUE (workspace_id, outcome, label)
+    )`,
 	},
 		"products", "organizations", "partners", "contacts", "partner_products", "pipelines", "pipeline_stages",
 		"deals", "deal_products", "deal_stage_changes", "commissions", "activities", "quotes", "quote_lines", "quotas",
-		"portal_users", "deal_registrations", "contact_consents", "data_requests",
+		"portal_users", "deal_registrations", "contact_consents", "data_requests", "object_types", "objects", "close_reasons", "exchange_rates",
 	)
 }

@@ -143,9 +143,8 @@ func TestTheInviterHearsWhenSomeoneJoins(t *testing.T) {
 	emails := mailtest.New(client)
 
 	client.Post("/invitations/"+token, url.Values{
-		"name":                  {"Baraka"},
-		"password":              {"a-long-passphrase"},
-		"password_confirmation": {"a-long-passphrase"},
+		"name":     {"Baraka"},
+		"password": {"a-long-passphrase"},
 	}).AssertRedirectContains("/")
 
 	emails.AssertQueued(func(m mails.MemberJoinedEmail, email mail.QueuedEmail) bool {
@@ -175,10 +174,9 @@ func TestAForgottenPasswordCanBeResetFromTheEmail(t *testing.T) {
 		AssertProp("expired", false)
 
 	client.Post("/reset-password", url.Values{
-		"token":                 {token},
-		"email":                 {user.Email},
-		"password":              {"a-brand-new-passphrase"},
-		"password_confirmation": {"a-brand-new-passphrase"},
+		"token":    {token},
+		"email":    {user.Email},
+		"password": {"a-brand-new-passphrase"},
 	}).
 		AssertRedirectContains("/").
 		AssertAuthenticatedAs(&user)
@@ -670,6 +668,12 @@ func TestAHandedOverDealArrivesInTheAppAndOpensWhereItPoints(t *testing.T) {
 	client.WithoutRedirects().ActingAs(&member).Post("/notifications/"+notices[0].ID.String()+"/reading", nil).
 		AssertRedirectContains("/workspaces/" + workspace.ID.String() + "/open?to=%2Fdeals%2F")
 	client.ActingAs(&member).Get("/activities").AssertProp("unread", float64(0))
+	client.ActingAs(&member).GetJSON("/notifications/latest").AssertOK().AssertJSONCount("notifications", 1)
+	client.ActingAs(&owner).GetJSON("/notifications/latest").AssertOK().AssertJSONCount("notifications", 0)
+
+	client.ActingAs(&owner).From("/notifications").Delete("/notifications/" + notices[0].ID.String() + "/reading").AssertNotFound()
+	client.ActingAs(&member).From("/notifications").Delete("/notifications/" + notices[0].ID.String() + "/reading").AssertRedirectBack()
+	client.ActingAs(&member).Get("/activities").AssertProp("unread", float64(1))
 }
 
 func TestEachPersonChoosesHowTheyHearAboutEachKind(t *testing.T) {
@@ -956,6 +960,15 @@ func TestTopicsAreSavedFromALinkOrANumberAndKeptByOtherForms(t *testing.T) {
 	save(url.Values{"telegram_chat": {"-1009876543210"}, "telegram_deals_topic": {"https://t.me/c/9876543210/12/1"}}).AssertValid()
 	if got := strings.Join(topics(), ","); got != "12,5,0,0,8" {
 		t.Fatalf("topics after moving to another group %s", got)
+	}
+
+	save(url.Values{"telegram_chat": {"412345678"}, "telegram_deals_topic": {"7"}}).AssertValid()
+	if got := strings.Join(topics(), ","); got != "0,0,0,0,0" {
+		t.Fatalf("a personal chat kept group topics: %s", got)
+	}
+	saved, err := model.Find[models.Workspace](client.Context(), workspace.ID)
+	if err != nil || saved.TelegramChat == nil || *saved.TelegramChat != "412345678" {
+		t.Fatalf("personal chat = %v, %v", saved.TelegramChat, err)
 	}
 }
 

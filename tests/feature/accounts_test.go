@@ -28,6 +28,58 @@ func TestOrganizationsAreListedAndSearched(t *testing.T) {
 		})
 }
 
+func TestListsSortPageAndRememberTheirSizeInTheirLinks(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	for _, name := range []string{"Bahari Logistics", "Kilimo Traders", "Amani Foods", "Zuri Hotels", "Mwanga Solar"} {
+		tests.Organization(t, client, workspace, name)
+	}
+
+	client.ActingAs(&owner).
+		Get(tests.Path(workspace, "/organizations?sort=name&dir=desc&per_page=10")).
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("organizations.data", 5).
+				Equals("organizations.data.0.name", "Zuri Hotels").
+				Equals("organizations.data.4.name", "Amani Foods").
+				Equals("filters.sort", "name").
+				Equals("filters.per_page", float64(10))
+		})
+
+	client.ActingAs(&owner).
+		Get(tests.Path(workspace, "/organizations?sort=name&per_page=10&page=1")).
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Equals("organizations.data.0.name", "Amani Foods")
+		})
+
+	client.ActingAs(&owner).
+		Get(tests.Path(workspace, "/organizations?sort=dropped_table&per_page=7")).
+		AssertOK().
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("organizations.data", 5).Equals("organizations.data.0.name", "Amani Foods")
+		})
+}
+
+func TestSearchMatchesEveryWordAcrossColumns(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	kilimo := tests.Organization(t, client, workspace, "Kilimo Traders")
+	email := "grace@kilimo.co.ke"
+	grace := tests.Contact(t, client, workspace, "Grace", &email)
+	tests.Contact(t, client, workspace, "Grace", nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (int64, error) {
+		return model.Query[models.Contact]().
+			WhereEq("workspace_id", workspace.ID).
+			WhereEq("id", grace.ID).
+			Update(ctx, map[string]any{"organization_id": kilimo.ID})
+	})
+
+	client.ActingAs(&owner).
+		Get(tests.Path(workspace, "/contacts?q=grace+kilimo")).
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("contacts.data", 1).Equals("contacts.data.0.id", grace.ID.String())
+		})
+}
+
 func TestAnOrganizationPageShowsItsPeopleAndDeals(t *testing.T) {
 	client := tests.New(t)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")

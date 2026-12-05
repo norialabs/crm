@@ -16,6 +16,7 @@ export interface User {
     name: string;
     email: string;
     phone: string | null;
+    avatar?: string | null;
     platform_role: PlatformRole | null;
 }
 
@@ -49,6 +50,8 @@ export interface SharedProps {
     currencies: Record<string, Currency>;
     seats: Seat[];
     unread?: number;
+    suggestions?: number;
+    object_types?: ObjectType[];
     errors: Record<string, string>;
     [key: string]: unknown;
 }
@@ -67,6 +70,7 @@ export interface Workspace {
     telegram_automations_topic?: number | null;
     tax_bps?: number;
     quote_terms?: string | null;
+    quote_approval_bps: number | null;
     sms_alerts?: boolean;
     whatsapp_alerts?: boolean;
 }
@@ -83,6 +87,8 @@ export interface PipelineStage {
 export interface Organization {
     id: Uuid;
     name: string;
+    score?: number | null;
+    score_reasons?: string | null;
     website: string | null;
     email: string | null;
     phone: string | null;
@@ -114,6 +120,8 @@ export interface Partner {
 
 export interface Contact {
     id: Uuid;
+    score?: number | null;
+    score_reasons?: string | null;
     organization_id: Uuid | null;
     partner_id: Uuid | null;
     first_name: string;
@@ -151,11 +159,13 @@ export interface Deal {
     owner_id: Uuid;
     value_minor: number;
     currency: string;
+    base_value_minor: number;
     expected_close_on: CalendarDate | null;
     status: DealStatus;
     stage_entered_at: Instant;
     closed_at: Instant | null;
     lost_reason: string | null;
+    won_reason: string | null;
     description: string | null;
     forecast_category?: ForecastCategory | null;
     health_score?: number | null;
@@ -191,6 +201,10 @@ export interface StageChange {
     changer: User;
 }
 
+export type CallDirection = 'outbound' | 'inbound';
+
+export type CallOutcome = 'connected' | 'no_answer' | 'left_voicemail' | 'busy' | 'wrong_number';
+
 export interface Activity {
     id: Uuid;
     kind: ActivityKind;
@@ -199,6 +213,9 @@ export interface Activity {
     due_at: Instant | null;
     ends_at?: Instant | null;
     invite_contact?: boolean;
+    call_direction?: CallDirection | null;
+    call_outcome?: CallOutcome | null;
+    duration_seconds?: number | null;
     completed_at: Instant | null;
     assignee_id: Uuid | null;
     creator_id: Uuid;
@@ -261,6 +278,15 @@ export interface Lookups {
     partners: Choice[];
     products: ProductChoice[];
     pipelines: PipelineChoice[];
+    close_reasons: CloseReason[];
+    currencies: string[];
+}
+
+export interface CloseReason {
+    id: Uuid;
+    outcome: 'won' | 'lost';
+    label: string;
+    position: number;
 }
 
 export interface Paginated<T> {
@@ -283,7 +309,7 @@ export interface PartnerFigures {
     paid_commission_minor: number;
 }
 
-export type Entity = 'deal' | 'organization' | 'contact' | 'partner';
+export type Entity = 'deal' | 'organization' | 'contact' | 'partner' | 'object';
 export type FieldKind =
     | 'text'
     | 'long_text'
@@ -370,12 +396,38 @@ export interface Extras {
     messages: Message[];
     summary: Insight | null;
     health: Insight | null;
+    suggestions: AgentAction[];
+    links: RecordLink[];
+    score: { score: number; reasons: string } | null;
+    fit: Insight | null;
+    retro: Insight | null;
+}
+
+export interface RecordLink {
+    user_id: Uuid;
+    name: string;
+    touches: number;
+    last_at: Instant;
+    strength: 'strong' | 'steady' | 'faint';
 }
 
 export interface Insight {
     id: Uuid;
     kind: string;
     content: string;
+    created_at: Instant;
+}
+
+export type AgentActionStatus = 'proposed' | 'applying' | 'applied' | 'dismissed' | 'failed' | 'undoing' | 'undone';
+
+export interface AgentAction {
+    id: Uuid;
+    tool: string;
+    summary: string;
+    status: AgentActionStatus;
+    path: string | null;
+    undoable: boolean;
+    error: string | null;
     created_at: Instant;
 }
 
@@ -439,6 +491,11 @@ export interface Quote {
     accepted_email: string | null;
     declined_at: Instant | null;
     declined_reason: string | null;
+    approval_requested_at: string | null;
+    approval_requester_id: Uuid | null;
+    approved_at: string | null;
+    approver_id: Uuid | null;
+    approved_discount_bps: number | null;
     created_at: Instant;
     deal?: Deal;
     creator?: User;
@@ -459,6 +516,8 @@ export interface Message {
     body_text: string | null;
     snippet: string | null;
     status: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'received';
+    opens?: number;
+    clicks?: number;
     error: string | null;
     sent_at: Instant;
     contact_id: Uuid | null;
@@ -476,4 +535,53 @@ export interface MailboxConnection {
     last_error: string | null;
     mail_synced_until: Instant | null;
     calendar_synced_at: Instant | null;
+}
+
+export interface ObjectType {
+    id: Uuid;
+    key: string;
+    singular: string;
+    plural: string;
+}
+
+export interface ObjectRecord {
+    id: Uuid;
+    object_type_id: Uuid;
+    name: string;
+    owner_id: Uuid | null;
+    organization_id: Uuid | null;
+    contact_id: Uuid | null;
+    deal_id: Uuid | null;
+    notes: string | null;
+    created_at: Instant;
+    updated_at: Instant;
+    type?: ObjectType;
+    owner?: User;
+    organization?: { id: Uuid; name: string };
+    contact?: { id: Uuid; first_name: string; last_name: string | null };
+    deal?: { id: Uuid; title: string };
+}
+
+export interface MessageTemplate {
+    id: Uuid;
+    name: string;
+    channel: Channel;
+    subject: string | null;
+    body: string;
+    shared: boolean;
+    creator_id: Uuid;
+    creator?: { name: string };
+}
+
+export interface KnowledgeSource {
+    id: Uuid;
+    title: string;
+    kind: 'text' | 'url' | 'file';
+    url: string | null;
+    status: 'pending' | 'ready' | 'failed';
+    error: string | null;
+    chunks: number;
+    creator_id: Uuid;
+    created_at: string;
+    creator?: { name: string };
 }

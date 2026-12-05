@@ -1,9 +1,11 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Globe, Mail, Pencil, Phone, Plus, Trash2, X } from 'lucide-react';
+import { ExternalLink, Globe, Mail, Pencil, Phone, Plus, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { CommissionLedger } from '@/components/commissions';
 import { ContactForm, DealForm, PartnerForm, partnerTone } from '@/components/forms';
 import {
+    ActionsTd,
+    ActionsTh,
     Badge,
     Button,
     ConfirmButton,
@@ -16,6 +18,7 @@ import {
     Panel,
     Readout,
     ReadoutGrid,
+    RowActions,
     Select,
     StatusBadge,
     Table,
@@ -27,7 +30,7 @@ import { useTenant } from '@/layouts';
 import { RecordPage } from '@/components/records';
 import type { Extras, Activity, Commission, Contact, Deal, Lookups, Partner, PartnerFigures, Product } from '@/types';
 
-interface Authorisation {
+interface Authorization {
     id: string;
     product_id: string;
     commission_bps: number | null;
@@ -38,7 +41,7 @@ interface Props {
     extras: Extras;
     partner: Partner;
     figures: PartnerFigures;
-    authorised: Authorisation[];
+    authorized: Authorization[];
     deals: Deal[];
     commissions: Commission[];
     contacts: Contact[];
@@ -82,9 +85,23 @@ export default function PartnerShow(props: Props) {
                         <Button tone="primary" icon={<Plus />} onClick={() => setSheet('deal')}>
                             New deal
                         </Button>
-                        <Button tone="ghost" icon={<Pencil />} onClick={() => setSheet('edit')}>
-                            Edit
-                        </Button>
+                        <RowActions
+                            variant="page"
+                            actions={[
+                                { label: 'Edit', icon: Pencil, onSelect: () => setSheet('edit') },
+                                {
+                                    label: 'Delete',
+                                    icon: Trash2,
+                                    destructive: true,
+                                    onSelect: () => router.delete(`/partners/${partner.id}`),
+                                    confirm: {
+                                        title: `Delete ${partner.name}?`,
+                                        description: 'It moves to Settings, Deleted, where you can restore it.',
+                                        confirmLabel: 'Delete',
+                                    },
+                                },
+                            ]}
+                        />
                     </>
                 }
             >
@@ -122,12 +139,12 @@ export default function PartnerShow(props: Props) {
 
             <RecordPage
                 entity="partner"
+                phone={partner.phone}
                 id={partner.id}
                 extras={extras}
                 lookups={lookups}
                 activities={activities}
                 links={{ partner_id: partner.id }}
-                onDelete={() => router.delete(`/partners/${partner.id}`)}
                 side={
                     <>
                         <PortalPanel
@@ -135,7 +152,7 @@ export default function PartnerShow(props: Props) {
                             users={props.portal_users}
                             registrations={props.registrations}
                         />
-                        <Authorised partner={partner} authorised={props.authorised} lookups={lookups} />
+                        <Authorized partner={partner} authorized={props.authorized} lookups={lookups} />
                         <Panel
                             title="People"
                             flush
@@ -197,7 +214,7 @@ export default function PartnerShow(props: Props) {
                                 label="Commission paid"
                                 value={money(figures.paid_commission_minor, tenant.currency)}
                             />
-                            <Readout label="Products" value={props.authorised.length} detail="Authorised to resell" />
+                            <Readout label="Products" value={props.authorized.length} detail="Authorized to resell" />
                         </ReadoutGrid>
                         <Panel title="Deals they brought in" flush>
                             {deals.length === 0 ? (
@@ -210,6 +227,7 @@ export default function PartnerShow(props: Props) {
                                             <Th>Stage</Th>
                                             <Th>Status</Th>
                                             <Th align="right">Value</Th>
+                                            <ActionsTh />
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -233,6 +251,18 @@ export default function PartnerShow(props: Props) {
                                                 <Td align="right" className="figure">
                                                     {money(deal.value_minor, deal.currency)}
                                                 </Td>
+                                                <ActionsTd>
+                                                    <RowActions
+                                                        label={`Actions for ${deal.title}`}
+                                                        actions={[
+                                                            {
+                                                                label: 'Open deal',
+                                                                icon: ExternalLink,
+                                                                href: `/deals/${deal.id}`,
+                                                            },
+                                                        ]}
+                                                    />
+                                                </ActionsTd>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -263,27 +293,27 @@ export default function PartnerShow(props: Props) {
     );
 }
 
-function Authorised({
+function Authorized({
     partner,
-    authorised,
+    authorized,
     lookups,
 }: {
     partner: Partner;
-    authorised: Authorisation[];
+    authorized: Authorization[];
     lookups: Lookups;
 }) {
     const form = useForm({ product_id: '', commission_percent: '' });
     const available = lookups.products.filter(
-        (product) => !authorised.some((entry) => entry.product_id === product.id),
+        (product) => !authorized.some((entry) => entry.product_id === product.id),
     );
 
     return (
         <Panel title="Products they resell" flush>
-            {authorised.length === 0 ? (
-                <Empty title="None yet">Authorise the products this partner may sell.</Empty>
+            {authorized.length === 0 ? (
+                <Empty title="None yet">Authorize the products this partner may sell.</Empty>
             ) : (
                 <ul>
-                    {authorised.map((entry) => (
+                    {authorized.map((entry) => (
                         <li
                             key={entry.id}
                             className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"

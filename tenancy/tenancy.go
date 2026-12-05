@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"uuid"
 
+	"go.laravel.com/auth"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -70,7 +71,7 @@ func Current(ctx context.Context) (Tenant, error) {
 }
 
 func (t Tenant) Scope(ctx context.Context, work func(ctx context.Context) error) error {
-	return Run(ctx, t.WorkspaceID, work)
+	return Run(With(ctx, t), t.WorkspaceID, work)
 }
 
 func (t Tenant) RequireManager() error {
@@ -131,6 +132,18 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 	inertia.Share(r, "tenant", tenant)
 	inertia.Share(r, "unread", inertia.Lazy(func(ctx context.Context) (int, error) {
 		return Unread(ctx, user.ID)
+	}))
+	inertia.Share(r, "object_types", inertia.Lazy(func(ctx context.Context) ([]models.ObjectType, error) {
+		return RunValue(Without(ctx), workspace.ID, func(ctx context.Context) ([]models.ObjectType, error) {
+			return model.Query[models.ObjectType]().WhereEq("workspace_id", workspace.ID).Scope(models.ActiveObjectTypes).
+				OrderBy("position").OrderBy("id").Get(ctx)
+		})
+	}))
+	inertia.Share(r, "suggestions", inertia.Lazy(func(ctx context.Context) (int, error) {
+		return RunValue(Without(ctx), workspace.ID, func(ctx context.Context) (int, error) {
+			return model.Query[models.AgentAction]().
+				WhereEq("workspace_id", workspace.ID).WhereEq("requester_id", user.ID).WhereEq("status", models.ActionProposed).Count(ctx)
+		})
 	}))
 
 	scoped := events.As(With(r.Context(), tenant), &user.ID, events.SourceWeb)
@@ -294,21 +307,39 @@ func ByTokenHash[T any](ctx context.Context, tokenHash string, work func(ctx con
 }
 
 func System(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, error) {
+	tenant, _, err := Member(ctx, workspaceID, userID)
+
+	return tenant, err
+}
+
+func LockMember(ctx context.Context, workspaceID, userID uuid.UUID) error {
+	_, err := model.Query[models.Membership]().WhereEq("workspace_id", workspaceID).
+		WhereEq("user_id", userID).Scope(models.LiveMemberships).LockForUpdate().First(ctx)
+	return err
+}
+
+func Member(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, models.User, error) {
 	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
 	if err != nil {
-		return Tenant{}, err
+		return Tenant{}, models.User{}, err
+	}
+	if workspace.Closing() {
+		return Tenant{}, models.User{}, ErrClosing
+	}
+	if workspace.Suspended() {
+		return Tenant{}, models.User{}, ErrSuspended
 	}
 
-	role, err := RunValue(Without(ctx), workspaceID, func(ctx context.Context) (models.Role, error) {
-		membership, err := model.Query[models.Membership]().
+	membership, err := RunValue(Without(ctx), workspaceID, func(ctx context.Context) (models.Membership, error) {
+		return model.Query[models.Membership]().
+			With("user").
 			WhereEq("workspace_id", workspaceID).
 			WhereEq("user_id", userID).
+			Scope(models.LiveMemberships).
 			First(ctx)
-
-		return membership.Role, err
 	})
 	if err != nil {
-		return Tenant{}, err
+		return Tenant{}, models.User{}, err
 	}
 
 	return Tenant{
@@ -317,9 +348,16 @@ func System(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, error) 
 		Name:        workspace.Name,
 		Currency:    workspace.Currency,
 		Timezone:    workspace.Timezone,
-		UserID:      userID,
-		Role:        role,
-		Visibility:  models.VisibleToEveryone,
+		UserID:      membership.UserID,
+		Role:        membership.Role,
+		Visibility:  workspace.Visibility,
 		Partners:    workspace.PartnersEnabled,
-	}, nil
+	}, *membership.User, nil
+}
+
+func ActAs(ctx context.Context, tenant Tenant, user *models.User, source events.Source) context.Context {
+	ctx = With(ctx, tenant)
+	ctx = events.As(ctx, &user.ID, source)
+
+	return auth.WithUser(ctx, user)
 }

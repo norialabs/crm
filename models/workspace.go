@@ -1,6 +1,7 @@
 package models
 
 import (
+	"path"
 	"strings"
 	"time"
 	"uuid"
@@ -27,6 +28,15 @@ type Workspace struct {
 	ReachSigningSecret   *crypt.Encrypted[string] `json:"-"`
 	AIEnabled            bool                     `json:"ai_enabled" db:"ai_enabled,default"`
 	AIModel              *string                  `json:"ai_model" db:"ai_model"`
+	AIQuickModel         *string                  `json:"ai_quick_model" db:"ai_quick_model"`
+	AIAppliesChanges     bool                     `json:"ai_applies_changes" db:"ai_applies_changes,default"`
+	AISendsMessages      bool                     `json:"ai_sends_messages" db:"ai_sends_messages,default"`
+	AIBudgetMinor        *int64                   `json:"ai_budget_minor" db:"ai_budget_minor"`
+	AIBudgetCurrency     string                   `json:"ai_budget_currency" db:"ai_budget_currency,default"`
+	IdealCustomer        *string                  `json:"ideal_customer"`
+	QuoteApprovalBps     *int32                   `json:"quote_approval_bps"`
+	BrandColor           *string                  `json:"brand_color"`
+	LogoPath             *string                  `json:"-"`
 	MessageRetentionDays *int32                   `json:"message_retention_days"`
 	OutreachNeedsConsent bool                     `json:"outreach_needs_consent" db:",default"`
 	PartnersEnabled      bool                     `json:"partners_enabled" db:"partners_enabled,default"`
@@ -145,20 +155,56 @@ const (
 )
 
 type APIToken struct {
-	ID          uuid.UUID    `json:"id"`
-	WorkspaceID uuid.UUID    `json:"workspace_id"`
-	UserID      uuid.UUID    `json:"user_id"`
-	Name        string       `json:"name"`
-	Prefix      string       `json:"prefix"`
-	TokenHash   string       `json:"-"`
-	Ability     TokenAbility `json:"ability"`
-	LastUsedAt  *time.Time   `json:"last_used_at"`
-	ExpiresAt   *time.Time   `json:"expires_at"`
-	RevokedAt   *time.Time   `json:"revoked_at"`
-	CreatedAt   time.Time    `json:"created_at"`
-	UpdatedAt   time.Time    `json:"updated_at"`
+	ID               uuid.UUID    `json:"id"`
+	WorkspaceID      uuid.UUID    `json:"workspace_id"`
+	UserID           uuid.UUID    `json:"user_id"`
+	Name             string       `json:"name"`
+	Prefix           string       `json:"prefix"`
+	TokenHash        string       `json:"-"`
+	Ability          TokenAbility `json:"ability"`
+	LastUsedAt       *time.Time   `json:"last_used_at"`
+	ExpiresAt        *time.Time   `json:"expires_at"`
+	RevokedAt        *time.Time   `json:"revoked_at"`
+	OAuthClientID    *uuid.UUID   `json:"oauth_client_id" db:"oauth_client_id"`
+	OAuthResource    *string      `json:"-" db:"oauth_resource"`
+	RefreshHash      *string      `json:"-"`
+	RefreshExpiresAt *time.Time   `json:"-"`
+	CreatedAt        time.Time    `json:"created_at"`
+	UpdatedAt        time.Time    `json:"updated_at"`
 
 	User *User `json:"user,omitzero" model:"belongs_to"`
+}
+
+type OAuthClient struct {
+	ID           uuid.UUID `json:"id"`
+	ClientID     string    `json:"client_id"`
+	Name         string    `json:"name"`
+	RedirectURIs string    `json:"-" db:"redirect_uris"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (OAuthClient) TableName() string {
+	return "oauth_clients"
+}
+
+type OAuthCode struct {
+	ID            uuid.UUID    `json:"id"`
+	WorkspaceID   uuid.UUID    `json:"workspace_id"`
+	UserID        uuid.UUID    `json:"user_id"`
+	OAuthClientID uuid.UUID    `json:"oauth_client_id" db:"oauth_client_id"`
+	CodeHash      string       `json:"-"`
+	RedirectURI   string       `json:"redirect_uri" db:"redirect_uri"`
+	CodeChallenge string       `json:"-"`
+	Ability       TokenAbility `json:"ability"`
+	Resource      *string      `json:"resource"`
+	ExpiresAt     time.Time    `json:"expires_at"`
+	UsedAt        *time.Time   `json:"used_at"`
+	CreatedAt     time.Time    `json:"created_at"`
+}
+
+func (OAuthCode) TableName() string {
+	return "oauth_codes"
 }
 
 func (APIToken) TableName() string {
@@ -291,4 +337,20 @@ type Invitation struct {
 
 func PendingInvitations(q *model.Builder[Invitation]) *model.Builder[Invitation] {
 	return q.WhereNull("deleted_at").WhereNull("accepted_at").WhereFuture("expires_at")
+}
+
+type Brand struct {
+	Name  string  `json:"name"`
+	Color *string `json:"color"`
+	Logo  *string `json:"logo"`
+}
+
+func (w Workspace) Brand() Brand {
+	brand := Brand{Name: w.Name, Color: w.BrandColor}
+	if w.LogoPath != nil {
+		logo := "/logos/" + w.ID.String() + "?v=" + strings.TrimSuffix(path.Base(*w.LogoPath), path.Ext(*w.LogoPath))
+		brand.Logo = &logo
+	}
+
+	return brand
 }

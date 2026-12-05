@@ -2,12 +2,16 @@ package feature_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"go.laravel.com/db"
+	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/mail"
 	"go.laravel.com/mailtest"
@@ -157,7 +161,7 @@ func TestASequenceSendsItsStepsAndStopsWhenTheyReply(t *testing.T) {
 	if err := automations.AdvanceSequences(client.Context()); err != nil {
 		t.Fatal(err)
 	}
-	emails.AssertQueued(func(m mails.MessageEmail, email mail.QueuedEmail) bool {
+	emails.AssertSent(func(m mails.MessageEmail, email *mail.Email) bool {
 		return m.Subject == "Welcome Amani" && email.HasTo("amani@client.co.ke")
 	})
 
@@ -180,5 +184,118 @@ func TestASequenceSendsItsStepsAndStopsWhenTheyReply(t *testing.T) {
 	if err := automations.AdvanceSequences(client.Context()); err != nil {
 		t.Fatal(err)
 	}
-	emails.AssertQueuedTimes[mails.MessageEmail](1)
+	emails.AssertSentTimes[mails.MessageEmail](1)
+}
+
+func TestARemovedMemberNoLongerSendsOrActsThroughSequencesAndAutomations(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	leaver := tests.MemberOf(t, client, workspace, models.RoleMember)
+	lapsed := tests.MemberOf(t, client, workspace, models.RoleAdmin)
+	stages := tests.Stages(t, client, workspace)
+	tag := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Tag, error) {
+		tag := models.Tag{WorkspaceID: workspace.ID, Name: "Hot"}
+		return tag, model.Create(ctx, &tag)
+	})
+	createAutomation(t, client, lapsed, workspace, map[string]any{
+		"name": "Tag movers", "trigger": "deal.stage_changed", "active": true,
+		"actions": []map[string]any{{"kind": "add_tag", "tag_id": tag.ID.String()}},
+	})
+
+	client.ActingAs(&owner).From(tests.Path(workspace, "/automations")).PostJSON(tests.Path(workspace, "/sequences"), map[string]any{
+		"name": "Onboarding", "active": true,
+		"steps": []map[string]any{{"wait_days": 0, "channel": "email", "subject": "Welcome", "body": "Glad to have you."}},
+	}).AssertRedirectBack()
+	sequence := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Sequence, error) {
+		return model.Query[models.Sequence]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+	enroll := func(by models.User, name string) uuid.UUID {
+		contact := tests.Contact(t, client, workspace, name, new(strings.ToLower(name)+"@client.co.ke"))
+		client.ActingAs(&by).From(tests.Path(workspace, "/contacts")).Post(tests.Path(workspace, "/sequences/"+sequence.ID.String()+"/enrollments"),
+			map[string][]string{"contact_id": {contact.ID.String()}}).AssertRedirectBack()
+		return contact.ID
+	}
+	enrollment := func(contactID uuid.UUID) models.SequenceEnrollment {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (models.SequenceEnrollment, error) {
+			return model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", workspace.ID).WhereEq("contact_id", contactID).First(ctx)
+		})
+	}
+	leaverContact, lapsedContact := enroll(leaver, "Amani"), enroll(lapsed, "Baraka")
+
+	seat := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Membership, error) {
+		return model.Query[models.Membership]().WhereEq("workspace_id", workspace.ID).WhereEq("user_id", leaver.ID).First(ctx)
+	})
+	client.WithoutRedirects().ActingAs(&owner).Delete(tests.Path(workspace, "/members/"+seat.ID.String())).AssertRedirectContains("/")
+	if stopped := enrollment(leaverContact); stopped.Status != "stopped" || stopped.NextRunAt != nil {
+		t.Errorf("removing a member stops what they enrolled: %s", stopped.Status)
+	}
+
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
+		return db.Exec(ctx, "UPDATE memberships SET deleted_at = now() WHERE workspace_id = ? AND user_id = ?", workspace.ID, lapsed.ID)
+	})
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if stopped := enrollment(lapsedContact); stopped.Status != "stopped" || stopped.StoppedReason == nil || !strings.Contains(*stopped.StoppedReason, "left the workspace") {
+		t.Errorf("a step sent for someone no longer a member stops: %s (%v)", stopped.Status, stopped.StoppedReason)
+	}
+	emails.AssertSentTimes[mails.MessageEmail](0)
+
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
+	page := tests.Path(workspace, "/deals/"+deal.ID.String())
+	client.ActingAs(&owner).From(page).Put(page+"/stage", map[string][]string{"pipeline_stage_id": {stages[1].ID.String()}}).AssertRedirectBack()
+	if runs := runsOf(t, client, workspace); len(runs) != 1 || runs[0].Status != "failed" {
+		t.Errorf("an automation cannot act as a creator who left: %+v", runs)
+	}
+	tagged := tests.Scoped(t, client, workspace, func(ctx context.Context) (bool, error) {
+		return db.SelectOne[bool](ctx, "SELECT EXISTS (SELECT 1 FROM taggings WHERE workspace_id = ? AND deal_id = ?)", workspace.ID, deal.ID)
+	})
+	if tagged {
+		t.Error("the deal should not be tagged")
+	}
+}
+
+func TestASequenceStepThatFailsToSendNeverAdvances(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"REACH_KEY": "reach_test_key", "REACH_URL": "https://reach.example.com"}))
+	httpclienttest.New(client).Respond("reach.example.com/v1/messages", httpclienttest.JSON(map[string]any{
+		"error": map[string]any{"message": "number unreachable"},
+	}).WithStatus(422))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	contact := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
+		phone := "+254711000222"
+		contact := models.Contact{WorkspaceID: workspace.ID, FirstName: "Amani", Phone: &phone}
+		return contact, model.Create(ctx, &contact)
+	})
+	client.ActingAs(&owner).From(tests.Path(workspace, "/automations")).PostJSON(tests.Path(workspace, "/sequences"), map[string]any{
+		"name": "Onboarding", "active": true, "stop_on_reply": true,
+		"steps": []map[string]any{
+			{"wait_days": 0, "channel": "whatsapp", "body": "Welcome aboard."},
+			{"wait_days": 0, "channel": "task", "subject": "Call them", "body": "See how it went"},
+		},
+	}).AssertRedirectBack()
+	sequence := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Sequence, error) {
+		return model.Query[models.Sequence]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+	client.ActingAs(&owner).From(tests.Path(workspace, "/contacts/"+contact.ID.String())).Post(tests.Path(workspace, "/sequences/"+sequence.ID.String()+"/enrollments"),
+		map[string][]string{"contact_id": {contact.ID.String()}}).AssertRedirectBack()
+
+	for range 2 {
+		if err := automations.AdvanceSequences(client.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	enrollment := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.SequenceEnrollment, error) {
+		return model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	})
+	if enrollment.Status != "stopped" || enrollment.StepPosition != 0 || enrollment.StoppedReason == nil || !strings.Contains(*enrollment.StoppedReason, "could not be sent") {
+		t.Errorf("enrollment = %s at %d (%v), want stopped at the step that failed", enrollment.Status, enrollment.StepPosition, enrollment.StoppedReason)
+	}
+	tasks := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("contact_id", contact.ID).Count(ctx)
+	})
+	if tasks != 0 {
+		t.Errorf("the step after a failed send ran anyway: %d tasks", tasks)
+	}
 }

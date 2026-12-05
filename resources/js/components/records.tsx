@@ -1,18 +1,45 @@
-import { Link, router } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import {
+    AlarmClock,
+    ArrowLeftRight,
+    BadgePercent,
+    Bell,
     Bookmark,
+    Building2,
+    CalendarDays,
+    Copy,
     Download,
+    ExternalLink,
     FileText,
+    Handshake,
     History,
+    Inbox,
+    KanbanSquare,
+    LayoutDashboard,
+    ListChecks,
+    LoaderCircle,
+    Mail,
+    Package,
     Paperclip,
     Pencil,
+    Phone,
     Plus,
+    RotateCcw,
     Search,
+    Settings,
+    Sparkles,
+    SunMoon,
     Tag as TagIcon,
+    ThumbsDown,
+    Target,
     Trash2,
+    Trophy,
+    Upload,
+    UserRound,
     X,
+    Zap,
 } from 'lucide-react';
-import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentType, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Badge,
     Button,
@@ -23,18 +50,26 @@ import {
     Field,
     Input,
     Panel,
+    RowActions,
     Select,
+    StatusBadge,
     Textarea,
     cx,
+    modifierKey,
+    type MaybeAction,
 } from '@/components/ui';
 import { ActivityItem, Composer, NextUp, type Links } from '@/components/activity';
-import { AssistantPanel } from '@/components/assistant';
+import { ActionCard, AssistantPanel } from '@/components/assistant';
 import { MessageComposer, MessageItem } from '@/components/messages';
-import { ago, currencySymbol, dateTime, money } from '@/lib/format';
+import { ago, currencySymbol, dateTime, fullName, money } from '@/lib/format';
 import { useShared, useTenant } from '@/layouts';
 import type {
     Activity,
+    AgentAction,
     Choice,
+    CloseReason,
+    Contact,
+    Deal,
     CustomField,
     Entity,
     Extras,
@@ -42,7 +77,10 @@ import type {
     ListExtras,
     Lookups,
     Message,
+    ObjectRecord,
+    ObjectType,
     RecordEvent,
+    RecordLink,
     SavedView,
     SearchHit,
     Tag,
@@ -109,7 +147,7 @@ export function RecordPage({
     side,
     main,
     history,
-    onDelete,
+    phone,
 }: {
     entity: Entity;
     id: string;
@@ -117,28 +155,24 @@ export function RecordPage({
     lookups: Lookups;
     activities: Activity[];
     links: Links;
+    phone?: string | null;
     side?: ReactNode;
     main?: ReactNode;
     history?: HistoryExtra[];
-    onDelete?: () => void;
 }) {
     return (
         <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] 2xl:grid-cols-[23rem_minmax(0,1fr)]">
-            <aside className="min-w-0 space-y-4">
+            <aside className="min-w-0 space-y-4 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:[scrollbar-width:thin]">
                 {side}
+                <ScorePanel entity={entity} id={id} score={extras.score} fit={extras.fit} />
+                <KnownBy links={extras.links} />
                 <DetailsPanel entity={entity} id={id} fields={extras.fields} />
                 <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />
                 <FilesPanel entity={entity} id={id} attachments={extras.attachments} />
-                {onDelete && (
-                    <div className="flex justify-end">
-                        <ConfirmButton icon={<Trash2 />} onConfirm={onDelete}>
-                            Delete
-                        </ConfirmButton>
-                    </div>
-                )}
             </aside>
             <div className="min-w-0 space-y-4">
-                <RecordComposer entity={entity} id={id} links={links} members={lookups.members} />
+                <RecordComposer entity={entity} id={id} links={links} members={lookups.members} phone={phone} />
+                <RecordSuggestions suggestions={extras.suggestions} />
                 <NextUp activities={activities} />
                 {main}
                 <AssistantPanel entity={entity} id={id} summary={extras.summary} health={extras.health} />
@@ -155,18 +189,137 @@ export function RecordPage({
     );
 }
 
+function RecordSuggestions({ suggestions }: { suggestions: AgentAction[] }) {
+    const [listed, setListed] = useState(suggestions);
+    useEffect(() => setListed(suggestions), [suggestions]);
+    if (listed.length === 0) return null;
+
+    return (
+        <Panel
+            title={
+                <span className="flex items-center gap-1.5">
+                    <Sparkles className="size-3.5 text-primary" /> Suggested from recent activity
+                </span>
+            }
+            note={`${listed.filter((action) => action.status === 'proposed').length} waiting`}
+        >
+            <div className="space-y-2">
+                {listed.map((action) => (
+                    <ActionCard
+                        key={action.id}
+                        action={action}
+                        onChange={(next) =>
+                            setListed((current) => current.map((entry) => (entry.id === next.id ? next : entry)))
+                        }
+                    />
+                ))}
+            </div>
+        </Panel>
+    );
+}
+
+function ScorePanel({
+    entity,
+    id,
+    score,
+    fit,
+}: {
+    entity: Entity;
+    id: string;
+    score: Extras['score'];
+    fit: Extras['fit'];
+}) {
+    const [busy, setBusy] = useState(false);
+    if (!score) return null;
+    const judged = fit ? (JSON.parse(fit.content) as { fit: string; why: string }) : null;
+
+    return (
+        <Panel
+            title="Score"
+            actions={
+                <Button
+                    size="sm"
+                    tone="ghost"
+                    icon={<Sparkles />}
+                    loading={busy}
+                    onClick={() =>
+                        router.post(
+                            `/records/${entity}/${id}/ai/fit`,
+                            {},
+                            {
+                                preserveScroll: true,
+                                onStart: () => setBusy(true),
+                                onFinish: () => setBusy(false),
+                            },
+                        )
+                    }
+                >
+                    Judge fit
+                </Button>
+            }
+        >
+            <div className="space-y-2 text-sm">
+                <div className="flex items-center gap-2">
+                    <ScoreBadge score={score.score} />
+                    <span className="text-xs text-muted-foreground">{score.reasons || 'Nothing to go on yet'}</span>
+                </div>
+                {judged && (
+                    <p className="text-xs">
+                        <Badge
+                            tone={
+                                judged.fit === 'strong' ? 'success' : judged.fit === 'poor' ? 'destructive' : 'warning'
+                            }
+                        >
+                            {judged.fit} fit
+                        </Badge>{' '}
+                        <span className="text-muted-foreground">{judged.why}</span>
+                    </p>
+                )}
+            </div>
+        </Panel>
+    );
+}
+
+const strengthTones: Record<RecordLink['strength'], 'success' | 'primary' | 'neutral'> = {
+    strong: 'success',
+    steady: 'primary',
+    faint: 'neutral',
+};
+
+function KnownBy({ links }: { links: RecordLink[] }) {
+    if (links.length === 0) return null;
+
+    return (
+        <Panel title="Who knows them" note="Last 6 months">
+            <ul className="space-y-2">
+                {links.map((link) => (
+                    <li key={link.user_id} className="flex items-center gap-2 text-sm">
+                        <span className="min-w-0 flex-1 truncate">{link.name}</span>
+                        <span className="figure text-[11px] text-muted-foreground">
+                            {link.touches} {link.touches === 1 ? 'touch' : 'touches'}, last {ago(link.last_at)}
+                        </span>
+                        <Badge tone={strengthTones[link.strength]}>{link.strength}</Badge>
+                    </li>
+                ))}
+            </ul>
+        </Panel>
+    );
+}
+
 export function RecordComposer({
     entity,
     id,
     links,
     members,
+    phone,
 }: {
     entity: Entity;
     id: string;
     links: Links;
     members: Choice[];
+    phone?: string | null;
 }) {
-    const [mode, setMode] = useState<'activity' | 'message'>('activity');
+    const [mode, setMode] = useState<'activity' | 'message' | 'logged-email'>('activity');
 
     return (
         <Panel
@@ -184,7 +337,7 @@ export function RecordComposer({
                             onClick={() => setMode(value)}
                             className={cx(
                                 'rounded-md px-2.5 py-1 text-sm transition-colors',
-                                mode === value
+                                (mode === 'logged-email' ? 'activity' : mode) === value
                                     ? 'bg-secondary font-semibold text-foreground'
                                     : 'font-normal text-muted-foreground hover:text-foreground',
                             )}
@@ -195,10 +348,29 @@ export function RecordComposer({
                 </span>
             }
         >
-            {mode === 'activity' ? (
-                <Composer links={links} members={members} />
+            {mode === 'message' ? (
+                <div className="space-y-2">
+                    <MessageComposer entity={entity} id={id} />
+                    <p className="text-right text-xs text-muted-foreground">
+                        Sent it from somewhere else?{' '}
+                        <button
+                            type="button"
+                            onClick={() => setMode('logged-email')}
+                            className="font-medium text-primary hover:underline"
+                        >
+                            Log it
+                        </button>
+                    </p>
+                </div>
             ) : (
-                <MessageComposer entity={entity} id={id} />
+                <Composer
+                    key={mode}
+                    links={links}
+                    members={members}
+                    phone={phone}
+                    defaultKind={mode === 'logged-email' ? 'email' : 'note'}
+                    onEmail={() => setMode('message')}
+                />
             )}
         </Panel>
     );
@@ -314,7 +486,10 @@ export function DetailsPanel({ entity, id, fields }: { entity: Entity; id: strin
             <Panel title="Details">
                 <p className="text-sm text-muted-foreground">
                     Track what matters to your business with{' '}
-                    <Link href={'/settings/fields'} className="text-primary hover:underline">
+                    <Link
+                        href={entity === 'object' ? '/settings/objects' : '/settings/fields'}
+                        className="text-primary hover:underline"
+                    >
                         custom fields
                     </Link>
                     .
@@ -751,7 +926,7 @@ const verbs: Record<string, string> = {
     line_added: 'added a product',
     line_changed: 'changed a product line',
     line_removed: 'removed a product',
-    product_added: 'authorised a product',
+    product_added: 'authorized a product',
     product_changed: 'changed a product rate',
     product_removed: 'removed a product',
     stage_added: 'added a stage',
@@ -844,14 +1019,22 @@ function HistoryItem({ event, describe }: { event: RecordEvent; describe: Change
                 <History className="size-3.5" />
             </span>
             <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="text-sm">
-                    <span className="font-medium">{event.actor?.name ?? 'System'}</span>{' '}
-                    {verbs[kind] ?? kind.replace(/_/g, ' ')}
-                    {event.source !== 'web' && (event.actor || event.source !== 'system') && (
-                        <span className="ml-1.5 align-middle">
-                            <Badge>{event.source}</Badge>
-                        </span>
-                    )}
+                <p className="flex items-baseline gap-2 text-sm">
+                    <span className="min-w-0 flex-1">
+                        <span className="font-medium">{event.actor?.name ?? 'System'}</span>{' '}
+                        {verbs[kind] ?? kind.replace(/_/g, ' ')}
+                        {event.source !== 'web' && (event.actor || event.source !== 'system') && (
+                            <span className="ml-1.5 align-middle">
+                                <Badge>{event.source}</Badge>
+                            </span>
+                        )}
+                    </span>
+                    <span
+                        className="figure shrink-0 text-[11px] text-muted-foreground"
+                        title={dateTime(event.occurred_at)}
+                    >
+                        {ago(event.occurred_at)}
+                    </span>
                 </p>
                 {changes.length > 0 && kind !== 'merged' && kind !== 'merged_into' && (
                     <ul className="space-y-0.5 text-xs text-muted-foreground">
@@ -865,7 +1048,6 @@ function HistoryItem({ event, describe }: { event: RecordEvent; describe: Change
                         ))}
                     </ul>
                 )}
-                <p className="figure text-[11px] text-muted-foreground">{ago(event.occurred_at)}</p>
             </div>
         </li>
     );
@@ -1099,7 +1281,7 @@ export function BulkBar({
         router.post('/bulk', { entity, action, ids: selected, ...extra }, { preserveScroll: true, onSuccess: onDone });
 
     return (
-        <div className="sticky bottom-4 z-30 mx-auto mt-3 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 shadow-xl shadow-black/10">
+        <div className="sticky bottom-[calc(var(--bottom-inset,0px)+1rem)] z-30 mx-auto mt-3 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 shadow-xl shadow-black/10">
             <span className="figure text-xs font-medium">{selected.length} selected</span>
             <div className="w-48">
                 <Combobox
@@ -1166,17 +1348,397 @@ const hitLabels: Record<string, string> = {
     deal: 'Deal',
     partner: 'Partner',
     product: 'Product',
-    activity: 'Activity',
+    activity: 'Task',
     message: 'Message',
 };
 
+const hitIcons: Record<string, ComponentType<{ className?: string }>> = {
+    organization: Building2,
+    contact: UserRound,
+    deal: KanbanSquare,
+    partner: Handshake,
+    product: Package,
+    activity: ListChecks,
+    message: Mail,
+};
+
+interface PaletteItem {
+    id: string;
+    group: string;
+    label: string;
+    hint?: string | null;
+    detail?: string | null;
+    icon: ComponentType<{ className?: string }>;
+    keywords?: string;
+    run: () => void;
+}
+
+interface Recent {
+    entity: string;
+    id: string;
+    title: string;
+    subtitle: string | null;
+    url: string;
+}
+
+const recentLimit = 6;
+
+function recentKey(workspaceId: string) {
+    return `noria:recent:${workspaceId}`;
+}
+
+function readRecent(workspaceId: string): Recent[] {
+    try {
+        return JSON.parse(window.localStorage.getItem(recentKey(workspaceId)) ?? '[]') as Recent[];
+    } catch {
+        return [];
+    }
+}
+
+function visitedRecord(component: string, props: Record<string, unknown>): Recent | null {
+    const deal = props.deal as Deal | undefined;
+    const contact = props.contact as Contact | undefined;
+    const organization = props.organization as { id: string; name: string; city: string | null } | undefined;
+    const partner = props.partner as { id: string; name: string } | undefined;
+    if (component === 'deals/Show' && deal)
+        return {
+            entity: 'deal',
+            id: deal.id,
+            title: deal.title,
+            subtitle: deal.organization?.name ?? null,
+            url: `/deals/${deal.id}`,
+        };
+    if (component === 'contacts/Show' && contact)
+        return {
+            entity: 'contact',
+            id: contact.id,
+            title: fullName(contact),
+            subtitle: contact.organization?.name ?? contact.email,
+            url: `/contacts/${contact.id}`,
+        };
+    if (component === 'organizations/Show' && organization)
+        return {
+            entity: 'organization',
+            id: organization.id,
+            title: organization.name,
+            subtitle: organization.city,
+            url: `/organizations/${organization.id}`,
+        };
+    if (component === 'partners/Show' && partner)
+        return {
+            entity: 'partner',
+            id: partner.id,
+            title: partner.name,
+            subtitle: null,
+            url: `/partners/${partner.id}`,
+        };
+    return null;
+}
+
+function matchesEvery(query: string, text: string): boolean {
+    const haystack = text.toLowerCase();
+    return query
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean)
+        .every((word) => haystack.includes(word));
+}
+
+function switchTheme() {
+    const dark = !document.documentElement.classList.contains('dark');
+    document.documentElement.classList.toggle('dark', dark);
+    window.localStorage.theme = dark ? 'dark' : 'light';
+    window.dispatchEvent(new Event('noria:theme'));
+}
+
+function useCommands(): PaletteItem[] {
+    const { tenant, seats } = useShared();
+    if (!tenant) return [];
+    const go = (href: string) => () => router.visit(href);
+    const partners = tenant.partners;
+    const managing = tenant.role !== 'member';
+    const me = tenant.user_id;
+    const items: Array<PaletteItem | false> = [
+        {
+            id: 'new-deal',
+            group: 'Create',
+            label: 'New deal',
+            hint: 'N D',
+            icon: Plus,
+            keywords: 'add create opportunity',
+            run: go('/deals?new=1'),
+        },
+        {
+            id: 'new-contact',
+            group: 'Create',
+            label: 'New person',
+            hint: 'N P',
+            icon: Plus,
+            keywords: 'add create contact',
+            run: go('/contacts?new=1'),
+        },
+        {
+            id: 'new-organization',
+            group: 'Create',
+            label: 'New organization',
+            hint: 'N O',
+            icon: Plus,
+            keywords: 'add create company account',
+            run: go('/organizations?new=1'),
+        },
+        {
+            id: 'new-task',
+            group: 'Create',
+            label: 'New task',
+            hint: 'N T',
+            icon: Plus,
+            keywords: 'add create todo follow up',
+            run: go('/activities'),
+        },
+        managing && {
+            id: 'new-product',
+            group: 'Create',
+            label: 'New product',
+            icon: Plus,
+            keywords: 'add create catalog',
+            run: go('/products?new=1'),
+        },
+        {
+            id: 'my-deals',
+            group: 'Shortcuts',
+            label: 'My open deals',
+            icon: KanbanSquare,
+            keywords: 'mine pipeline',
+            run: go(`/deals?view=list&status=open&owner=${me}`),
+        },
+        {
+            id: 'overdue',
+            group: 'Shortcuts',
+            label: 'Overdue tasks',
+            icon: AlarmClock,
+            keywords: 'late follow ups',
+            run: go('/activities?view=table&status=overdue'),
+        },
+        {
+            id: 'week',
+            group: 'Shortcuts',
+            label: 'This week',
+            detail: 'Tasks and meetings',
+            icon: CalendarDays,
+            keywords: 'calendar schedule',
+            run: go('/activities?view=week'),
+        },
+        {
+            id: 'unread',
+            group: 'Shortcuts',
+            label: 'Unread notifications',
+            icon: Bell,
+            keywords: 'alerts',
+            run: go('/notifications?show=unread'),
+        },
+        {
+            id: 'won',
+            group: 'Shortcuts',
+            label: 'Won deals',
+            icon: Trophy,
+            keywords: 'closed wins',
+            run: go('/deals?view=list&status=won&sort=updated&dir=desc'),
+        },
+        {
+            id: 'go-dashboard',
+            group: 'Go to',
+            label: 'Dashboard',
+            icon: LayoutDashboard,
+            keywords: 'home',
+            run: go('/'),
+        },
+        {
+            id: 'go-inbox',
+            group: 'Go to',
+            label: 'Inbox',
+            icon: Inbox,
+            keywords: 'email whatsapp sms messages',
+            run: go('/inbox'),
+        },
+        {
+            id: 'go-tasks',
+            group: 'Go to',
+            label: 'Tasks',
+            icon: ListChecks,
+            keywords: 'activities agenda',
+            run: go('/activities'),
+        },
+        {
+            id: 'go-deals',
+            group: 'Go to',
+            label: 'Deals board',
+            icon: KanbanSquare,
+            keywords: 'pipeline kanban',
+            run: go('/deals?view=board'),
+        },
+        {
+            id: 'go-forecast',
+            group: 'Go to',
+            label: 'Forecast',
+            icon: Target,
+            keywords: 'quota revenue',
+            run: go('/forecast'),
+        },
+        {
+            id: 'go-contacts',
+            group: 'Go to',
+            label: 'Contacts',
+            icon: UserRound,
+            keywords: 'people persons',
+            run: go('/contacts'),
+        },
+        {
+            id: 'go-organizations',
+            group: 'Go to',
+            label: 'Organizations',
+            icon: Building2,
+            keywords: 'companies accounts',
+            run: go('/organizations'),
+        },
+        {
+            id: 'go-products',
+            group: 'Go to',
+            label: 'Products',
+            icon: Package,
+            keywords: 'catalog price',
+            run: go('/products'),
+        },
+        partners && {
+            id: 'go-partners',
+            group: 'Go to',
+            label: 'Partners',
+            icon: Handshake,
+            keywords: 'resellers agents',
+            run: go('/partners'),
+        },
+        partners && {
+            id: 'go-commissions',
+            group: 'Go to',
+            label: 'Commissions',
+            icon: BadgePercent,
+            keywords: 'payouts',
+            run: go('/commissions'),
+        },
+        {
+            id: 'go-automations',
+            group: 'Go to',
+            label: 'Automations',
+            icon: Zap,
+            keywords: 'workflow sequences',
+            run: go('/automations'),
+        },
+        {
+            id: 'go-settings',
+            group: 'Go to',
+            label: 'Settings',
+            icon: Settings,
+            keywords: 'workspace team members',
+            run: go('/settings'),
+        },
+        {
+            id: 'go-pipelines',
+            group: 'Go to',
+            label: 'Pipelines and stages',
+            icon: Settings,
+            keywords: 'settings stages',
+            run: go('/settings/pipelines'),
+        },
+        {
+            id: 'go-fields',
+            group: 'Go to',
+            label: 'Fields and tags',
+            icon: Settings,
+            keywords: 'settings custom',
+            run: go('/settings/fields'),
+        },
+        {
+            id: 'go-agents',
+            group: 'Go to',
+            label: 'Agents',
+            icon: Sparkles,
+            keywords: 'ai assistant automation brief hygiene schedule',
+            run: go('/settings/agents'),
+        },
+        {
+            id: 'go-suggestions',
+            group: 'Go to',
+            label: 'Suggestions waiting for you',
+            icon: Sparkles,
+            keywords: 'ai assistant proposals confirm',
+            run: go('/suggestions'),
+        },
+        {
+            id: 'go-imports',
+            group: 'Go to',
+            label: 'Import a file',
+            icon: Upload,
+            keywords: 'csv excel spreadsheet',
+            run: go('/settings/imports'),
+        },
+        {
+            id: 'go-trash',
+            group: 'Go to',
+            label: 'Deleted records',
+            icon: Trash2,
+            keywords: 'trash restore undo',
+            run: go('/settings/trash'),
+        },
+        {
+            id: 'go-account',
+            group: 'Go to',
+            label: 'Your account',
+            icon: UserRound,
+            keywords: 'profile password passkey security',
+            run: go('/account'),
+        },
+        {
+            id: 'ask',
+            group: 'More',
+            label: 'Ask the assistant',
+            icon: Sparkles,
+            keywords: 'ai question',
+            run: () => window.dispatchEvent(new Event('open-ask')),
+        },
+        {
+            id: 'theme',
+            group: 'More',
+            label: 'Switch light or dark theme',
+            icon: SunMoon,
+            keywords: 'dark mode appearance',
+            run: switchTheme,
+        },
+        ...seats
+            .filter((seat) => seat.slug !== tenant.slug)
+            .map<PaletteItem>((seat) => ({
+                id: `seat-${seat.id}`,
+                group: 'More',
+                label: `Switch to ${seat.name}`,
+                icon: ArrowLeftRight,
+                keywords: 'workspace',
+                run: () => router.post(`/workspaces/${seat.id}/switch`),
+            })),
+    ];
+
+    return items.filter((item): item is PaletteItem => !!item);
+}
+
 export function CommandPalette() {
-    const partners = useShared().tenant?.partners ?? false;
+    const page = usePage();
     const { tenant } = useShared();
+    const commands = useCommands();
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
     const [hits, setHits] = useState<SearchHit[]>([]);
+    const [searching, setSearching] = useState(false);
     const [cursor, setCursor] = useState(0);
+    const [recent, setRecent] = useState<Recent[]>(() => (tenant ? readRecent(tenant.workspace_id) : []));
+    const list = useRef<HTMLUListElement>(null);
+    const workspaceId = tenant?.workspace_id;
 
     useEffect(() => {
         const listen = (event: KeyboardEvent) => {
@@ -1197,10 +1759,33 @@ export function CommandPalette() {
     useEffect(() => router.on('navigate', () => setOpen(false)), []);
 
     useEffect(() => {
-        if (!tenant || query.trim().length < 2) {
-            setHits([]);
+        if (!workspaceId) return;
+        const visited = visitedRecord(page.component, page.props as Record<string, unknown>);
+        const stored = readRecent(workspaceId);
+        if (!visited) {
+            setRecent(stored);
             return;
         }
+        const next = [visited, ...stored.filter((entry) => entry.url !== visited.url)].slice(0, recentLimit);
+        window.localStorage.setItem(recentKey(workspaceId), JSON.stringify(next));
+        setRecent(next);
+    }, [page.url, page.component, workspaceId]);
+
+    useEffect(() => {
+        if (!open) {
+            setQuery('');
+            setHits([]);
+        }
+        setCursor(0);
+    }, [open]);
+
+    useEffect(() => {
+        if (!tenant || query.trim().length < 2) {
+            setHits([]);
+            setSearching(false);
+            return;
+        }
+        setSearching(true);
         const controller = new AbortController();
         const timer = setTimeout(() => {
             fetch(`/search?q=${encodeURIComponent(query)}`, {
@@ -1210,7 +1795,7 @@ export function CommandPalette() {
                 .then((response) => (response.ok ? response.json() : { results: [] }))
                 .then((body: { results: SearchHit[] }) => {
                     setHits(body.results);
-                    setCursor(0);
+                    setSearching(false);
                 })
                 .catch(() => undefined);
         }, 150);
@@ -1220,13 +1805,74 @@ export function CommandPalette() {
         };
     }, [query, tenant]);
 
+    const typed = query.trim();
+    const items = useMemo<PaletteItem[]>(() => {
+        if (!typed) {
+            return [
+                ...recent.map<PaletteItem>((entry) => ({
+                    id: `recent-${entry.url}`,
+                    group: 'Recent',
+                    label: entry.title,
+                    detail: entry.subtitle,
+                    hint: hitLabels[entry.entity],
+                    icon: hitIcons[entry.entity] ?? History,
+                    run: () => router.visit(entry.url),
+                })),
+                ...commands.filter(
+                    (item) =>
+                        item.group !== 'Go to' ||
+                        ['go-inbox', 'go-tasks', 'go-deals', 'go-contacts', 'go-organizations'].includes(item.id),
+                ),
+            ];
+        }
+        const matched = commands
+            .filter((item) => matchesEvery(typed, `${item.label} ${item.keywords ?? ''} ${item.group}`))
+            .slice(0, 6);
+        const found = hits.map<PaletteItem>((hit) => ({
+            id: `${hit.entity}-${hit.id}`,
+            group: hit.match === 'meaning' ? 'By meaning' : 'Records',
+            label: hit.title,
+            detail: hit.subtitle,
+            hint:
+                hit.match === 'meaning'
+                    ? `${hitLabels[hit.entity] ?? hit.entity}, ${Math.round(Math.max(0, Math.min(1, hit.score)) * 100)}% close`
+                    : hitLabels[hit.entity],
+            icon: hitIcons[hit.entity] ?? Search,
+            run: () => router.visit(hit.url),
+        }));
+        const ask: PaletteItem = {
+            id: 'ask-typed',
+            group: 'Ask',
+            label: `Ask or tell the assistant: "${typed}"`,
+            icon: Sparkles,
+            run: () => window.dispatchEvent(new CustomEvent('open-ask', { detail: { text: typed, send: true } })),
+        };
+
+        return [...matched, ...found, ask];
+    }, [typed, recent, commands, hits]);
+
+    useEffect(() => {
+        list.current?.querySelector<HTMLElement>(`[data-index="${cursor}"]`)?.scrollIntoView({ block: 'nearest' });
+    }, [cursor]);
+
+    useEffect(() => setCursor(0), [typed, hits]);
+
     if (!tenant) return null;
 
+    const choose = (item: PaletteItem) => {
+        setOpen(false);
+        item.run();
+    };
+
     return (
-        <Dialog open={open} onClose={() => setOpen(false)} title="Search">
+        <Dialog open={open} onClose={() => setOpen(false)} title="Search and commands">
             <div className="-m-4">
                 <div className="flex items-center gap-2 border-b px-4">
-                    <Search className="size-4 text-muted-foreground" />
+                    {searching ? (
+                        <LoaderCircle className="size-4 animate-spin text-muted-foreground" />
+                    ) : (
+                        <Search className="size-4 text-muted-foreground" />
+                    )}
                     <input
                         autoFocus
                         value={query}
@@ -1234,60 +1880,82 @@ export function CommandPalette() {
                         onKeyDown={(event) => {
                             if (event.key === 'ArrowDown') {
                                 event.preventDefault();
-                                setCursor((position) => Math.min(position + 1, hits.length - 1));
+                                setCursor((position) => Math.min(position + 1, items.length - 1));
                             } else if (event.key === 'ArrowUp') {
                                 event.preventDefault();
                                 setCursor((position) => Math.max(position - 1, 0));
-                            } else if (event.key === 'Enter' && hits[cursor]) {
+                            } else if (event.key === 'Enter' && items[cursor]) {
                                 event.preventDefault();
-                                router.visit(hits[cursor].url);
+                                choose(items[cursor]);
                             }
                         }}
-                        placeholder={
-                            partners
-                                ? 'Deals, people, organizations, partners, products'
-                                : 'Deals, people, organizations, products'
-                        }
+                        placeholder="Search records, or type a command"
+                        aria-label="Search records, or type a command"
                         className="h-12 w-full bg-transparent text-sm outline-none"
                     />
                 </div>
-                <ul className="max-h-[60vh] overflow-y-auto py-1">
-                    {query.trim().length >= 2 && hits.length === 0 && (
-                        <li className="px-4 py-6 text-center text-sm text-muted-foreground">No matches</li>
+                <ul ref={list} className="max-h-[60vh] overflow-y-auto py-1">
+                    {typed.length >= 2 && !searching && hits.length === 0 && (
+                        <li className="px-4 pt-2 text-xs text-muted-foreground">No records match "{typed}".</li>
                     )}
-                    {hits.map((hit, index) => (
-                        <li key={`${hit.entity}-${hit.id}`}>
-                            {hit.match === 'meaning' && hits[index - 1]?.match !== 'meaning' && (
-                                <p className="eyebrow border-t px-4 pt-2.5 pb-1">By meaning</p>
-                            )}
-                            <Link
-                                href={hit.url}
-                                onMouseEnter={() => setCursor(index)}
-                                className={cx(
-                                    'flex items-center justify-between gap-3 px-4 py-2',
-                                    index === cursor && 'bg-accent',
+                    {typed.length === 1 && (
+                        <li className="px-4 pt-2 text-xs text-muted-foreground">Keep typing to search records.</li>
+                    )}
+                    {items.map((item, index) => {
+                        const Icon = item.icon;
+                        const heading = item.group !== items[index - 1]?.group;
+                        return (
+                            <li key={item.id}>
+                                {heading && (
+                                    <p className={cx('eyebrow px-4 pt-2.5 pb-1', index > 0 && 'mt-1 border-t')}>
+                                        {item.group}
+                                    </p>
                                 )}
-                            >
-                                <span className="min-w-0">
-                                    <span className="block truncate text-sm">{hit.title}</span>
-                                    {hit.subtitle && (
-                                        <span className="block truncate text-xs text-muted-foreground">
-                                            {hit.subtitle}
+                                <button
+                                    type="button"
+                                    data-index={index}
+                                    onMouseMove={() => cursor !== index && setCursor(index)}
+                                    onClick={() => choose(item)}
+                                    className={cx(
+                                        'flex w-full items-center gap-3 px-4 py-2 text-left',
+                                        index === cursor && 'bg-accent',
+                                    )}
+                                >
+                                    <Icon className="size-4 shrink-0 text-muted-foreground" />
+                                    <span className="min-w-0 flex-1">
+                                        <span className="block truncate text-sm">{item.label}</span>
+                                        {item.detail && (
+                                            <span className="block truncate text-xs text-muted-foreground">
+                                                {item.detail}
+                                            </span>
+                                        )}
+                                    </span>
+                                    {item.hint && (
+                                        <span className="figure shrink-0 text-[11px] text-muted-foreground">
+                                            {item.hint}
                                         </span>
                                     )}
-                                </span>
-                                <span className="flex shrink-0 items-center gap-2 text-[11px] text-muted-foreground">
-                                    {hitLabels[hit.entity]}
-                                    {hit.match === 'meaning' && (
-                                        <span className="figure w-14 text-right" title="How close in meaning">
-                                            {Math.round(Math.max(0, Math.min(1, hit.score)) * 100)}% close
-                                        </span>
-                                    )}
-                                </span>
-                            </Link>
-                        </li>
-                    ))}
+                                </button>
+                            </li>
+                        );
+                    })}
                 </ul>
+                <div className="flex items-center gap-4 border-t px-4 py-2 text-[11px] text-muted-foreground">
+                    <span>
+                        <kbd className="figure rounded border px-1">↑</kbd>{' '}
+                        <kbd className="figure rounded border px-1">↓</kbd> move
+                    </span>
+                    <span>
+                        <kbd className="figure rounded border px-1">Enter</kbd> open
+                    </span>
+                    <span>
+                        <kbd className="figure rounded border px-1">Esc</kbd> close
+                    </span>
+                    <span className="ml-auto hidden sm:inline">
+                        <kbd className="figure rounded border px-1">N</kbd> quick add,{' '}
+                        <kbd className="figure rounded border px-1">/</kbd> search a list
+                    </span>
+                </div>
             </div>
         </Dialog>
     );
@@ -1302,7 +1970,313 @@ export function SearchButton({ children }: { children?: ReactNode }) {
         >
             <Search className="size-4" />
             <span className="flex-1 text-left">{children ?? 'Search'}</span>
-            <kbd className="figure rounded border px-1 text-[10px]">Ctrl K</kbd>
+            <kbd className="figure rounded border px-1 text-[10px]">{modifierKey} K</kbd>
         </button>
+    );
+}
+
+export function dealActions(deal: Deal, edit?: () => void): MaybeAction[] {
+    const outcome = (value: 'won' | 'lost') => () =>
+        router.post(`/deals/${deal.id}/outcome`, { outcome: value }, { preserveScroll: true });
+
+    return [
+        { label: 'Open', icon: ExternalLink, href: `/deals/${deal.id}` },
+        edit && { label: 'Edit', icon: Pencil, onSelect: edit },
+        deal.status === 'open' && { label: 'Mark won', icon: Trophy, onSelect: outcome('won') },
+        deal.status === 'open' && {
+            label: 'Mark lost',
+            icon: ThumbsDown,
+            onSelect: outcome('lost'),
+            confirm: {
+                title: `Mark ${deal.title} lost?`,
+                description: 'You can add the reason on the deal, and reopen it later if it comes back.',
+            },
+        },
+        deal.status !== 'open' && {
+            label: 'Reopen',
+            icon: RotateCcw,
+            onSelect: () => router.delete(`/deals/${deal.id}/outcome`, { preserveScroll: true }),
+        },
+        {
+            label: 'Delete',
+            icon: Trash2,
+            destructive: true,
+            onSelect: () => router.delete(`/deals/${deal.id}`, { preserveScroll: true }),
+            confirm: {
+                title: `Delete ${deal.title}?`,
+                description: 'It moves to Settings, Deleted, where you can restore it.',
+                confirmLabel: 'Delete',
+            },
+        },
+    ];
+}
+
+export function RecordDeals({ deals, empty }: { deals: Deal[]; empty: string }) {
+    return (
+        <Panel title="Deals" note={deals.length > 0 ? String(deals.length) : undefined} flush>
+            {deals.length === 0 ? (
+                <Empty title={empty} />
+            ) : (
+                <ul>
+                    {deals.map((deal) => (
+                        <li
+                            key={deal.id}
+                            className="flex items-center gap-3 border-b border-rule py-2.5 pr-2 pl-4 last:border-0"
+                        >
+                            <div className="min-w-0 flex-1">
+                                <Link href={`/deals/${deal.id}`} className="block truncate text-sm hover:text-primary">
+                                    {deal.title}
+                                </Link>
+                                <span className="text-xs text-muted-foreground">{deal.pipeline_stage?.name}</span>
+                            </div>
+                            <div className="text-right">
+                                <span className="figure block text-xs">
+                                    {money(deal.value_minor, deal.currency, { compact: true })}
+                                </span>
+                                <StatusBadge status={deal.status} />
+                            </div>
+                            <RowActions label={`Actions for ${deal.title}`} actions={dealActions(deal)} />
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </Panel>
+    );
+}
+
+export function contactActions(contact: Contact, edit?: () => void): MaybeAction[] {
+    return [
+        { label: 'Open', icon: ExternalLink, href: `/contacts/${contact.id}` },
+        edit && { label: 'Edit', icon: Pencil, onSelect: edit },
+        contact.email && { label: 'Email', icon: Mail, href: `mailto:${contact.email}`, external: true },
+        contact.phone && { label: 'Call', icon: Phone, href: `tel:${contact.phone}`, external: true },
+        contact.email && {
+            label: 'Copy email',
+            icon: Copy,
+            onSelect: () => navigator.clipboard?.writeText(contact.email ?? ''),
+        },
+        {
+            label: 'Delete',
+            icon: Trash2,
+            destructive: true,
+            onSelect: () => router.delete(`/contacts/${contact.id}`, { preserveScroll: true }),
+            confirm: {
+                title: `Delete ${fullName(contact)}?`,
+                description: 'They move to Settings, Deleted, where you can restore them.',
+                confirmLabel: 'Delete',
+            },
+        },
+    ];
+}
+
+export function ObjectForm({
+    type,
+    object,
+    lookups,
+    onDone,
+}: {
+    type: ObjectType;
+    object?: ObjectRecord;
+    lookups: Lookups;
+    onDone: () => void;
+}) {
+    const form = useForm({
+        object_type_id: type.id,
+        name: object?.name ?? '',
+        owner_id: object?.owner_id ?? null,
+        organization_id: object?.organization_id ?? null,
+        contact_id: object?.contact_id ?? null,
+        deal_id: object?.deal_id ?? null,
+        notes: object?.notes ?? '',
+    });
+
+    return (
+        <form
+            className="grid gap-3"
+            onSubmit={(event) => {
+                event.preventDefault();
+                const options = { preserveScroll: true, onSuccess: onDone };
+                if (object) form.put(`/objects/${object.id}`, options);
+                else form.post('/objects', options);
+            }}
+        >
+            <Field label="Name" error={form.errors.name}>
+                <Input
+                    value={form.data.name}
+                    placeholder={`Which ${type.singular.toLowerCase()}`}
+                    onChange={(event) => form.setData('name', event.target.value)}
+                />
+            </Field>
+            <Field label="Owner" error={form.errors.owner_id}>
+                <Combobox
+                    choices={lookups.members}
+                    value={form.data.owner_id}
+                    placeholder="You"
+                    onChange={(value) => form.setData('owner_id', value)}
+                />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Organization" error={form.errors.organization_id}>
+                    <Combobox
+                        choices={lookups.organizations}
+                        value={form.data.organization_id}
+                        onChange={(value) => form.setData('organization_id', value)}
+                    />
+                </Field>
+                <Field label="Contact" error={form.errors.contact_id}>
+                    <Combobox
+                        choices={lookups.contacts}
+                        value={form.data.contact_id}
+                        onChange={(value) => form.setData('contact_id', value)}
+                    />
+                </Field>
+            </div>
+            <Field label="Notes" error={form.errors.notes}>
+                <Textarea
+                    rows={4}
+                    value={form.data.notes}
+                    placeholder="Anything worth knowing"
+                    onChange={(event) => form.setData('notes', event.target.value)}
+                />
+            </Field>
+            {form.errors.object_type_id && <p className="text-xs text-destructive">{form.errors.object_type_id}</p>}
+            <div className="flex justify-end">
+                <Button type="submit" tone="primary" loading={form.processing}>
+                    Save
+                </Button>
+            </div>
+        </form>
+    );
+}
+
+export function ScoreBadge({ score, reasons }: { score: number | null | undefined; reasons?: string | null }) {
+    if (score === null || score === undefined) return <span className="text-muted-foreground">-</span>;
+    return (
+        <span title={reasons ?? undefined}>
+            <Badge tone={score >= 60 ? 'success' : score >= 30 ? 'primary' : 'neutral'}>{score}</Badge>
+        </span>
+    );
+}
+
+export function HotToggle({ hot, onChange }: { hot: boolean; onChange: (hot: boolean | null) => void }) {
+    return (
+        <Button tone={hot ? 'primary' : 'secondary'} onClick={() => onChange(hot ? null : true)} aria-pressed={hot}>
+            Score 60 and up
+        </Button>
+    );
+}
+
+export function CloseDialog({
+    deal,
+    outcome,
+    reasons,
+    onClose,
+    onConfirm,
+}: {
+    deal: Pick<Deal, 'title' | 'value_minor' | 'currency'> | null;
+    outcome: 'won' | 'lost';
+    reasons: CloseReason[];
+    onClose: () => void;
+    onConfirm: (reason: string | null) => void;
+}) {
+    const [reason, setReason] = useState('');
+    const offered = reasons.filter((entry) => entry.outcome === outcome);
+    const won = outcome === 'won';
+
+    useEffect(() => setReason(''), [deal, outcome]);
+
+    return (
+        <Dialog
+            open={deal !== null}
+            onClose={onClose}
+            title={won ? `Mark ${deal?.title ?? 'deal'} won` : `Mark ${deal?.title ?? 'deal'} lost`}
+        >
+            <form
+                className="space-y-4"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    onConfirm(reason.trim() || null);
+                }}
+            >
+                {won && deal && (
+                    <p className="text-sm text-muted-foreground">
+                        It closes as won at {money(deal.value_minor, deal.currency)}. You can reopen it later.
+                    </p>
+                )}
+                {offered.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                        {offered.map((entry) => (
+                            <button
+                                key={entry.id}
+                                type="button"
+                                onClick={() => setReason(reason === entry.label ? '' : entry.label)}
+                                className={cx(
+                                    'h-8 rounded-md border px-2.5 text-xs',
+                                    reason === entry.label
+                                        ? 'border-primary bg-primary/10 text-primary'
+                                        : 'hover:bg-accent',
+                                )}
+                            >
+                                {entry.label}
+                            </button>
+                        ))}
+                    </div>
+                )}
+                <Field
+                    label={won ? 'Why it was won' : 'Why it was lost'}
+                    hint="Optional, and it feeds the win and loss report."
+                >
+                    <Input
+                        placeholder={
+                            won ? 'Pick one above or type your own' : 'Went with a competitor, no budget, timing'
+                        }
+                        value={reason}
+                        onChange={(event) => setReason(event.target.value)}
+                    />
+                </Field>
+                <div className="flex justify-end gap-2">
+                    <Button tone="ghost" icon={<X />} onClick={onClose}>
+                        Cancel
+                    </Button>
+                    <Button type="submit" tone={won ? 'primary' : 'danger'} icon={won ? <Trophy /> : <ThumbsDown />}>
+                        {won ? 'Mark won' : 'Mark lost'}
+                    </Button>
+                </div>
+            </form>
+        </Dialog>
+    );
+}
+
+export function RetroPanel({ retro, outcome }: { retro: Extras['retro']; outcome: string }) {
+    if (!retro) return null;
+    let review: { summary: string; factors: string[]; lesson: string };
+    try {
+        review = JSON.parse(retro.content);
+    } catch {
+        return null;
+    }
+
+    return (
+        <Panel
+            title={outcome === 'won' ? 'Why it was won' : 'Why it was lost'}
+            note={`Reviewed by the assistant ${ago(retro.created_at)}`}
+        >
+            <div className="space-y-3 text-sm">
+                <p>{review.summary}</p>
+                {review.factors.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                        {review.factors.map((factor) => (
+                            <Badge key={factor}>{factor}</Badge>
+                        ))}
+                    </div>
+                )}
+                {review.lesson && (
+                    <p className="text-muted-foreground">
+                        <span className="font-medium text-foreground">Next time: </span>
+                        {review.lesson}
+                    </p>
+                )}
+            </div>
+        </Panel>
     );
 }

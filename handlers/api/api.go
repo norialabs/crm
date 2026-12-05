@@ -3,13 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 	"uuid"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -48,7 +48,7 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 	return web.MiddlewareFunc(func(r *web.Request, next web.Next) *web.Response {
 		plain := r.BearerToken()
 		if plain == "" {
-			return unauthorized()
+			return unauthorized(r, source)
 		}
 
 		token, err := tenancy.ByTokenHash(r, access.HashToken(plain), func(ctx context.Context) (models.APIToken, error) {
@@ -58,13 +58,17 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 				First(ctx)
 		})
 		if db.IsNotFound(err) {
-			return unauthorized()
+			return unauthorized(r, source)
 		}
 		if err != nil {
 			return web.Fail(err)
 		}
 		if token.ExpiresAt != nil && token.ExpiresAt.Before(date.Now(r)) {
-			return unauthorized()
+			return unauthorized(r, source)
+		}
+		if token.OAuthClientID != nil && (source != events.SourceMCP ||
+			token.OAuthResource != nil && *token.OAuthResource != access.MCPResource(r)) {
+			return unauthorized(r, source)
 		}
 		if !containsAbility(abilities, token.Ability) {
 			return web.Abort(http.StatusForbidden)
@@ -80,7 +84,7 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 
 		tenant, user, err := tenantOf(r, token)
 		if err != nil {
-			return unauthorized()
+			return unauthorized(r, source)
 		}
 
 		if token.LastUsedAt == nil || token.LastUsedAt.Before(date.Now(r).Add(-time.Minute)) {
@@ -89,9 +93,7 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 			})
 		}
 
-		ctx := tenancy.With(r.Context(), tenant)
-		ctx = events.As(ctx, &user.ID, source)
-		ctx = auth.WithUser(ctx, &user)
+		ctx := tenancy.ActAs(r.Context(), tenant, &user, source)
 		ctx = context.WithValue(ctx, tokenKey{}, token)
 
 		return next(r.WithContext(ctx))
@@ -99,40 +101,7 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 }
 
 func tenantOf(ctx context.Context, token models.APIToken) (tenancy.Tenant, models.User, error) {
-	workspace, err := model.Find[models.Workspace](ctx, token.WorkspaceID)
-	if err != nil {
-		return tenancy.Tenant{}, models.User{}, err
-	}
-	if workspace.Closing() {
-		return tenancy.Tenant{}, models.User{}, tenancy.ErrClosing
-	}
-	if workspace.Suspended() {
-		return tenancy.Tenant{}, models.User{}, tenancy.ErrSuspended
-	}
-
-	membership, err := tenancy.RunValue(ctx, token.WorkspaceID, func(ctx context.Context) (models.Membership, error) {
-		return model.Query[models.Membership]().
-			With("user").
-			WhereEq("workspace_id", token.WorkspaceID).
-			WhereEq("user_id", token.UserID).
-			Scope(models.LiveMemberships).
-			First(ctx)
-	})
-	if err != nil {
-		return tenancy.Tenant{}, models.User{}, err
-	}
-
-	return tenancy.Tenant{
-		WorkspaceID: workspace.ID,
-		Slug:        workspace.Slug,
-		Name:        workspace.Name,
-		Currency:    workspace.Currency,
-		Timezone:    workspace.Timezone,
-		UserID:      membership.UserID,
-		Role:        membership.Role,
-		Visibility:  workspace.Visibility,
-		Partners:    workspace.PartnersEnabled,
-	}, *membership.User, nil
+	return tenancy.Member(ctx, token.WorkspaceID, token.UserID)
 }
 
 func containsAbility(abilities []models.TokenAbility, ability models.TokenAbility) bool {
@@ -145,8 +114,13 @@ func containsAbility(abilities []models.TokenAbility, ability models.TokenAbilit
 	return false
 }
 
-func unauthorized() *web.Response {
-	return web.JSON(map[string]string{"message": "Send a valid API token as a Bearer token."}).WithStatus(http.StatusUnauthorized)
+func unauthorized(ctx context.Context, source events.Source) *web.Response {
+	response := web.JSON(map[string]string{"message": "Send a valid API token as a Bearer token."}).WithStatus(http.StatusUnauthorized)
+	if source == events.SourceMCP {
+		return response.WithHeader("WWW-Authenticate", `Bearer resource_metadata="`+access.ResourceMetadataURL(ctx)+`"`)
+	}
+
+	return response
 }
 
 func Me(r *web.Request) *web.Response {
@@ -223,7 +197,7 @@ func ListDeals(r *web.Request) *web.Response {
 	}
 
 	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
-		return since(deals.Listing(tenant, filters), query).
+		found, err := since(deals.Listing(tenant, filters), query).
 			When(query.Organization != nil, func(q *model.Builder[models.Deal]) *model.Builder[models.Deal] {
 				return q.WhereEq("organization_id", *query.Organization)
 			}).
@@ -233,6 +207,12 @@ func ListDeals(r *web.Request) *web.Response {
 			OrderByDesc("updated_at").
 			OrderByDesc("id").
 			Paginate(ctx, r.Page(query.PerPage))
+		if err != nil {
+			return nil, err
+		}
+		deals.HidePartners(tenant, found.Items())
+
+		return found, nil
 	})
 }
 
@@ -519,11 +499,17 @@ func ListContacts(r *web.Request) *web.Response {
 	filters := accounts.AccountFilters{Q: query.Q, Owner: query.Owner, Tag: query.Tag}
 
 	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
-		return since(accounts.ContactListing(tenant, filters), query).
+		found, err := since(accounts.ContactListing(tenant, filters), query).
 			When(query.Organization != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
 				return q.WhereEq("organization_id", *query.Organization)
 			}).
 			Paginate(ctx, r.Page(query.PerPage))
+		if err != nil {
+			return nil, err
+		}
+		accounts.HideContactPartners(tenant, found.Items())
+
+		return found, nil
 	})
 }
 
@@ -802,7 +788,7 @@ func ListActivities(r *web.Request) *web.Response {
 	}
 
 	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
-		return since(model.Query[models.Activity]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveActivities), query).
+		found, err := since(model.Query[models.Activity]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveActivities), query).
 			When(query.Deal != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
 				return q.WhereEq("deal_id", *query.Deal)
 			}).
@@ -812,7 +798,7 @@ func ListActivities(r *web.Request) *web.Response {
 			When(query.Contact != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
 				return q.WhereEq("contact_id", *query.Contact)
 			}).
-			When(query.Partner != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
+			When(query.Partner != nil && tenant.Partners, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
 				return q.WhereEq("partner_id", *query.Partner)
 			}).
 			When(query.Owner != nil, func(q *model.Builder[models.Activity]) *model.Builder[models.Activity] {
@@ -824,6 +810,16 @@ func ListActivities(r *web.Request) *web.Response {
 			OrderByDesc("created_at").
 			OrderByDesc("id").
 			Paginate(ctx, r.Page(query.PerPage))
+		if err != nil {
+			return nil, err
+		}
+		if !tenant.Partners {
+			for index := range found.Items() {
+				found.Items()[index].ForgetPartner()
+			}
+		}
+
+		return found, nil
 	})
 }
 
@@ -855,6 +851,9 @@ func ShowActivity(r *web.Request) *web.Response {
 	activity, err := activities.Find(r, tenant, id)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if !tenant.Partners {
+		activity.ForgetPartner()
 	}
 
 	return web.JSON(map[string]any{"data": activity})
@@ -1467,6 +1466,10 @@ func ListMessages(r *web.Request) *web.Response {
 
 	return paginate(r, tenant, query, func(ctx context.Context) (any, error) {
 		filtered := since(model.Query[models.Message]().WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveMessages), query)
+		if !tenant.Partners {
+			filtered = filtered.Scope(models.WithoutPartnerOnlyMessages)
+			query.Partner = nil
+		}
 		for column, value := range map[string]*uuid.UUID{
 			"deal_id": query.Deal, "contact_id": query.Contact, "organization_id": query.Organization, "partner_id": query.Partner,
 		} {
@@ -1475,7 +1478,11 @@ func ListMessages(r *web.Request) *web.Response {
 			}
 		}
 
-		return filtered.OrderByDesc("sent_at").OrderByDesc("id").Paginate(ctx, r.Page(query.PerPage))
+		found, err := filtered.OrderByDesc("sent_at").OrderByDesc("id").Paginate(ctx, r.Page(query.PerPage))
+		if err == nil && !tenant.Partners {
+			models.HideMessagePartners(found.Items())
+		}
+		return found, err
 	})
 }
 
@@ -1492,7 +1499,7 @@ func SendMessage(entity models.Entity) func(*web.Request) *web.Response {
 		}
 
 		message, err := messages.Send(r, tenant, entity, id, form)
-		if err != nil {
+		if _, undelivered := errors.AsType[*messages.Undelivered](err); err != nil && !undelivered {
 			return web.Fail(err)
 		}
 

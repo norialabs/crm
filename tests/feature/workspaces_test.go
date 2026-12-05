@@ -311,10 +311,22 @@ func TestARemovedMemberKeepsTheirSeatAndGetsItBackWhenInvitedAgain(t *testing.T)
 			First(ctx)
 	})
 
+	script := apiToken(t, client, workspace, seller, models.AbilityWrite)
+	connector, refreshToken, connectorID := connectorToken(t, client, workspace, seller)
+	client.WithToken(script).GetJSON("/api/v1/me").AssertOK()
+	locked := func() {
+		t.Helper()
+		client.WithToken(script).GetJSON("/api/v1/me").AssertUnauthorized()
+		client.WithToken(connector).PostJSON("/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "ping"}).AssertUnauthorized()
+		client.Post("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refreshToken}, "client_id": {connectorID}}).
+			AssertBadRequest().AssertJSONPath("error", "invalid_grant")
+	}
+
 	client.WithoutRedirects().
 		ActingAs(&owner).
 		Delete(tests.Path(workspace, "/members/"+seat.ID.String())).
 		AssertRedirectContains("/")
+	locked()
 
 	removed := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Membership, error) {
 		return model.Find[models.Membership](ctx, seat.ID)
@@ -359,6 +371,7 @@ func TestARemovedMemberKeepsTheirSeatAndGetsItBackWhenInvitedAgain(t *testing.T)
 	}
 
 	client.ActingAs(&seller).Get(tests.Path(workspace, "/deals")).AssertOK()
+	locked()
 }
 
 func TestARevokedInvitationIsKeptButNoLongerOpens(t *testing.T) {

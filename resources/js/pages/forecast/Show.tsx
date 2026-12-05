@@ -1,7 +1,9 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, KanbanSquare, ListChecks, ThumbsDown, Trophy } from 'lucide-react';
 import { useState } from 'react';
 import {
+    ActionsTd,
+    ActionsTh,
     Button,
     Empty,
     Input,
@@ -9,6 +11,7 @@ import {
     Panel,
     Readout,
     ReadoutGrid,
+    RowActions,
     Segmented,
     Select,
     Table,
@@ -30,6 +33,7 @@ interface Row {
     best_case_minor: number;
     pipeline_minor: number;
     weighted_minor: number;
+    predicted_minor: number;
 }
 
 interface Line {
@@ -37,11 +41,14 @@ interface Line {
     title: string;
     owner_id: string;
     value_minor: number;
+    currency: string;
     expected_close_on: string | null;
     stage: string;
     probability: number;
     category: ForecastCategory;
     chosen: boolean;
+    predicted: number;
+    predicted_why: string;
 }
 
 interface Props {
@@ -84,7 +91,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                 eyebrow="Sales"
                 title="Forecast"
                 actions={
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                         <Segmented
                             value={period.span}
                             onChange={(span) => go(period.month, span)}
@@ -96,7 +103,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                         <Button tone="ghost" aria-label="Earlier" onClick={() => go(shift(period.month, -step))}>
                             <ChevronLeft className="size-4" />
                         </Button>
-                        <span className="w-32 text-center text-sm font-medium">{period.label}</span>
+                        <span className="w-28 text-center text-sm font-medium sm:w-32">{period.label}</span>
                         <Button tone="ghost" aria-label="Later" onClick={() => go(shift(period.month, step))}>
                             <ChevronRight className="size-4" />
                         </Button>
@@ -104,7 +111,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                 }
             />
             <div className="space-y-4 p-4 sm:p-6">
-                <ReadoutGrid columns={5}>
+                <ReadoutGrid columns={6}>
                     <Readout label="Quota" value={money(quota, currency, { compact: true })} />
                     <Readout
                         label="Won"
@@ -124,6 +131,12 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                     <Readout
                         label="Weighted open"
                         value={money(total('weighted_minor'), currency, { compact: true })}
+                        detail="By stage probability"
+                    />
+                    <Readout
+                        label="Predicted open"
+                        value={money(total('predicted_minor'), currency, { compact: true })}
+                        detail="From past results"
                     />
                 </ReadoutGrid>
 
@@ -139,6 +152,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                 <Th align="right">Best case</Th>
                                 <Th align="right">Pipeline</Th>
                                 <Th align="right">Gap to quota</Th>
+                                <ActionsTh />
                             </tr>
                         </thead>
                         <tbody>
@@ -191,6 +205,23 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                         <Td align="right" className="figure">
                                             {row.quota_minor ? money(gap, currency) : '-'}
                                         </Td>
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${row.name}`}
+                                                actions={[
+                                                    {
+                                                        label: 'View their open deals',
+                                                        icon: KanbanSquare,
+                                                        href: `/deals?view=list&status=open&owner=${row.user_id}`,
+                                                    },
+                                                    {
+                                                        label: 'View their tasks',
+                                                        icon: ListChecks,
+                                                        href: `/activities?whose=everyone&assignee=${row.user_id}`,
+                                                    },
+                                                ]}
+                                            />
+                                        </ActionsTd>
                                     </tr>
                                 );
                             })}
@@ -214,7 +245,9 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                     <Th>Stage</Th>
                                     <Th>Expected close</Th>
                                     <Th align="right">Value</Th>
+                                    <Th align="right">Predicted</Th>
                                     <Th>Category</Th>
+                                    <ActionsTh />
                                 </tr>
                             </thead>
                             <tbody>
@@ -231,7 +264,18 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                         </Td>
                                         <Td className="figure text-xs">{date(deal.expected_close_on)}</Td>
                                         <Td align="right" className="figure">
-                                            {money(deal.value_minor, currency)}
+                                            {money(deal.value_minor, deal.currency)}
+                                        </Td>
+                                        <Td align="right" className="figure">
+                                            <span
+                                                title={deal.predicted_why}
+                                                className={cx(
+                                                    deal.predicted < deal.probability - 15 && 'text-destructive',
+                                                    deal.predicted > deal.probability + 15 && 'text-success',
+                                                )}
+                                            >
+                                                {deal.predicted}%
+                                            </span>
                                         </Td>
                                         <Td>
                                             <div className="w-44">
@@ -256,6 +300,43 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                                 </Select>
                                             </div>
                                         </Td>
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${deal.title}`}
+                                                actions={[
+                                                    {
+                                                        label: 'Open deal',
+                                                        icon: ExternalLink,
+                                                        href: `/deals/${deal.id}`,
+                                                    },
+                                                    {
+                                                        label: 'Mark won',
+                                                        icon: Trophy,
+                                                        onSelect: () =>
+                                                            router.post(
+                                                                `/deals/${deal.id}/outcome`,
+                                                                { outcome: 'won' },
+                                                                { preserveScroll: true },
+                                                            ),
+                                                    },
+                                                    {
+                                                        label: 'Mark lost',
+                                                        icon: ThumbsDown,
+                                                        onSelect: () =>
+                                                            router.post(
+                                                                `/deals/${deal.id}/outcome`,
+                                                                { outcome: 'lost' },
+                                                                { preserveScroll: true },
+                                                            ),
+                                                        confirm: {
+                                                            title: `Mark ${deal.title} lost?`,
+                                                            description:
+                                                                'You can add the reason on the deal, and reopen it later.',
+                                                        },
+                                                    },
+                                                ]}
+                                            />
+                                        </ActionsTd>
                                     </tr>
                                 ))}
                             </tbody>
