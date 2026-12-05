@@ -233,6 +233,7 @@ func createWorkspaceTables(ctx context.Context) error {
         redirect_uri varchar(2048) NOT NULL,
         code_challenge varchar(128) NOT NULL,
         ability varchar(16) NOT NULL,
+        resource varchar(2048),
         expires_at timestamptz NOT NULL,
         used_at timestamptz,
         created_at timestamptz NOT NULL,

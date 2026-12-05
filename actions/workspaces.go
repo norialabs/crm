@@ -165,7 +165,7 @@ func AcceptInvitation(ctx context.Context, invitation models.Invitation, user mo
 		case err != nil:
 			return err
 		case seat.DeletedAt != nil:
-			if err := model.Update(ctx, &seat, db.Values{"role": invitation.Role, "deleted_at": nil}); err != nil {
+			if err := revive(ctx, &seat, invitation.Role); err != nil {
 				return err
 			}
 		}
@@ -212,7 +212,23 @@ func RemoveMember(ctx context.Context, workspaceID uuid.UUID, member models.Memb
 			return err
 		}
 
-		return model.Update(ctx, &member, db.Values{"deleted_at": date.Now(ctx)})
+		now := date.Now(ctx)
+		if _, err := db.Exec(ctx, "UPDATE api_tokens SET revoked_at = ?, updated_at = ? WHERE workspace_id = ? AND user_id = ? AND revoked_at IS NULL",
+			now, now, workspaceID, userID); err != nil {
+			return err
+		}
+
+		if _, err := db.Exec(ctx, `UPDATE mailbox_connections SET deleted_at = ?, access_token = '', refresh_token = NULL, updated_at = ?
+            WHERE workspace_id = ? AND user_id = ? AND deleted_at IS NULL`, now, now, workspaceID, userID); err != nil {
+			return err
+		}
+
+		if _, err := db.Exec(ctx, `UPDATE sequence_enrollments SET status = 'stopped', next_run_at = NULL, stopped_reason = ?, updated_at = ?
+            WHERE workspace_id = ? AND enroller_id = ? AND status = 'active'`, "The person who enrolled them left the workspace.", now, workspaceID, userID); err != nil {
+			return err
+		}
+
+		return model.Update(ctx, &member, db.Values{"deleted_at": now})
 	})
 }
 
@@ -257,11 +273,21 @@ func JoinWorkspace(ctx context.Context, workspaceID uuid.UUID, user models.User,
 		case err != nil:
 			return seat, err
 		case seat.DeletedAt != nil:
-			return seat, model.Update(ctx, &seat, db.Values{"role": role, "deleted_at": nil})
+			return seat, revive(ctx, &seat, role)
 		}
 
 		return seat, nil
 	})
+}
+
+func revive(ctx context.Context, seat *models.Membership, role models.Role) error {
+	now := date.Now(ctx)
+	if _, err := db.Exec(ctx, "UPDATE api_tokens SET revoked_at = ?, updated_at = ? WHERE workspace_id = ? AND user_id = ? AND revoked_at IS NULL",
+		now, now, seat.WorkspaceID, seat.UserID); err != nil {
+		return err
+	}
+
+	return model.Update(ctx, seat, db.Values{"role": role, "deleted_at": nil})
 }
 
 const WorkspaceGraceDays = 30
@@ -417,19 +443,6 @@ func retire(ctx context.Context, user models.User) error {
 			successor = seat.others[0]
 		}
 		workspaceID := seat.membership.WorkspaceID
-		err := tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
-			if _, err := db.Exec(ctx, "UPDATE api_tokens SET revoked_at = ?, updated_at = ? WHERE workspace_id = ? AND user_id = ? AND revoked_at IS NULL",
-				now, now, workspaceID, user.ID); err != nil {
-				return err
-			}
-			_, err := db.Exec(ctx, `UPDATE mailbox_connections SET deleted_at = ?, access_token = '', refresh_token = NULL, updated_at = ?
-                WHERE workspace_id = ? AND user_id = ? AND deleted_at IS NULL`, now, now, workspaceID, user.ID)
-
-			return err
-		})
-		if err != nil {
-			return err
-		}
 		if err := RemoveMember(ctx, workspaceID, seat.membership, successor); err != nil {
 			return err
 		}

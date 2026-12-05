@@ -12,7 +12,8 @@
         "types:check": "tsc --noEmit",
         "check": "vp check",
         "check:fix": "vp check --fix",
-        "verify": "sh .githooks/pre-push"
+        "verify": "sh .githooks/pre-push",
+        "prepare": "git config core.hooksPath .githooks || true"
     },
     "dependencies": {
         "@inertiajs/react": "^3.11.0",

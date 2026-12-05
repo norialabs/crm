@@ -65,6 +65,9 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 		if token.ExpiresAt != nil && token.ExpiresAt.Before(date.Now(r)) {
 			return unauthorized(r, source)
 		}
+		if token.OAuthClientID != nil && source != events.SourceMCP {
+			return unauthorized(r, source)
+		}
 		if !containsAbility(abilities, token.Ability) {
 			return web.Abort(http.StatusForbidden)
 		}

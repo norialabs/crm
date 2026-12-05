@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"uuid"
 
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
@@ -312,5 +313,48 @@ func TestEachFormAsksItsOwnQuestionsAndFilesTheAnswers(t *testing.T) {
 	})
 	if note.Body == nil || !strings.Contains(*note.Body, "How many branches?: 2 to 10") || !strings.Contains(*note.Body, "Printers for every branch") {
 		t.Errorf("note = %v", note.Body)
+	}
+}
+
+func TestAnAnonymousSubmissionNeverSpeaksForAnAddressItDidNotType(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	form := leadForm(t, client, owner, workspace, map[string]any{"consent_text": "Email me offers"})
+	known := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
+		email, phone := "achieng@client.co.ke", "+254711000333"
+		contact := models.Contact{WorkspaceID: workspace.ID, FirstName: "Achieng", Email: &email, Phone: &phone}
+		return contact, model.Create(ctx, &contact)
+	})
+	phoneless := tests.Contact(t, client, workspace, "Baraka", new("baraka@client.co.ke"))
+
+	submitLead(client, form, map[string]any{"name": "Someone", "email": "someone@else.example", "phone": "0711 000 333", "consented": true}).AssertOK()
+	submitLead(client, form, map[string]any{"name": "Baraka", "email": "baraka@client.co.ke", "phone": "0722 000 444", "message": "Call me"}).AssertOK()
+
+	consentsOf := func(contactID uuid.UUID) []models.Consent {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Consent, error) {
+			return model.Query[models.Consent]().WhereEq("workspace_id", workspace.ID).WhereEq("contact_id", contactID).Get(ctx)
+		})
+	}
+	if granted := consentsOf(known.ID); len(granted) != 0 {
+		t.Errorf("consent typed against another email reached the stored one: %+v", granted)
+	}
+	submitted := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
+		return model.Query[models.Contact]().WhereEq("workspace_id", workspace.ID).WhereEq("email", "someone@else.example").First(ctx)
+	})
+	if submitted.ID == known.ID || len(consentsOf(submitted.ID)) != 1 {
+		t.Errorf("the typed email gets its own contact and its own consent: %+v", submitted)
+	}
+
+	unchanged := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
+		return model.Find[models.Contact](ctx, phoneless.ID)
+	})
+	if unchanged.Phone != nil {
+		t.Errorf("an unverified phone was written onto the contact: %v", *unchanged.Phone)
+	}
+	notes := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Activity, error) {
+		return model.Query[models.Activity]().WhereEq("workspace_id", workspace.ID).WhereEq("contact_id", phoneless.ID).Get(ctx)
+	})
+	if len(notes) != 1 || notes[0].Body == nil || !strings.Contains(*notes[0].Body, "Phone as typed: 0722 000 444") {
+		t.Errorf("the typed phone stays on the intake note for staff: %+v", notes)
 	}
 }

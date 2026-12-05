@@ -196,6 +196,7 @@ type OAuthCode struct {
 	RedirectURI   string       `json:"redirect_uri" db:"redirect_uri"`
 	CodeChallenge string       `json:"-"`
 	Ability       TokenAbility `json:"ability"`
+	Resource      *string      `json:"resource"`
 	ExpiresAt     time.Time    `json:"expires_at"`
 	UsedAt        *time.Time   `json:"used_at"`
 	CreatedAt     time.Time    `json:"created_at"`

@@ -307,34 +307,9 @@ func ByTokenHash[T any](ctx context.Context, tokenHash string, work func(ctx con
 }
 
 func System(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, error) {
-	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
-	if err != nil {
-		return Tenant{}, err
-	}
+	tenant, _, err := Member(ctx, workspaceID, userID)
 
-	role, err := RunValue(Without(ctx), workspaceID, func(ctx context.Context) (models.Role, error) {
-		membership, err := model.Query[models.Membership]().
-			WhereEq("workspace_id", workspaceID).
-			WhereEq("user_id", userID).
-			First(ctx)
-
-		return membership.Role, err
-	})
-	if err != nil {
-		return Tenant{}, err
-	}
-
-	return Tenant{
-		WorkspaceID: workspace.ID,
-		Slug:        workspace.Slug,
-		Name:        workspace.Name,
-		Currency:    workspace.Currency,
-		Timezone:    workspace.Timezone,
-		UserID:      userID,
-		Role:        role,
-		Visibility:  models.VisibleToEveryone,
-		Partners:    workspace.PartnersEnabled,
-	}, nil
+	return tenant, err
 }
 
 func Member(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, models.User, error) {

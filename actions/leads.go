@@ -84,7 +84,7 @@ func TakeLead(ctx context.Context, form models.Form, lead Lead) (Intake, error) 
 		body = strings.TrimSpace(body + "\n\n" + strings.Join(lead.Details, "\n"))
 	}
 	if phone := strings.TrimSpace(lead.Phone); phone != "" {
-		if _, ok := models.NormalizePhone(phone); !ok {
+		if normalized, ok := models.NormalizePhone(phone); !ok || contact.Phone == nil || *contact.Phone != normalized {
 			body = strings.TrimSpace(body + "\n\nPhone as typed: " + clipText(phone, 32))
 		}
 	}
@@ -102,7 +102,7 @@ func TakeLead(ctx context.Context, form models.Form, lead Lead) (Intake, error) 
 		return Intake{}, err
 	}
 
-	if lead.Consented && contact.Email != nil {
+	if email := leadEmail(lead); lead.Consented && email != "" && contact.Email != nil && strings.EqualFold(*contact.Email, email) {
 		if err := RecordConsent(ctx, models.Consent{
 			WorkspaceID: form.WorkspaceID, ContactID: contact.ID, Channel: string(models.ChannelEmail), Status: "granted",
 			Basis: "consent", Source: clipText("Form: "+form.Name, 64),
@@ -162,8 +162,13 @@ func nextAssignee(ctx context.Context, form *models.Form) (uuid.UUID, error) {
 	return chosen, nil
 }
 
+func leadEmail(lead Lead) string {
+	return strings.ToLower(strings.TrimSpace(lead.Email))
+}
+
+// An anonymous visitor proves neither address: a match never takes their phone onto the record, and a phone match never stands in for a different email.
 func leadContact(ctx context.Context, workspaceID, ownerID uuid.UUID, lead Lead) (models.Contact, error) {
-	email := strings.ToLower(strings.TrimSpace(lead.Email))
+	email := leadEmail(lead)
 	var phone *string
 	if normalized, ok := models.NormalizePhone(lead.Phone); ok && normalized != "" {
 		phone = &normalized
@@ -175,14 +180,10 @@ func leadContact(ctx context.Context, workspaceID, ownerID uuid.UUID, lead Lead)
 			return models.Contact{}, err
 		}
 		if len(found) > 0 {
-			contact := found[0]
-			if contact.Phone == nil && phone != nil {
-				return contact, model.Update(ctx, &contact, db.Values{"phone": *phone})
-			}
-			return contact, nil
+			return found[0], nil
 		}
 	}
-	if phone != nil {
+	if phone != nil && email == "" {
 		found, err := model.Query[models.Contact]().WhereEq("workspace_id", workspaceID).WhereEq("phone", *phone).
 			Scope(models.LiveContacts).OrderBy("created_at").First(ctx)
 		if err == nil {

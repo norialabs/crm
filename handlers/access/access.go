@@ -821,7 +821,7 @@ func Authorize(r *web.Request) *web.Response {
 	if request.CodeChallengeMethod != "S256" || len(request.CodeChallenge) < 43 || len(request.CodeChallenge) > 128 {
 		return fail("invalid_request", "A PKCE S256 code challenge is required.")
 	}
-	if request.Resource != "" && strings.TrimRight(request.Resource, "/") != MCPResource(r) {
+	if !targetsMCP(r, request.Resource) {
 		return fail("invalid_target", "This server only issues tokens for "+MCPResource(r)+".")
 	}
 
@@ -852,8 +852,16 @@ func Authorize(r *web.Request) *web.Response {
 		"request":    request,
 		"workspaces": choices,
 		"current":    current,
-		"write":      request.Scope == "" || strings.Contains(request.Scope, "crm:write"),
+		"write":      wantsWrite(request.Scope),
 	})
+}
+
+func targetsMCP(ctx context.Context, resource string) bool {
+	return resource == "" || strings.TrimRight(resource, "/") == MCPResource(ctx)
+}
+
+func wantsWrite(scope string) bool {
+	return scope == "" || slices.Contains(strings.Fields(scope), "crm:write")
 }
 
 func hostOf(raw string) string {
@@ -878,6 +886,8 @@ func (f *Consent) Rules() validation.Rules {
 		rule.Field(&f.RedirectURI, rule.Required, rule.Max(2048)),
 		rule.Field(&f.CodeChallenge, rule.Required, rule.Max(128)),
 		rule.Field(&f.State, rule.Max(1024)),
+		rule.Field(&f.Scope, rule.Max(256)),
+		rule.Field(&f.Resource, rule.Max(2048)),
 		rule.Field(&f.Ability, rule.Required, rule.In(models.AbilityRead, models.AbilityWrite)),
 	)
 }
@@ -897,9 +907,22 @@ func Consented(r *web.Request) *web.Response {
 		return inertia.Location(redirectWith(form.RedirectURI, back))
 	}
 
+	if !targetsMCP(r, form.Resource) {
+		back.Set("error", "invalid_target")
+		return inertia.Location(redirectWith(form.RedirectURI, back))
+	}
+
 	user := models.CurrentUser(r)
 	if _, _, err := tenancy.Member(r, form.WorkspaceID, user.ID); err != nil {
 		return web.Fail(lookups.Invalid("workspace_id", "Pick one of your workspaces."))
+	}
+	ability := form.Ability
+	if !wantsWrite(form.Scope) {
+		ability = models.AbilityRead
+	}
+	var resource *string
+	if form.Resource != "" {
+		resource = new(MCPResource(r))
 	}
 
 	raw := make([]byte, 32)
@@ -909,7 +932,7 @@ func Consented(r *web.Request) *web.Response {
 		now := date.Now(ctx)
 		grant := models.OAuthCode{
 			WorkspaceID: form.WorkspaceID, UserID: user.ID, OAuthClientID: client.ID, CodeHash: HashToken(code),
-			RedirectURI: form.RedirectURI, CodeChallenge: form.CodeChallenge, Ability: form.Ability,
+			RedirectURI: form.RedirectURI, CodeChallenge: form.CodeChallenge, Ability: ability, Resource: resource,
 			ExpiresAt: now.Add(codeLife), CreatedAt: now,
 		}
 		return model.Create(ctx, &grant)
@@ -956,6 +979,12 @@ func exchangeCode(r *web.Request) *web.Response {
 	verifier := sha256.Sum256([]byte(form.Get("code_verifier")))
 	if base64.RawURLEncoding.EncodeToString(verifier[:]) != grant.CodeChallenge {
 		return oauthError(http.StatusBadRequest, "invalid_grant", "The code verifier does not match.")
+	}
+	if !targetsMCP(r, form.Get("resource")) {
+		return oauthError(http.StatusBadRequest, "invalid_target", "This server only issues tokens for "+MCPResource(r)+".")
+	}
+	if _, _, err := tenancy.Member(r, grant.WorkspaceID, grant.UserID); err != nil {
+		return oauthError(http.StatusBadRequest, "invalid_grant", "The person who approved this is no longer in the workspace.")
 	}
 
 	var plain, refreshToken string
@@ -1018,6 +1047,12 @@ func refresh(r *web.Request) *web.Response {
 	if err != nil || token.RevokedAt != nil || token.OAuthClientID == nil || *token.OAuthClientID != client.ID ||
 		token.RefreshExpiresAt == nil || token.RefreshExpiresAt.Before(date.Now(r)) {
 		return oauthError(http.StatusBadRequest, "invalid_grant", "The refresh token is wrong, revoked or expired.")
+	}
+	if !targetsMCP(r, form.Get("resource")) {
+		return oauthError(http.StatusBadRequest, "invalid_target", "This server only issues tokens for "+MCPResource(r)+".")
+	}
+	if _, _, err := tenancy.Member(r, token.WorkspaceID, token.UserID); err != nil {
+		return oauthError(http.StatusBadRequest, "invalid_grant", "The person who approved this is no longer in the workspace.")
 	}
 
 	plain, fresh := IssueToken(token.WorkspaceID, token.UserID, token.Name, token.Ability)

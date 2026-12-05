@@ -34,12 +34,13 @@ type Row struct {
 }
 
 type Result struct {
-	Spec     Spec    `json:"spec"`
-	Rows     []Row   `json:"rows"`
-	Total    float64 `json:"total"`
-	Unit     string  `json:"unit"`
-	Currency string  `json:"currency"`
-	Title    string  `json:"title"`
+	Spec      Spec    `json:"spec"`
+	Rows      []Row   `json:"rows"`
+	Total     float64 `json:"total"`
+	Truncated bool    `json:"truncated"`
+	Unit      string  `json:"unit"`
+	Currency  string  `json:"currency"`
+	Title     string  `json:"title"`
 }
 
 type shape struct {
@@ -244,7 +245,7 @@ func Run(ctx context.Context, tenant tenancy.Tenant, spec Spec) (Result, error) 
 	limit := 25
 	switch {
 	case chosen.timeline:
-		order, limit = "key", 60
+		order, limit = "key DESC", 60
 	case chosen.order != "":
 		order = chosen.order
 	}
@@ -253,14 +254,29 @@ func Run(ctx context.Context, tenant tenancy.Tenant, spec Spec) (Result, error) 
 		labelExpr = "min(" + labelExpr + ")"
 	}
 
-	sql := fmt.Sprintf(`SELECT %s AS key, %s AS label, %s AS value FROM %s t %s WHERE %s GROUP BY 1 ORDER BY %s LIMIT %d`,
-		chosen.key, labelExpr, measure, object.table, strings.Join(joins, " "), strings.Join(where, " AND "), order, limit)
+	from, filter := object.table+" t "+strings.Join(joins, " "), strings.Join(where, " AND ")
+	grouped := fmt.Sprintf(`SELECT %s AS key, %s AS label, %s AS value FROM %s WHERE %s GROUP BY 1 ORDER BY %s LIMIT %d`,
+		chosen.key, labelExpr, measure, from, filter, order, limit+1)
+	whole := fmt.Sprintf(`SELECT %s FROM %s WHERE %s`, measure, from, filter)
 
+	var total float64
 	rows, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]Row, error) {
-		return db.Select[Row](ctx, sql, args...)
+		rows, err := db.Select[Row](ctx, grouped, args...)
+		if err != nil {
+			return nil, err
+		}
+		total, err = db.SelectOne[float64](ctx, whole, args...)
+		return rows, err
 	})
 	if err != nil {
 		return Result{}, err
+	}
+	truncated := len(rows) > limit
+	if truncated {
+		rows = rows[:limit]
+	}
+	if chosen.timeline {
+		slices.Reverse(rows)
 	}
 
 	unit := "count"
@@ -270,18 +286,8 @@ func Run(ctx context.Context, tenant tenancy.Tenant, spec Spec) (Result, error) 
 	case "win_rate":
 		unit = "percent"
 	}
-	total := 0.0
-	for _, row := range rows {
-		total += row.Value
-	}
-	if unit == "percent" || spec.Measure == "average_value" {
-		total = 0
-		if spec.GroupBy == "none" && len(rows) == 1 {
-			total = rows[0].Value
-		}
-	}
 
-	return Result{Spec: spec, Rows: rows, Total: total, Unit: unit, Currency: tenant.Currency, Title: Describe(spec)}, nil
+	return Result{Spec: spec, Rows: rows, Total: total, Truncated: truncated, Unit: unit, Currency: tenant.Currency, Title: Describe(spec)}, nil
 }
 
 func Describe(spec Spec) string {

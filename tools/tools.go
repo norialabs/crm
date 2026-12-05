@@ -489,18 +489,20 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 		if err != nil {
 			return nil, err
 		}
-		rows := make([]map[string]any, 0, len(result.Rows))
-		for _, row := range result.Rows {
-			value := any(row.Value)
+		shown := func(value float64) any {
 			switch result.Unit {
 			case "money":
-				value = money.Display(int64(row.Value), tenant.Currency)
+				return money.Display(int64(value), tenant.Currency)
 			case "percent":
-				value = fmt.Sprintf("%.1f%%", row.Value)
+				return fmt.Sprintf("%.1f%%", value)
 			}
-			rows = append(rows, map[string]any{"group": row.Label, "value": value})
+			return value
 		}
-		return map[string]any{"report": result.Title, "rows": rows, "link": tenant.Path("/reports")}, nil
+		rows := make([]map[string]any, 0, len(result.Rows))
+		for _, row := range result.Rows {
+			rows = append(rows, map[string]any{"group": row.Label, "value": shown(row.Value)})
+		}
+		return map[string]any{"report": result.Title, "rows": rows, "total": shown(result.Total), "truncated": result.Truncated, "link": tenant.Path("/reports")}, nil
 	case "list_records":
 		var input struct {
 			Kind  string `json:"kind"`

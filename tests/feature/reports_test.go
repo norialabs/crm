@@ -20,9 +20,10 @@ type reportResult struct {
 		Label string  `json:"label"`
 		Value float64 `json:"value"`
 	} `json:"rows"`
-	Total float64 `json:"total"`
-	Unit  string  `json:"unit"`
-	Spec  struct {
+	Total     float64 `json:"total"`
+	Truncated bool    `json:"truncated"`
+	Unit      string  `json:"unit"`
+	Spec      struct {
 		Chart string `json:"chart"`
 	} `json:"spec"`
 }
@@ -130,5 +131,51 @@ func TestReportsAreAskedForInWords(t *testing.T) {
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "How many deals by status?"}).AssertOK()
 	if told := fmt.Sprint(fake.requests[2]["messages"]); !strings.Contains(told, "Open") || !strings.Contains(told, "Number of deals by status") {
 		t.Errorf("run_report must hand back the grouped figures: %s", told)
+	}
+}
+
+func TestReportTotalsCoverEveryGroupAndTimelinesKeepTheLatestPeriods(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	won := tests.Deal(t, client, workspace, owner, "Won one", 300_000, nil)
+	lost := tests.Deal(t, client, workspace, member, "Lost one", 100_000, nil)
+	tests.Deal(t, client, workspace, owner, "Open one", 200_000, nil)
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
+		if _, err := db.Exec(ctx, "UPDATE deals SET status = 'won', closed_at = now() WHERE workspace_id = ? AND id = ?", workspace.ID, won.ID); err != nil {
+			return nil, err
+		}
+		if _, err := db.Exec(ctx, "UPDATE deals SET status = 'lost', closed_at = now() WHERE workspace_id = ? AND id = ?", workspace.ID, lost.ID); err != nil {
+			return nil, err
+		}
+		if _, err := db.Exec(ctx, `WITH made AS (INSERT INTO organizations (id, workspace_id, name, created_at, updated_at)
+            SELECT uuidv7(), ?, 'Account ' || g, now(), now() FROM generate_series(1, 30) g RETURNING id)
+            INSERT INTO contacts (id, workspace_id, first_name, organization_id, created_at, updated_at) SELECT uuidv7(), ?, 'Buyer', id, now(), now() FROM made`,
+			workspace.ID, workspace.ID); err != nil {
+			return nil, err
+		}
+		return db.Exec(ctx, `INSERT INTO contacts (id, workspace_id, first_name, created_at, updated_at)
+            SELECT uuidv7(), ?, 'Lead', now() - g * interval '1 week', now() FROM generate_series(1, 70) g`, workspace.ID)
+	})
+	preview := tests.Path(workspace, "/reports/preview")
+	run := func(spec map[string]any) reportResult {
+		t.Helper()
+		return client.ActingAs(&owner).PostJSON(preview, map[string]any{"spec": spec}).AssertOK().JSON[reportResult]()
+	}
+
+	byOrganization := run(map[string]any{"object": "contacts", "group_by": "organization"})
+	if len(byOrganization.Rows) != 25 || !byOrganization.Truncated || byOrganization.Total != 100 {
+		t.Errorf("contacts by organization = %d rows, truncated %v, total %v", len(byOrganization.Rows), byOrganization.Truncated, byOrganization.Total)
+	}
+
+	weekly := run(map[string]any{"object": "contacts", "group_by": "week"})
+	if len(weekly.Rows) != 60 || !weekly.Truncated || weekly.Total != 100 || weekly.Rows[59].Value != 30 || weekly.Rows[0].Label >= weekly.Rows[59].Label {
+		t.Errorf("weekly = %d rows, truncated %v, total %v, last %+v", len(weekly.Rows), weekly.Truncated, weekly.Total, weekly.Rows[len(weekly.Rows)-1])
+	}
+
+	rate := run(map[string]any{"object": "deals", "measure": "win_rate", "group_by": "owner"})
+	average := run(map[string]any{"object": "deals", "measure": "average_value", "group_by": "owner", "chart": "number"})
+	if rate.Total != 50 || rate.Truncated || average.Total != 200_000 {
+		t.Errorf("win rate total = %v, average total = %v", rate.Total, average.Total)
 	}
 }
