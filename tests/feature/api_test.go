@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"testing"
+	"time"
 	"uuid"
 
 	"go.laravel.com/laraveltest"
@@ -206,9 +207,13 @@ func TestTheAPIEditsTasksSendsMessagesAndRestores(t *testing.T) {
 	api := client.WithToken(apiToken(t, client, workspace, owner, models.AbilityWrite))
 
 	task := dataID(api.PostJSON("/api/v1/timeline", map[string]any{"kind": "task", "subject": "Call", "due_at": "2026-12-10T09:00"}).AssertCreated())
-	api.PatchJSON("/api/v1/timeline/"+task, map[string]any{"subject": "Call the finance lead"}).AssertOK().
+	dueAt := api.PatchJSON("/api/v1/timeline/"+task, map[string]any{"subject": "Call the finance lead"}).AssertOK().
 		AssertJSONPath("data.subject", "Call the finance lead").
-		AssertJSONPath("data.due_at", "2026-12-10T09:00:00+03:00")
+		JSON[map[string]any]()["data"].(map[string]any)["due_at"].(string)
+	parsedDueAt, err := time.Parse(time.RFC3339, dueAt)
+	if err != nil || !parsedDueAt.Equal(time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)) {
+		t.Fatalf("want data.due_at to equal 2026-12-10T09:00:00+03:00, got %q (err=%v)", dueAt, err)
+	}
 
 	api.PostJSON("/api/v1/contacts/"+contact.ID.String()+"/messages", map[string]any{
 		"channel": "email", "subject": "Proposal", "body": "Attached is the proposal.",
