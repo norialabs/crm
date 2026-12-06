@@ -3,15 +3,22 @@ name: Release
 on:
     push:
         branches: [main]
-        paths-ignore:
-            - '**/*.md'
-            - '.githooks/**'
-            - '.agents/**'
-            - compose.yaml
-            - vps.Caddyfile
-            - deploy
-            - ci-deploy
-            - rebuild-db
+        paths:
+            - '**/*.go'
+            - '!tests/**'
+            - '!**/*_test.go'
+            - go.mod
+            - go.sum
+            - 'database/schema/**'
+            - 'resources/**'
+            - 'public/**'
+            - 'pdf/fonts/**'
+            - package.json
+            - package-lock.json
+            - vite.config.ts
+            - tsconfig.json
+            - Dockerfile
+            - .dockerignore
     workflow_dispatch:
 
 permissions:
@@ -27,8 +34,13 @@ env:
     PRODUCTION_BRANCH: main
 
 jobs:
+    verify:
+        name: Verify
+        uses: ./.github/workflows/ci.yml
+
     version:
         name: Reserve a build number
+        needs: verify
         runs-on: ubuntu-26.04
         timeout-minutes: 5
         permissions:
@@ -100,10 +112,6 @@ jobs:
 
                   echo "schema_changed=${schema_changed}" >> "${GITHUB_OUTPUT}"
 
-    verify:
-        name: Verify
-        uses: ./.github/workflows/ci.yml
-
     build:
         name: Build ${{ matrix.arch }}
         needs: version
@@ -161,7 +169,7 @@ jobs:
 
     publish:
         name: Publish amd64 + arm64
-        needs: [version, verify, build]
+        needs: [version, build]
         runs-on: ubuntu-26.04
         timeout-minutes: 10
         permissions:
@@ -220,6 +228,7 @@ jobs:
               env:
                   VPS_HOST: ${{ secrets.VPS_HOST }}
                   VPS_USER: ${{ secrets.VPS_USER }}
+                  VPS_PORT: ${{ secrets.VPS_PORT }}
                   VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
                   VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
                   TAG: main-${{ needs.version.outputs.version }}
@@ -233,7 +242,7 @@ jobs:
                   printf '%s\n' "${VPS_SSH_KEY}" > ~/.ssh/deploy_key
                   chmod 600 ~/.ssh/deploy_key
                   printf '%s\n' "${VPS_KNOWN_HOSTS}" > ~/.ssh/known_hosts
-                  ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+                  ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
                     "${VPS_USER}@${VPS_HOST}" "deploy ${TAG}"
 
     rebuild:
@@ -248,6 +257,7 @@ jobs:
               env:
                   VPS_HOST: ${{ secrets.VPS_HOST }}
                   VPS_USER: ${{ secrets.VPS_USER }}
+                  VPS_PORT: ${{ secrets.VPS_PORT }}
                   VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
                   VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
                   TAG: main-${{ needs.version.outputs.version }}
@@ -261,5 +271,5 @@ jobs:
                   printf '%s\n' "${VPS_SSH_KEY}" > ~/.ssh/deploy_key
                   chmod 600 ~/.ssh/deploy_key
                   printf '%s\n' "${VPS_KNOWN_HOSTS}" > ~/.ssh/known_hosts
-                  ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+                  ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
                     "${VPS_USER}@${VPS_HOST}" "rebuild ${TAG}"
