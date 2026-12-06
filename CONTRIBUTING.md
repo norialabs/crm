@@ -29,15 +29,22 @@ Thank you for your interest in contributing to Noria CRM.
 
 ## Schema changes
 
-Noria CRM does not use forward `ALTER` migrations. Edit the migration file that owns the table
-under `database/migrations/`.
+Noria CRM deliberately uses **in-place, area-grouped migrations** and **database rebuilds** rather
+than forward `ALTER` migrations:
 
-- If a change only adds tables or nullable/defaulted columns, `carry_over()` carries existing rows
-  automatically during `./rebuild-db`.
-- If a change renames a table or column, transforms values, or intentionally drops data, declare it
-  in `renamedTables`, `carriedColumns`, `droppedData` or `carriedRewrites` in
-  `database/migrations/2026_12_02_000400_create_schema_guards.go`.
-- If a trigger computes a column, register it in `derivedColumns` in the same file.
+- **Lump related work together**: Tables, columns, constraints, indexes, row-level security policies,
+  and triggers for an area live in a single migration file under `database/migrations/` (framework,
+  workspace, CRM, engagement, and schema guards). Do not create one-off migration files for
+  individual tables or column tweaks.
+- **Edit migrations in place**: Change the migration file that owns the table directly. Never add a
+  forward `ALTER` migration.
+- **Declare non-trivial carry-over rules**:
+  - Adding tables or nullable/defaulted columns is carried over automatically by `carry_over()`
+    during `./rebuild-db`.
+  - Renaming a table or column, transforming values, or intentionally dropping data must be declared
+    in `renamedTables`, `carriedColumns`, `droppedData`, or `carriedRewrites` in
+    `database/migrations/2026_12_02_000400_create_schema_guards.go`.
+  - Trigger-computed columns must be registered in `derivedColumns` in the same file.
 
 Rebuild your local database after editing migrations:
 
