@@ -6,8 +6,8 @@ use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
 
 use crate::models::{
-    Activity, Contact, Deal, Invitation, Membership, Organization, Partner, Pipeline, PipelineStage, Role, User,
-    Workspace,
+    Activity, CloseOutcome, CloseReason, Company, Contact, Deal, Invitation, Membership, Partner, Pipeline,
+    PipelineStage, Role, TeamMember, User, Workspace,
 };
 use crate::tenancy;
 
@@ -32,7 +32,8 @@ pub async fn create(owner: &User, name: &str, currency: &str) -> laravel::Result
                 role: Role::Owner
             })
             .await?;
-            seed_default_pipeline(workspace.id).await
+            seed_default_pipeline(workspace.id).await?;
+            seed_close_reasons(workspace.id).await
         })
         .await?;
 
@@ -61,6 +62,38 @@ pub async fn seed_default_pipeline(workspace_id: Uuid) -> laravel::Result<Pipeli
     }
 
     Ok(pipeline)
+}
+
+pub async fn seed_close_reasons(workspace_id: Uuid) -> laravel::Result<()> {
+    let defaults: [(CloseOutcome, &[&str]); 2] = [
+        (
+            CloseOutcome::Won,
+            &["Price", "Product fit", "Relationship", "Speed", "Referral"],
+        ),
+        (
+            CloseOutcome::Lost,
+            &[
+                "Price",
+                "Went with a competitor",
+                "No budget",
+                "No decision",
+                "Timing",
+                "Not a fit",
+            ],
+        ),
+    ];
+    for (outcome, labels) in defaults {
+        for (position, label) in labels.iter().enumerate() {
+            create!(CloseReason {
+                workspace_id,
+                outcome,
+                label: *label,
+                position: position as i32
+            })
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 pub fn hash_token(token: &str) -> String {
@@ -161,7 +194,7 @@ pub async fn remove_member(workspace_id: Uuid, mut member: Membership, successor
         })
         .await?;
 
-        update!(Organization::query().filter(Organization::workspace_id.eq(workspace) & Organization::owner_id.eq(user)) {
+        update!(Company::query().filter(Company::workspace_id.eq(workspace) & Company::owner_id.eq(user)) {
             owner_id: None::<Uuid>,
         })
         .await?;
@@ -181,9 +214,22 @@ pub async fn remove_member(workspace_id: Uuid, mut member: Membership, successor
         })
         .await?;
 
+        TeamMember::query()
+            .filter(TeamMember::workspace_id.eq(workspace) & TeamMember::user_id.eq(user))
+            .delete()
+            .await?;
+
+        let now = laravel::now();
         update!(member {
-            deleted_at: laravel::now()
+            deleted_at: now.clone()
         })
+        .await?;
+
+        db::query!(
+            "UPDATE users SET current_workspace_id = NULL, updated_at = {now}
+                WHERE id = {user} AND current_workspace_id = {workspace}"
+        )
+        .statement()
         .await?;
 
         Ok(())
@@ -217,4 +263,163 @@ async fn insert_with_free_slug(name: &str, currency: &str) -> laravel::Result<Wo
     }
 
     Err(laravel::abort(409))
+}
+
+pub const GRACE_DAYS: i64 = 30;
+
+pub fn purge_on(workspace: &Workspace) -> Option<Timestamp> {
+    workspace
+        .deletion_requested_at
+        .and_then(|requested| requested.checked_add((GRACE_DAYS * 24).hours()).ok())
+}
+
+pub async fn schedule_deletion(workspace_id: Uuid) -> laravel::Result<()> {
+    let now = laravel::now();
+    db::query!(
+        "UPDATE workspaces SET deletion_requested_at = {now}, updated_at = {now}
+         WHERE id = {workspace_id} AND deletion_requested_at IS NULL"
+    )
+    .statement()
+    .await?;
+    Ok(())
+}
+
+pub async fn keep(workspace_id: Uuid) -> laravel::Result<()> {
+    let now = laravel::now();
+    db::query!("UPDATE workspaces SET deletion_requested_at = NULL, updated_at = {now} WHERE id = {workspace_id}")
+        .statement()
+        .await?;
+    Ok(())
+}
+
+pub async fn purge_due_workspaces() -> laravel::Result<()> {
+    purge_workspaces().await.map(|_| ())
+}
+
+pub async fn purge_workspaces() -> laravel::Result<usize> {
+    let cutoff = laravel::now().minus((GRACE_DAYS * 24).hours()).timestamp();
+    let due: Vec<Uuid> = db::query!("SELECT id FROM workspaces WHERE deletion_requested_at <= {cutoff} ORDER BY id")
+        .select_as::<(Uuid,)>()
+        .await?
+        .into_iter()
+        .map(|(id,)| id)
+        .collect();
+
+    for workspace_id in &due {
+        let marker = workspace_id.to_string();
+        db::transaction(async |tx| {
+            db::query!(tx, "SELECT set_config('app.purging_workspace', {marker}, true)")
+                .statement()
+                .await?;
+            db::query!(
+                tx,
+                "DELETE FROM workspaces WHERE id = {workspace_id} AND deletion_requested_at IS NOT NULL"
+            )
+            .statement()
+            .await?;
+            Ok(())
+        })
+        .await?;
+        laravel::storage::delete_directory(&format!("attachments/{workspace_id}")).await?;
+        laravel::storage::delete_directory(&format!("brand/{workspace_id}")).await?;
+    }
+
+    Ok(due.len())
+}
+
+pub async fn sole_owner_of(user_id: Uuid) -> laravel::Result<Vec<String>> {
+    let seats = tenancy::seats_for(user_id).await?;
+    let mut names = Vec::new();
+    for seat in seats {
+        if seat.role != Role::Owner || seat.workspace.is_closing() {
+            continue;
+        }
+        let other_owners = tenancy::run(seat.workspace_id, async || {
+            Membership::query()
+                .filter(
+                    Membership::workspace_id.eq(seat.workspace_id)
+                        & Membership::is_live()
+                        & Membership::role.eq(Role::Owner)
+                        & Membership::user_id.ne(user_id),
+                )
+                .count()
+                .await
+        })
+        .await?;
+        if other_owners == 0 {
+            names.push(seat.workspace.name.clone());
+        }
+    }
+    Ok(names)
+}
+
+pub async fn last_platform_owner(user: &User) -> laravel::Result<bool> {
+    if !user.is_platform_owner() {
+        return Ok(false);
+    }
+    let others = User::query()
+        .filter(
+            User::platform_role.eq(crate::models::PlatformRole::Owner)
+                & User::retired_at.is_null()
+                & User::id.ne(user.id),
+        )
+        .count()
+        .await?;
+    Ok(others == 0)
+}
+
+pub async fn retire_user(mut user: User) -> laravel::Result<()> {
+    let seats = tenancy::seats_for(user.id).await?;
+    for seat in seats {
+        let successor = tenancy::run(seat.workspace_id, async || {
+            let other = Membership::query()
+                .filter(
+                    Membership::workspace_id.eq(seat.workspace_id)
+                        & Membership::is_live()
+                        & Membership::user_id.ne(user.id),
+                )
+                .order_by(Membership::created_at)
+                .first()
+                .await?;
+            Ok(other.map_or(user.id, |member| member.user_id))
+        })
+        .await?;
+        remove_member(seat.workspace_id, seat, successor).await?;
+    }
+
+    let user_id = user.id;
+    db::query!("DELETE FROM passkeys WHERE user_id = {user_id}")
+        .statement()
+        .await?;
+    db::query!("DELETE FROM user_identities WHERE user_id = {user_id}")
+        .statement()
+        .await?;
+    db::query!("DELETE FROM sessions WHERE user_id = {user_id}")
+        .statement()
+        .await?;
+    db::query!("UPDATE users SET current_workspace_id = NULL WHERE id = {user_id}")
+        .statement()
+        .await?;
+
+    let fresh = User::find_or_fail(user_id).await?;
+    if let Some(avatar_path) = fresh.avatar_path {
+        let _ = laravel::storage::delete(&avatar_path).await;
+    }
+
+    let retired_email = format!("retired-{user_id}@users.invalid");
+    update!(user {
+        name: "Deleted user",
+        avatar_path: None::<String>,
+        email: retired_email.as_str(),
+        password: None::<laravel::hash::PasswordHash>,
+        remember_token: None::<laravel::auth::RememberToken>,
+        two_factor_secret: None::<String>,
+        two_factor_recovery_codes: None::<Vec<String>>,
+        two_factor_confirmed_at: None::<Timestamp>,
+        two_factor_last_step: None::<i64>,
+        phone: None::<String>,
+        platform_role: None::<crate::models::PlatformRole>,
+        retired_at: Some(laravel::now().timestamp()),
+    })
+    .await
 }

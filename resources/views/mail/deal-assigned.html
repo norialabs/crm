@@ -1,13 +1,13 @@
 {% extends "mail.layout" %}
 {% import "mail.components" as ui %}
 
-{% block preheader %}{{ assigner }} gave you {{ deal }}{% if organization %} with {{ organization }}{% endif %}, worth {{ value }}.{% endblock %}
+{% block preheader %}{{ assigner }} gave you {{ deal }}{% if company %} with {{ company }}{% endif %}, worth {{ value }}.{% endblock %}
 
 {% block content %}
 <h1>{{ deal }} is yours now</h1>
 <p>Hi {{ name }}, <strong>{{ assigner }}</strong> made you the owner of this deal in {{ workspace }}.</p>
 {{ ui.figure("Deal value", value, stage) }}
-{{ ui.facts([["Organization", organization], ["Contact", contact], ["Expected close", expected_close], ["Sourced by", partner]]) }}
+{{ ui.facts([["Company", company], ["Contact", contact], ["Expected close", expected_close], ["Sourced by", partner]]) }}
 {{ ui.button("Open deal", url) }}
 {% call ui.note() %}Give it a next step today, so it doesn't show up as stale on the board.{% endcall %}
 {% endblock %}

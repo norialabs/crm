@@ -30,6 +30,8 @@ pub struct TelegramMessage {
     key: String,
     lines: Vec<String>,
     buttons: Vec<Button>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread: Option<i64>,
 }
 
 impl TelegramMessage {
@@ -38,7 +40,17 @@ impl TelegramMessage {
             key: laravel::str::uuid7().to_string(),
             lines: vec![format!("{icon} <b>{}</b>", escape(title))],
             buttons: Vec::new(),
+            thread: None,
         }
+    }
+
+    pub fn in_topic(mut self, thread: Option<i64>) -> Self {
+        self.thread = thread.filter(|thread| *thread > 0);
+        self
+    }
+
+    pub fn thread(&self) -> Option<i64> {
+        self.thread
     }
 
     pub fn key(&self) -> &str {
@@ -196,6 +208,9 @@ pub async fn deliver_direct(chat: &str, message: &TelegramMessage) -> laravel::R
     if let Some(keyboard) = message.keyboard() {
         payload["reply_markup"] = keyboard;
     }
+    if let Some(thread) = message.thread() {
+        payload["message_thread_id"] = json!(thread);
+    }
 
     let url = format!("{}/bot{token}/sendMessage", config.api_url.trim_end_matches('/'));
 
@@ -241,6 +256,7 @@ pub fn report_failure(error: &laravel::Error) {
 
     let environment = format!("{:?}", laravel::config().app.env).to_lowercase();
     let mut message = TelegramMessage::titled("🚨", &format!("{} failed", laravel::config().app.name))
+        .in_topic(config.ops_topic)
         .field("Environment", &environment)
         .field("Status", error.status().as_str());
 
@@ -319,6 +335,50 @@ fn accepts_button(url: &str) -> bool {
         && host != "localhost"
         && !host.ends_with(".test")
         && host.contains('.')
+}
+
+pub fn is_group(chat: &str) -> bool {
+    let chat = chat.trim();
+    chat.starts_with('-') || chat.starts_with('@')
+}
+
+pub fn topic_from(raw: &str, chat: &str) -> Result<Option<i32>, &'static str> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if let Ok(thread) = value.parse::<i64>() {
+        return general_or(thread);
+    }
+    let link = value.trim_start_matches("https://").trim_start_matches("http://");
+    let Some(path) = link.strip_prefix("t.me/") else {
+        return Err("Paste a topic link from Telegram, or the topic's number.");
+    };
+    let path = path.split('?').next().unwrap_or_default();
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let (group, thread) = match parts.as_slice() {
+        ["c", id, thread, ..] => (format!("-100{id}"), *thread),
+        [name, thread, _] => (format!("@{name}"), *thread),
+        _ => return Err("Paste a link to a message inside the topic, or the topic's number."),
+    };
+    let chat = chat.trim();
+    if group.starts_with("-100") && chat != group
+        || group.starts_with('@') && chat.starts_with('@') && !chat.eq_ignore_ascii_case(&group)
+    {
+        return Err("This link is from a different Telegram group than the one saved above.");
+    }
+    let Ok(number) = thread.parse::<i64>() else {
+        return Err("Paste a link to a message inside the topic, or the topic's number.");
+    };
+    general_or(number)
+}
+
+fn general_or(thread: i64) -> Result<Option<i32>, &'static str> {
+    match thread {
+        1 => Ok(None),
+        thread if thread < 1 || thread > i64::from(i32::MAX) => Err("That is not a Telegram topic number."),
+        thread => Ok(Some(thread as i32)),
+    }
 }
 
 #[cfg(test)]

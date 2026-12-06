@@ -1,0 +1,13 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}Your code is {{ code }}.{% endblock %}
+
+{% block content %}
+<h1>Your sign-in code</h1>
+<p>Enter this code to open the {{ workspace }} partner portal. It works for {{ minutes }} minutes.</p>
+{{ ui.figure("Code", code) }}
+<p>If you didn't ask for it, ignore this email.</p>
+{% endblock %}
+
+{% block footer_note %}Sent because someone asked to sign in to the {{ workspace }} partner portal with this address.{% endblock %}

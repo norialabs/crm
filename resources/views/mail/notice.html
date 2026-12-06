@@ -1,0 +1,13 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}{{ body }}{% endblock %}
+
+{% block content %}
+<h1>{{ title }}</h1>
+<p>Hi {{ name }},</p>
+{% if body %}<p>{{ body }}</p>{% endif %}
+{{ ui.button("Open in Noria CRM", url) }}
+{% endblock %}
+
+{% block footer_note %}From {{ workspace }}. Choose which of these you get under Your account, Notifications.{% endblock %}

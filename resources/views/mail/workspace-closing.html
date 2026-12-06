@@ -1,0 +1,14 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}{{ workspace }} will be deleted on {{ purge_on }} unless an owner keeps it.{% endblock %}
+
+{% block content %}
+<h1>{{ workspace }} will be deleted</h1>
+<p>Hi {{ name }}, {{ requester }} asked to delete {{ workspace }}. Nobody can open it now, and on {{ purge_on }} everything in it is deleted for good: deals, contacts, messages, files and history.</p>
+{{ ui.facts([["Workspace", workspace], ["Asked by", requester], ["Deleted on", purge_on]]) }}
+<p>Any owner can keep it until then from the workspace list.</p>
+{{ ui.button("Keep the workspace", url) }}
+{% endblock %}
+
+{% block footer_note %}Sent to every owner of {{ workspace }}.{% endblock %}

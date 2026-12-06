@@ -54,6 +54,66 @@ pub struct PasswordChangedEmail {
 }
 
 #[derive(Mailable)]
+#[mail(subject = "Your Noria CRM account is deleted", view = "mail.account-deleted")]
+pub struct AccountDeletedEmail {
+    pub name: String,
+    pub email: String,
+    pub deleted_at: String,
+}
+
+#[derive(Mailable)]
+#[mail(subject = "{title}", view = "mail.notice")]
+pub struct NoticeEmail {
+    pub name: String,
+    pub title: String,
+    pub body: String,
+    pub workspace: String,
+    pub url: String,
+}
+
+#[derive(Mailable)]
+#[mail(subject = "{reference} from {workspace}: {title}", view = "mail.quote")]
+pub struct QuoteEmail {
+    #[mail(attach)]
+    pub pdf: laravel::mail::Attachment,
+    #[mail(reply_to)]
+    pub reply_to: laravel::mail::Address,
+    pub workspace: String,
+    pub sender: String,
+    pub reference: String,
+    pub title: String,
+    pub total: String,
+    pub valid_on: String,
+    pub message: String,
+    pub url: String,
+}
+
+#[derive(Mailable)]
+#[mail(subject = "Accepted: {reference} for {deal}", view = "mail.quote-accepted")]
+pub struct QuoteAcceptedEmail {
+    pub name: String,
+    pub reference: String,
+    pub deal: String,
+    pub total: String,
+    pub signer: String,
+    pub workspace: String,
+    pub url: String,
+}
+
+#[derive(Mailable)]
+#[mail(
+    subject = "{workspace} will be deleted on {purge_on}",
+    view = "mail.workspace-closing"
+)]
+pub struct WorkspaceClosingEmail {
+    pub name: String,
+    pub requester: String,
+    pub workspace: String,
+    pub purge_on: String,
+    pub url: String,
+}
+
+#[derive(Mailable)]
 #[mail(subject = "{member} joined {workspace}", view = "mail.member-joined")]
 pub struct MemberJoinedEmail {
     pub name: String,
@@ -70,7 +130,7 @@ pub struct DealAssignedEmail {
     pub name: String,
     pub assigner: String,
     pub deal: String,
-    pub organization: Option<String>,
+    pub company: Option<String>,
     pub contact: Option<String>,
     pub partner: Option<String>,
     pub value: String,
@@ -86,7 +146,7 @@ pub struct DealWonEmail {
     pub name: String,
     pub owner: String,
     pub deal: String,
-    pub organization: Option<String>,
+    pub company: Option<String>,
     pub value: String,
     pub closed_on: String,
     pub partner: Option<String>,
@@ -101,7 +161,7 @@ pub struct CommissionApprovalEmail {
     pub name: String,
     pub partner: String,
     pub deal: String,
-    pub organization: Option<String>,
+    pub company: Option<String>,
     pub amount: String,
     pub rate: String,
     pub base: String,
@@ -115,7 +175,7 @@ pub struct CommissionPaidEmail {
     pub partner: String,
     pub workspace: String,
     pub deal: String,
-    pub organization: Option<String>,
+    pub company: Option<String>,
     pub amount: String,
     pub reference: Option<String>,
     pub paid_on: String,
@@ -137,5 +197,65 @@ pub struct TaskDigestEmail {
     pub timezone: String,
     pub overdue: Vec<TaskLine>,
     pub today: Vec<TaskLine>,
+    pub url: String,
+}
+
+#[derive(Mailable)]
+#[mail(subject = "{subject}", view = "mail.crm-message", text = "mail.crm-message-text")]
+pub struct CrmMessageEmail {
+    pub html: String,
+    #[mail(reply_to)]
+    pub reply_to: laravel::mail::Address,
+    pub subject: String,
+    pub body: String,
+}
+
+#[derive(Mailable)]
+#[mail(
+    subject = "{workspace} invited you to its partner portal",
+    view = "mail.portal-invitation"
+)]
+pub struct PortalInvitationEmail {
+    pub name: String,
+    pub partner: String,
+    pub workspace: String,
+    pub inviter: String,
+    pub url: String,
+}
+
+#[derive(Mailable)]
+#[mail(
+    subject = "{code} is your {workspace} partner portal code",
+    view = "mail.portal-code"
+)]
+pub struct PortalCodeEmail {
+    pub code: String,
+    pub minutes: i64,
+    pub workspace: String,
+}
+
+#[derive(Mailable)]
+#[mail(
+    subject = "Your registration for {company} was {verdict}",
+    view = "mail.registration-decision"
+)]
+pub struct RegistrationDecisionEmail {
+    pub name: String,
+    pub company: String,
+    pub approved: bool,
+    pub verdict: String,
+    pub note: String,
+    pub workspace: String,
+    pub url: String,
+}
+
+#[derive(Mailable)]
+#[mail(subject = "{partner} registered {company}", view = "mail.registration-received")]
+pub struct RegistrationReceivedEmail {
+    pub name: String,
+    pub partner: String,
+    pub company: String,
+    pub value: String,
+    pub workspace: String,
     pub url: String,
 }

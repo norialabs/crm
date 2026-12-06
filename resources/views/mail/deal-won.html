@@ -5,7 +5,7 @@
 
 {% block content %}
 <h1>Won: {{ deal }}</h1>
-<p>Hi {{ name }}, <strong>{{ owner }}</strong> just closed this deal{% if organization %} with <strong>{{ organization }}</strong>{% endif %}.</p>
+<p>Hi {{ name }}, <strong>{{ owner }}</strong> just closed this deal{% if company %} with <strong>{{ company }}</strong>{% endif %}.</p>
 {{ ui.figure("Won value", value, "Closed " ~ closed_on, "green") }}
 {{ ui.facts([["Owner", owner], ["Sourced by", partner], ["Partner commission", commission]]) }}
 {{ ui.button("Open deal", url) }}

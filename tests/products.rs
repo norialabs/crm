@@ -35,13 +35,13 @@ async fn product_codes_are_unique_within_a_workspace(app: Application) -> larave
     let theirs = reload(&other, async || Product::first_where(Product::code.eq("PAY")).await)
         .await?
         .expect("product");
-    assert_eq!(theirs.price_minor, 150_075);
+    assert_eq!(theirs.price_minor, 1_501);
 
     Ok(())
 }
 
 #[laravel::test]
-async fn prices_with_more_decimals_than_the_currency_are_refused(app: Application) -> laravel::Result<()> {
+async fn fractional_shillings_round_to_the_currency_unit(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
 
     app.post(path(&workspace, "/products"))
@@ -53,7 +53,9 @@ async fn prices_with_more_decimals_than_the_currency_are_refused(app: Applicatio
             ("billing_period", "monthly"),
         ])
         .await
-        .assert_invalid(&["price"]);
+        .assert_redirect();
+    let price = reload(&workspace, async || Product::first_where(Product::code.eq("PAY")).await).await?;
+    assert_eq!(price.expect("product").price_minor, 10);
 
     Ok(())
 }
@@ -72,5 +74,32 @@ async fn archiving_toggles(app: Application) -> laravel::Result<()> {
     let restored = reload(&workspace, async || Product::find_or_fail(item.id).await).await?;
     assert!(restored.archived_at.is_none());
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn shilling_prices_round_to_the_nearest_shilling(app: Application) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+
+    app.post(path(&workspace, "/products"))
+        .acting_as(&owner)
+        .from(&path(&workspace, "/products"))
+        .form([
+            ("name", "Payroll"),
+            ("code", "PAY"),
+            ("price", "2499.50"),
+            ("billing_period", "monthly"),
+        ])
+        .await
+        .assert_redirect_back_without_errors();
+
+    let created = reload(&workspace, async || {
+        app::models::Product::query()
+            .filter(app::models::Product::code.eq("PAY"))
+            .first_or_fail()
+            .await
+    })
+    .await?;
+    assert_eq!(created.price_minor, 2_500);
     Ok(())
 }

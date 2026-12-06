@@ -2,7 +2,16 @@
 engine = "postgres"
 display_timezone = "Africa/Nairobi"
 week_starts = "monday"
-ignore_tables = ["sessions", "cache", "cache_locks", "jobs", "job_batches", "job_batch_jobs", "failed_jobs"]
+ignore_tables = [
+    "sessions",
+    "cache",
+    "cache_locks",
+    "jobs",
+    "job_batches",
+    "job_batch_jobs",
+    "failed_jobs",
+    "laraveltest_build",
+]
 
 [tenancy]
 enabled = true
@@ -16,35 +25,119 @@ creator_id = "users"
 inviter_id = "users"
 changer_id = "users"
 importer_id = "users"
+actor_id = "users"
+uploader_id = "users"
+enroller_id = "users"
+requester_id = "users"
+recorder_id = "users"
+handler_id = "users"
+decider_id = "users"
 from_stage_id = "pipeline_stages"
 to_stage_id = "pipeline_stages"
+stage_id = "pipeline_stages"
+option_id = "custom_field_options"
+current_workspace_id = "workspaces"
 
 [columns.widths]
 currency = { width = 3, standard = "ISO 4217" }
 country = { width = 2, standard = "ISO 3166-1 alpha-2" }
 phone = { width = 16, standard = "E.164" }
+contact_phone = { width = 16, standard = "E.164" }
 token_hash = { width = 64, standard = "hex-encoded SHA-256" }
+content_hash = { width = 64, standard = "hex-encoded SHA-256" }
 
 [columns.json]
-allowed = []
+allowed = ["agent_actions.arguments", "reports.spec"]
 
 [lifecycle]
 soft_delete = [
     "memberships",
     "invitations",
-    "organizations",
+    "companies",
     "contacts",
     "partners",
     "partner_products",
     "deals",
     "deal_products",
     "activities",
+    "teams",
+    "webhook_endpoints",
+    "tags",
+    "attachments",
+    "mailbox_connections",
+    "booking_connections",
+    "messages",
+    "sequences",
+    "automations",
+    "quotes",
+    "portal_users",
+    "agents",
+    "objects",
+    "reports",
+    "forms",
+    "message_templates",
+    "knowledge_sources",
+    "discovery_searches",
 ]
-append_only = ["deal_stage_changes"]
-retire = ["imports", "users", "workspaces", "products", "pipelines", "pipeline_stages", "commissions"]
-composed = ["user_identities"]
+append_only = [
+    "deal_stage_changes",
+    "record_events",
+    "automation_runs",
+    "ai_usage",
+    "contact_consents",
+    "data_requests",
+    "agent_runs",
+]
+retire = [
+    "imports",
+    "users",
+    "workspaces",
+    "products",
+    "pipelines",
+    "pipeline_stages",
+    "commissions",
+    "custom_fields",
+    "custom_field_options",
+    "api_tokens",
+    "sequence_enrollments",
+    "deal_registrations",
+    "agent_actions",
+    "object_types",
+    "outreach_entries",
+    "discoveries",
+]
+composed = [
+    "automation_action_receipts",
+    "booking_activity_references",
+    "call_settings",
+    "close_reasons",
+    "form_fields",
+    "exchange_rates",
+    "form_submissions",
+    "knowledge_chunks",
+    "user_identities",
+    "passkeys",
+    "team_members",
+    "record_event_changes",
+    "custom_field_values",
+    "taggings",
+    "saved_views",
+    "webhook_deliveries",
+    "sequence_steps",
+    "automation_conditions",
+    "automation_actions",
+    "quote_lines",
+    "quotas",
+    "ai_insights",
+    "notification_preferences",
+]
+ephemeral = ["notifications", "embeddings", "oauth_codes", "oauth_clients", "ai_reservations"]
 
 [uniqueness.exceptions]
 users_email_unique = "users are retired, never soft deleted"
 memberships_workspace_id_user_id_unique = "owner and assignee keys reference the seat, so a returning member gets it restored"
 invitations_token_hash_unique = "a token is never reissued, even after its invitation is revoked"
+quotes_workspace_id_number_unique = "a quote number is never reused, even after the quote is deleted"
+quotes_token_hash_unique = "a public quote link is never reissued, even after the quote is deleted"
+messages_workspace_id_provider_external_id_unique = "a deleted or erased message must not be imported again by the next sync"
+activities_workspace_id_source_external_id_unique = "a deleted synced meeting or offline capture must not be recreated by the next sync"

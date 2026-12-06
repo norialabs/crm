@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::actions;
+use crate::http::handlers::records;
 use crate::models::{
-    Activity, ActivityKind, BillingPeriod, Commission, Contact, Deal, DealStatus, Import, Membership, Organization,
-    Partner, PartnerStatus, Pipeline, PipelineStage, Product, TransferKind, User,
+    Activity, ActivityKind, BillingPeriod, Commission, Company, Contact, CustomField, Deal, DealStatus, Entity, Import,
+    Membership, Object, ObjectType, Partner, PartnerStatus, Pipeline, PipelineStage, Product, TransferKind, User,
 };
 use crate::money::{self, Money};
 use crate::tenancy::Tenant;
@@ -326,12 +327,8 @@ const fn hinted(mut field: Field, hint: &'static str) -> Field {
     field
 }
 
-const ORGANIZATION_FIELDS: &[Field] = &[
-    required(
-        "name",
-        "Name",
-        &["organization", "organisation", "company", "account", "business"],
-    ),
+const COMPANY_FIELDS: &[Field] = &[
+    required("name", "Name", &["company", "company name", "account", "business"]),
     field("website", "Website", &["url", "web", "site", "domain"]),
     field("email", "Email", &["e-mail", "mail", "email address"]),
     field("phone", "Phone", &["telephone", "tel", "mobile", "phone number"]),
@@ -359,12 +356,8 @@ const CONTACT_FIELDS: &[Field] = &[
     field("email", "Email", &["e-mail", "mail", "email address"]),
     field("phone", "Phone", &["telephone", "tel", "mobile", "phone number"]),
     hinted(
-        field(
-            "organization",
-            "Organization",
-            &["company", "organisation", "account", "employer"],
-        ),
-        "Existing organization name",
+        field("company", "Company", &["company name", "account", "employer"]),
+        "Existing company name",
     ),
     hinted(
         field("partner", "Partner", &["reseller", "partner name"]),
@@ -458,12 +451,8 @@ const DEAL_FIELDS: &[Field] = &[
     ),
     field("lost_reason", "Lost reason", &["reason", "loss reason"]),
     hinted(
-        field(
-            "organization",
-            "Organization",
-            &["company", "organisation", "account", "client"],
-        ),
-        "Existing organization name",
+        field("company", "Company", &["company name", "account", "client"]),
+        "Existing company name",
     ),
     hinted(
         field("contact", "Contact", &["person", "contact email", "contact name"]),
@@ -505,8 +494,8 @@ const ACTIVITY_FIELDS: &[Field] = &[
         "Existing deal title",
     ),
     hinted(
-        field("organization", "Organization", &["company", "organisation", "account"]),
-        "Existing organization name",
+        field("company", "Company", &["company name", "account"]),
+        "Existing company name",
     ),
     hinted(
         field("contact", "Contact", &["person", "contact email", "contact name"]),
@@ -515,21 +504,39 @@ const ACTIVITY_FIELDS: &[Field] = &[
     hinted(field("partner", "Partner", &["reseller"]), "Existing partner name"),
 ];
 
+const OBJECT_FIELDS: &[Field] = &[
+    hinted(
+        required("type", "Record type", &["type", "kind", "object type"]),
+        "Existing record type name or key",
+    ),
+    required("name", "Name", &["title", "record name"]),
+    field("owner", "Owner", &["owner email", "assigned to"]),
+    field("company", "Company", &["company name"]),
+    field("contact", "Contact", &["contact email", "contact name"]),
+    field("deal", "Deal", &["deal title"]),
+    field("notes", "Notes", &["description", "details"]),
+    hinted(
+        field("fields", "Custom fields", &["fields", "custom fields"]),
+        r#"JSON with field keys and lists of values, like {"registration":["KAA 123A"]}"#,
+    ),
+];
+
 pub fn fields(kind: TransferKind) -> &'static [Field] {
     match kind {
-        TransferKind::Organizations => ORGANIZATION_FIELDS,
+        TransferKind::Companies => COMPANY_FIELDS,
         TransferKind::Contacts => CONTACT_FIELDS,
         TransferKind::Partners => PARTNER_FIELDS,
         TransferKind::Products => PRODUCT_FIELDS,
         TransferKind::Deals => DEAL_FIELDS,
         TransferKind::Activities => ACTIVITY_FIELDS,
+        TransferKind::Objects => OBJECT_FIELDS,
         TransferKind::Commissions => &[],
     }
 }
 
 pub fn matches_existing(kind: TransferKind) -> Option<&'static str> {
     match kind {
-        TransferKind::Organizations | TransferKind::Partners => Some("name"),
+        TransferKind::Companies | TransferKind::Partners => Some("name"),
         TransferKind::Contacts => Some("email"),
         TransferKind::Products => Some("code"),
         _ => None,
@@ -572,7 +579,7 @@ pub fn suggest_mapping(kind: TransferKind, headers: &[String]) -> BTreeMap<&'sta
 pub fn template(kind: TransferKind) -> (Vec<&'static str>, Vec<Vec<Value>>) {
     let headers = fields(kind).iter().map(|field| field.label).collect();
     let example: Vec<&str> = match kind {
-        TransferKind::Organizations => vec![
+        TransferKind::Companies => vec![
             "Tumaini Academy",
             "tumaini.ac.ke",
             "office@tumaini.ac.ke",
@@ -634,7 +641,7 @@ pub fn template(kind: TransferKind) -> (Vec<&'static str>, Vec<Vec<Value>>) {
             "",
             "",
         ],
-        TransferKind::Commissions => vec![],
+        TransferKind::Objects | TransferKind::Commissions => vec![],
     };
 
     (headers, vec![example.into_iter().map(Value::from).collect()])
@@ -710,11 +717,12 @@ struct PipelineNames {
 
 struct Directory {
     members: Names,
-    organizations: Names,
+    companies: Names,
     partners: Names,
     contacts: Names,
     deals: Names,
     products: Names,
+    object_types: Names,
     pipelines: HashMap<String, usize>,
     pipeline_list: Vec<PipelineNames>,
 }
@@ -724,11 +732,12 @@ impl Directory {
         let workspace_id = tenant.workspace_id;
         let mut directory = Directory {
             members: Names::default(),
-            organizations: Names::default(),
+            companies: Names::default(),
             partners: Names::default(),
             contacts: Names::default(),
             deals: Names::default(),
             products: Names::default(),
+            object_types: Names::default(),
             pipelines: HashMap::new(),
             pipeline_list: Vec::new(),
         };
@@ -743,12 +752,12 @@ impl Directory {
             directory.members.add(&membership.user.name, membership.user_id);
         }
 
-        for organization in Organization::query()
-            .filter(Organization::workspace_id.eq(workspace_id) & Organization::is_live())
+        for company in Company::query()
+            .filter(Company::workspace_id.eq(workspace_id) & Company::is_live())
             .get()
             .await?
         {
-            directory.organizations.add(&organization.name, organization.id);
+            directory.companies.add(&company.name, company.id);
         }
 
         for partner in Partner::query()
@@ -784,6 +793,16 @@ impl Directory {
             .await?
         {
             directory.products.add(&product.code, product.id);
+        }
+
+        for kind in ObjectType::query()
+            .filter(ObjectType::workspace_id.eq(workspace_id) & ObjectType::is_active())
+            .get()
+            .await?
+        {
+            directory.object_types.add(&kind.key, kind.id);
+            directory.object_types.add(&kind.singular, kind.id);
+            directory.object_types.add(&kind.plural, kind.id);
         }
 
         let stages = PipelineStage::query()
@@ -1057,7 +1076,7 @@ const ACTIVITY_KINDS: &[(&str, ActivityKind)] = &[
 ];
 
 enum Draft {
-    Organization {
+    Company {
         name: String,
         website: Option<String>,
         email: Option<String>,
@@ -1073,7 +1092,7 @@ enum Draft {
         job_title: Option<String>,
         email: Option<String>,
         phone: Option<String>,
-        organization_id: Option<Uuid>,
+        company_id: Option<Uuid>,
         partner_id: Option<Uuid>,
         owner_id: Option<Uuid>,
         notes: Option<String>,
@@ -1107,7 +1126,7 @@ enum Draft {
         status: DealStatus,
         closed_on: Option<Date>,
         lost_reason: Option<String>,
-        organization_id: Option<Uuid>,
+        company_id: Option<Uuid>,
         contact_id: Option<Uuid>,
         partner_id: Option<Uuid>,
         owner_id: Option<Uuid>,
@@ -1121,9 +1140,19 @@ enum Draft {
         done: bool,
         assignee_id: Option<Uuid>,
         deal_id: Option<Uuid>,
-        organization_id: Option<Uuid>,
+        company_id: Option<Uuid>,
         contact_id: Option<Uuid>,
         partner_id: Option<Uuid>,
+    },
+    Object {
+        object_type_id: Uuid,
+        name: String,
+        owner_id: Option<Uuid>,
+        company_id: Option<Uuid>,
+        contact_id: Option<Uuid>,
+        deal_id: Option<Uuid>,
+        notes: Option<String>,
+        values: BTreeMap<String, Vec<String>>,
     },
 }
 
@@ -1137,7 +1166,7 @@ fn draft(
     let currency = tenant.currency.as_str();
 
     let draft = match kind {
-        TransferKind::Organizations => Draft::Organization {
+        TransferKind::Companies => Draft::Company {
             name: cells.required_text("name", 256),
             website: cells.website("website"),
             email: cells.email("email"),
@@ -1153,7 +1182,7 @@ fn draft(
             job_title: cells.text("job_title", 128),
             email: cells.email("email"),
             phone: cells.phone("phone"),
-            organization_id: cells.reference("organization", &directory.organizations, "organization"),
+            company_id: cells.reference("company", &directory.companies, "company"),
             partner_id: cells.reference("partner", &directory.partners, "partner"),
             owner_id: cells.reference("owner", &directory.members, "member"),
             notes: cells.text("notes", 10_000),
@@ -1220,7 +1249,7 @@ fn draft(
                 status,
                 closed_on: cells.date("closed_on"),
                 lost_reason: cells.text("lost_reason", 256),
-                organization_id: cells.reference("organization", &directory.organizations, "organization"),
+                company_id: cells.reference("company", &directory.companies, "company"),
                 contact_id: cells.reference("contact", &directory.contacts, "contact"),
                 partner_id: cells.reference("partner", &directory.partners, "partner"),
                 owner_id: cells.reference("owner", &directory.members, "member"),
@@ -1245,9 +1274,36 @@ fn draft(
                 done: cells.flag_value("done").unwrap_or(false),
                 assignee_id: cells.reference("assignee", &directory.members, "member"),
                 deal_id: cells.reference("deal", &directory.deals, "deal"),
-                organization_id: cells.reference("organization", &directory.organizations, "organization"),
+                company_id: cells.reference("company", &directory.companies, "company"),
                 contact_id: cells.reference("contact", &directory.contacts, "contact"),
                 partner_id: cells.reference("partner", &directory.partners, "partner"),
+            }
+        }
+        TransferKind::Objects => {
+            let _ = cells.required_text("type", 64);
+            let object_type_id = cells.reference("type", &directory.object_types, "record type");
+            let name = cells.required_text("name", 256);
+            let owner_id = cells.reference("owner", &directory.members, "member");
+            let company_id = cells.reference("company", &directory.companies, "company");
+            let contact_id = cells.reference("contact", &directory.contacts, "contact");
+            let deal_id = cells.reference("deal", &directory.deals, "deal");
+            let notes = cells.text("notes", 20_000);
+            let mut values = BTreeMap::new();
+            if let Some(raw) = cells.text("fields", 20_000) {
+                match serde_json::from_str::<BTreeMap<String, Vec<String>>>(&raw) {
+                    Ok(parsed) if parsed.len() <= 100 => values = parsed,
+                    _ => cells.flag("fields", "Use JSON with field keys and arrays of text values."),
+                }
+            }
+            Draft::Object {
+                object_type_id: object_type_id.unwrap_or_default(),
+                name,
+                owner_id,
+                company_id,
+                contact_id,
+                deal_id,
+                notes,
+                values,
             }
         }
         TransferKind::Commissions => return (None, BTreeMap::new()),
@@ -1272,7 +1328,7 @@ fn match_key(kind: TransferKind, row: &Row) -> Option<String> {
 
 fn existing(kind: TransferKind, key: &str, directory: &Directory, contacts_by_email: &Names) -> Option<Uuid> {
     let names = match kind {
-        TransferKind::Organizations => &directory.organizations,
+        TransferKind::Companies => &directory.companies,
         TransferKind::Partners => &directory.partners,
         TransferKind::Products => &directory.products,
         TransferKind::Contacts => contacts_by_email,
@@ -1306,6 +1362,7 @@ async fn plan(kind: TransferKind, rows: &[Row], mode: MatchMode, tenant: &Tenant
 
     let mut first_seen: HashMap<String, usize> = HashMap::new();
     let mut planned = Vec::with_capacity(rows.len());
+    let mut fields_by_type: HashMap<Uuid, Vec<CustomField>> = HashMap::new();
 
     for (index, row) in rows.iter().enumerate() {
         if row.get("_skip").is_some_and(|flag| flag.as_deref() == Some("1")) {
@@ -1320,7 +1377,23 @@ async fn plan(kind: TransferKind, rows: &[Row], mode: MatchMode, tenant: &Tenant
             continue;
         }
 
-        let (draft, mut issues) = draft(kind, row, tenant, &directory);
+        let (mut draft, mut issues) = draft(kind, row, tenant, &directory);
+        if let Some(Draft::Object {
+            object_type_id, values, ..
+        }) = &mut draft
+            && !values.is_empty()
+        {
+            if !fields_by_type.contains_key(object_type_id) {
+                let fields = records::active_fields(tenant, Entity::Object, Some(*object_type_id)).await?;
+                fields_by_type.insert(*object_type_id, fields);
+            }
+            match resolve_object_fields(tenant, &fields_by_type[object_type_id], values) {
+                Ok(keyed) => *values = keyed,
+                Err(problem) => {
+                    issues.insert("fields".to_owned(), problem);
+                }
+            }
+        }
         let key = match_key(kind, row);
 
         if let (Some(key), Some(field)) = (&key, matches_existing(kind))
@@ -1358,6 +1431,25 @@ async fn plan(kind: TransferKind, rows: &[Row], mode: MatchMode, tenant: &Tenant
     }
 
     Ok(planned)
+}
+
+fn resolve_object_fields(
+    tenant: &Tenant,
+    fields: &[CustomField],
+    values: &BTreeMap<String, Vec<String>>,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let mut keyed = BTreeMap::new();
+    for (key, submitted) in values {
+        let Some(field) = fields
+            .iter()
+            .find(|field| field.key == *key || field.id.to_string() == *key)
+        else {
+            return Err(format!("No field with key \"{key}\" on this record type."));
+        };
+        records::check_value(tenant, field, submitted).map_err(|message| format!("{}: {message}", field.label))?;
+        keyed.insert(field.id.to_string(), submitted.clone());
+    }
+    Ok(keyed)
 }
 
 fn counts<'a>(checks: impl Iterator<Item = &'a RowCheck>) -> Counts {
@@ -1439,7 +1531,7 @@ async fn insert(draft: Draft, tenant: &Tenant, import_id: Uuid) -> laravel::Resu
     let workspace_id = tenant.workspace_id;
 
     match draft {
-        Draft::Organization {
+        Draft::Company {
             name,
             website,
             email,
@@ -1449,7 +1541,7 @@ async fn insert(draft: Draft, tenant: &Tenant, import_id: Uuid) -> laravel::Resu
             owner_id,
             notes,
         } => {
-            create!(Organization {
+            create!(Company {
                 workspace_id,
                 name,
                 website,
@@ -1469,7 +1561,7 @@ async fn insert(draft: Draft, tenant: &Tenant, import_id: Uuid) -> laravel::Resu
             job_title,
             email,
             phone,
-            organization_id,
+            company_id,
             partner_id,
             owner_id,
             notes,
@@ -1481,7 +1573,7 @@ async fn insert(draft: Draft, tenant: &Tenant, import_id: Uuid) -> laravel::Resu
                 job_title,
                 email,
                 phone,
-                organization_id,
+                company_id,
                 partner_id,
                 owner_id,
                 notes,
@@ -1547,7 +1639,7 @@ async fn insert(draft: Draft, tenant: &Tenant, import_id: Uuid) -> laravel::Resu
             status,
             closed_on,
             lost_reason,
-            organization_id,
+            company_id,
             contact_id,
             partner_id,
             owner_id,
@@ -1558,7 +1650,7 @@ async fn insert(draft: Draft, tenant: &Tenant, import_id: Uuid) -> laravel::Resu
                 pipeline_id,
                 pipeline_stage_id: stage_id,
                 title,
-                organization_id,
+                company_id,
                 contact_id,
                 partner_id,
                 owner_id: owner_id.unwrap_or(tenant.user_id),
@@ -1575,7 +1667,7 @@ async fn insert(draft: Draft, tenant: &Tenant, import_id: Uuid) -> laravel::Resu
 
             let mut closed = match status {
                 DealStatus::Open => return Ok(()),
-                DealStatus::Won => actions::deals::win(deal, tenant.user_id).await?,
+                DealStatus::Won => actions::deals::win(deal, None, tenant.user_id).await?,
                 DealStatus::Lost => actions::deals::lose(deal, lost_reason, tenant.user_id).await?,
             };
 
@@ -1595,7 +1687,7 @@ async fn insert(draft: Draft, tenant: &Tenant, import_id: Uuid) -> laravel::Resu
             done,
             assignee_id,
             deal_id,
-            organization_id,
+            company_id,
             contact_id,
             partner_id,
         } => {
@@ -1616,12 +1708,38 @@ async fn insert(draft: Draft, tenant: &Tenant, import_id: Uuid) -> laravel::Resu
                 assignee_id,
                 creator_id: tenant.user_id,
                 deal_id,
-                organization_id,
+                company_id,
                 contact_id,
                 partner_id,
                 import_id,
             })
             .await?;
+        }
+        Draft::Object {
+            object_type_id,
+            name,
+            owner_id,
+            company_id,
+            contact_id,
+            deal_id,
+            notes,
+            values,
+        } => {
+            let object = create!(Object {
+                workspace_id,
+                object_type_id,
+                name,
+                owner_id: Some(owner_id.unwrap_or(tenant.user_id)),
+                company_id,
+                contact_id,
+                deal_id,
+                notes,
+                import_id: Some(import_id),
+            })
+            .await?;
+            if !values.is_empty() {
+                records::save_values(tenant, Entity::Object, object.id, &values).await?;
+            }
         }
     }
 
@@ -1632,7 +1750,7 @@ async fn revise(draft: Draft, target: Uuid, tenant: &Tenant) -> laravel::Result<
     let workspace_id = tenant.workspace_id;
 
     match draft {
-        Draft::Organization {
+        Draft::Company {
             website,
             email,
             phone,
@@ -1642,11 +1760,11 @@ async fn revise(draft: Draft, target: Uuid, tenant: &Tenant) -> laravel::Result<
             notes,
             ..
         } => {
-            let mut organization = Organization::query()
-                .filter(Organization::workspace_id.eq(workspace_id) & Organization::id.eq(target))
+            let mut company = Company::query()
+                .filter(Company::workspace_id.eq(workspace_id) & Company::id.eq(target))
                 .first_or_fail()
                 .await?;
-            let mut change = organization.update();
+            let mut change = company.update();
             if let Some(value) = website {
                 change = change.website(Some(value));
             }
@@ -1675,7 +1793,7 @@ async fn revise(draft: Draft, target: Uuid, tenant: &Tenant) -> laravel::Result<
             last_name,
             job_title,
             phone,
-            organization_id,
+            company_id,
             partner_id,
             owner_id,
             notes,
@@ -1695,8 +1813,8 @@ async fn revise(draft: Draft, target: Uuid, tenant: &Tenant) -> laravel::Result<
             if let Some(value) = phone {
                 change = change.phone(Some(value));
             }
-            if let Some(value) = organization_id {
-                change = change.organization_id(Some(value));
+            if let Some(value) = company_id {
+                change = change.company_id(Some(value));
             }
             if let Some(value) = partner_id {
                 change = change.partner_id(Some(value));
@@ -1782,7 +1900,7 @@ async fn revise(draft: Draft, target: Uuid, tenant: &Tenant) -> laravel::Result<
             }
             change.await?;
         }
-        Draft::Deal { .. } | Draft::Activity { .. } => {}
+        Draft::Deal { .. } | Draft::Activity { .. } | Draft::Object { .. } => {}
     }
 
     Ok(())
@@ -1798,6 +1916,29 @@ pub async fn undo(mut import: Import, tenant: &Tenant) -> laravel::Result<Undone
     let workspace_id = tenant.workspace_id;
     let import_id = import.id;
     let mut undone = Undone::default();
+
+    if import.kind == TransferKind::Objects {
+        let objects = Object::query()
+            .filter(Object::workspace_id.eq(workspace_id) & Object::import_id.eq(import_id) & Object::is_live())
+            .get()
+            .await?;
+        for mut object in objects {
+            let in_use = Activity::query()
+                .filter(Activity::workspace_id.eq(workspace_id) & Activity::object_id.eq(object.id))
+                .filter(Activity::is_live())
+                .exists()
+                .await?;
+            if in_use {
+                undone.kept += 1;
+                continue;
+            }
+            update!(object {
+                deleted_at: laravel::now()
+            })
+            .await?;
+            undone.removed += 1;
+        }
+    }
 
     let activities = Activity::query()
         .filter(Activity::workspace_id.eq(workspace_id) & Activity::import_id.eq(import_id) & Activity::is_live())
@@ -1816,11 +1957,9 @@ pub async fn undo(mut import: Import, tenant: &Tenant) -> laravel::Result<Undone
         .get()
         .await?;
     for mut deal in deals {
-        actions::deals::void_unpaid_commissions(&deal).await?;
-        update!(deal {
-            deleted_at: laravel::now()
-        })
-        .await?;
+        let now = laravel::now().timestamp();
+        actions::deals::void_unpaid_commissions(&deal, now).await?;
+        update!(deal { deleted_at: now }).await?;
         undone.removed += 1;
     }
 
@@ -1870,31 +2009,25 @@ pub async fn undo(mut import: Import, tenant: &Tenant) -> laravel::Result<Undone
         }
     }
 
-    let organizations = Organization::query()
-        .filter(
-            Organization::workspace_id.eq(workspace_id)
-                & Organization::import_id.eq(import_id)
-                & Organization::is_live(),
-        )
+    let companies = Company::query()
+        .filter(Company::workspace_id.eq(workspace_id) & Company::import_id.eq(import_id) & Company::is_live())
         .get()
         .await?;
-    for mut organization in organizations {
+    for mut company in companies {
         let used = Deal::query()
-            .filter(Deal::workspace_id.eq(workspace_id) & Deal::organization_id.eq(organization.id) & Deal::is_live())
+            .filter(Deal::workspace_id.eq(workspace_id) & Deal::company_id.eq(company.id) & Deal::is_live())
             .exists()
             .await?
             || Contact::query()
                 .filter(
-                    Contact::workspace_id.eq(workspace_id)
-                        & Contact::organization_id.eq(organization.id)
-                        & Contact::is_live(),
+                    Contact::workspace_id.eq(workspace_id) & Contact::company_id.eq(company.id) & Contact::is_live(),
                 )
                 .exists()
                 .await?;
         if used {
             undone.kept += 1;
         } else {
-            update!(organization {
+            update!(company {
                 deleted_at: laravel::now()
             })
             .await?;
@@ -1961,7 +2094,7 @@ impl<'a> Exporter<'a> {
         value.map_or(Value::Null, |user| Value::from(user.email.clone()))
     }
 
-    pub fn organizations(&self, records: Vec<Organization>) -> (Vec<&'static str>, Vec<Vec<Value>>) {
+    pub fn companies(&self, records: Vec<Company>) -> (Vec<&'static str>, Vec<Vec<Value>>) {
         let headers = vec![
             "ID", "Name", "Website", "Email", "Phone", "City", "Country", "Owner", "Notes", "Created",
         ];
@@ -1993,7 +2126,7 @@ impl<'a> Exporter<'a> {
             "Job title",
             "Email",
             "Phone",
-            "Organization",
+            "Company",
             "Partner",
             "Owner",
             "Notes",
@@ -2010,11 +2143,9 @@ impl<'a> Exporter<'a> {
                     Self::text(&record.email),
                     Self::text(&record.phone),
                     record
-                        .organization
+                        .company
                         .as_ref()
-                        .map_or(Value::Null, |organization: &Organization| {
-                            Value::from(organization.name.clone())
-                        }),
+                        .map_or(Value::Null, |company: &Company| Value::from(company.name.clone())),
                     record
                         .partner
                         .as_ref()
@@ -2110,7 +2241,7 @@ impl<'a> Exporter<'a> {
             "Status",
             "Closed on",
             "Lost reason",
-            "Organization",
+            "Company",
             "Contact",
             "Partner",
             "Owner",
@@ -2136,11 +2267,9 @@ impl<'a> Exporter<'a> {
                     closed_on,
                     Self::text(&record.lost_reason),
                     record
-                        .organization
+                        .company
                         .as_ref()
-                        .map_or(Value::Null, |organization: &Organization| {
-                            Value::from(organization.name.clone())
-                        }),
+                        .map_or(Value::Null, |company: &Company| Value::from(company.name.clone())),
                     record.contact.as_ref().map_or(Value::Null, |contact: &Contact| {
                         Value::from(contact.email.clone().unwrap_or_else(|| contact.full_name()))
                     }),
@@ -2159,17 +2288,7 @@ impl<'a> Exporter<'a> {
 
     pub fn activities(&self, records: Vec<Activity>) -> (Vec<&'static str>, Vec<Vec<Value>>) {
         let headers = vec![
-            "ID",
-            "Type",
-            "Subject",
-            "Details",
-            "Due",
-            "Done",
-            "Assignee",
-            "Deal",
-            "Organization",
-            "Contact",
-            "Partner",
+            "ID", "Type", "Subject", "Details", "Due", "Done", "Assignee", "Deal", "Company", "Contact", "Partner",
             "Created",
         ];
         let rows = records
@@ -2188,11 +2307,9 @@ impl<'a> Exporter<'a> {
                         .as_ref()
                         .map_or(Value::Null, |deal: &Deal| Value::from(deal.title.clone())),
                     record
-                        .organization
+                        .company
                         .as_ref()
-                        .map_or(Value::Null, |organization: &Organization| {
-                            Value::from(organization.name.clone())
-                        }),
+                        .map_or(Value::Null, |company: &Company| Value::from(company.name.clone())),
                     record.contact.as_ref().map_or(Value::Null, |contact: &Contact| {
                         Value::from(contact.email.clone().unwrap_or_else(|| contact.full_name()))
                     }),
@@ -2326,7 +2443,7 @@ mod tests {
             "Town".to_owned(),
             "Misc".to_owned(),
         ];
-        let mapping = suggest_mapping(TransferKind::Organizations, &headers);
+        let mapping = suggest_mapping(TransferKind::Companies, &headers);
         assert_eq!(mapping["name"], Some(0));
         assert_eq!(mapping["email"], Some(1));
         assert_eq!(mapping["city"], Some(2));

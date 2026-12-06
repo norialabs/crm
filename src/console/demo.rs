@@ -6,8 +6,8 @@ use laravel::time::Timestamp;
 
 use crate::actions;
 use crate::models::{
-    Activity, ActivityKind, BillingPeriod, Commission, CommissionStatus, Contact, Deal, DealProduct, Membership,
-    Organization, Partner, PartnerProduct, PartnerStatus, PipelineStage, Product, Role, User, Workspace,
+    Activity, ActivityKind, BillingPeriod, Commission, CommissionStatus, Company, Contact, Deal, DealProduct,
+    Membership, Partner, PartnerProduct, PartnerStatus, PipelineStage, Product, Role, User, Workspace,
 };
 use crate::tenancy;
 
@@ -15,14 +15,9 @@ const PRODUCTS: &[(&str, &str, i64, BillingPeriod)] = &[
     ("NoriaPOS", "POS", 250_000, BillingPeriod::Monthly),
     ("NoriaBooks", "BOOKS", 350_000, BillingPeriod::Monthly),
     ("PesaTrack", "PESA", 400_000, BillingPeriod::Monthly),
-    ("SchoolTrack", "SCHOOL", 12_000_000, BillingPeriod::Yearly),
-    ("BillGrid", "BILLGRID", 1_500_000, BillingPeriod::Monthly),
-    (
-        "Onboarding and data migration",
-        "SETUP",
-        2_500_000,
-        BillingPeriod::OneOff,
-    ),
+    ("SchoolTrack", "SCHOOL", 120_000, BillingPeriod::Yearly),
+    ("BillGrid", "BILLGRID", 15_000, BillingPeriod::Monthly),
+    ("Onboarding and data migration", "SETUP", 25_000, BillingPeriod::OneOff),
 ];
 
 const PARTNERS: &[(&str, PartnerStatus, i32, &str)] = &[
@@ -32,7 +27,7 @@ const PARTNERS: &[(&str, PartnerStatus, i32, &str)] = &[
     ("Highland IT Partners", PartnerStatus::Prospect, 1_000, "Nyeri"),
 ];
 
-const ORGANIZATIONS: &[(&str, &str, &str, &str)] = &[
+const COMPANIES: &[(&str, &str, &str, &str)] = &[
     ("Mwangaza Supermarkets", "Nairobi", "Grace", "Wambui"),
     ("Baraka Pharmacy Group", "Nakuru", "Peter", "Otieno"),
     ("Tumaini Academy", "Kiambu", "Esther", "Njeri"),
@@ -45,7 +40,7 @@ const ORGANIZATIONS: &[(&str, &str, &str, &str)] = &[
 
 struct Plan {
     title: &'static str,
-    organization: usize,
+    company: usize,
     partner: Option<usize>,
     lines: &'static [(usize, i32)],
     stage: usize,
@@ -56,7 +51,7 @@ struct Plan {
 const DEALS: &[Plan] = &[
     Plan {
         title: "POS for 12 branches",
-        organization: 0,
+        company: 0,
         partner: Some(0),
         lines: &[(0, 12), (5, 1)],
         stage: 4,
@@ -65,7 +60,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Pharmacy books and payments",
-        organization: 1,
+        company: 1,
         partner: None,
         lines: &[(1, 4), (2, 4)],
         stage: 3,
@@ -74,7 +69,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "School management, 2027 intake",
-        organization: 2,
+        company: 2,
         partner: Some(1),
         lines: &[(3, 1), (5, 1)],
         stage: 4,
@@ -83,7 +78,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Agrovet stock and tills",
-        organization: 3,
+        company: 3,
         partner: Some(1),
         lines: &[(0, 3)],
         stage: 2,
@@ -92,7 +87,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Member billing platform",
-        organization: 4,
+        company: 4,
         partner: None,
         lines: &[(4, 1), (5, 1)],
         stage: 4,
@@ -101,7 +96,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Workshop invoicing",
-        organization: 5,
+        company: 5,
         partner: Some(0),
         lines: &[(1, 2)],
         stage: 3,
@@ -110,7 +105,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Clinic billing pilot",
-        organization: 6,
+        company: 6,
         partner: Some(1),
         lines: &[(4, 1)],
         stage: 1,
@@ -119,7 +114,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Fresh foods POS rollout",
-        organization: 7,
+        company: 7,
         partner: Some(2),
         lines: &[(0, 6), (2, 6)],
         stage: 3,
@@ -128,7 +123,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Second campus SchoolTrack",
-        organization: 2,
+        company: 2,
         partner: Some(1),
         lines: &[(3, 1)],
         stage: 2,
@@ -137,7 +132,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Mwangaza payments reconciliation",
-        organization: 0,
+        company: 0,
         partner: None,
         lines: &[(2, 12)],
         stage: 2,
@@ -146,7 +141,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Sacco loan tracking",
-        organization: 4,
+        company: 4,
         partner: None,
         lines: &[(2, 1), (5, 1)],
         stage: 1,
@@ -155,7 +150,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Pharmacy branch expansion",
-        organization: 1,
+        company: 1,
         partner: Some(0),
         lines: &[(0, 5)],
         stage: 0,
@@ -164,7 +159,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Agrovet books",
-        organization: 3,
+        company: 3,
         partner: None,
         lines: &[(1, 1)],
         stage: 0,
@@ -173,7 +168,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Clinic group BillGrid",
-        organization: 6,
+        company: 6,
         partner: Some(3),
         lines: &[(4, 3)],
         stage: 3,
@@ -182,7 +177,7 @@ const DEALS: &[Plan] = &[
     },
     Plan {
         title: "Motors parts POS",
-        organization: 5,
+        company: 5,
         partner: None,
         lines: &[(0, 2)],
         stage: 4,
@@ -236,8 +231,8 @@ async fn seed(email: Option<String>, console: &mut Console) -> laravel::Result<(
     .await?;
 
     console.success(format!(
-        "Demo workspace ready at /w/{}. Sign in as {email}.",
-        workspace.slug
+        "Demo workspace {} is ready. Sign in as {email}.",
+        workspace.name
     ));
 
     Ok(())
@@ -318,9 +313,9 @@ async fn fill(workspace_id: Uuid, owner: &User, colleague: &User) -> laravel::Re
         partners.push(partner);
     }
 
-    let mut organizations = Vec::new();
-    for (index, (name, city, first, last)) in ORGANIZATIONS.iter().enumerate() {
-        let organization = create!(Organization {
+    let mut companies = Vec::new();
+    for (index, (name, city, first, last)) in COMPANIES.iter().enumerate() {
+        let company = create!(Company {
             workspace_id,
             name: *name,
             city: *city,
@@ -331,7 +326,7 @@ async fn fill(workspace_id: Uuid, owner: &User, colleague: &User) -> laravel::Re
 
         create!(Contact {
             workspace_id,
-            organization_id: organization.id,
+            company_id: company.id,
             first_name: *first,
             last_name: *last,
             job_title: "Operations lead",
@@ -340,7 +335,7 @@ async fn fill(workspace_id: Uuid, owner: &User, colleague: &User) -> laravel::Re
         })
         .await?;
 
-        organizations.push(organization);
+        companies.push(company);
     }
 
     for (index, plan) in DEALS.iter().enumerate() {
@@ -353,7 +348,7 @@ async fn fill(workspace_id: Uuid, owner: &User, colleague: &User) -> laravel::Re
             pipeline_id: stage.pipeline_id,
             pipeline_stage_id: stage.id,
             title: plan.title,
-            organization_id: organizations[plan.organization].id,
+            company_id: companies[plan.company].id,
             partner_id: plan.partner.map(|partner| partners[partner].id),
             owner_id,
             currency: "KES",
@@ -383,7 +378,7 @@ async fn fill(workspace_id: Uuid, owner: &User, colleague: &User) -> laravel::Re
 
         match plan.outcome {
             Some("won") => {
-                let mut deal = actions::deals::win(deal, owner_id).await?;
+                let mut deal = actions::deals::win(deal, None, owner_id).await?;
                 update!(deal { closed_at }).await?;
             }
             Some(_) => {
@@ -399,7 +394,7 @@ async fn fill(workspace_id: Uuid, owner: &User, colleague: &User) -> laravel::Re
                     assignee_id: owner.id,
                     creator_id: owner.id,
                     deal_id: deal.id,
-                    organization_id: deal.organization_id,
+                    company_id: deal.company_id,
                 })
                 .await?;
 
@@ -411,7 +406,7 @@ async fn fill(workspace_id: Uuid, owner: &User, colleague: &User) -> laravel::Re
                     completed_at: opened_at,
                     creator_id: owner_id,
                     deal_id: deal.id,
-                    organization_id: deal.organization_id,
+                    company_id: deal.company_id,
                 })
                 .await?;
             }

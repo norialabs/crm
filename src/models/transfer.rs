@@ -9,12 +9,13 @@ use crate::models::User;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum TransferKind {
-    Organizations,
+    Companies,
     Contacts,
     Partners,
     Products,
     Deals,
     Activities,
+    Objects,
     Commissions,
 }
 
@@ -25,14 +26,30 @@ impl TransferKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            TransferKind::Organizations => "organizations",
+            TransferKind::Companies => "companies",
             TransferKind::Contacts => "contacts",
             TransferKind::Partners => "partners",
             TransferKind::Products => "products",
             TransferKind::Deals => "deals",
-            TransferKind::Activities => "activities",
+            TransferKind::Activities => "timeline",
+            TransferKind::Objects => "records",
             TransferKind::Commissions => "commissions",
         }
+    }
+
+    pub const ALL: [TransferKind; 8] = [
+        TransferKind::Companies,
+        TransferKind::Contacts,
+        TransferKind::Partners,
+        TransferKind::Products,
+        TransferKind::Deals,
+        TransferKind::Activities,
+        TransferKind::Objects,
+        TransferKind::Commissions,
+    ];
+
+    pub fn labelled(label: &str) -> Option<TransferKind> {
+        TransferKind::ALL.into_iter().find(|kind| kind.label() == label)
     }
 }
 

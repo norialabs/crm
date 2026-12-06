@@ -1,7 +1,8 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1
 
-FROM node:24-slim AS assets
+FROM node:26.14.0-slim AS assets
 WORKDIR /app
+RUN --mount=type=cache,target=/root/.npm npm install --global npm@12.2.3
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY vite.config.ts tsconfig.json ./
@@ -9,18 +10,26 @@ COPY resources ./resources
 COPY public ./public
 RUN npm run build
 
-FROM rust:1.100-slim-trixie AS binary
+FROM rust:1.100.1-slim-trixie AS binary
 WORKDIR /app
+ARG CARGO_PROFILE_RELEASE_LTO=off
+ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=2
+ARG CARGO_PROFILE_RELEASE_OPT_LEVEL=s
+ARG CARGO_BUILD_JOBS=1
 ENV CARGO_INCREMENTAL=0 \
     CARGO_BUILD_BUILD_DIR=/app/target \
-    CARGO_TERM_COLOR=never
+    CARGO_TERM_COLOR=never \
+    CARGO_PROFILE_RELEASE_DEBUG=0 \
+    CARGO_PROFILE_RELEASE_PANIC=abort \
+    RUSTFLAGS="-C link-arg=-Wl,--no-keep-memory -C link-arg=-Wl,--reduce-memory-overheads"
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY .cargo ./.cargo
 COPY src ./src
+COPY resources/fonts ./resources/fonts
 COPY database ./database
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \
-    cargo build --release --locked \
+    cargo build --release --locked --bin crm \
     && cp target/release/crm /usr/local/bin/crm \
     && mkdir -p /out/storage/app /out/storage/logs
 

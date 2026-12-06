@@ -1,4 +1,4 @@
-use laravel::db::Builder;
+use laravel::db::{self, Builder};
 use laravel::http::Download;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
@@ -6,15 +6,16 @@ use laravel::numeric::Decimal;
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::civil::Date;
-use laravel::validation::invalid;
+use laravel::validation::{Sometimes, invalid};
 use serde::Serialize;
 
 use crate::actions;
-use crate::http::handlers::accounts::{ensure_member, ensure_organization, ensure_partner};
-use crate::http::handlers::lookups;
+use crate::http::handlers::lookups::{self, Sorting, ensure_company, ensure_partner};
+use crate::http::handlers::records;
 use crate::http::handlers::transfer::{self as transfer_handlers, ExportQuery};
 use crate::models::{
-    Activity, Commission, Contact, Deal, DealProduct, DealStageChange, DealStatus, PipelineStage, Product, TransferKind,
+    Activity, Commission, Contact, Deal, DealProduct, DealStageChange, DealStatus, Entity, PipelineStage, Product,
+    Quote, TransferKind,
 };
 use crate::money::Money;
 use crate::notifications;
@@ -43,10 +44,43 @@ pub struct DealFilters {
     status: Option<DealStatus>,
     #[validate(max_length(128))]
     q: Option<String>,
+    tag: Option<Uuid>,
+    field: Option<Uuid>,
+    #[validate(max_length(128))]
+    value: Option<String>,
     #[default = 1]
     #[validate(min_value(1))]
     page: u32,
+    sort: Option<String>,
+    dir: Option<String>,
+    per_page: Option<u64>,
 }
+
+const DEAL_SORTING: Sorting = Sorting {
+    table: "deals",
+    columns: &[
+        ("title", "lower(deals.title)"),
+        (
+            "company",
+            "(SELECT lower(o.name) FROM companies o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.company_id)",
+        ),
+        (
+            "stage",
+            "(SELECT s.position FROM pipeline_stages s WHERE s.workspace_id = deals.workspace_id AND s.id = deals.pipeline_stage_id)",
+        ),
+        ("status", "deals.status"),
+        (
+            "owner",
+            "(SELECT lower(u.name) FROM users u WHERE u.id = deals.owner_id)",
+        ),
+        ("close", "deals.expected_close_on"),
+        ("value", "deals.base_value_minor"),
+        ("updated", "deals.updated_at"),
+        ("created", "deals.created_at"),
+    ],
+    fallback: "updated",
+    desc: true,
+};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -54,12 +88,14 @@ pub struct NewDeal {
     #[validate(required, max_length(256))]
     title: String,
     pipeline_stage_id: Uuid,
-    organization_id: Option<Uuid>,
+    company_id: Option<Uuid>,
     contact_id: Option<Uuid>,
     partner_id: Option<Uuid>,
     owner_id: Option<Uuid>,
     #[validate(min_value(0))]
     value: Option<Decimal>,
+    #[transform(uppercase)]
+    currency: Option<String>,
     expected_close_on: Option<Date>,
     #[validate(max_length(10000))]
     description: Option<String>,
@@ -68,27 +104,154 @@ pub struct NewDeal {
 }
 
 #[laravel::input]
+#[validate(anyone)]
+pub struct ApiNewDeal {
+    #[validate(required, max_length(256))]
+    pub title: String,
+    pub pipeline_stage_id: Uuid,
+    pub company_id: Option<Uuid>,
+    pub contact_id: Option<Uuid>,
+    pub partner_id: Option<Uuid>,
+    pub owner_id: Option<Uuid>,
+    #[validate(min_value(0))]
+    pub value: Option<Decimal>,
+    #[transform(uppercase)]
+    pub currency: Option<String>,
+    pub expected_close_on: Option<Date>,
+    #[validate(max_length(10000))]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub fields: std::collections::HashMap<String, Vec<String>>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+}
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct ApiDealDetails {
+    #[validate(required, max_length(256))]
+    pub title: String,
+    pub company_id: Option<Uuid>,
+    pub contact_id: Option<Uuid>,
+    pub partner_id: Option<Uuid>,
+    pub owner_id: Option<Uuid>,
+    #[validate(min_value(0))]
+    pub value: Option<Decimal>,
+    #[transform(uppercase)]
+    pub currency: Option<String>,
+    pub expected_close_on: Option<Date>,
+    #[validate(max_length(10000))]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub fields: std::collections::HashMap<String, Vec<String>>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+}
+
+#[laravel::input]
 #[validate(authenticated)]
 pub struct DealDetails {
     #[validate(required, max_length(256))]
     title: String,
-    organization_id: Option<Uuid>,
+    company_id: Option<Uuid>,
     contact_id: Option<Uuid>,
     partner_id: Option<Uuid>,
     owner_id: Uuid,
     #[validate(min_value(0))]
     value: Option<Decimal>,
+    #[transform(uppercase)]
+    currency: Option<String>,
     expected_close_on: Option<Date>,
     #[validate(max_length(10000))]
     description: Option<String>,
 }
 
 fn listing(tenant: &Tenant, filters: &DealFilters) -> Builder<Deal> {
-    Deal::query()
+    let query = Deal::query()
         .filter(Deal::workspace_id.eq(tenant.workspace_id) & Deal::is_live())
         .filter(filters.owner.map(|owner| Deal::owner_id.eq(owner)))
-        .filter(filters.partner.map(|partner| Deal::partner_id.eq(partner)))
-        .filter(filters.q.as_ref().map(|q| Deal::title.contains(q)))
+        .filter(filters.partner.filter(|_| tenant.partners).map(|partner| Deal::partner_id.eq(partner)))
+        .filter(db::all(lookups::matching_every_word(
+            filters.q.as_deref(),
+            &[
+                "deals.title",
+                "(SELECT o.name FROM companies o WHERE o.workspace_id = deals.workspace_id AND o.id = deals.company_id)",
+                "(SELECT c.first_name || ' ' || coalesce(c.last_name, '') FROM contacts c WHERE c.workspace_id = deals.workspace_id AND c.id = deals.contact_id)",
+            ],
+        )))
+        .filter(db::all(records::narrowed(
+            Entity::Deal,
+            tenant.workspace_id,
+            filters.tag,
+            filters.field,
+            filters.value.as_deref(),
+        )));
+    if tenant.partners {
+        query.with(Deal::partner)
+    } else {
+        query
+    }
+}
+
+pub fn api_listing(tenant: &Tenant, q: Option<String>) -> Builder<Deal> {
+    let filters = DealFilters {
+        view: None,
+        pipeline: None,
+        owner: None,
+        partner: None,
+        status: None,
+        q,
+        tag: None,
+        field: None,
+        value: None,
+        page: 1,
+        sort: None,
+        dir: None,
+        per_page: None,
+    };
+    listing(tenant, &filters)
+        .with((
+            Deal::pipeline,
+            Deal::pipeline_stage,
+            Deal::company,
+            Deal::contact,
+            Deal::owner,
+        ))
+        .order_by(Deal::updated_at.desc())
+        .order_by(Deal::id.desc())
+}
+
+pub fn api_hide_partner(tenant: &Tenant, deals: &mut [Deal]) {
+    if !tenant.partners {
+        for deal in deals {
+            deal.partner_id = None;
+        }
+    }
+}
+
+pub async fn api_find(tenant: &Tenant, id: Uuid) -> laravel::Result<Deal> {
+    let mut deal = find(tenant, id).await?;
+    deal.load((
+        Deal::pipeline,
+        Deal::pipeline_stage,
+        Deal::company,
+        Deal::contact,
+        Deal::owner,
+    ))
+    .await?;
+    if tenant.partners {
+        deal.load(Deal::partner).await?;
+    } else {
+        deal.partner_id = None;
+    }
+    Ok(deal)
+}
+
+fn hide_partner(tenant: &Tenant, mut deal: Deal) -> Deal {
+    if !tenant.partners {
+        deal.partner_id = None;
+    }
+    deal
 }
 
 pub async fn export(
@@ -102,9 +265,8 @@ pub async fn export(
                 .with((
                     Deal::pipeline,
                     Deal::pipeline_stage,
-                    Deal::organization,
+                    Deal::company,
                     Deal::contact,
-                    Deal::partner,
                     Deal::owner,
                 ))
                 .filter(filters.status.map(|status| Deal::status.eq(status)))
@@ -116,6 +278,7 @@ pub async fn export(
                 .await
         })
         .await?;
+    let records = records.into_iter().map(|deal| hide_partner(&tenant, deal)).collect();
 
     transfer_handlers::download(
         &tenant,
@@ -136,15 +299,8 @@ pub async fn index(tenant: Tenant, Query(filters): Query<DealFilters>) -> larave
                 .filter(|id| lookups.pipelines.iter().any(|pipeline| pipeline.id == *id))
                 .or_else(|| lookups.pipelines.first().map(|pipeline| pipeline.id));
 
-            let base = || {
-                listing(&tenant, &filters).with((
-                    Deal::organization,
-                    Deal::owner,
-                    Deal::partner,
-                    Deal::pipeline_stage,
-                    Deal::contact,
-                ))
-            };
+            let base =
+                || listing(&tenant, &filters).with((Deal::company, Deal::owner, Deal::pipeline_stage, Deal::contact));
 
             Ok(match view {
                 DealView::Board => {
@@ -155,22 +311,27 @@ pub async fn index(tenant: Tenant, Query(filters): Query<DealFilters>) -> larave
                         .order_by(Deal::id)
                         .get()
                         .await?;
+                    let deals: Vec<Deal> = deals.into_iter().map(|deal| hide_partner(&tenant, deal)).collect();
+                    let ids: Vec<Uuid> = deals.iter().map(|deal| deal.id).collect();
+                    let next_tasks = next_tasks(&tenant, ids.clone()).await?;
+                    let extras = records::load_list(&tenant, Entity::Deal, &ids).await?;
 
-                    let next_tasks = next_tasks(&tenant, deals.iter().map(|deal| deal.id).collect()).await?;
-
-                    props! { view, pipeline_id, deals, next_tasks, lookups, filters }
+                    props! { view, pipeline_id, deals, next_tasks, lookups, filters, extras }
                 }
                 DealView::List => {
-                    let deals = base()
+                    let query = base()
                         .filter(filters.status.map(|status| Deal::status.eq(status)))
-                        .filter(filters.pipeline.map(|id| Deal::pipeline_id.eq(id)))
-                        .order_by(Deal::updated_at.desc())
-                        .order_by(Deal::id.desc())
-                        .paginate(50)
+                        .filter(filters.pipeline.map(|id| Deal::pipeline_id.eq(id)));
+                    let deals = DEAL_SORTING
+                        .apply(query, filters.sort.as_deref(), filters.dir.as_deref())
+                        .paginate(lookups::page_size(filters.per_page))
                         .await?
-                        .appends(&filters);
+                        .appends(&filters)
+                        .map(|deal| hide_partner(&tenant, deal));
+                    let ids: Vec<Uuid> = deals.items().iter().map(|deal| deal.id).collect();
+                    let extras = records::load_list(&tenant, Entity::Deal, &ids).await?;
 
-                    props! { view, pipeline_id, deals, lookups, filters }
+                    props! { view, pipeline_id, deals, lookups, filters, extras }
                 }
             })
         })
@@ -186,14 +347,18 @@ pub async fn show(tenant: Tenant, Params(params): Params<DealParams>) -> laravel
         .scope(async || {
             let mut deal = find(&tenant, params.deal).await?;
             deal.load((
-                Deal::organization,
+                Deal::company,
                 Deal::contact,
-                Deal::partner,
                 Deal::owner,
                 Deal::pipeline,
                 Deal::pipeline_stage,
             ))
             .await?;
+            if tenant.partners {
+                deal.load(Deal::partner).await?;
+            } else {
+                deal.partner_id = None;
+            }
 
             let lines = DealProduct::query()
                 .with(DealProduct::product)
@@ -234,17 +399,26 @@ pub async fn show(tenant: Tenant, Params(params): Params<DealParams>) -> laravel
                 .get()
                 .await?;
 
-            let commissions = Commission::query()
-                .with(Commission::partner)
-                .filter(Commission::workspace_id.eq(workspace_id) & Commission::deal_id.eq(deal.id))
-                .order_by(Commission::created_at.desc())
-                .order_by(Commission::id.desc())
+            let mut commissions = Vec::new();
+            if tenant.partners {
+                commissions = Commission::query()
+                    .with(Commission::partner)
+                    .filter(Commission::workspace_id.eq(workspace_id) & Commission::deal_id.eq(deal.id))
+                    .order_by(Commission::created_at.desc())
+                    .order_by(Commission::id.desc())
+                    .get()
+                    .await?;
+            }
+
+            let lookups = lookups::load(&tenant).await?;
+            let extras = records::load(&tenant, Entity::Deal, deal.id).await?;
+            let quotes = Quote::query()
+                .filter(Quote::workspace_id.eq(workspace_id) & Quote::deal_id.eq(deal.id) & Quote::is_live())
+                .order_by(Quote::number.desc())
                 .get()
                 .await?;
 
-            let lookups = lookups::load(&tenant).await?;
-
-            Ok(props! { deal, lines, history, stage_names, activities, commissions, lookups })
+            Ok(props! { deal, extras, quotes, lines, history, stage_names, activities, commissions, lookups })
         })
         .await?;
 
@@ -252,28 +426,36 @@ pub async fn show(tenant: Tenant, Params(params): Params<DealParams>) -> laravel
 }
 
 pub async fn store(tenant: Tenant, Valid(form): Valid<NewDeal>) -> laravel::Result<Redirect> {
-    let value = value(form.value.as_ref(), &tenant)?;
+    let deal = create(&tenant, &form).await?;
 
-    let deal = tenant
+    notifications::settle(notifications::deal_created(tenant.workspace_id, deal.id, tenant.user_id).await);
+
+    inertia::flash("toast", format!("{} added to the pipeline.", deal.title))?;
+
+    if form.stay {
+        return Ok(Redirect::back());
+    }
+
+    Ok(Redirect::to(tenant.path(&format!("/deals/{}", deal.id))))
+}
+
+pub(super) async fn create(tenant: &Tenant, form: &NewDeal) -> laravel::Result<Deal> {
+    tenant
         .scope(async || {
-            let stage = find_stage(&tenant, form.pipeline_stage_id).await?;
+            let currency =
+                super::exchange_rates::priceable(tenant, form.currency.as_deref().unwrap_or(&tenant.currency)).await?;
+            let value = value(form.value.as_ref(), currency)?;
+            let stage = find_stage(tenant, form.pipeline_stage_id).await?;
             let owner_id = form.owner_id.unwrap_or(tenant.user_id);
 
-            ensure_references(
-                &tenant,
-                owner_id,
-                form.organization_id,
-                form.contact_id,
-                form.partner_id,
-            )
-            .await?;
+            ensure_references(tenant, owner_id, form.company_id, form.contact_id, form.partner_id).await?;
 
             let deal = create!(Deal {
                 workspace_id: tenant.workspace_id,
                 pipeline_id: stage.pipeline_id,
                 pipeline_stage_id: stage.id,
                 title: &form.title,
-                organization_id: form.organization_id,
+                company_id: form.company_id,
                 contact_id: form.contact_id,
                 partner_id: form.partner_id,
                 owner_id,
@@ -289,17 +471,159 @@ pub async fn store(tenant: Tenant, Valid(form): Valid<NewDeal>) -> laravel::Resu
 
             Ok(deal)
         })
+        .await
+}
+
+pub async fn api_create(tenant: &Tenant, form: ApiNewDeal) -> laravel::Result<Deal> {
+    create(
+        tenant,
+        &NewDeal {
+            title: form.title,
+            pipeline_stage_id: form.pipeline_stage_id,
+            company_id: form.company_id,
+            contact_id: form.contact_id,
+            partner_id: form.partner_id,
+            owner_id: form.owner_id,
+            value: form.value,
+            currency: form.currency,
+            expected_close_on: form.expected_close_on,
+            description: form.description,
+            stay: true,
+        },
+    )
+    .await
+}
+
+pub async fn api_edit(tenant: &Tenant, id: Uuid, form: ApiDealDetails) -> laravel::Result<Deal> {
+    let owner_id = form.owner_id.unwrap_or(tenant.user_id);
+    let partner_id = form.partner_id.filter(|_| tenant.partners);
+    let reassigned = tenant
+        .scope(async || {
+            ensure_references(tenant, owner_id, form.company_id, form.contact_id, partner_id).await?;
+
+            let mut deal = find(tenant, id).await?;
+            let reassigned = deal.owner_id != owner_id;
+            let currency = super::exchange_rates::priceable(
+                tenant,
+                form.currency.as_deref().unwrap_or(&deal.currency),
+            )
+            .await?;
+            let changing_currency = currency != deal.currency;
+            let has_lines = DealProduct::query()
+                .filter(DealProduct::workspace_id.eq(tenant.workspace_id) & DealProduct::deal_id.eq(deal.id))
+                .filter(DealProduct::is_live())
+                .exists()
+                .await?;
+            if has_lines && changing_currency {
+                invalid!(currency => "This deal's value comes from its products. Remove them to price it in another currency.");
+            }
+            let value = value(form.value.as_ref(), currency)?;
+            let partner_id = if tenant.partners { form.partner_id } else { deal.partner_id };
+            let mut change = deal
+                .update()
+                .title(&form.title)
+                .company_id(form.company_id)
+                .contact_id(form.contact_id)
+                .partner_id(partner_id)
+                .owner_id(owner_id)
+                .expected_close_on(form.expected_close_on)
+                .description(form.description.clone());
+            if !has_lines {
+                change = change.value_minor(value.minor).currency(value.currency);
+            }
+            change.await?;
+            Ok(reassigned)
+        })
         .await?;
-
-    notifications::settle(notifications::deal_created(tenant.workspace_id, deal.id, tenant.user_id).await);
-
-    inertia::flash("toast", format!("{} added to the pipeline.", deal.title))?;
-
-    if form.stay {
-        return Ok(Redirect::back());
+    if reassigned {
+        notifications::settle(notifications::deal_reassigned(tenant.workspace_id, id, tenant.user_id).await);
     }
+    tenant.scope(async || api_find(tenant, id).await).await
+}
 
-    Ok(Redirect::to(tenant.path(&format!("/deals/{}", deal.id))))
+pub async fn api_delete(tenant: &Tenant, id: Uuid) -> laravel::Result<()> {
+    tenant
+        .scope(async || {
+            let mut deal = find(tenant, id).await?;
+            actions::deals::void_unpaid_commissions(&deal, laravel::now().timestamp()).await?;
+            update!(deal {
+                deleted_at: laravel::now()
+            })
+            .await
+        })
+        .await
+}
+
+pub async fn api_move_stage(tenant: &Tenant, id: Uuid, stage_id: Uuid) -> laravel::Result<Deal> {
+    let deal = tenant
+        .scope(async || {
+            let deal = find(tenant, id).await?;
+            if deal.status != DealStatus::Open {
+                invalid!(pipeline_stage_id => "Reopen the deal before moving it.");
+            }
+            let stage = find_stage(tenant, stage_id).await?;
+            actions::deals::move_to_stage(deal, &stage, tenant.user_id).await
+        })
+        .await?;
+    tenant.scope(async || api_find(tenant, deal.id).await).await
+}
+
+pub async fn api_set_outcome(
+    tenant: &Tenant,
+    id: Uuid,
+    outcome: &str,
+    lost_reason: Option<String>,
+    won_reason: Option<String>,
+) -> laravel::Result<Deal> {
+    let deal = tenant
+        .scope(async || {
+            let deal = Deal::query()
+                .filter(Deal::workspace_id.eq(tenant.workspace_id) & Deal::id.eq(id) & Deal::is_live())
+                .lock_for_update()
+                .first_or_fail()
+                .await?;
+            match outcome {
+                "open" => actions::deals::reopen(deal, tenant.user_id).await,
+                "won" | "lost" if deal.status != DealStatus::Open => {
+                    invalid!(outcome => "This deal is already closed.");
+                }
+                "won" => actions::deals::win(deal, won_reason, tenant.user_id).await,
+                "lost" => actions::deals::lose(deal, lost_reason, tenant.user_id).await,
+                _ => invalid!(outcome => "Choose won, lost, or open."),
+            }
+        })
+        .await?;
+    match deal.status {
+        DealStatus::Won => {
+            notifications::settle(notifications::deal_won(tenant.workspace_id, deal.id, tenant.user_id).await)
+        }
+        DealStatus::Lost => notifications::settle(notifications::deal_lost(tenant.workspace_id, deal.id).await),
+        DealStatus::Open => {}
+    }
+    tenant.scope(async || api_find(tenant, deal.id).await).await
+}
+
+impl NewDeal {
+    pub(super) fn for_record(
+        title: String,
+        stage_id: Uuid,
+        company_id: Option<Uuid>,
+        contact_id: Option<Uuid>,
+    ) -> Self {
+        Self {
+            title,
+            pipeline_stage_id: stage_id,
+            company_id,
+            contact_id,
+            partner_id: None,
+            owner_id: None,
+            value: None,
+            currency: None,
+            expected_close_on: None,
+            description: None,
+            stay: true,
+        }
+    }
 }
 
 pub async fn update(
@@ -307,21 +631,16 @@ pub async fn update(
     Params(params): Params<DealParams>,
     Valid(form): Valid<DealDetails>,
 ) -> laravel::Result<Redirect> {
-    let value = value(form.value.as_ref(), &tenant)?;
-
     let reassigned = tenant
         .scope(async || {
-            ensure_references(
-                &tenant,
-                form.owner_id,
-                form.organization_id,
-                form.contact_id,
-                form.partner_id,
-            )
-            .await?;
+            let partner_id = form.partner_id.filter(|_| tenant.partners);
+            ensure_references(&tenant, form.owner_id, form.company_id, form.contact_id, partner_id).await?;
 
             let mut deal = find(&tenant, params.deal).await?;
             let reassigned = deal.owner_id != form.owner_id;
+            let currency =
+                super::exchange_rates::priceable(&tenant, form.currency.as_deref().unwrap_or(&deal.currency)).await?;
+            let changing_currency = currency != deal.currency;
 
             let has_lines = DealProduct::query()
                 .filter(DealProduct::workspace_id.eq(tenant.workspace_id) & DealProduct::deal_id.eq(deal.id))
@@ -329,18 +648,23 @@ pub async fn update(
                 .exists()
                 .await?;
 
+            if has_lines && changing_currency {
+                invalid!(currency => "This deal's value comes from its products. Remove them to price it in another currency.");
+            }
+            let value = value(form.value.as_ref(), currency)?;
+            let partner_id = if tenant.partners { form.partner_id } else { deal.partner_id };
             let mut change = deal
                 .update()
                 .title(&form.title)
-                .organization_id(form.organization_id)
+                .company_id(form.company_id)
                 .contact_id(form.contact_id)
-                .partner_id(form.partner_id)
+                .partner_id(partner_id)
                 .owner_id(form.owner_id)
                 .expected_close_on(form.expected_close_on)
                 .description(form.description.clone());
 
             if !has_lines {
-                change = change.value_minor(value.minor);
+                change = change.value_minor(value.minor).currency(value.currency);
             }
 
             change.await?;
@@ -363,18 +687,66 @@ pub async fn destroy(tenant: Tenant, Params(params): Params<DealParams>) -> lara
         .scope(async || {
             let mut deal = find(&tenant, params.deal).await?;
 
-            actions::deals::void_unpaid_commissions(&deal).await?;
+            let now = laravel::now().timestamp();
+            actions::deals::void_unpaid_commissions(&deal, now).await?;
 
-            update!(deal {
-                deleted_at: laravel::now()
-            })
-            .await
+            update!(deal { deleted_at: now }).await
         })
         .await?;
 
-    inertia::flash("toast", "Deal deleted.")?;
+    lookups::deleted(Entity::Deal, params.deal, "Deal deleted.")?;
 
     Ok(Redirect::to(tenant.path("/deals")))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct DealField {
+    #[validate(min_value(0))]
+    value: Sometimes<Option<Decimal>>,
+    expected_close_on: Sometimes<Option<Date>>,
+}
+
+pub async fn patch(
+    tenant: Tenant,
+    Params(params): Params<DealParams>,
+    Valid(form): Valid<DealField>,
+) -> laravel::Result<Redirect> {
+    tenant
+        .scope(async || {
+            let mut deal = find(&tenant, params.deal).await?;
+            let close_on = form.expected_close_on.present();
+            let value = match form.value.present() {
+                None => None,
+                Some(raw) => {
+                    let has_lines = DealProduct::query()
+                        .filter(DealProduct::workspace_id.eq(tenant.workspace_id) & DealProduct::deal_id.eq(deal.id))
+                        .filter(DealProduct::is_live())
+                        .exists()
+                        .await?;
+                    if has_lines {
+                        invalid!(value => "This deal's value comes from its products.");
+                    }
+                    Some(value(raw.as_ref(), &deal.currency)?)
+                }
+            };
+            if close_on.is_none() && value.is_none() {
+                return Ok(());
+            }
+            let mut change = deal.update();
+            if let Some(close_on) = close_on {
+                change = change.expected_close_on(close_on);
+            }
+            if let Some(value) = value {
+                change = change.value_minor(value.minor);
+            }
+            change.await
+        })
+        .await?;
+
+    inertia::flash("toast", "Deal saved.")?;
+
+    Ok(Redirect::back())
 }
 
 pub mod stage {
@@ -412,19 +784,16 @@ pub mod stage {
 pub mod outcome {
     use super::*;
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize, Enum)]
-    #[serde(rename_all = "snake_case")]
-    pub enum Outcome {
-        Won,
-        Lost,
-    }
+    use crate::models::CloseOutcome;
 
     #[laravel::input]
     #[validate(authenticated)]
     pub struct Closing {
-        outcome: Outcome,
+        outcome: CloseOutcome,
         #[validate(max_length(256))]
         lost_reason: Option<String>,
+        #[validate(max_length(256))]
+        won_reason: Option<String>,
     }
 
     pub async fn store(
@@ -434,15 +803,19 @@ pub mod outcome {
     ) -> laravel::Result<Redirect> {
         let deal = tenant
             .scope(async || {
-                let deal = find(&tenant, params.deal).await?;
+                let deal = Deal::query()
+                    .filter(Deal::workspace_id.eq(tenant.workspace_id) & Deal::id.eq(params.deal) & Deal::is_live())
+                    .lock_for_update()
+                    .first_or_fail()
+                    .await?;
 
                 if deal.status != DealStatus::Open {
                     invalid!(outcome => "This deal is already closed.");
                 }
 
                 match form.outcome {
-                    Outcome::Won => actions::deals::win(deal, tenant.user_id).await,
-                    Outcome::Lost => actions::deals::lose(deal, form.lost_reason.clone(), tenant.user_id).await,
+                    CloseOutcome::Won => actions::deals::win(deal, form.won_reason, tenant.user_id).await,
+                    CloseOutcome::Lost => actions::deals::lose(deal, form.lost_reason, tenant.user_id).await,
                 }
             })
             .await?;
@@ -465,7 +838,11 @@ pub mod outcome {
     pub async fn destroy(tenant: Tenant, Params(params): Params<DealParams>) -> laravel::Result<Redirect> {
         tenant
             .scope(async || {
-                let deal = find(&tenant, params.deal).await?;
+                let deal = Deal::query()
+                    .filter(Deal::workspace_id.eq(tenant.workspace_id) & Deal::id.eq(params.deal) & Deal::is_live())
+                    .lock_for_update()
+                    .first_or_fail()
+                    .await?;
 
                 if deal.status == DealStatus::Open {
                     return Ok(deal);
@@ -493,6 +870,18 @@ pub mod products {
     #[laravel::input]
     #[validate(authenticated)]
     pub struct Line {
+        pub product_id: Uuid,
+        #[validate(required, min_value(1), max_value(1000000))]
+        pub quantity: i32,
+        #[validate(min_value(0))]
+        pub unit_price: Option<Decimal>,
+        #[validate(min_value(0), max_value(100), label = "discount")]
+        pub discount_percent: Option<Decimal>,
+    }
+
+    #[laravel::input]
+    #[validate(anyone)]
+    pub struct ApiLine {
         product_id: Uuid,
         #[validate(required, min_value(1), max_value(1000000))]
         quantity: i32,
@@ -502,29 +891,122 @@ pub mod products {
         discount_percent: Option<Decimal>,
     }
 
+    impl From<ApiLine> for Line {
+        fn from(input: ApiLine) -> Self {
+            Self {
+                product_id: input.product_id,
+                quantity: input.quantity,
+                unit_price: input.unit_price,
+                discount_percent: input.discount_percent,
+            }
+        }
+    }
+
+    pub async fn api_lines(tenant: &Tenant, deal_id: Uuid) -> laravel::Result<Vec<DealProduct>> {
+        tenant
+            .scope(async || {
+                let deal = find(tenant, deal_id).await?;
+                DealProduct::query()
+                    .filter(DealProduct::workspace_id.eq(tenant.workspace_id) & DealProduct::deal_id.eq(deal.id))
+                    .filter(DealProduct::is_live())
+                    .order_by(DealProduct::created_at)
+                    .order_by(DealProduct::id)
+                    .get()
+                    .await
+            })
+            .await
+    }
+
+    pub async fn api_add_line(tenant: &Tenant, deal_id: Uuid, form: Line) -> laravel::Result<DealProduct> {
+        let discount_bps = discount(form.discount_percent.as_ref())?;
+        tenant
+            .scope(async || {
+                let deal = find(tenant, deal_id).await?;
+                let product = find_product(tenant, form.product_id).await?;
+                let unit_price_minor = line_price(form.unit_price.as_ref(), &product, &deal.currency)?;
+                let line = create!(DealProduct {
+                    workspace_id: tenant.workspace_id,
+                    deal_id: deal.id,
+                    product_id: product.id,
+                    quantity: form.quantity,
+                    unit_price_minor,
+                    currency: &deal.currency,
+                    discount_bps,
+                })
+                .await?;
+                actions::deals::sync_value(deal).await?;
+                Ok(line)
+            })
+            .await
+    }
+
+    pub async fn api_update_line(
+        tenant: &Tenant,
+        deal_id: Uuid,
+        line_id: Uuid,
+        form: Line,
+    ) -> laravel::Result<DealProduct> {
+        let discount_bps = discount(form.discount_percent.as_ref())?;
+        tenant
+            .scope(async || {
+                let deal = find(tenant, deal_id).await?;
+                let params = LineParams {
+                    deal: deal_id,
+                    line: line_id,
+                };
+                let mut line = find_line(tenant, &params).await?;
+                let product = find_product(tenant, form.product_id).await?;
+                let unit_price_minor = line_price(form.unit_price.as_ref(), &product, &deal.currency)?;
+                update!(line {
+                    product_id: product.id,
+                    quantity: form.quantity,
+                    unit_price_minor,
+                    discount_bps,
+                })
+                .await?;
+                actions::deals::sync_value(deal).await?;
+                Ok(line)
+            })
+            .await
+    }
+
+    pub async fn api_remove_line(tenant: &Tenant, deal_id: Uuid, line_id: Uuid) -> laravel::Result<()> {
+        tenant
+            .scope(async || {
+                let deal = find(tenant, deal_id).await?;
+                let params = LineParams {
+                    deal: deal_id,
+                    line: line_id,
+                };
+                let mut line = find_line(tenant, &params).await?;
+                update!(line {
+                    deleted_at: laravel::now()
+                })
+                .await?;
+                actions::deals::sync_value(deal).await?;
+                Ok(())
+            })
+            .await
+    }
+
     pub async fn store(
         tenant: Tenant,
         Params(params): Params<DealParams>,
         Valid(form): Valid<Line>,
     ) -> laravel::Result<Redirect> {
         let discount_bps = discount(form.discount_percent.as_ref())?;
-        let unit_price = form
-            .unit_price
-            .as_ref()
-            .map(|price| value(Some(price), &tenant))
-            .transpose()?;
-
         tenant
             .scope(async || {
                 let deal = find(&tenant, params.deal).await?;
                 let product = find_product(&tenant, form.product_id).await?;
+                let unit_price_minor = line_price(form.unit_price.as_ref(), &product, &deal.currency)?;
 
                 create!(DealProduct {
                     workspace_id: tenant.workspace_id,
                     deal_id: deal.id,
                     product_id: product.id,
                     quantity: form.quantity,
-                    unit_price_minor: unit_price.as_ref().map_or(product.price_minor, |price| price.minor),
+                    unit_price_minor,
                     currency: &deal.currency,
                     discount_bps,
                 })
@@ -545,22 +1027,17 @@ pub mod products {
         Valid(form): Valid<Line>,
     ) -> laravel::Result<Redirect> {
         let discount_bps = discount(form.discount_percent.as_ref())?;
-        let unit_price = form
-            .unit_price
-            .as_ref()
-            .map(|price| value(Some(price), &tenant))
-            .transpose()?;
-
         tenant
             .scope(async || {
                 let deal = find(&tenant, params.deal).await?;
                 let mut line = find_line(&tenant, &params).await?;
                 let product = find_product(&tenant, form.product_id).await?;
+                let unit_price_minor = line_price(form.unit_price.as_ref(), &product, &deal.currency)?;
 
                 update!(line {
                     product_id: product.id,
                     quantity: form.quantity,
-                    unit_price_minor: unit_price.as_ref().map_or(product.price_minor, |price| price.minor),
+                    unit_price_minor,
                     discount_bps,
                 })
                 .await?;
@@ -611,7 +1088,7 @@ pub mod products {
 
         match product {
             Some(product) => Ok(product),
-            None => invalid!(product_id => "Pick a product from the catalogue."),
+            None => invalid!(product_id => "Pick a product from the catalog."),
         }
     }
 
@@ -650,12 +1127,12 @@ async fn next_tasks(
 async fn ensure_references(
     tenant: &Tenant,
     owner_id: Uuid,
-    organization_id: Option<Uuid>,
+    company_id: Option<Uuid>,
     contact_id: Option<Uuid>,
     partner_id: Option<Uuid>,
 ) -> laravel::Result<()> {
-    ensure_member(tenant, Some(owner_id), "owner_id").await?;
-    ensure_organization(tenant, organization_id).await?;
+    lookups::ensure_owner(tenant, Some(owner_id), "owner_id").await?;
+    ensure_company(tenant, company_id).await?;
     ensure_partner(tenant, partner_id).await?;
 
     if let Some(contact_id) = contact_id {
@@ -692,12 +1169,28 @@ async fn find_stage(tenant: &Tenant, id: Uuid) -> laravel::Result<PipelineStage>
     }
 }
 
-fn value(amount: Option<&Decimal>, tenant: &Tenant) -> laravel::Result<Money> {
+fn line_price(amount: Option<&Decimal>, product: &Product, currency: &str) -> laravel::Result<i64> {
+    if let Some(amount) = amount {
+        if let Some(parsed) = Money::from_decimal(amount, currency) {
+            return Ok(parsed.minor);
+        }
+        invalid!(unit_price => format!(
+            "Enter a price with at most {} decimal places.",
+            crate::money::exponent(currency)
+        ));
+    }
+    if product.currency != currency {
+        invalid!(unit_price => format!("{} is priced in {}. Enter its price in {currency}.", product.name, product.currency));
+    }
+    Ok(product.price_minor)
+}
+
+fn value(amount: Option<&Decimal>, currency: &str) -> laravel::Result<Money> {
     let Some(amount) = amount else {
-        return Ok(Money::new(0, &tenant.currency));
+        return Ok(Money::new(0, currency));
     };
 
-    match Money::from_decimal(amount, &tenant.currency) {
+    match Money::from_decimal(amount, currency) {
         Some(money) => Ok(money),
         None => invalid!(value => "Enter an amount with at most two decimal places."),
     }

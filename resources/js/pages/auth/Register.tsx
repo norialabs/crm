@@ -1,7 +1,8 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import { ArrowRight } from 'lucide-react';
 import { OrDivider, ProviderButtons, type SignInProvider } from '@/components/auth';
-import { Button, Field, Input } from '@/components/ui';
+import { Button, Field, Input, Select } from '@/components/ui';
+import { currencyCodes, currencySymbol } from '@/lib/format';
 
 interface Props {
     currency: string;
@@ -123,13 +124,16 @@ function Finish({ currency, email, name, provider }: Props & { email: string }) 
                     />
                 </Field>
                 <Field label="Currency" error={form.errors.currency}>
-                    <Input
-                        placeholder="KES"
-                        maxLength={3}
-                        className="figure uppercase"
+                    <Select
                         value={form.data.currency}
-                        onChange={(event) => form.setData('currency', event.target.value.toUpperCase())}
-                    />
+                        onChange={(event) => form.setData('currency', event.target.value)}
+                    >
+                        {currencyCodes().map((code) => (
+                            <option key={code} value={code}>
+                                {code} ({currencySymbol(code)})
+                            </option>
+                        ))}
+                    </Select>
                 </Field>
             </div>
             <Button

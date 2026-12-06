@@ -8,6 +8,7 @@ use support::{deal, member_of, owner_with_workspace, partner, path, product, rel
 #[laravel::test]
 async fn a_partner_rate_is_entered_as_a_percentage(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
+    support::enable_partners(&workspace).await?;
 
     app.post(path(&workspace, "/partners"))
         .acting_as(&owner)
@@ -56,80 +57,8 @@ async fn the_partner_page_shows_what_they_brought_in(app: Application) -> larave
         .await
         .assert_inertia()
         .component("partners/Index")
-        .has_count("partners", 1)
-        .equals("partners.0.figures.open_value_minor", 40_000);
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_product_is_authorised_once_per_partner(app: Application) -> laravel::Result<()> {
-    let (owner, workspace) = owner_with_workspace("Acme").await?;
-    let reseller = partner(&workspace, "Reseller Ltd", 1_000).await?;
-    let item = product(&workspace, "PAY", 1_000).await?;
-    let item_id = item.id.to_string();
-    let url = path(&workspace, &format!("/partners/{}/products", reseller.id));
-
-    app.post(&url)
-        .acting_as(&owner)
-        .form([("product_id", item_id.as_str()), ("commission_percent", "20")])
-        .await
-        .assert_redirect();
-
-    app.post(&url)
-        .acting_as(&owner)
-        .form([("product_id", item_id.as_str())])
-        .await
-        .assert_invalid(&["product_id"]);
-
-    let authorised = reload(&workspace, async || PartnerProduct::query().get().await).await?;
-    assert_eq!(authorised.len(), 1);
-    assert_eq!(authorised[0].commission_bps, Some(2_000));
-
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_removed_product_is_kept_and_can_be_authorised_again(app: Application) -> laravel::Result<()> {
-    let (owner, workspace) = owner_with_workspace("Acme").await?;
-    let reseller = partner(&workspace, "Reseller Ltd", 1_000).await?;
-    let item = product(&workspace, "PAY", 1_000).await?;
-    let item_id = item.id.to_string();
-    let url = path(&workspace, &format!("/partners/{}/products", reseller.id));
-
-    app.post(&url)
-        .acting_as(&owner)
-        .form([("product_id", item_id.as_str()), ("commission_percent", "20")])
-        .await
-        .assert_redirect();
-
-    let first = reload(&workspace, async || PartnerProduct::query().first_or_fail().await).await?;
-
-    app.delete(format!("{url}/{}", first.id))
-        .acting_as(&owner)
-        .await
-        .assert_redirect();
-
-    app.get(path(&workspace, &format!("/partners/{}", reseller.id)))
-        .acting_as(&owner)
-        .await
-        .assert_inertia()
-        .has_count("authorised", 0);
-
-    app.post(&url)
-        .acting_as(&owner)
-        .form([("product_id", item_id.as_str())])
-        .await
-        .assert_redirect();
-
-    let authorised = reload(&workspace, async || {
-        PartnerProduct::query().order_by(PartnerProduct::id).get().await
-    })
-    .await?;
-    assert_eq!(authorised.len(), 2);
-    assert!(authorised[0].deleted_at.is_some());
-    assert_eq!(authorised[1].deleted_at, None);
-    assert_eq!(authorised[1].commission_bps, None);
+        .has_count("partners.data", 1)
+        .equals("partners.data.0.figures.open_value_minor", 40_000);
 
     Ok(())
 }
@@ -237,5 +166,79 @@ async fn a_partner_with_open_deals_cannot_be_deleted(app: Application) -> larave
         .await
         .assert_invalid(&["partner"]);
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_product_is_authorized_once_per_partner(app: Application) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+    let reseller = partner(&workspace, "Reseller Ltd", 1_000).await?;
+    let item = product(&workspace, "PAY", 1_000).await?;
+    let page = path(&workspace, &format!("/partners/{}", reseller.id));
+    let products = format!("{page}/products");
+    let item_id = item.id.to_string();
+
+    app.post(&products)
+        .acting_as(&owner)
+        .from(&page)
+        .form([("product_id", item_id.as_str()), ("commission_percent", "20")])
+        .await
+        .assert_redirect_back_without_errors();
+    app.post(&products)
+        .acting_as(&owner)
+        .from(&page)
+        .form([("product_id", item_id.as_str())])
+        .await
+        .assert_invalid(&["product_id"]);
+
+    let authorized = reload(&workspace, async || PartnerProduct::query().get().await).await?;
+    assert_eq!(authorized.len(), 1);
+    assert_eq!(authorized[0].commission_bps, Some(2_000));
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_removed_product_is_kept_and_can_be_authorized_again(app: Application) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+    let reseller = partner(&workspace, "Reseller Ltd", 1_000).await?;
+    let item = product(&workspace, "PAY", 1_000).await?;
+    let page = path(&workspace, &format!("/partners/{}", reseller.id));
+    let products = format!("{page}/products");
+    let item_id = item.id.to_string();
+
+    app.post(&products)
+        .acting_as(&owner)
+        .from(&page)
+        .form([("product_id", item_id.as_str()), ("commission_percent", "20")])
+        .await
+        .assert_redirect_back_without_errors();
+    let first = reload(&workspace, async || PartnerProduct::query().first_or_fail().await).await?;
+
+    app.delete(format!("{products}/{}", first.id))
+        .acting_as(&owner)
+        .from(&page)
+        .await
+        .assert_redirect_back_without_errors();
+    app.get(&page)
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .component("partners/Show")
+        .has_count("authorized", 0);
+    app.post(&products)
+        .acting_as(&owner)
+        .from(&page)
+        .form([("product_id", item_id.as_str())])
+        .await
+        .assert_redirect_back_without_errors();
+
+    let authorized = reload(&workspace, async || {
+        PartnerProduct::query().order_by(PartnerProduct::id).get().await
+    })
+    .await?;
+    assert_eq!(authorized.len(), 2);
+    assert!(authorized[0].deleted_at.is_some());
+    assert!(authorized[1].deleted_at.is_none());
+    assert!(authorized[1].commission_bps.is_none());
     Ok(())
 }

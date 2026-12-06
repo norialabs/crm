@@ -1,7 +1,7 @@
 import { Head, router } from '@inertiajs/react';
 import { RotateCcw } from 'lucide-react';
 import { kindLabels, type TransferKind } from '@/components/transfer';
-import { Badge, ConfirmButton, Empty, PageHeader, Panel, Table, Td, Th } from '@/components/ui';
+import { ActionsTd, ActionsTh, Badge, Empty, PageHeader, Panel, RowActions, Table, Td, Th } from '@/components/ui';
 import { count, dateTime } from '@/lib/format';
 import { SettingsTabs, useTenant } from '@/layouts';
 
@@ -48,7 +48,7 @@ export default function Imports({ imports }: { imports: ImportEntry[] }) {
                                     <Th align="right">New</Th>
                                     <Th align="right">Updated</Th>
                                     <Th align="right">Skipped</Th>
-                                    <Th />
+                                    <ActionsTh />
                                 </tr>
                             </thead>
                             <tbody>
@@ -58,7 +58,14 @@ export default function Imports({ imports }: { imports: ImportEntry[] }) {
                                             {dateTime(entry.created_at, tenant.timezone)}
                                         </Td>
                                         <Td className="capitalize">{kindLabels[entry.kind]}</Td>
-                                        <Td className="max-w-56 truncate">{entry.file_name}</Td>
+                                        <Td className="max-w-56 truncate">
+                                            {entry.file_name}
+                                            {entry.undone_at && (
+                                                <span className="ml-2">
+                                                    <Badge>Undone</Badge>
+                                                </span>
+                                            )}
+                                        </Td>
                                         <Td className="text-muted-foreground">{entry.importer?.name}</Td>
                                         <Td align="right" className="figure">
                                             {count(entry.created_count)}
@@ -69,22 +76,29 @@ export default function Imports({ imports }: { imports: ImportEntry[] }) {
                                         <Td align="right" className="figure text-muted-foreground">
                                             {count(entry.skipped_count)}
                                         </Td>
-                                        <Td align="right">
-                                            {entry.undone_at ? (
-                                                <Badge>Undone</Badge>
-                                            ) : entry.can_undo && entry.created_count > 0 ? (
-                                                <ConfirmButton
-                                                    icon={<RotateCcw />}
-                                                    onConfirm={() =>
-                                                        router.delete(tenant.path(`/imports/${entry.id}`), {
-                                                            preserveScroll: true,
-                                                        })
-                                                    }
-                                                >
-                                                    Undo
-                                                </ConfirmButton>
-                                            ) : null}
-                                        </Td>
+                                        <ActionsTd>
+                                            <RowActions
+                                                label={`Actions for ${entry.file_name}`}
+                                                actions={[
+                                                    !entry.undone_at &&
+                                                        entry.can_undo &&
+                                                        entry.created_count > 0 && {
+                                                            label: 'Undo import',
+                                                            icon: RotateCcw,
+                                                            destructive: true,
+                                                            onSelect: () =>
+                                                                router.delete(`/imports/${entry.id}`, {
+                                                                    preserveScroll: true,
+                                                                }),
+                                                            confirm: {
+                                                                title: `Undo ${entry.file_name}?`,
+                                                                description: `The ${count(entry.created_count)} records it created are removed, apart from any now used elsewhere. Records it updated keep their changes.`,
+                                                                confirmLabel: 'Undo import',
+                                                            },
+                                                        },
+                                                ]}
+                                            />
+                                        </ActionsTd>
                                     </tr>
                                 ))}
                             </tbody>

@@ -1,4 +1,4 @@
-use laravel::inertia::{self, Page, props};
+use laravel::inertia::{self, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -6,7 +6,7 @@ use laravel::validation::invalid;
 use serde::Serialize;
 
 use crate::actions;
-use crate::models::{Deal, Pipeline, PipelineStage};
+use crate::models::{CloseOutcome, CloseReason, Deal, Pipeline, PipelineStage};
 use crate::tenancy::Tenant;
 
 #[derive(serde::Deserialize)]
@@ -40,7 +40,18 @@ struct PipelineRow {
     stages: Vec<StageRow>,
 }
 
-pub async fn index(tenant: Tenant) -> laravel::Result<Page> {
+pub async fn index(tenant: Tenant, request: Request) -> laravel::Result<Response> {
+    if request.header("X-Inertia").is_none()
+        && request
+            .header("Accept")
+            .is_some_and(|accept| accept.contains("application/json"))
+    {
+        let pipelines = tenant
+            .scope(async || crate::http::handlers::lookups::pipelines(&tenant).await)
+            .await?;
+        return Ok(Json(serde_json::json!({ "pipelines": pipelines })).into_response());
+    }
+
     let pipelines = tenant
         .scope(async || {
             let mut rows = Vec::new();
@@ -69,7 +80,10 @@ pub async fn index(tenant: Tenant) -> laravel::Result<Page> {
         })
         .await?;
 
-    Ok(inertia::render("settings/Pipelines", props! { pipelines }))
+    let close_reasons = tenant
+        .scope(async || CloseReason::for_workspace(tenant.workspace_id).await)
+        .await?;
+    Ok(inertia::render("settings/Pipelines", props! { pipelines, close_reasons }).into_response())
 }
 
 pub async fn store(tenant: Tenant, Valid(form): Valid<PipelineForm>) -> laravel::Result<Redirect> {
@@ -332,4 +346,93 @@ async fn find(tenant: &Tenant, id: Uuid) -> laravel::Result<Pipeline> {
         .filter(Pipeline::workspace_id.eq(tenant.workspace_id) & Pipeline::id.eq(id) & Pipeline::is_active())
         .first_or_fail()
         .await
+}
+
+#[derive(serde::Deserialize)]
+pub struct ReasonParams {
+    reason: Uuid,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ReasonForm {
+    outcome: CloseOutcome,
+    #[validate(required, max_length(128))]
+    label: String,
+}
+
+pub async fn store_reason(tenant: Tenant, Valid(form): Valid<ReasonForm>) -> laravel::Result<Redirect> {
+    tenant.require_manager()?;
+    let label = form.label.trim();
+    if label.is_empty() {
+        invalid!(label => "Enter a reason.");
+    }
+
+    let saved = tenant
+        .scope(async || {
+            if !tenant.lock_actor().await?.role.can_manage_workspace() {
+                laravel::abort!(403);
+            }
+            let workspace_id = tenant.workspace_id;
+            let outcome = form.outcome;
+            let now = laravel::now();
+            laravel::db::query!(
+                "WITH new_reason AS (
+                INSERT INTO close_reasons (workspace_id, outcome, label, position, created_at, updated_at)
+                SELECT {workspace_id}, {outcome}, {label}, COALESCE(max(position) + 1, 0), {now}, {now}
+                FROM close_reasons WHERE workspace_id = {workspace_id} AND outcome = {outcome}
+                HAVING NOT EXISTS (
+                    SELECT 1 FROM close_reasons WHERE workspace_id = {workspace_id}
+                        AND outcome = {outcome} AND lower(label) = lower({label})
+                )
+                ON CONFLICT (workspace_id, outcome, label) DO NOTHING RETURNING id
+            ) SELECT EXISTS (SELECT 1 FROM new_reason)"
+            )
+            .scalar::<bool>()
+            .await
+        })
+        .await?;
+    if saved != Some(true) {
+        invalid!(label => "That reason is already on the list.");
+    }
+    Ok(Redirect::back())
+}
+
+pub async fn restore_usual_reasons(tenant: Tenant) -> laravel::Result<Redirect> {
+    tenant.require_manager()?;
+    tenant
+        .scope(async || {
+            if !tenant.lock_actor().await?.role.can_manage_workspace() {
+                laravel::abort!(403);
+            }
+            let workspace_id = tenant.workspace_id;
+            if !CloseReason::query()
+                .filter(CloseReason::workspace_id.eq(workspace_id))
+                .exists()
+                .await?
+            {
+                actions::workspaces::seed_close_reasons(workspace_id).await?;
+            }
+            Ok(())
+        })
+        .await?;
+    Ok(Redirect::back())
+}
+
+pub async fn destroy_reason(tenant: Tenant, Params(params): Params<ReasonParams>) -> laravel::Result<Redirect> {
+    tenant.require_manager()?;
+    tenant
+        .scope(async || {
+            if !tenant.lock_actor().await?.role.can_manage_workspace() {
+                laravel::abort!(403);
+            }
+            let reason = CloseReason::query()
+                .filter(CloseReason::workspace_id.eq(tenant.workspace_id) & CloseReason::id.eq(params.reason))
+                .first_or_fail()
+                .await?;
+            reason.delete().await?;
+            Ok(())
+        })
+        .await?;
+    Ok(Redirect::back())
 }

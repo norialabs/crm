@@ -2,12 +2,14 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use hmac::{Hmac, KeyInit, Mac};
 use laravel::crypt;
 use laravel::http::client::{self, Response};
 use laravel::mail::{Email, SentMessage, Transport};
 use laravel::queue::{self, Attempt, Queueable, job};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use sha2::Sha256;
 
 use crate::config::services::Reach as ReachConfig;
 use crate::telegram::TelegramMessage;
@@ -97,16 +99,29 @@ impl Outgoing {
             .map(|button| json!({ "text": button.label, "url": button.url }))
             .collect();
 
-        let outgoing = Outgoing::new(Channel::Telegram, &key, chat)
+        let mut outgoing = Outgoing::new(Channel::Telegram, &key, chat)
             .set("text", message.html())
             .set("parse_mode", "HTML")
             .set("disable_link_preview", true);
+        if let Some(thread) = message.thread() {
+            outgoing = outgoing.set("thread_id", thread);
+        }
 
         if buttons.is_empty() {
             outgoing
         } else {
             outgoing.set("buttons", buttons)
         }
+    }
+
+    pub fn telegram_text(to: &str, text: &str, key: &str) -> Self {
+        Outgoing::new(Channel::Telegram, key, to)
+            .set("text", text)
+            .set("disable_link_preview", true)
+    }
+
+    pub fn whatsapp_text(to: &str, text: &str, key: &str) -> Self {
+        Outgoing::new(Channel::Whatsapp, key, to).set("text", text)
     }
 
     pub fn whatsapp_template(to: &str, template: &str, language: &str, parameters: &[&str], key: &str) -> Self {
@@ -256,6 +271,75 @@ fn settings() -> ReachConfig {
 
 pub fn configured() -> bool {
     settings().key().is_some()
+}
+
+pub async fn download_whatsapp_audio(sender_id: &str, media_id: &str) -> laravel::Result<(Vec<u8>, &'static str)> {
+    use laravel::stream::TryStreamExt;
+
+    const LIMIT: usize = 20 << 20;
+    let config = settings();
+    let token = config
+        .key()
+        .ok_or_else(|| laravel::abort_with(503, "REACH_KEY is not set"))?;
+    if media_id.is_empty() || media_id.len() > 64 || !media_id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(laravel::abort_with(400, "The voice note could not be found."));
+    }
+    let sender_id = if sender_id.is_empty() {
+        config.whatsapp_sender.as_deref().unwrap_or_default()
+    } else {
+        sender_id
+    };
+    let url = format!("{}/v1/whatsapp/media/{media_id}", config.url.trim_end_matches('/'));
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let response = client::get(url)
+            .configure_transport(|transport| transport.redirect(client::reqwest::redirect::Policy::none()))
+            .token(token)
+            .query([("sender_id", sender_id)])
+            .stream()
+            .await?;
+        if response.status().as_u16() != 200 {
+            return Err(laravel::abort_with(
+                502,
+                format!("Reach returned {} for the voice note", response.status()),
+            ));
+        }
+        let mime = response
+            .header("content-type")
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim();
+        let format = match mime {
+            "audio/ogg" | "application/ogg" => "ogg",
+            "audio/mpeg" => "mp3",
+            "audio/mp4" => "m4a",
+            "audio/aac" => "aac",
+            "audio/wav" => "wav",
+            "audio/flac" => "flac",
+            "audio/webm" => "webm",
+            _ => {
+                return Err(laravel::abort_with(
+                    422,
+                    "This voice note has an unsupported audio format.",
+                ));
+            }
+        };
+        let mut chunks = response.chunks();
+        let mut audio = Vec::new();
+        while let Some(chunk) = chunks.try_next().await? {
+            if chunk.len() > LIMIT - audio.len() {
+                return Err(laravel::abort_with(413, "This voice note exceeds 20 MB."));
+            }
+            audio.extend_from_slice(&chunk);
+        }
+        if audio.is_empty() {
+            return Err(laravel::abort_with(422, "This voice note is empty."));
+        }
+        Ok((audio, format))
+    })
+    .await
+    .map_err(|_| laravel::abort_with(504, "The voice note download timed out."))?
 }
 
 pub async fn send(outgoing: &Outgoing) -> Result<Accepted, Failure> {
@@ -467,6 +551,38 @@ impl Transport for ReachMail {
 
         Ok(first.map(SentMessage::new).unwrap_or_default())
     }
+}
+
+pub fn hmac_hex(key: &[u8], parts: &[&[u8]]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts keys of any length");
+    for part in parts {
+        mac.update(part);
+    }
+    hex::encode(mac.finalize().into_bytes())
+}
+
+pub fn same_signature(expected: &str, given: &str) -> bool {
+    let (expected, given) = (expected.as_bytes(), given.trim().as_bytes());
+    expected.len() == given.len() && expected.iter().zip(given).fold(0, |sum, (a, b)| sum | (a ^ b)) == 0
+}
+
+pub fn sign(secret: &str, timestamp: &str, payload: &[u8]) -> String {
+    hmac_hex(secret.as_bytes(), &[timestamp.as_bytes(), b".", payload])
+}
+
+pub fn valid_signature(secret: &str, header: &str, body: &[u8], now: i64) -> bool {
+    let (mut timestamp, mut signature) = ("", "");
+    for part in header.split(',') {
+        match part.trim().split_once('=') {
+            Some(("t", value)) => timestamp = value,
+            Some(("v1", value)) => signature = value,
+            _ => {}
+        }
+    }
+    let Ok(seconds) = timestamp.parse::<i64>() else {
+        return false;
+    };
+    now.abs_diff(seconds) <= 300 && same_signature(&sign(secret, timestamp, body), signature)
 }
 
 #[cfg(test)]

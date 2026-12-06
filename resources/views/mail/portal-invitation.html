@@ -1,0 +1,14 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}{{ inviter }} gave {{ partner }} access to the {{ workspace }} partner portal.{% endblock %}
+
+{% block content %}
+<h1>Your partner portal</h1>
+<p>Hi {{ name }}, {{ inviter }} at <strong>{{ workspace }}</strong> invited you to the partner portal for <strong>{{ partner }}</strong>.</p>
+<p>Register new deals, follow the ones you brought in, and see the commission you have earned.</p>
+{{ ui.button("Open the portal", url) }}
+<p>You sign in with a code sent to this address, so there is no password to remember.</p>
+{% endblock %}
+
+{% block footer_note %}Sent because {{ workspace }} added this address to its partner portal.{% endblock %}

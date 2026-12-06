@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+
+current="$(sed -n 's/^CRM_IMAGE=//p' .env)"
+image="${1:+ghcr.io/norialabs/crm:$1}"
+image="${image:-$current}"
+[ -n "$image" ] || { echo "pass a tag, or set CRM_IMAGE in .env" >&2; exit 1; }
+
+docker pull -q "$image"
+export CRM_IMAGE="$image"
+docker compose run --rm --no-deps migrate
+
+[ "$image" = "$current" ] || sed -i "s#^CRM_IMAGE=.*#CRM_IMAGE=${image}#" .env
+
+for web in web-blue web-green; do
+  docker compose up -d --no-deps --no-build --wait --wait-timeout 120 "$web"
+done
+docker compose up -d --no-deps --no-build worker scheduler
+
+echo "deployed ${image}"

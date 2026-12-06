@@ -18,6 +18,7 @@ pub async fn move_to_stage(mut deal: Deal, stage: &PipelineStage, changer_id: Uu
         pipeline_id: stage.pipeline_id,
         pipeline_stage_id: stage.id,
         stage_entered_at: laravel::now(),
+        rot_alerted_at: Option::<Timestamp>::None,
     })
     .await?;
 
@@ -26,13 +27,14 @@ pub async fn move_to_stage(mut deal: Deal, stage: &PipelineStage, changer_id: Uu
     Ok(deal)
 }
 
-pub async fn win(mut deal: Deal, changer_id: Uuid) -> laravel::Result<Deal> {
+pub async fn win(mut deal: Deal, reason: Option<String>, changer_id: Uuid) -> laravel::Result<Deal> {
     let from_status = deal.status;
 
     update!(deal {
         status: DealStatus::Won,
         closed_at: laravel::now(),
-        lost_reason: None::<String>
+        lost_reason: None::<String>,
+        won_reason: reason
     })
     .await?;
 
@@ -48,12 +50,13 @@ pub async fn lose(mut deal: Deal, reason: Option<String>, changer_id: Uuid) -> l
     update!(deal {
         status: DealStatus::Lost,
         closed_at: laravel::now(),
-        lost_reason: reason
+        lost_reason: reason,
+        won_reason: None::<String>
     })
     .await?;
 
     record_change(&deal, Some(deal.pipeline_stage_id), Some(from_status), changer_id).await?;
-    void_unpaid_commissions(&deal).await?;
+    void_unpaid_commissions(&deal, laravel::now().timestamp()).await?;
 
     Ok(deal)
 }
@@ -65,12 +68,14 @@ pub async fn reopen(mut deal: Deal, changer_id: Uuid) -> laravel::Result<Deal> {
         status: DealStatus::Open,
         closed_at: None::<Timestamp>,
         lost_reason: None::<String>,
+        won_reason: None::<String>,
         stage_entered_at: laravel::now(),
+        rot_alerted_at: Option::<Timestamp>::None,
     })
     .await?;
 
     record_change(&deal, Some(deal.pipeline_stage_id), Some(from_status), changer_id).await?;
-    void_unpaid_commissions(&deal).await?;
+    void_unpaid_commissions(&deal, laravel::now().timestamp()).await?;
 
     Ok(deal)
 }
@@ -121,7 +126,8 @@ pub async fn accrue_commission(deal: &Deal) -> laravel::Result<Option<Commission
         return Ok(None);
     }
 
-    let rate_bps = i32::try_from(i128::from(amount) * 10_000 / i128::from(deal.value_minor)).unwrap_or(10_000);
+    let rate = crate::money::divide_rounded(i128::from(amount) * 10_000, i128::from(deal.value_minor));
+    let rate_bps = i32::try_from(rate).unwrap_or(10_000);
 
     let commission = create!(Commission {
         workspace_id: deal.workspace_id,
@@ -145,7 +151,7 @@ async fn commission_amount(deal: &Deal, partner: &Partner) -> laravel::Result<i6
         .await?;
 
     if lines.is_empty() {
-        return Ok(share(deal.value_minor, partner.commission_bps));
+        return Ok(crate::money::share(deal.value_minor, partner.commission_bps));
     }
 
     let overrides = PartnerProduct::query()
@@ -163,20 +169,20 @@ async fn commission_amount(deal: &Deal, partner: &Partner) -> laravel::Result<i6
                 .and_then(|authorised| authorised.commission_bps)
                 .unwrap_or(partner.commission_bps);
 
-            share(line.total_minor(), rate)
+            crate::money::share(line.total_minor(), rate)
         })
         .sum();
 
     Ok(amount)
 }
 
-pub async fn void_unpaid_commissions(deal: &Deal) -> laravel::Result<()> {
+pub async fn void_unpaid_commissions(deal: &Deal, now: Timestamp) -> laravel::Result<()> {
     update!(Commission::query()
         .filter(Commission::workspace_id.eq(deal.workspace_id) & Commission::deal_id.eq(deal.id))
         .filter(Commission::is_unpaid())
     {
         status: CommissionStatus::Void,
-        voided_at: laravel::now(),
+        voided_at: now,
     })
     .await?;
 
@@ -202,8 +208,4 @@ async fn record_change(
     .await?;
 
     Ok(())
-}
-
-fn share(minor: i64, bps: i32) -> i64 {
-    i64::try_from(i128::from(minor) * i128::from(bps) / 10_000).unwrap_or(i64::MAX)
 }

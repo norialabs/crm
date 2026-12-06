@@ -1,0 +1,14 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}{{ sender }} sent you {{ reference }} for {{ total }}.{% endblock %}
+
+{% block content %}
+<h1>{{ reference }}: {{ title }}</h1>
+<p>{{ sender }} at <strong>{{ workspace }}</strong> has sent you a quote.</p>
+{% if message %}<p style="white-space:pre-line">{{ message }}</p>{% endif %}
+{{ ui.figure("Total", total, "Valid until " ~ valid_on, "navy") }}
+{{ ui.button("View and respond", url) }}
+{% endblock %}
+
+{% block footer_note %}Reply to this email to reach {{ sender }}.{% endblock %}

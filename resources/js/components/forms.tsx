@@ -3,17 +3,7 @@ import { useForm } from '@inertiajs/react';
 import { Button, Combobox, Field, Input, Select, Textarea } from '@/components/ui';
 import { currencySymbol, toMajor } from '@/lib/format';
 import { useTenant } from '@/layouts';
-import type {
-    BillingPeriod,
-    Choice,
-    Contact,
-    Deal,
-    Lookups,
-    Organization,
-    Partner,
-    PartnerStatus,
-    Product,
-} from '@/types';
+import type { BillingPeriod, Choice, Contact, Deal, Lookups, Company, Partner, PartnerStatus, Product } from '@/types';
 
 export const partnerStatuses: PartnerStatus[] = ['prospect', 'onboarding', 'active', 'paused', 'ended'];
 
@@ -53,7 +43,7 @@ export function DealForm({
     lookups,
     deal,
     stageId,
-    organizationId,
+    companyId,
     contactId,
     partnerId,
     onDone,
@@ -61,7 +51,7 @@ export function DealForm({
     lookups: Lookups;
     deal?: Deal;
     stageId?: string;
-    organizationId?: string;
+    companyId?: string;
     contactId?: string;
     partnerId?: string;
     onDone: () => void;
@@ -72,18 +62,19 @@ export function DealForm({
     const form = useForm({
         title: deal?.title ?? '',
         pipeline_stage_id: deal?.pipeline_stage_id ?? stageId ?? firstStage,
-        organization_id: deal?.organization_id ?? organizationId ?? null,
+        company_id: deal?.company_id ?? companyId ?? null,
         contact_id: deal?.contact_id ?? contactId ?? null,
         partner_id: deal?.partner_id ?? partnerId ?? null,
         owner_id: deal?.owner_id ?? tenant.user_id,
         value: deal ? toMajor(deal.value_minor, deal.currency) : '',
+        currency: deal?.currency ?? tenant.currency,
         expected_close_on: deal?.expected_close_on ?? '',
         description: deal?.description ?? '',
         stay: true,
     });
 
-    const contacts: Choice[] = form.data.organization_id
-        ? lookups.contacts.filter((contact) => contact.parent_id === form.data.organization_id)
+    const contacts: Choice[] = form.data.company_id
+        ? lookups.contacts.filter((contact) => contact.parent_id === form.data.company_id)
         : lookups.contacts;
 
     return (
@@ -92,8 +83,8 @@ export function DealForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (deal) form.put(tenant.path(`/deals/${deal.id}`), options);
-                else form.post(tenant.path('/deals'), options);
+                if (deal) form.put(`/deals/${deal.id}`, options);
+                else form.post('/deals', options);
             }}
         >
             <Field label="Title" error={form.errors.title}>
@@ -123,14 +114,34 @@ export function DealForm({
                 </Field>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
-                <Field label={`Value (${currencySymbol(tenant.currency)})`} error={form.errors.value}>
-                    <Input
-                        inputMode="decimal"
-                        className="figure"
-                        placeholder="0"
-                        value={form.data.value}
-                        onChange={(event) => form.setData('value', event.target.value)}
-                    />
+                <Field
+                    label={`Value (${currencySymbol(form.data.currency)})`}
+                    error={form.errors.value ?? form.errors.currency}
+                >
+                    <div className="flex gap-2">
+                        {(lookups.currencies?.length ?? 0) > 1 && (
+                            <div className="w-26 shrink-0">
+                                <Select
+                                    aria-label="Currency"
+                                    value={form.data.currency}
+                                    onChange={(event) => form.setData('currency', event.target.value)}
+                                >
+                                    {lookups.currencies.map((code) => (
+                                        <option key={code} value={code}>
+                                            {code}
+                                        </option>
+                                    ))}
+                                </Select>
+                            </div>
+                        )}
+                        <Input
+                            inputMode="decimal"
+                            className="figure"
+                            placeholder="0"
+                            value={form.data.value}
+                            onChange={(event) => form.setData('value', event.target.value)}
+                        />
+                    </div>
                 </Field>
                 <Field label="Expected close" error={form.errors.expected_close_on}>
                     <Input
@@ -142,13 +153,11 @@ export function DealForm({
                 </Field>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Organization" error={form.errors.organization_id}>
+                <Field label="Company" error={form.errors.company_id}>
                     <Combobox
-                        choices={lookups.organizations}
-                        value={form.data.organization_id}
-                        onChange={(value) =>
-                            form.setData((data) => ({ ...data, organization_id: value, contact_id: null }))
-                        }
+                        choices={lookups.companies}
+                        value={form.data.company_id}
+                        onChange={(value) => form.setData((data) => ({ ...data, company_id: value, contact_id: null }))}
                     />
                 </Field>
                 <Field label="Contact" error={form.errors.contact_id}>
@@ -158,14 +167,16 @@ export function DealForm({
                         onChange={(value) => form.setData('contact_id', value)}
                     />
                 </Field>
-                <Field label="Sourced by partner" error={form.errors.partner_id}>
-                    <Combobox
-                        choices={lookups.partners}
-                        value={form.data.partner_id}
-                        placeholder="Direct"
-                        onChange={(value) => form.setData('partner_id', value)}
-                    />
-                </Field>
+                {tenant.partners && (
+                    <Field label="Sourced by partner" error={form.errors.partner_id}>
+                        <Combobox
+                            choices={lookups.partners}
+                            value={form.data.partner_id}
+                            placeholder="Direct"
+                            onChange={(value) => form.setData('partner_id', value)}
+                        />
+                    </Field>
+                )}
                 <Field label="Owner" error={form.errors.owner_id}>
                     <Combobox
                         choices={lookups.members}
@@ -187,25 +198,25 @@ export function DealForm({
     );
 }
 
-export function OrganizationForm({
+export function CompanyForm({
     members,
-    organization,
+    company,
     onDone,
 }: {
     members: Choice[];
-    organization?: Organization;
+    company?: Company;
     onDone: () => void;
 }) {
     const tenant = useTenant();
     const form = useForm({
-        name: organization?.name ?? '',
-        website: organization?.website ?? '',
-        email: organization?.email ?? '',
-        phone: organization?.phone ?? '',
-        city: organization?.city ?? '',
-        country: organization?.country ?? '',
-        owner_id: (organization?.owner_id ?? tenant.user_id) as string | null,
-        notes: organization?.notes ?? '',
+        name: company?.name ?? '',
+        website: company?.website ?? '',
+        email: company?.email ?? '',
+        phone: company?.phone ?? '',
+        city: company?.city ?? '',
+        country: company?.country ?? '',
+        owner_id: (company?.owner_id ?? tenant.user_id) as string | null,
+        notes: company?.notes ?? '',
     });
 
     return (
@@ -214,8 +225,8 @@ export function OrganizationForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (organization) form.put(tenant.path(`/organizations/${organization.id}`), options);
-                else form.post(tenant.path('/organizations'), options);
+                if (company) form.put(`/companies/${company.id}`, options);
+                else form.post('/companies', options);
             }}
         >
             <Field label="Name" error={form.errors.name}>
@@ -281,7 +292,7 @@ export function OrganizationForm({
                     onChange={(event) => form.setData('notes', event.target.value)}
                 />
             </Field>
-            <Actions processing={form.processing} editing={Boolean(organization)} onCancel={onDone} />
+            <Actions processing={form.processing} editing={Boolean(company)} onCancel={onDone} />
         </form>
     );
 }
@@ -289,13 +300,13 @@ export function OrganizationForm({
 export function ContactForm({
     lookups,
     contact,
-    organizationId,
+    companyId,
     partnerId,
     onDone,
 }: {
     lookups: Lookups;
     contact?: Contact;
-    organizationId?: string;
+    companyId?: string;
     partnerId?: string;
     onDone: () => void;
 }) {
@@ -306,7 +317,7 @@ export function ContactForm({
         job_title: contact?.job_title ?? '',
         email: contact?.email ?? '',
         phone: contact?.phone ?? '',
-        organization_id: contact?.organization_id ?? organizationId ?? null,
+        company_id: contact?.company_id ?? companyId ?? null,
         partner_id: contact?.partner_id ?? partnerId ?? null,
         owner_id: (contact?.owner_id ?? tenant.user_id) as string | null,
         notes: contact?.notes ?? '',
@@ -318,8 +329,8 @@ export function ContactForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (contact) form.put(tenant.path(`/contacts/${contact.id}`), options);
-                else form.post(tenant.path('/contacts'), options);
+                if (contact) form.put(`/contacts/${contact.id}`, options);
+                else form.post('/contacts', options);
             }}
         >
             <div className="grid gap-4 sm:grid-cols-2">
@@ -368,20 +379,22 @@ export function ContactForm({
                         onChange={(event) => form.setData('phone', event.target.value)}
                     />
                 </Field>
-                <Field label="Organization" error={form.errors.organization_id}>
+                <Field label="Company" error={form.errors.company_id}>
                     <Combobox
-                        choices={lookups.organizations}
-                        value={form.data.organization_id}
-                        onChange={(value) => form.setData('organization_id', value)}
+                        choices={lookups.companies}
+                        value={form.data.company_id}
+                        onChange={(value) => form.setData('company_id', value)}
                     />
                 </Field>
-                <Field label="Works at partner" error={form.errors.partner_id}>
-                    <Combobox
-                        choices={lookups.partners}
-                        value={form.data.partner_id}
-                        onChange={(value) => form.setData('partner_id', value)}
-                    />
-                </Field>
+                {tenant.partners && (
+                    <Field label="Works at partner" error={form.errors.partner_id}>
+                        <Combobox
+                            choices={lookups.partners}
+                            value={form.data.partner_id}
+                            onChange={(value) => form.setData('partner_id', value)}
+                        />
+                    </Field>
+                )}
             </div>
             <Field label="Notes" error={form.errors.notes}>
                 <Textarea
@@ -425,13 +438,13 @@ export function PartnerForm({
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (partner) form.put(tenant.path(`/partners/${partner.id}`), options);
-                else form.post(tenant.path('/partners'), options);
+                if (partner) form.put(`/partners/${partner.id}`, options);
+                else form.post('/partners', options);
             }}
         >
             <Field label="Name" error={form.errors.name}>
                 <Input
-                    placeholder="Reseller company name"
+                    placeholder="Partner company name"
                     autoFocus
                     value={form.data.name}
                     onChange={(event) => form.setData('name', event.target.value)}
@@ -480,7 +493,7 @@ export function PartnerForm({
                 </Field>
                 <Field label="Email" error={form.errors.email}>
                     <Input
-                        placeholder="partners@reseller.co.ke"
+                        placeholder="hello@partner.co.ke"
                         type="email"
                         value={form.data.email}
                         onChange={(event) => form.setData('email', event.target.value)}
@@ -548,8 +561,8 @@ export function ProductForm({ product, onDone }: { product?: Product; onDone: ()
             onSubmit={(event) => {
                 event.preventDefault();
                 const options = { preserveScroll: true, onSuccess: onDone };
-                if (product) form.put(tenant.path(`/products/${product.id}`), options);
-                else form.post(tenant.path('/products'), options);
+                if (product) form.put(`/products/${product.id}`, options);
+                else form.post('/products', options);
             }}
         >
             <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">

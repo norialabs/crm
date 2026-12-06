@@ -14,13 +14,20 @@ const DRAFT_HOURS: i64 = 2;
 
 #[derive(Deserialize)]
 pub struct KindParams {
+    #[serde(deserialize_with = "by_label")]
     kind: TransferKind,
 }
 
 #[derive(Deserialize)]
 pub struct DraftParams {
+    #[serde(deserialize_with = "by_label")]
     kind: TransferKind,
     draft: Uuid,
+}
+
+fn by_label<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<TransferKind, D::Error> {
+    let label = String::deserialize(deserializer)?;
+    TransferKind::labelled(&label).ok_or_else(|| serde::de::Error::custom("unknown import kind"))
 }
 
 #[derive(Deserialize)]
@@ -86,12 +93,13 @@ fn importable(tenant: &Tenant, kind: TransferKind) -> laravel::Result<()> {
 
 fn list_path(tenant: &Tenant, kind: TransferKind) -> String {
     tenant.path(match kind {
-        TransferKind::Organizations => "/organizations",
+        TransferKind::Companies => "/companies",
         TransferKind::Contacts => "/contacts",
         TransferKind::Partners => "/partners",
         TransferKind::Products => "/products",
         TransferKind::Deals => "/deals?view=list",
-        TransferKind::Activities => "/activities?whose=everyone",
+        TransferKind::Activities => "/tasks?whose=everyone",
+        TransferKind::Objects => "/settings/imports",
         TransferKind::Commissions => "/commissions",
     })
 }

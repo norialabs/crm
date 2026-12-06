@@ -1,13 +1,13 @@
 mod support;
 
 use app::models::{
-    Activity, Commission, CommissionStatus, Contact, Deal, DealStatus, Import, Organization, Partner, Product, Role,
-    User, Workspace,
+    Activity, Commission, CommissionStatus, Company, Contact, Deal, DealStatus, Import, Object, ObjectType, Partner,
+    Product, Role, User, Workspace,
 };
 use laravel::http::client::Attachment;
 use laravel::testing::prelude::*;
 use serde_json::Value;
-use support::{deal, member_of, organization, owner_with_workspace, partner, path, product, reload};
+use support::{company, deal, member_of, owner_with_workspace, partner, path, product, reload};
 
 async fn upload(app: &Application, owner: &User, workspace: &Workspace, kind: &str, name: &str, body: &[u8]) -> String {
     let response = app
@@ -43,7 +43,7 @@ async fn an_uploaded_csv_opens_a_review_with_its_columns_matched(app: Applicatio
         &app,
         &owner,
         &workspace,
-        "organizations",
+        "companies",
         "accounts.csv",
         b"Company,E-mail,Town,Favourite colour\nTumaini Academy,office@tumaini.ac.ke,Nairobi,Blue\n",
     )
@@ -69,13 +69,13 @@ async fn an_uploaded_csv_opens_a_review_with_its_columns_matched(app: Applicatio
 async fn files_that_cannot_be_read_are_refused_at_upload(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
 
-    app.post(path(&workspace, "/import/organizations"))
+    app.post(path(&workspace, "/import/companies"))
         .acting_as(&owner)
         .attach("file", Attachment::from_data(b"Name\n".to_vec(), "empty.csv"))
         .await
         .assert_invalid(&["file"]);
 
-    app.post(path(&workspace, "/import/organizations"))
+    app.post(path(&workspace, "/import/companies"))
         .acting_as(&owner)
         .attach("file", Attachment::from_data(b"%PDF-1.4".to_vec(), "accounts.pdf"))
         .await
@@ -92,16 +92,8 @@ async fn files_that_cannot_be_read_are_refused_at_upload(app: Application) -> la
 #[laravel::test]
 async fn the_check_flags_bad_cells_and_says_what_each_row_will_do(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
-    organization(&workspace, "Tumaini Academy").await?;
-    let review = upload(
-        &app,
-        &owner,
-        &workspace,
-        "organizations",
-        "a.csv",
-        b"Name\nx\ny\nz\nw\n",
-    )
-    .await;
+    company(&workspace, "Tumaini Academy").await?;
+    let review = upload(&app, &owner, &workspace, "companies", "a.csv", b"Name\nx\ny\nz\nw\n").await;
 
     let body = json!({
         "mode": "update",
@@ -137,8 +129,8 @@ async fn the_check_flags_bad_cells_and_says_what_each_row_will_do(app: Applicati
 #[laravel::test]
 async fn importing_creates_new_records_and_updates_or_skips_matches(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
-    let existing = organization(&workspace, "Tumaini Academy").await?;
-    let review = upload(&app, &owner, &workspace, "organizations", "a.csv", b"Name\nx\ny\n").await;
+    let existing = company(&workspace, "Tumaini Academy").await?;
+    let review = upload(&app, &owner, &workspace, "companies", "a.csv", b"Name\nx\ny\n").await;
     let cells = rows(&[
         &[
             ("name", "tumaini academy"),
@@ -156,14 +148,12 @@ async fn importing_creates_new_records_and_updates_or_skips_matches(app: Applica
         .acting_as(&owner)
         .json(json!({ "mode": "skip", "rows": cells.clone() }))
         .await
-        .assert_redirect_to(path(&workspace, "/organizations"));
+        .assert_redirect_to(path(&workspace, "/companies"));
 
     let (skipped, globex, import) = reload(&workspace, async || {
         Ok((
-            Organization::find_or_fail(existing.id).await?,
-            Organization::first_where(Organization::name.eq("Globex"))
-                .await?
-                .expect("globex"),
+            Company::find_or_fail(existing.id).await?,
+            Company::first_where(Company::name.eq("Globex")).await?.expect("globex"),
             Import::query().first_or_fail().await?,
         ))
     })
@@ -177,14 +167,14 @@ async fn importing_creates_new_records_and_updates_or_skips_matches(app: Applica
         (1, 0, 1)
     );
 
-    let review = upload(&app, &owner, &workspace, "organizations", "b.csv", b"Name\nx\n").await;
+    let review = upload(&app, &owner, &workspace, "companies", "b.csv", b"Name\nx\n").await;
     app.post(&review)
         .acting_as(&owner)
         .json(json!({ "mode": "update", "rows": rows(&[&[("name", "TUMAINI ACADEMY"), ("city", "Nakuru"), ("website", "tumaini.ac.ke")]]) }))
         .await
         .assert_redirect();
 
-    let updated = reload(&workspace, async || Organization::find_or_fail(existing.id).await).await?;
+    let updated = reload(&workspace, async || Company::find_or_fail(existing.id).await).await?;
     assert_eq!(updated.name, "Tumaini Academy");
     assert_eq!(updated.city.as_deref(), Some("Nakuru"));
     assert_eq!(updated.website.as_deref(), Some("https://tumaini.ac.ke"));
@@ -196,7 +186,7 @@ async fn importing_creates_new_records_and_updates_or_skips_matches(app: Applica
 #[laravel::test]
 async fn an_import_with_flagged_rows_saves_nothing(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
-    let review = upload(&app, &owner, &workspace, "organizations", "a.csv", b"Name\nx\ny\n").await;
+    let review = upload(&app, &owner, &workspace, "companies", "a.csv", b"Name\nx\ny\n").await;
 
     app.post(&review)
         .acting_as(&owner)
@@ -204,10 +194,7 @@ async fn an_import_with_flagged_rows_saves_nothing(app: Application) -> laravel:
         .await
         .assert_invalid(&["rows"]);
 
-    assert_eq!(
-        reload(&workspace, async || Organization::query().count().await).await?,
-        0
-    );
+    assert_eq!(reload(&workspace, async || Company::query().count().await).await?, 0);
     assert_eq!(reload(&workspace, async || Import::query().count().await).await?, 0);
 
     Ok(())
@@ -233,14 +220,14 @@ async fn the_same_record_twice_in_one_file_is_flagged(app: Application) -> larav
 #[laravel::test]
 async fn contacts_and_deals_link_to_existing_records_by_name(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
-    let school = organization(&workspace, "Tumaini Academy").await?;
+    let school = company(&workspace, "Tumaini Academy").await?;
     let reseller = partner(&workspace, "Lakeside Tech", 1_000).await?;
 
     let review = upload(&app, &owner, &workspace, "contacts", "c.csv", b"First\nx\ny\n").await;
     app.post(&review)
         .acting_as(&owner)
         .json(json!({ "rows": rows(&[
-            &[("first_name", "Amina"), ("last_name", "Wekesa"), ("email", "Amina@Tumaini.ac.ke"), ("organization", "tumaini academy")],
+            &[("first_name", "Amina"), ("last_name", "Wekesa"), ("email", "Amina@Tumaini.ac.ke"), ("company", "tumaini academy")],
             &[("first_name", "Otieno"), ("partner", "Lakeside Tech")],
         ]) }))
         .await
@@ -252,13 +239,13 @@ async fn contacts_and_deals_link_to_existing_records_by_name(app: Application) -
     .await?
     .expect("amina");
     assert_eq!(amina.email.as_deref(), Some("amina@tumaini.ac.ke"));
-    assert_eq!(amina.organization_id, Some(school.id));
+    assert_eq!(amina.company_id, Some(school.id));
 
     let review = upload(&app, &owner, &workspace, "deals", "d.csv", b"Title\nx\ny\n").await;
     app.post(&review)
         .acting_as(&owner)
         .json(json!({ "rows": rows(&[
-            &[("title", "Second campus"), ("stage", "Proposal"), ("value", "Ksh 120,000"), ("organization", "Tumaini Academy"),
+            &[("title", "Second campus"), ("stage", "Proposal"), ("value", "Ksh 120,000"), ("company", "Tumaini Academy"),
               ("contact", "amina@tumaini.ac.ke"), ("expected_close_on", "30/06/2026")],
             &[("title", "Old licence"), ("status", "Won"), ("closed_on", "2026-01-15"), ("value", "50000"), ("partner", "Lakeside Tech")],
         ]) }))
@@ -273,7 +260,7 @@ async fn contacts_and_deals_link_to_existing_records_by_name(app: Application) -
         ))
     })
     .await?;
-    assert_eq!(open.value_minor, 12_000_000);
+    assert_eq!(open.value_minor, 120_000);
     assert_eq!(open.contact_id, Some(amina.id));
     assert_eq!(open.owner_id, owner.id);
     assert_eq!(
@@ -288,7 +275,7 @@ async fn contacts_and_deals_link_to_existing_records_by_name(app: Application) -
         Some("2026-01-15")
     );
     let commission = commission.expect("commission accrued for the partner's won deal");
-    assert_eq!(commission.amount_minor, 500_000);
+    assert_eq!(commission.amount_minor, 5_000);
 
     Ok(())
 }
@@ -296,7 +283,7 @@ async fn contacts_and_deals_link_to_existing_records_by_name(app: Application) -
 #[laravel::test]
 async fn tasks_need_a_due_date_and_get_an_assignee(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
-    let review = upload(&app, &owner, &workspace, "activities", "t.csv", b"Type\nx\ny\n").await;
+    let review = upload(&app, &owner, &workspace, "timeline", "t.csv", b"Type\nx\ny\n").await;
 
     app.post(format!("{review}/check"))
         .acting_as(&owner)
@@ -387,10 +374,10 @@ async fn excel_and_json_files_import_like_csv(app: Application) -> laravel::Resu
 async fn a_draft_belongs_to_its_workspace(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
     let (stranger, elsewhere) = owner_with_workspace("Globex").await?;
-    let review = upload(&app, &owner, &workspace, "organizations", "a.csv", b"Name\nx\n").await;
+    let review = upload(&app, &owner, &workspace, "companies", "a.csv", b"Name\nx\n").await;
     let draft = review.rsplit('/').next().unwrap();
 
-    app.get(path(&elsewhere, &format!("/import/organizations/{draft}")))
+    app.get(path(&elsewhere, &format!("/import/companies/{draft}")))
         .acting_as(&stranger)
         .await
         .assert_not_found();
@@ -406,9 +393,9 @@ async fn a_draft_belongs_to_its_workspace(app: Application) -> laravel::Result<(
 #[laravel::test]
 async fn undo_removes_what_an_import_created_but_keeps_records_now_in_use(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
-    let existing = organization(&workspace, "Tumaini Academy").await?;
+    let existing = company(&workspace, "Tumaini Academy").await?;
 
-    let review = upload(&app, &owner, &workspace, "organizations", "a.csv", b"Name\nx\ny\nz\n").await;
+    let review = upload(&app, &owner, &workspace, "companies", "a.csv", b"Name\nx\ny\nz\n").await;
     app.post(&review)
         .acting_as(&owner)
         .json(json!({ "rows": rows(&[
@@ -426,9 +413,9 @@ async fn undo_removes_what_an_import_created_but_keeps_records_now_in_use(app: A
         .await
         .assert_redirect();
 
-    let (initech, organizations_import, products_import) = reload(&workspace, async || {
+    let (initech, companies_import, products_import) = reload(&workspace, async || {
         Ok((
-            Organization::first_where(Organization::name.eq("Initech"))
+            Company::first_where(Company::name.eq("Initech"))
                 .await?
                 .expect("initech"),
             Import::first_where(Import::file_name.eq("a.csv"))
@@ -443,10 +430,7 @@ async fn undo_removes_what_an_import_created_but_keeps_records_now_in_use(app: A
     let in_use = deal(&workspace, &owner, "Initech rollout", 1_000, None).await?;
     reload(&workspace, async || {
         let mut in_use = in_use.clone();
-        laravel::model::update!(in_use {
-            organization_id: initech.id
-        })
-        .await
+        laravel::model::update!(in_use { company_id: initech.id }).await
     })
     .await?;
 
@@ -458,7 +442,7 @@ async fn undo_removes_what_an_import_created_but_keeps_records_now_in_use(app: A
         .has_count("imports", 2)
         .equals("imports.1.can_undo", true);
 
-    app.delete(path(&workspace, &format!("/imports/{}", organizations_import.id)))
+    app.delete(path(&workspace, &format!("/imports/{}", companies_import.id)))
         .acting_as(&owner)
         .await
         .assert_redirect();
@@ -469,11 +453,11 @@ async fn undo_removes_what_an_import_created_but_keeps_records_now_in_use(app: A
 
     let (live, kept, untouched, tills, undone) = reload(&workspace, async || {
         Ok((
-            Organization::query().filter(Organization::is_live()).count().await?,
-            Organization::find_or_fail(initech.id).await?,
-            Organization::find_or_fail(existing.id).await?,
+            Company::query().filter(Company::is_live()).count().await?,
+            Company::find_or_fail(initech.id).await?,
+            Company::find_or_fail(existing.id).await?,
             Product::first_where(Product::code.eq("TILL")).await?.expect("tills"),
-            Import::find_or_fail(organizations_import.id).await?,
+            Import::find_or_fail(companies_import.id).await?,
         ))
     })
     .await?;
@@ -493,7 +477,7 @@ async fn only_the_importer_or_a_manager_can_undo(app: Application) -> laravel::R
     let seller = member_of(&workspace, Role::Member).await?;
     let colleague = member_of(&workspace, Role::Member).await?;
 
-    let review = upload(&app, &seller, &workspace, "organizations", "a.csv", b"Name\nx\n").await;
+    let review = upload(&app, &seller, &workspace, "companies", "a.csv", b"Name\nx\n").await;
     app.post(&review)
         .acting_as(&seller)
         .json(json!({ "rows": rows(&[&[("name", "Globex")]]) }))
@@ -541,22 +525,23 @@ async fn an_undone_won_deal_voids_its_unpaid_commission(app: Application) -> lar
 #[laravel::test]
 async fn lists_export_as_csv_excel_or_json_with_their_filters(app: Application) -> laravel::Result<()> {
     let (owner, workspace) = owner_with_workspace("Acme").await?;
-    organization(&workspace, "Tumaini Academy").await?;
-    organization(&workspace, "Globex").await?;
+    support::enable_partners(&workspace).await?;
+    company(&workspace, "Tumaini Academy").await?;
+    company(&workspace, "Globex").await?;
 
     let csv = app
-        .get(path(&workspace, "/organizations/export?format=csv&q=tumaini"))
+        .get(path(&workspace, "/companies/export?format=csv&q=tumaini"))
         .acting_as(&owner)
         .await;
     csv.assert_ok()
-        .assert_header_contains("content-disposition", "acme-organizations-");
+        .assert_header_contains("content-disposition", "acme-companies-");
     let text = csv.text();
     assert!(text.starts_with("ID,Name,Website,Email,Phone,City,Country,Owner,Notes,Created"));
     assert!(text.contains("Tumaini Academy"));
     assert!(!text.contains("Globex"));
 
     let json = app
-        .get(path(&workspace, "/organizations/export?format=json"))
+        .get(path(&workspace, "/companies/export?format=json"))
         .acting_as(&owner)
         .await;
     json.assert_ok();
@@ -571,7 +556,7 @@ async fn lists_export_as_csv_excel_or_json_with_their_filters(app: Application) 
         .assert_header_contains("content-disposition", "acme-deals-");
     assert!(xlsx.text().starts_with("PK"));
 
-    for list in ["contacts", "partners", "products", "activities", "commissions"] {
+    for list in ["contacts", "partners", "products", "tasks", "commissions"] {
         app.get(path(&workspace, &format!("/{list}/export?format=csv")))
             .acting_as(&owner)
             .await
@@ -669,7 +654,7 @@ async fn a_file_at_the_row_limit_checks_and_imports_in_one_request(app: Applicat
     for index in 0..app::transfer::MAX_ROWS {
         file.push_str(&format!("Company {index},Nairobi\n"));
     }
-    let review = upload(&app, &owner, &workspace, "organizations", "big.csv", file.as_bytes()).await;
+    let review = upload(&app, &owner, &workspace, "companies", "big.csv", file.as_bytes()).await;
     let cells: Vec<Value> = (0..app::transfer::MAX_ROWS)
         .map(|index| json!({ "name": format!("Company {index}"), "city": "Nairobi" }))
         .collect();
@@ -687,8 +672,147 @@ async fn a_file_at_the_row_limit_checks_and_imports_in_one_request(app: Applicat
         .await
         .assert_redirect();
 
-    let imported = reload(&workspace, async || Organization::query().count().await).await?;
+    let imported = reload(&workspace, async || Company::query().count().await).await?;
     assert_eq!(imported, app::transfer::MAX_ROWS as u64);
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn custom_records_import_with_their_fields_and_undo_spares_the_used_ones(
+    app: Application,
+) -> laravel::Result<()> {
+    let (owner, workspace) = owner_with_workspace("Acme").await?;
+    let settings = "/settings/records";
+    app.post("/record-types")
+        .acting_as(&owner)
+        .from(settings)
+        .json(json!({"singular": "Vehicle", "plural": "Vehicles"}))
+        .await
+        .assert_redirect_to(settings);
+    let workspace_id = workspace.id;
+    let vehicles = reload(&workspace, async || {
+        ObjectType::query()
+            .filter(ObjectType::workspace_id.eq(workspace_id))
+            .first_or_fail()
+            .await
+    })
+    .await?;
+    app.post("/fields")
+        .acting_as(&owner)
+        .from(settings)
+        .json(
+            json!({"entity": "object", "object_type_id": vehicles.id, "label": "Fuel", "kind": "choice",
+            "options": ["Petrol", "Diesel"]}),
+        )
+        .await
+        .assert_redirect_to(settings);
+
+    app.get("/import/timeline").acting_as(&owner).await.assert_ok();
+    app.get("/import/activities").acting_as(&owner).await.assert_not_found();
+    app.get("/import/records")
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .component("imports/New")
+        .equals("kind", "objects");
+
+    let review = upload(
+        &app,
+        &owner,
+        &workspace,
+        "records",
+        "fleet.csv",
+        b"Record type,Name\nVehicles,Truck\nVehicles,Pickup\nVehicles,Bus\n",
+    )
+    .await;
+    let bad = rows(&[
+        &[("type", "Boats"), ("name", "Dhow")],
+        &[
+            ("type", "Vehicles"),
+            ("name", "Van"),
+            ("fields", r#"{"colour":["Red"]}"#),
+        ],
+        &[
+            ("type", "Vehicles"),
+            ("name", "Bus"),
+            ("fields", r#"{"fuel":["Coal"]}"#),
+        ],
+    ]);
+    app.post(format!("{review}/check"))
+        .acting_as(&owner)
+        .json(json!({"rows": bad}))
+        .await
+        .assert_ok()
+        .assert_json_path("counts.issue", 3)
+        .assert_json_path("rows.0.issues.type", "No record type called Boats.");
+
+    let good = rows(&[
+        &[
+            ("type", "Vehicles"),
+            ("name", "Truck"),
+            ("fields", r#"{"fuel":["Diesel"]}"#),
+        ],
+        &[("type", "vehicle"), ("name", "Pickup")],
+    ]);
+    app.post(format!("{review}/check"))
+        .acting_as(&owner)
+        .json(json!({"rows": good}))
+        .await
+        .assert_ok()
+        .assert_json_path("counts.new", 2);
+    app.post(&review)
+        .acting_as(&owner)
+        .json(json!({"rows": good}))
+        .await
+        .assert_redirect_to("/settings/imports");
+
+    let objects = reload(&workspace, async || {
+        Object::query()
+            .filter(Object::workspace_id.eq(workspace_id))
+            .order_by(Object::name)
+            .get()
+            .await
+    })
+    .await?;
+    assert_eq!(objects.len(), 2);
+    let (pickup, truck) = (&objects[0], &objects[1]);
+    assert_eq!(truck.object_type_id, vehicles.id);
+    assert!(truck.import_id.is_some(), "the imported record remembers its import");
+    assert_eq!(truck.owner_id, Some(owner.id));
+    app.get(format!("/records/{}", truck.id))
+        .acting_as(&owner)
+        .await
+        .assert_inertia()
+        .equals("extras.fields.0.display", "Diesel");
+
+    app.post("/timeline")
+        .acting_as(&owner)
+        .from("/tasks")
+        .json(json!({"kind": "note", "subject": "Serviced", "object_id": truck.id}))
+        .await
+        .assert_redirect();
+    let import = reload(&workspace, async || {
+        Import::query()
+            .filter(Import::workspace_id.eq(workspace_id))
+            .first_or_fail()
+            .await
+    })
+    .await?;
+    app.delete(format!("/imports/{}", import.id))
+        .acting_as(&owner)
+        .from("/settings/imports")
+        .await
+        .assert_redirect_to("/settings/imports");
+    let (pickup_id, truck_id) = (pickup.id, truck.id);
+    let (pickup, truck) = reload(&workspace, async || {
+        Ok((
+            Object::find_or_fail(pickup_id).await?,
+            Object::find_or_fail(truck_id).await?,
+        ))
+    })
+    .await?;
+    assert!(pickup.deleted_at.is_some(), "an untouched record goes with the import");
+    assert!(truck.deleted_at.is_none(), "a record with history stays");
     Ok(())
 }

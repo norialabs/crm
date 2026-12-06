@@ -8,13 +8,15 @@ The PHP version this replaces is archived at `norialabs/crm-legacy`.
 
 ## Running it locally
 
-You need Rust 1.99 or later, Node 24, Postgres 18 or later, and the Laravel CLI from
+You need Rust 1.99 or later, Node 26, Postgres 18 or later with pgvector, and the Laravel CLI from
 `curl -fsSL https://laravel.com/install.sh | sh`. The Composer-installed `laravel` command has the
 same name, so put `~/.laravel/bin` first on your `PATH` or call it by its full path.
 
 1. Copy `.env.example` to `.env`, set `DATABASE_URL`, and run `laravel key:generate`. The database
    role needs `CREATEDB`, because the test suite makes its own copies.
-2. `npm install`, then `laravel migrate`.
+2. `npm ci`, then `cargo run -- migrate:fresh --force` against the local development database.
+   Install the `vector` extension in the database template if the app role cannot install it.
+   Repeat the fresh migration locally after changing the schema.
 3. `laravel dev` starts the server on `:8600`, a queue worker and Vite.
 
 `laravel demo:seed` builds a populated demo workspace. Sign in as `demo@noria.co.ke`, or as the
@@ -62,13 +64,15 @@ cargo test
 npm run types:check && npm run check && npm run build
 ```
 
-CI runs formatting, clippy, the unit tests, the frontend checks and build, and a check that
-`.env.example` carries no secret values. The database suite does not run in CI.
+CI runs formatting, Clippy, the unit tests, the frontend checks and build, and a check that
+`.env.example` carries no secret values. The database suite does not run in CI. If parallel tests
+exhaust the PostgreSQL lock table, run `cargo test -- --test-threads=2` or increase
+`max_locks_per_transaction` on the local test server.
 
 ## Deploying
 
-Not deployed yet, and putting it on a server is a decision rather than a step. Everything it
-needs is here.
+The Rust branch is staged separately from the serving CRM. Its five bootstrap migrations use the
+shared PostgreSQL schema and table column order.
 
 `docker build -t noria-crm .` produces one image, about 72 MB: the release binary, the built
 assets and the views on a distroless base, running as a non-root user with nothing else inside, not
@@ -82,8 +86,8 @@ even a shell. The same image plays every part, chosen by its command:
 | `scheduler` | `schedule:loop` | Runs the schedule every minute (task digests, invitation pruning) |
 
 `compose.yaml` runs them on the shared `norialabs` network, read-only, with every capability
-dropped, a writable `storage` volume and capped logs. Put the settings in `.env.production` next to
-it (never in the image): at least `APP_KEY` (`docker run --rm noria-crm key:generate --show`),
+dropped, a writable `storage` volume and capped logs. Put the settings in `.env` next to it (or set
+`CRM_ENV_FILE` for a local Compose run), outside the image: at least `APP_KEY` (`docker run --rm noria-crm key:generate --show`),
 `APP_URL`, `DATABASE_URL`, `MAIL_MAILER` and its key, `MAIL_FROM_ADDRESS`, and
 `TRUSTED_PROXIES=172.16.0.0/12,127.0.0.1/32` so the app believes the host Caddy. `vps.Caddyfile`
 serves `{$CRM_DOMAIN}` behind Cloudflare and balances across both web containers.
@@ -92,6 +96,13 @@ serves `{$CRM_DOMAIN}` behind Cloudflare and balances across both web containers
 docker compose up -d
 ```
 
-To ship a new version without downtime, rebuild, then recreate one colour at a time:
-`docker compose run --rm migrate`, `docker compose up -d --no-deps web-blue`, wait for healthy, then
-`web-green`, `worker` and `scheduler`.
+Schema changes belong in the existing table definitions. In production, put the database-owner URL
+in `.env.migrate` and use `./rebuild-db <tag>`. It stops CRM, preserves a copy of the database, dumps
+the rows, runs `migrate:fresh`, restores the rows and reconciles counts and monetary totals. If a
+step fails, it restores the old database and restarts the previous image. `./deploy <tag>` rolls out
+images with the same schema.
+
+For the first Go-to-Rust deployment, use `./rebuild-db --from-go <tag>`. Go and Rust serialize jobs
+differently. After stopping the Go services, the rebuild checks for pending Go jobs and restarts Go
+if any remain. Drain or reconcile them before retrying. Prepare the Rust environment with the
+defaults in `.env.example`, including `CACHE_STORE=database`.

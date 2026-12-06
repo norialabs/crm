@@ -1,14 +1,18 @@
 use laravel::axum::response::Html;
+use laravel::mail::{Mailable, Message};
 use laravel::prelude::*;
 
 use crate::mail::*;
 
-const PREVIEWS: &[&str] = &[
+pub const PREVIEWS: &[&str] = &[
     "welcome",
     "invitation",
     "sign-in-code",
     "reset-password",
     "password-changed",
+    "workspace-closing",
+    "notice",
+    "account-deleted",
     "member-joined",
     "deal-assigned",
     "deal-won",
@@ -37,18 +41,21 @@ pub async fn index() -> laravel::Result<Html<String>> {
 
 pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Response> {
     ensure_local()?;
+    Ok(sample(&params.name)?.into_response())
+}
 
-    let url = laravel::url::to("/w/noria-technologies-demo");
-    let deal_url = format!("{url}/deals/01a23759-402a-7a36-8431-5fd604676736");
+pub fn sample(name: &str) -> laravel::Result<Message> {
+    let url = laravel::url::to("/");
+    let deal_url = laravel::url::to("/deals/01a23759-402a-7a36-8431-5fd604676736");
 
-    Ok(match params.name.as_str() {
+    match name {
         "welcome" => WelcomeEmail {
             name: "Wanjiku".into(),
             email: "wanjiku@noria.co.ke".into(),
             workspace: "Noria Technologies".into(),
             url,
         }
-        .into_response(),
+        .build(),
         "invitation" => InvitationEmail {
             inviter: "Wanjiku Kamau".into(),
             workspace: "Noria Technologies".into(),
@@ -58,21 +65,21 @@ pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Resp
             expires: "16 Dec 2026".into(),
             url: laravel::url::to("/invitations/preview-token"),
         }
-        .into_response(),
+        .build(),
         "sign-in-code" => SignInCodeEmail {
             code: "482913".into(),
             email: "wanjiku@noria.co.ke".into(),
             minutes: 10,
             url: laravel::url::to("/login/code?email=wanjiku%40noria.co.ke&code=482913"),
         }
-        .into_response(),
+        .build(),
         "reset-password" => ResetPasswordEmail {
             name: "Wanjiku".into(),
             email: "wanjiku@noria.co.ke".into(),
             minutes: 60,
             url: laravel::url::to("/reset-password/preview-token?email=wanjiku%40noria.co.ke"),
         }
-        .into_response(),
+        .build(),
         "password-changed" => PasswordChangedEmail {
             name: "Wanjiku".into(),
             change: "changed".into(),
@@ -80,7 +87,29 @@ pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Resp
             changed_at: "2 Dec 2026, 16:20 UTC".into(),
             reset_url: laravel::url::to("/forgot-password"),
         }
-        .into_response(),
+        .build(),
+        "workspace-closing" => WorkspaceClosingEmail {
+            name: "Wanjiku".into(),
+            requester: "Baraka".into(),
+            workspace: "Noria Technologies".into(),
+            purge_on: "6 Jan 2027".into(),
+            url: format!("{url}/workspaces"),
+        }
+        .build(),
+        "notice" => NoticeEmail {
+            name: "Wanjiku".into(),
+            title: "A deal needs your attention".into(),
+            body: "Review the new activity on your deal.".into(),
+            workspace: "Noria Technologies".into(),
+            url: deal_url.clone(),
+        }
+        .build(),
+        "account-deleted" => AccountDeletedEmail {
+            name: "Wanjiku".into(),
+            email: "wanjiku@noria.co.ke".into(),
+            deleted_at: "6 Dec 2026".into(),
+        }
+        .build(),
         "member-joined" => MemberJoinedEmail {
             name: "Wanjiku".into(),
             member: "Baraka Otieno".into(),
@@ -89,12 +118,12 @@ pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Resp
             workspace: "Noria Technologies".into(),
             url: format!("{url}/settings"),
         }
-        .into_response(),
+        .build(),
         "deal-assigned" => DealAssignedEmail {
             name: "Baraka".into(),
             assigner: "Wanjiku Kamau".into(),
             deal: "NoriaPOS for 12 branches".into(),
-            organization: Some("Mwangaza Supermarkets".into()),
+            company: Some("Mwangaza Supermarkets".into()),
             contact: Some("Grace Wambui".into()),
             partner: Some("Savannah Systems".into()),
             value: "Ksh 540,000".into(),
@@ -103,12 +132,12 @@ pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Resp
             workspace: "Noria Technologies".into(),
             url: deal_url.clone(),
         }
-        .into_response(),
+        .build(),
         "deal-won" => DealWonEmail {
             name: "Wanjiku".into(),
             owner: "Baraka Otieno".into(),
             deal: "NoriaPOS for 12 branches".into(),
-            organization: Some("Mwangaza Supermarkets".into()),
+            company: Some("Mwangaza Supermarkets".into()),
             value: "Ksh 540,000".into(),
             closed_on: "2 Dec 2026".into(),
             partner: Some("Savannah Systems".into()),
@@ -116,29 +145,29 @@ pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Resp
             workspace: "Noria Technologies".into(),
             url: deal_url.clone(),
         }
-        .into_response(),
+        .build(),
         "commission-approval" => CommissionApprovalEmail {
             name: "Wanjiku".into(),
             partner: "Savannah Systems".into(),
             deal: "NoriaPOS for 12 branches".into(),
-            organization: Some("Mwangaza Supermarkets".into()),
+            company: Some("Mwangaza Supermarkets".into()),
             amount: "Ksh 81,000".into(),
             rate: "15%".into(),
             base: "Ksh 540,000".into(),
             workspace: "Noria Technologies".into(),
             url: format!("{url}/commissions"),
         }
-        .into_response(),
+        .build(),
         "commission-paid" => CommissionPaidEmail {
             partner: "Savannah Systems".into(),
             workspace: "Noria Technologies".into(),
             deal: "NoriaPOS for 12 branches".into(),
-            organization: Some("Mwangaza Supermarkets".into()),
+            company: Some("Mwangaza Supermarkets".into()),
             amount: "Ksh 81,000".into(),
             reference: Some("MPESA-QX12K8L".into()),
             paid_on: "2 Dec 2026".into(),
         }
-        .into_response(),
+        .build(),
         "task-digest" => TaskDigestEmail {
             name: "Baraka".into(),
             workspace: "Noria Technologies".into(),
@@ -165,9 +194,9 @@ pub async fn show(Params(params): Params<PreviewParams>) -> laravel::Result<Resp
             ],
             url: format!("{url}/activities"),
         }
-        .into_response(),
+        .build(),
         _ => laravel::abort!(404),
-    })
+    }
 }
 
 fn ensure_local() -> laravel::Result<()> {

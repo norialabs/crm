@@ -1,0 +1,13 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}Your account was deleted on {{ deleted_at }}.{% endblock %}
+
+{% block content %}
+<h1>Your account is deleted</h1>
+<p>Hi {{ name }}, the Noria CRM account for {{ email }} was deleted on {{ deleted_at }}.</p>
+<p>Your name and address are gone from every workspace, the records you owned passed to an owner of each, and your sessions, passkeys and API tokens no longer work.</p>
+<p>If you did not do this, reply to this email straight away.</p>
+{% endblock %}
+
+{% block footer_note %}Security email sent to {{ email }}. It is the last one we send to this address.{% endblock %}

@@ -1,4 +1,5 @@
 mod demo;
+mod support;
 
 use std::time::Duration;
 
@@ -16,6 +17,86 @@ use crate::tenancy;
 fn schedule(schedule: &mut Schedule) {
     schedule.command("invitations:prune").daily();
     schedule.command("tasks:digest").hourly();
+    schedule
+        .call(crate::automations::advance_sequences)
+        .name("sequences:advance")
+        .every_five_minutes()
+        .on_one_runner()
+        .without_overlapping();
+    schedule
+        .call(crate::automations::rules::detect_stalled)
+        .name("records:stalled")
+        .every_fifteen_minutes()
+        .on_one_runner()
+        .without_overlapping();
+
+    schedule
+        .call(crate::mailboxes::queue_mailbox_syncs)
+        .name("mailboxes:sync")
+        .every_five_minutes()
+        .on_one_runner()
+        .without_overlapping();
+    schedule
+        .call(crate::actions::workspaces::purge_due_workspaces)
+        .name("workspaces:purge")
+        .daily_at("02:30")
+        .without_overlapping();
+    schedule
+        .call(crate::http::handlers::privacy::purge_old_messages_task)
+        .name("privacy:purge-old-messages")
+        .daily_at("03:00")
+        .without_overlapping();
+    schedule
+        .call(notifications::prune_notifications)
+        .name("notifications:prune")
+        .daily_at("02:45")
+        .without_overlapping();
+    schedule
+        .call(crate::ai::score_deals)
+        .name("deals:health")
+        .daily_at("04:30")
+        .without_overlapping();
+    schedule
+        .call(crate::actions::leads::score_records)
+        .name("records:score")
+        .daily_at("04:00")
+        .without_overlapping();
+    schedule
+        .call(crate::ai::embed_changed)
+        .name("search:embed")
+        .every_five_minutes()
+        .on_one_runner()
+        .without_overlapping();
+    schedule
+        .call(crate::prospecting::queue_expiry)
+        .name("outreach:expire")
+        .hourly()
+        .on_one_runner()
+        .without_overlapping();
+    schedule
+        .call(crate::prospecting::queue_discovery)
+        .name("outreach:discover")
+        .hourly()
+        .on_one_runner()
+        .without_overlapping();
+    schedule
+        .call(crate::ai::refresh_knowledge)
+        .name("knowledge:refresh")
+        .every_fifteen_minutes()
+        .on_one_runner()
+        .without_overlapping();
+    schedule
+        .call(crate::agents::run_due)
+        .name("agents:run")
+        .every_five_minutes()
+        .on_one_runner()
+        .without_overlapping();
+    schedule
+        .call(crate::agents::prepare_meetings)
+        .name("meetings:prep")
+        .every_five_minutes()
+        .on_one_runner()
+        .without_overlapping();
 }
 
 /// Delete invitations that expired, or were accepted or revoked more than a week ago...

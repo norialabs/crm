@@ -1,0 +1,12 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}{{ partner }} registered {{ company }}.{% endblock %}
+
+{% block content %}
+<h1>New registration: {{ company }}</h1>
+<p>Hi {{ name }}, <strong>{{ partner }}</strong> registered a deal with <strong>{{ company }}</strong>{% if value %}, worth about {{ value }}{% endif %}.</p>
+{{ ui.button("Review it", url) }}
+{% endblock %}
+
+{% block footer_note %}Sent to the partner manager and admins of {{ workspace }}.{% endblock %}

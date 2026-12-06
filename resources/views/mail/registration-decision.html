@@ -1,0 +1,13 @@
+{% extends "mail.layout" %}
+{% import "mail.components" as ui %}
+
+{% block preheader %}{{ workspace }} has answered your registration for {{ company }}.{% endblock %}
+
+{% block content %}
+<h1>Registration for {{ company }}</h1>
+<p>Hi {{ name }}, {{ workspace }} {% if approved %}approved{% else %}declined{% endif %} your registration for <strong>{{ company }}</strong>.</p>
+{% if note %}<p style="white-space:pre-line">{{ note }}</p>{% endif %}
+{{ ui.button("Open the portal", url) }}
+{% endblock %}
+
+{% block footer_note %}Sent to partners of {{ workspace }} when a registration is decided.{% endblock %}

@@ -2,13 +2,53 @@ import { ArrowRight } from 'lucide-react';
 import { Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 import { TaskRow } from '@/components/activity';
-import { MonthBars, type MonthPoint, StageBars, type StagePoint } from '@/components/charts';
-import { Avatar, Empty, PageHeader, Panel, Readout, ReadoutGrid, Select } from '@/components/ui';
-import { count, daysSince, date, money, plural } from '@/lib/format';
+import { HealthBadge } from '@/components/assistant';
+import {
+    MonthBars,
+    type MonthPoint,
+    ReportChart,
+    type ReportResult,
+    StageBars,
+    type StagePoint,
+} from '@/components/charts';
+import { Avatar, Badge, Empty, PageHeader, Panel, Readout, ReadoutGrid, Select } from '@/components/ui';
+import { ago, count, daysSince, date, money, plural } from '@/lib/format';
 import { useTenant } from '@/layouts';
 import type { Activity, Deal } from '@/types';
 
 interface Props {
+    reports: Array<{ id: string; name: string; result: ReportResult }>;
+    forecast: {
+        label: string;
+        quota_minor: number;
+        won_minor: number;
+        commit_minor: number;
+        best_case_minor: number;
+        pipeline_minor: number;
+    };
+    at_risk: Array<{
+        id: string;
+        title: string;
+        company: string | null;
+        owner: string;
+        value_minor: number;
+        health_score: number;
+        reasons: string | null;
+    }>;
+    inbox: {
+        awaiting: number;
+        buying: number;
+        oldest: Array<{
+            message_id: string;
+            contact_id: string;
+            contact: string;
+            channel: string;
+            preview: string | null;
+            intent: string | null;
+            sent_at: string;
+            deal_id: string | null;
+        }>;
+    };
     pipeline: { open_deals: number; open_value_minor: number; weighted_value_minor: number };
     this_month: { won_deals: number; won_value_minor: number; lost_deals: number };
     this_quarter: { won_deals: number; won_value_minor: number; lost_deals: number };
@@ -43,7 +83,7 @@ export default function Dashboard(props: Props) {
             <Head title="Dashboard" />
             <PageHeader eyebrow={tenant.name} title="Dashboard" />
             <div className="space-y-4 p-4 sm:p-6">
-                <ReadoutGrid columns={6}>
+                <ReadoutGrid columns={tenant.partners ? 6 : 5}>
                     <Readout
                         label="Open pipeline"
                         value={money(props.pipeline.open_value_minor, currency, { compact: true })}
@@ -74,13 +114,133 @@ export default function Dashboard(props: Props) {
                                 : `${Math.round(props.cycle.average_cycle_days)} days to win, on average`
                         }
                     />
-                    <Readout
-                        label="Commission owed"
-                        value={money(props.commission_owed, currency, { compact: true })}
-                        detail={<Link href={tenant.path('/commissions?status=accrued')}>Accrued and approved</Link>}
-                        tone={props.commission_owed > 0 ? 'warning' : undefined}
-                    />
+                    {props.reports.length > 0 && (
+                        <div className="grid gap-4 lg:grid-cols-2">
+                            {props.reports.map((report) => (
+                                <Panel
+                                    key={report.id}
+                                    title={
+                                        <Link href={`/reports/${report.id}`} className="hover:underline">
+                                            {report.name}
+                                        </Link>
+                                    }
+                                    note={report.result.title}
+                                >
+                                    <ReportChart result={report.result} />
+                                </Panel>
+                            ))}
+                        </div>
+                    )}
+
+                    {tenant.partners && (
+                        <Readout
+                            label="Commission owed"
+                            value={money(props.commission_owed, currency, { compact: true })}
+                            detail={<Link href={'/commissions?status=accrued'}>Accrued and approved</Link>}
+                            tone={props.commission_owed > 0 ? 'warning' : undefined}
+                        />
+                    )}
                 </ReadoutGrid>
+                <ForecastPanel forecast={props.forecast} currency={currency} />
+
+                <div className="grid gap-4 xl:grid-cols-2">
+                    <Panel
+                        title="Deals at risk"
+                        note="Lowest health scores among open deals"
+                        actions={
+                            <Link
+                                className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
+                                href={'/forecast'}
+                            >
+                                Forecast
+                                <ArrowRight />
+                            </Link>
+                        }
+                        flush
+                    >
+                        {props.at_risk.length === 0 ? (
+                            <Empty title="Nothing at risk">Every scored open deal is above 60.</Empty>
+                        ) : (
+                            <ul>
+                                {props.at_risk.map((deal) => (
+                                    <li
+                                        key={deal.id}
+                                        className="flex items-center gap-3 border-b border-rule px-4 py-2.5 transition-colors last:border-0 hover:bg-accent/50"
+                                    >
+                                        <HealthBadge score={deal.health_score} reasons={deal.reasons} />
+                                        <div className="min-w-0 flex-1">
+                                            <Link
+                                                href={`/deals/${deal.id}`}
+                                                className="block truncate text-sm hover:text-primary"
+                                            >
+                                                {deal.title}
+                                            </Link>
+                                            <span className="block truncate text-xs text-muted-foreground">
+                                                {deal.reasons ?? deal.company ?? deal.owner}
+                                            </span>
+                                        </div>
+                                        <div className="text-right">
+                                            <span className="figure block text-xs">
+                                                {money(deal.value_minor, currency, { compact: true })}
+                                            </span>
+                                            <span className="text-[11px] text-muted-foreground">{deal.owner}</span>
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </Panel>
+                    <Panel
+                        title="Awaiting a reply"
+                        note={`${count(props.inbox.awaiting)} in the last 30 days, ${count(props.inbox.buying)} buying`}
+                        actions={
+                            <Link
+                                className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
+                                href={'/inbox?direction=inbound'}
+                            >
+                                Inbox
+                                <ArrowRight />
+                            </Link>
+                        }
+                        flush
+                    >
+                        {props.inbox.oldest.length === 0 ? (
+                            <Empty title="Nobody is waiting">Every contact's latest message has an answer.</Empty>
+                        ) : (
+                            <ul>
+                                {props.inbox.oldest.map((waiting) => (
+                                    <li
+                                        key={waiting.message_id}
+                                        className="flex items-center gap-3 border-b border-rule px-4 py-2.5 transition-colors last:border-0 hover:bg-accent/50"
+                                    >
+                                        <Avatar name={waiting.contact} size="sm" />
+                                        <div className="min-w-0 flex-1">
+                                            <Link
+                                                href={
+                                                    waiting.deal_id
+                                                        ? `/deals/${waiting.deal_id}`
+                                                        : `/contacts/${waiting.contact_id}`
+                                                }
+                                                className="block truncate text-sm hover:text-primary"
+                                            >
+                                                {waiting.contact}
+                                            </Link>
+                                            <span className="block truncate text-xs text-muted-foreground">
+                                                {waiting.preview ?? waiting.channel}
+                                            </span>
+                                        </div>
+                                        <div className="flex shrink-0 items-center gap-2">
+                                            {waiting.intent === 'buying' && <Badge tone="success">buying</Badge>}
+                                            <span className="figure text-[11px] text-muted-foreground">
+                                                {ago(waiting.sent_at)}
+                                            </span>
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </Panel>
+                </div>
 
                 <div className="grid gap-4 xl:grid-cols-2">
                     <Panel title="Won, last six months">
@@ -116,7 +276,7 @@ export default function Dashboard(props: Props) {
                         actions={
                             <Link
                                 className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
-                                href={tenant.path('/activities')}
+                                href={'/tasks'}
                             >
                                 All tasks
                                 <ArrowRight />
@@ -156,60 +316,173 @@ export default function Dashboard(props: Props) {
                     </Panel>
                 </div>
 
-                <Panel title="Partners this quarter" note="Won since the quarter began, plus what they have open" flush>
-                    {props.partners.length === 0 ? (
-                        <Empty title="No partner deals yet">Deals sourced by a reseller partner show up here.</Empty>
-                    ) : (
-                        <ul>
-                            {props.partners.map((partner) => (
-                                <li
-                                    key={partner.partner_id}
-                                    className="grid grid-cols-[1fr_auto_auto] items-center gap-6 border-b border-rule px-4 py-2.5 last:border-0"
-                                >
-                                    <Link
-                                        href={tenant.path(`/partners/${partner.partner_id}`)}
-                                        className="truncate text-sm font-medium hover:text-primary"
-                                    >
-                                        {partner.partner}
+                {props.reports.length > 0 && (
+                    <div className="grid gap-4 lg:grid-cols-2">
+                        {props.reports.map((report) => (
+                            <Panel
+                                key={report.id}
+                                title={
+                                    <Link href={`/reports/${report.id}`} className="hover:underline">
+                                        {report.name}
                                     </Link>
-                                    <span className="figure text-right text-sm text-success">
-                                        {money(partner.won_value_minor, currency)}
-                                        <span className="ml-1.5 text-xs text-muted-foreground">
-                                            {partner.won_deals} won
+                                }
+                                note={report.result.title}
+                            >
+                                <ReportChart result={report.result} />
+                            </Panel>
+                        ))}
+                    </div>
+                )}
+
+                {tenant.partners && (
+                    <Panel
+                        title="Partners this quarter"
+                        note="Won since the quarter began, plus what they have open"
+                        flush
+                    >
+                        {props.partners.length === 0 ? (
+                            <Empty title="No partner deals yet">Deals brought in by a partner show up here.</Empty>
+                        ) : (
+                            <ul>
+                                {props.partners.map((partner) => (
+                                    <li
+                                        key={partner.partner_id}
+                                        className="grid grid-cols-[1fr_auto_auto] items-center gap-6 border-b border-rule px-4 py-2.5 transition-colors last:border-0 hover:bg-accent/50"
+                                    >
+                                        <Link
+                                            href={`/partners/${partner.partner_id}`}
+                                            className="truncate text-sm font-medium hover:text-primary"
+                                        >
+                                            {partner.partner}
+                                        </Link>
+                                        <span className="figure text-right text-sm text-success">
+                                            {money(partner.won_value_minor, currency)}
+                                            <span className="ml-1.5 text-xs text-muted-foreground">
+                                                {partner.won_deals} won
+                                            </span>
                                         </span>
-                                    </span>
-                                    <span className="figure w-40 text-right text-xs text-muted-foreground">
-                                        {money(partner.open_value_minor, currency, { compact: true })} open
-                                    </span>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </Panel>
+                                        <span className="figure w-40 text-right text-xs text-muted-foreground">
+                                            {money(partner.open_value_minor, currency, { compact: true })} open
+                                        </span>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </Panel>
+                )}
             </div>
         </>
     );
 }
 
-function DealList({ deals, empty, detail }: { deals: Deal[]; empty: string; detail: (deal: Deal) => string }) {
-    const tenant = useTenant();
+function ForecastPanel({ forecast, currency }: { forecast: Props['forecast']; currency: string }) {
+    const committed = forecast.won_minor + forecast.commit_minor;
+    const bestCase = committed + forecast.best_case_minor;
+    const scale = Math.max(forecast.quota_minor, bestCase, 1);
+    const width = (minor: number) => `${Math.min(100, (minor / scale) * 100)}%`;
+    const attained = forecast.quota_minor > 0 ? Math.round((forecast.won_minor / forecast.quota_minor) * 100) : null;
 
+    return (
+        <Panel
+            title={`Forecast, ${forecast.label}`}
+            note={
+                forecast.quota_minor > 0
+                    ? attained !== null
+                        ? `${attained}% of team quota won`
+                        : 'Against the team quota'
+                    : 'No quota set for this month'
+            }
+            actions={
+                <Link
+                    className="inline-flex items-center gap-1 text-xs text-primary [&_svg]:size-3.5"
+                    href={'/forecast'}
+                >
+                    Details
+                    <ArrowRight />
+                </Link>
+            }
+        >
+            <div className="space-y-3">
+                <ReadoutGrid columns={5}>
+                    <Readout label="Quota" value={money(forecast.quota_minor, currency, { compact: true })} />
+                    <Readout
+                        label="Won"
+                        value={money(forecast.won_minor, currency, { compact: true })}
+                        detail={attained === null ? 'No quota' : `${attained}% of quota`}
+                        tone={attained !== null && attained >= 100 ? 'success' : undefined}
+                    />
+                    <Readout
+                        label="Commit"
+                        value={money(forecast.commit_minor, currency, { compact: true })}
+                        detail="Open, committed"
+                    />
+                    <Readout
+                        label="Best case"
+                        value={money(forecast.best_case_minor, currency, { compact: true })}
+                        detail="Open, likely but not committed"
+                    />
+                    <Readout
+                        label="Pipeline"
+                        value={money(forecast.pipeline_minor, currency, { compact: true })}
+                        detail="Open, the rest"
+                    />
+                </ReadoutGrid>
+                <div className="relative h-2.5 overflow-hidden rounded-sm bg-secondary" aria-hidden>
+                    <span className="absolute inset-y-0 left-0 bg-primary/25" style={{ width: width(bestCase) }} />
+                    <span className="absolute inset-y-0 left-0 bg-primary/55" style={{ width: width(committed) }} />
+                    <span
+                        className="absolute inset-y-0 left-0 bg-success"
+                        style={{ width: width(forecast.won_minor) }}
+                    />
+                    {forecast.quota_minor > 0 && (
+                        <span
+                            className="absolute inset-y-0 w-0.5 bg-foreground"
+                            style={{ left: width(forecast.quota_minor) }}
+                        />
+                    )}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2 rounded-xs bg-success" />
+                        Won
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2 rounded-xs bg-primary/55" />
+                        Commit
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2 rounded-xs bg-primary/25" />
+                        Best case
+                    </span>
+                    {forecast.quota_minor > 0 && (
+                        <span className="inline-flex items-center gap-1.5">
+                            <span className="h-2.5 w-0.5 bg-foreground" />
+                            Quota
+                        </span>
+                    )}
+                </div>
+            </div>
+        </Panel>
+    );
+}
+
+function DealList({ deals, empty, detail }: { deals: Deal[]; empty: string; detail: (deal: Deal) => string }) {
     if (deals.length === 0) return <Empty title="Nothing here">{empty}</Empty>;
 
     return (
         <ul>
             {deals.map((deal) => (
-                <li key={deal.id} className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0">
-                    {deal.owner && <Avatar name={deal.owner.name} size="sm" />}
+                <li
+                    key={deal.id}
+                    className="flex items-center gap-3 border-b border-rule px-4 py-2.5 transition-colors last:border-0 hover:bg-accent/50"
+                >
+                    {deal.owner && <Avatar user={deal.owner} size="sm" />}
                     <div className="min-w-0 flex-1">
-                        <Link
-                            href={tenant.path(`/deals/${deal.id}`)}
-                            className="block truncate text-sm hover:text-primary"
-                        >
+                        <Link href={`/deals/${deal.id}`} className="block truncate text-sm hover:text-primary">
                             {deal.title}
                         </Link>
                         <span className="truncate text-xs text-muted-foreground">
-                            {deal.organization?.name ?? 'No organization'}
+                            {deal.company?.name ?? 'No company'}
                         </span>
                     </div>
                     <div className="text-right">

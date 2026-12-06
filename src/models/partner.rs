@@ -112,3 +112,63 @@ impl Commission {
         Commission::status.is_in([CommissionStatus::Accrued, CommissionStatus::Approved])
     }
 }
+
+#[model]
+pub struct PortalUser {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub partner_id: Uuid,
+    pub email: String,
+    pub name: String,
+    pub inviter_id: Uuid,
+    pub last_signed_in_at: Option<Timestamp>,
+    pub deleted_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub partner: BelongsTo<Partner>,
+}
+
+impl PortalUser {
+    pub fn is_live() -> Condition {
+        PortalUser::deleted_at.is_null()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RegistrationStatus {
+    #[default]
+    Pending,
+    Approved,
+    Rejected,
+}
+
+#[model]
+pub struct DealRegistration {
+    pub id: Uuid,
+    pub workspace_id: Uuid,
+    pub partner_id: Uuid,
+    pub portal_user_id: Uuid,
+    pub company_name: String,
+    pub contact_name: String,
+    pub contact_email: Option<String>,
+    pub contact_phone: Option<String>,
+    #[default]
+    pub estimated_value_minor: i64,
+    pub currency: String,
+    pub expected_close_on: Option<Date>,
+    pub notes: Option<String>,
+    #[default]
+    pub status: RegistrationStatus,
+    pub decider_id: Option<Uuid>,
+    pub decided_at: Option<Timestamp>,
+    pub decision_note: Option<String>,
+    pub deal_id: Option<Uuid>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[belongs_to]
+    pub portal_user: BelongsTo<PortalUser>,
+}
