@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
     group: release-${{ github.ref }}
-    cancel-in-progress: true
+    cancel-in-progress: false
 
 env:
     REGISTRY: ghcr.io
@@ -100,6 +100,10 @@ jobs:
 
                   echo "schema_changed=${schema_changed}" >> "${GITHUB_OUTPUT}"
 
+    verify:
+        name: Verify
+        uses: ./.github/workflows/ci.yml
+
     build:
         name: Build ${{ matrix.arch }}
         needs: version
@@ -157,7 +161,7 @@ jobs:
 
     publish:
         name: Publish amd64 + arm64
-        needs: [version, build]
+        needs: [version, verify, build]
         runs-on: ubuntu-26.04
         timeout-minutes: 10
         permissions:

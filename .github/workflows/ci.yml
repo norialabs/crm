@@ -2,6 +2,9 @@ name: CI
 
 on:
     pull_request:
+    push:
+        branches: [main, dev]
+    workflow_call:
     workflow_dispatch:
 
 permissions:
@@ -9,33 +12,106 @@ permissions:
 
 concurrency:
     group: ${{ github.workflow }}-${{ github.ref }}
-    cancel-in-progress: true
+    cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
     go:
         name: Go
         runs-on: ubuntu-latest
-        timeout-minutes: 5
+        timeout-minutes: 15
+        services:
+            postgres:
+                image: pgvector/pgvector:pg18
+                env:
+                    POSTGRES_PASSWORD: postgres
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -U postgres"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 10
+        env:
+            DATABASE_URL: postgres://crm_test:crm_test@127.0.0.1:5432/crm_test?sslmode=disable
+            PGPASSWORD: postgres
         steps:
             - uses: actions/checkout@v7
 
             - name: Example files carry no secrets
               run: "! grep -nE '^[A-Z_]*(PASSWORD|SECRET|TOKEN|KEY|DATABASE_URL)=[^[:space:]]+' .env.example"
 
+            - name: Check shell scripts
+              run: bash -n deploy ci-deploy rebuild-db
+
             - uses: actions/setup-go@v7
               with:
                   go-version: '1.27'
+                  cache: true
 
             - name: Check formatting
               run: test -z "$(gofmt -l $(git ls-files '*.go'))"
 
-            - name: Unit tests
-              run: go test ./money/ ./telegram/ ./transfer/
+            - name: Vet
+              run: go vet ./...
+
+            - name: Prepare PostgreSQL
+              run: |
+                  set -euo pipefail
+                  pg() { docker run --rm -i --network host -e PGPASSWORD=postgres pgvector/pgvector:pg18 "$@"; }
+                  pg psql -h 127.0.0.1 -U postgres -d template1 -v ON_ERROR_STOP=1 -c "
+                    CREATE EXTENSION IF NOT EXISTS vector;
+                    CREATE EXTENSION IF NOT EXISTS pg_trgm;
+                    CREATE EXTENSION IF NOT EXISTS btree_gin;
+                  "
+                  pg psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+                    -c "CREATE ROLE crm_test LOGIN CREATEDB PASSWORD 'crm_test';" \
+                    -c "CREATE DATABASE crm_test OWNER crm_test;"
+
+            - name: Generate test APP_KEY
+              run: echo "APP_KEY=$(go run . key:generate --show)" >> "${GITHUB_ENV}"
+
+            - name: Migrate, seed and verify carry_over
+              run: |
+                  set -euo pipefail
+                  pg() { docker run --rm -i --network host -e PGPASSWORD=postgres pgvector/pgvector:pg18 "$@"; }
+                  go run . migrate --force
+                  go run . demo:seed
+
+                  tables="$(pg psql -h 127.0.0.1 -U postgres -d crm_test -Atq -v ON_ERROR_STOP=1 <<'SQL'
+                  SELECT format('CREATE TABLE previous.%I (%s);', c.relname,
+                      string_agg(format('%I %s', a.attname, format_type(a.atttypid, a.atttypmod)), ', ' ORDER BY a.attnum))
+                  FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
+                  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> 'migrations'
+                  GROUP BY c.relname ORDER BY c.relname
+                  SQL
+                  )"
+                  pg pg_dump -h 127.0.0.1 -U postgres -d crm_test --data-only --format=custom --exclude-table-data=migrations > /tmp/ci-carry.data
+                  go run . migrate:fresh --force
+                  {
+                    echo 'CREATE SCHEMA previous;'
+                    echo "$tables"
+                    pg pg_restore --data-only -f - < /tmp/ci-carry.data \
+                      | sed -E '/^SELECT pg_catalog\.setval\(/d; s/^COPY public\./COPY previous./'
+                  } | pg psql -h 127.0.0.1 -U postgres -d crm_test -Atq -v ON_ERROR_STOP=1 --single-transaction >/dev/null
+                  pg psql -h 127.0.0.1 -U postgres -d crm_test -Atq -v ON_ERROR_STOP=1 <<'SQL'
+                  BEGIN;
+                  SET LOCAL session_replication_role = replica;
+                  SELECT carry_over();
+                  DROP SCHEMA previous CASCADE;
+                  COMMIT;
+                  SQL
+                  rm -f /tmp/ci-carry.data
+
+            - name: Test suite
+              run: go test -count=1 ./...
+
+            - name: Build production binary
+              run: CGO_ENABLED=0 go build -trimpath -buildvcs=false -tags timetzdata -o /dev/null .
 
     frontend:
         name: Frontend
         runs-on: ubuntu-latest
-        timeout-minutes: 5
+        timeout-minutes: 10
         steps:
             - uses: actions/checkout@v7
 

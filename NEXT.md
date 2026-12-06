@@ -405,7 +405,7 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 ## Working locally
 
 - `npm run verify` runs every check. Run `git config core.hooksPath .githooks` once per clone so it
-  runs before each push. GitHub Actions only runs the light checks.
+  runs before each push. GitHub Actions runs the full Go, carry-over, typecheck, lint and build suite.
 - Migrations build tables, columns, constraints and indexes with the Laravel schema builder and keep
   SQL for row-level security, partial indexes, triggers and functions. The framework's feature flag
   and workflow tables are created but not used yet.

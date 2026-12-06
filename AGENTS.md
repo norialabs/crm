@@ -36,7 +36,7 @@ done or changes.
 - `go vet ./...` and `gofmt -l .`.
 - `npm run types:check`, `npm run check` and `npm run build` for the frontend.
 - `npm run verify` runs everything above. Run `git config core.hooksPath .githooks` once per clone and it
-  runs before every push; GitHub Actions only checks formatting, fast unit tests, types, lint and the build.
+  runs before every push; GitHub Actions runs the full Go, carry-over, typecheck, lint and build suite.
 - `laravel migrate`, or `go run . migrate`; `migrate:fresh` then `demo:seed` after changing a migration.
 
 ## Tenancy
