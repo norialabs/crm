@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-05.
+Last updated 2026-12-06.
 
 ## Current build
 
@@ -406,6 +406,9 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 
 - `npm run verify` runs every check. Run `git config core.hooksPath .githooks` once per clone so it
   runs before each push. GitHub Actions only runs the light checks.
+- Migrations build tables, columns, constraints and indexes with the Laravel schema builder and keep
+  SQL for row-level security, partial indexes, triggers and functions. The framework's feature flag
+  and workflow tables are created but not used yet.
 - Never add a forward migration: edit the file that owns the table. Locally, `go run . migrate:fresh`
   then `go run . demo:seed` rebuilds; production is rebuilt with `./rebuild-db <tag>`, which reloads
   every row, fills new derived columns (including deal base values and workspace quote counters),

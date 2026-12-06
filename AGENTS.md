@@ -25,7 +25,7 @@ done or changes.
   email and Telegram alerts, the Telegram channel and error reporter, and the Reach client.
 - `transfer/` - reading, reviewing, committing and undoing imports, and writing exports.
 - `commands/` - the schedule, `invitations:prune`, `telegram:test`, `reach:send`, `platform:owner` and the local-only `demo:seed`.
-- `database/migrations/` - raw SQL, carried by each migration.
+- `database/migrations/` - Laravel schema blueprints and PostgreSQL-specific schema rules.
 - `resources/js/` - pages, `components/` by area, `layouts.tsx`, `types.ts`, `lib/format.ts`.
 - `resources/views/` - the Inertia root view and the mail views.
 - `tests/feature/` - one feature test file per area, with fixtures in `tests/fixtures.go`.
@@ -65,6 +65,8 @@ The schema follows the relational standard in `schema-conventions.toml`: UUID v7
 the application, power-of-two string widths, money as `_minor` integers beside a `currency`,
 `timestamptz` for every `_at` and `date` for every `_on`, and a lifecycle class for every table.
 Composite `(workspace_id, id)` keys make a cross-workspace reference impossible to store.
+Use the Laravel schema builder for tables, columns, constraints and indexes. Use SQL for features
+the builder cannot express, such as row-level security, partial indexes and triggers.
 
 Keep the fewest migration files: one per area, each carrying its tables, columns, indexes, policies
 and functions together, and a final `create_schema_guards` that drives money bounds, append-only

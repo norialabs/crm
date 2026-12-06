@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"go.laravel.com/schema"
 )
 
 var amountColumns = map[string][]string{
@@ -73,9 +75,12 @@ func createSchemaGuards(ctx context.Context) error {
 	}
 
 	for table, columns := range amountColumns {
-		for _, column := range columns {
-			statements = append(statements, fmt.Sprintf(
-				`ALTER TABLE %[1]s ADD CONSTRAINT %[1]s_%[2]s_bounds CHECK (%[2]s BETWEEN 0 AND 1000000000000000)`, table, column))
+		if err := schema.Alter(ctx, table, func(blueprint *schema.Blueprint) {
+			for _, column := range columns {
+				blueprint.Check(table+"_"+column+"_bounds", column+" BETWEEN 0 AND 1000000000000000")
+			}
+		}); err != nil {
+			return err
 		}
 	}
 	for _, table := range appendOnlyTables {
@@ -88,7 +93,7 @@ func createSchemaGuards(ctx context.Context) error {
 
 	statements = append(statements, restoreDerivedColumns())
 
-	return run(ctx, statements)
+	return execStatements(ctx, statements...)
 }
 
 func restoreDerivedColumns() string {
