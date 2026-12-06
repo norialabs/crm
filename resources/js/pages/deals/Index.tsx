@@ -9,9 +9,8 @@ import {
     ThumbsDown,
     Trophy,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { scheduleTask } from '@/components/activity';
-import { confirmFirst } from '@/lib/http';
 import { DealForm } from '@/components/forms';
 import { HealthBadge } from '@/components/assistant';
 import { BulkBar, CloseDialog, ListTools, SelectBox, TagChips, dealActions, useSelection } from '@/components/records';
@@ -118,33 +117,39 @@ export default function DealsIndex(props: Props) {
                         </Button>
                     </>
                 }
+                controls={
+                    <>
+                        <Segmented
+                            value={props.view}
+                            onChange={(view) => navigate({ view })}
+                            options={[
+                                { value: 'board', label: 'Board' },
+                                { value: 'list', label: 'List' },
+                            ]}
+                        />
+                        {(props.view === 'board' || props.lookups.pipelines.length > 1) && (
+                            <div className="w-44 max-sm:min-w-0 max-sm:flex-1">
+                                <Select
+                                    value={
+                                        props.view === 'board'
+                                            ? (props.pipeline_id ?? '')
+                                            : (props.filters.pipeline ?? '')
+                                    }
+                                    onChange={(event) => navigate({ pipeline: event.target.value || null })}
+                                >
+                                    {props.view === 'list' && <option value="">All pipelines</option>}
+                                    {props.lookups.pipelines.map((entry) => (
+                                        <option key={entry.id} value={entry.id}>
+                                            {entry.name}
+                                        </option>
+                                    ))}
+                                </Select>
+                            </div>
+                        )}
+                    </>
+                }
             >
                 <div className="flex flex-wrap items-center gap-2">
-                    <Segmented
-                        value={props.view}
-                        onChange={(view) => navigate({ view })}
-                        options={[
-                            { value: 'board', label: 'Board' },
-                            { value: 'list', label: 'List' },
-                        ]}
-                    />
-                    {(props.view === 'board' || props.lookups.pipelines.length > 1) && (
-                        <div className="w-44">
-                            <Select
-                                value={
-                                    props.view === 'board' ? (props.pipeline_id ?? '') : (props.filters.pipeline ?? '')
-                                }
-                                onChange={(event) => navigate({ pipeline: event.target.value || null })}
-                            >
-                                {props.view === 'list' && <option value="">All pipelines</option>}
-                                {props.lookups.pipelines.map((entry) => (
-                                    <option key={entry.id} value={entry.id}>
-                                        {entry.name}
-                                    </option>
-                                ))}
-                            </Select>
-                        </div>
-                    )}
                     <SearchInput placeholder="Search deals" />
                     <ListTools
                         entity="deal"
@@ -199,6 +204,13 @@ export default function DealsIndex(props: Props) {
                     nextTasks={props.next_tasks ?? {}}
                     tags={props.extras.row_tags}
                     reasons={props.lookups.close_reasons}
+                    filtered={Boolean(
+                        props.filters.q ||
+                        props.filters.owner ||
+                        props.filters.partner ||
+                        props.filters.tag ||
+                        props.filters.field,
+                    )}
                     onAdd={(stageId) => setCreating(stageId)}
                 />
             ) : (
@@ -224,6 +236,7 @@ function Board({
     nextTasks,
     tags,
     reasons,
+    filtered,
     onAdd,
 }: {
     deals: Deal[];
@@ -231,6 +244,7 @@ function Board({
     nextTasks: Record<string, Activity>;
     tags: ListExtras['row_tags'];
     reasons: Lookups['close_reasons'];
+    filtered: boolean;
     onAdd: (stageId: string) => void;
 }) {
     const tenant = useTenant();
@@ -239,6 +253,7 @@ function Board({
     const [over, setOver] = useState<string | null>(null);
     const [closing, setClosing] = useState<{ deal: Deal; outcome: 'won' | 'lost' } | null>(null);
     const [moving, setMoving] = useState<Deal | null>(null);
+    const columnRefs = useRef<Record<string, HTMLElement | null>>({});
 
     useEffect(() => setPlacement({}), [deals]);
 
@@ -260,16 +275,7 @@ function Board({
     const move = (dealId: string, stageId: string) => {
         const deal = deals.find((entry) => entry.id === dealId);
         if (!deal || (placement[dealId] ?? deal.pipeline_stage_id) === stageId) return;
-        const target = stages.find((stage) => stage.id === stageId)?.name ?? 'that stage';
-
-        confirmFirst(
-            {
-                title: `Move ${deal.title} to ${target}?`,
-                description: 'The move is recorded in its history.',
-                confirmLabel: 'Move',
-            },
-            () => place(dealId, stageId),
-        );
+        place(dealId, stageId);
     };
 
     const place = (dealId: string, stageId: string) => {
@@ -315,12 +321,46 @@ function Board({
         setClosing({ deal, outcome });
     };
 
+    if (filtered && deals.length === 0) {
+        return (
+            <div className="p-4 sm:p-6">
+                <div className="rounded-lg border bg-card">
+                    <Empty title="No deals match">Try another filter, or clear filters to see the board.</Empty>
+                </div>
+            </div>
+        );
+    }
+
     return (
         <>
+            {columns.length > 1 && (
+                <div className="flex gap-1.5 overflow-x-auto border-b bg-card/50 px-4 py-2 [scrollbar-width:none] sm:px-6 lg:hidden [&::-webkit-scrollbar]:hidden">
+                    {columns.map(({ stage, deals: stageDeals }) => (
+                        <button
+                            key={stage.id}
+                            type="button"
+                            onClick={() =>
+                                columnRefs.current[stage.id]?.scrollIntoView({
+                                    behavior: 'smooth',
+                                    inline: 'start',
+                                    block: 'nearest',
+                                })
+                            }
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                        >
+                            <span>{stage.name}</span>
+                            <span className="figure text-[11px] text-muted-foreground">{count(stageDeals.length)}</span>
+                        </button>
+                    ))}
+                </div>
+            )}
             <div className="flex min-h-[calc(100dvh-12rem)] snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto p-4 max-lg:min-h-[calc(100dvh-16rem)] sm:px-6 lg:snap-none">
                 {columns.map(({ stage, deals: stageDeals, total, weighted }, stageIndex) => (
                     <section
                         key={stage.id}
+                        ref={(element) => {
+                            columnRefs.current[stage.id] = element;
+                        }}
                         onDragOver={(event) => {
                             event.preventDefault();
                             setOver(stage.id);
@@ -413,7 +453,24 @@ function Board({
                                                                     contact_id: deal.contact_id,
                                                                 }),
                                                         },
-                                                        ...dealActions(deal).slice(1),
+                                                        {
+                                                            label: 'Mark won',
+                                                            icon: Trophy,
+                                                            onSelect: () => setClosing({ deal, outcome: 'won' }),
+                                                        },
+                                                        {
+                                                            label: 'Mark lost',
+                                                            icon: ThumbsDown,
+                                                            onSelect: () => setClosing({ deal, outcome: 'lost' }),
+                                                        },
+                                                        ...dealActions(deal)
+                                                            .slice(1)
+                                                            .filter(
+                                                                (action) =>
+                                                                    !action ||
+                                                                    (action.label !== 'Mark won' &&
+                                                                        action.label !== 'Mark lost'),
+                                                            ),
                                                     ]}
                                                 />
                                             </span>
@@ -592,6 +649,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
     const tenant = useTenant();
     const selection = useSelection(page.data.map((deal) => deal.id));
     const [editing, setEditing] = useState<Deal | null>(null);
+    const [closing, setClosing] = useState<{ deal: Deal; outcome: 'won' | 'lost' } | null>(null);
     const picker = useColumns('deals', [
         { key: 'stage', label: 'Stage' },
         { key: 'status', label: 'Status' },
@@ -602,24 +660,7 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
     ]);
     const shows = picker.shows;
     const bulk = (deal: Deal, change: Record<string, string>) => {
-        const stage = lookups.pipelines
-            .flatMap((pipeline) => pipeline.stages)
-            .find((entry) => entry.id === change.stage_id);
-        const owner = lookups.members.find((member) => member.id === change.owner_id);
-        confirmFirst(
-            stage
-                ? {
-                      title: `Move ${deal.title} to ${stage.name}?`,
-                      description: 'The move is recorded in its history.',
-                      confirmLabel: 'Move',
-                  }
-                : {
-                      title: `Hand ${deal.title} to ${owner?.label ?? 'them'}?`,
-                      description: 'They become its owner and are told.',
-                      confirmLabel: 'Change owner',
-                  },
-            () => router.post('/bulk', { entity: 'deal', ids: [deal.id], ...change }, { preserveScroll: true }),
-        );
+        router.post('/bulk', { entity: 'deal', ids: [deal.id], ...change }, { preserveScroll: true });
     };
     const stages = lookups.pipelines.flatMap((pipeline) =>
         pipeline.stages.map((stage) => ({
@@ -781,7 +822,11 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
                                 <ActionsTd>
                                     <RowActions
                                         label={`Actions for ${deal.title}`}
-                                        actions={dealActions(deal, () => setEditing(deal))}
+                                        actions={dealActions(
+                                            deal,
+                                            () => setEditing(deal),
+                                            (outcome) => setClosing({ deal, outcome }),
+                                        )}
                                     />
                                 </ActionsTd>
                             </tr>
@@ -801,6 +846,24 @@ function DealTable({ page, lookups, extras }: { page: Paginated<Deal>; lookups: 
             <Dialog open={editing !== null} onClose={() => setEditing(null)} title="Edit deal">
                 {editing && <DealForm lookups={lookups} deal={editing} onDone={() => setEditing(null)} />}
             </Dialog>
+            <CloseDialog
+                deal={closing?.deal ?? null}
+                outcome={closing?.outcome ?? 'lost'}
+                reasons={lookups.close_reasons}
+                onClose={() => setClosing(null)}
+                onConfirm={(reason) => {
+                    if (closing) {
+                        router.post(
+                            `/deals/${closing.deal.id}/outcome`,
+                            closing.outcome === 'won'
+                                ? { outcome: 'won', won_reason: reason }
+                                : { outcome: 'lost', lost_reason: reason },
+                            { preserveScroll: true },
+                        );
+                    }
+                    setClosing(null);
+                }}
+            />
         </div>
     );
 }

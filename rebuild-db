@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export LC_ALL=C
 
-tag="${1:?usage: ./rebuild-db <tag>, such as main-1a2b3c4}"
+tag="${1:?usage: ./rebuild-db <tag>, such as main-1.0.12}"
 image="ghcr.io/norialabs/crm:${tag}"
 serving="$(sed -n 's/^CRM_IMAGE=//p' .env)"
 db=crm_core
@@ -12,34 +12,7 @@ pristine="${db}_pre_${stamp}"
 dump="backups/${db}-${stamp}.data"
 apps=(web-blue web-green worker scheduler)
 
-sql() { docker exec -i postgres sh -c 'psql -U "$POSTGRES_USER" -d "$0" -At -v ON_ERROR_STOP=1' "$1"; }
-columns() {
-  sql "$db" <<'SQL' | sort
-SELECT c.table_name || '.' || c.column_name
-FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema, table_name)
-WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND c.table_name <> 'migrations'
-SQL
-}
-totals() {
-  sql "$db" <<'SQL' | sort
-SELECT format('SELECT %L || ''='' || count(*) FROM %I', c.relname, c.relname)
-FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace
-WHERE s.nspname = 'public' AND c.relkind = 'r' AND c.relname <> 'migrations'
-UNION ALL
-SELECT format('SELECT %L || ''['' || concat_ws(''|'', %s) || '']='' || coalesce(sum(%I), 0) FROM %I GROUP BY %s',
-    a.table_name || '.' || a.column_name, coalesce(g.keys, ''''''), a.column_name, a.table_name, coalesce(g.grouping, '()'))
-FROM information_schema.columns a
-JOIN information_schema.tables t USING (table_schema, table_name)
-CROSS JOIN LATERAL (
-    SELECT string_agg(quote_ident(k.column_name) || '::text', ', ' ORDER BY k.column_name) AS keys,
-           string_agg(quote_ident(k.column_name), ', ' ORDER BY k.column_name) AS grouping
-    FROM information_schema.columns k
-    WHERE k.table_schema = a.table_schema AND k.table_name = a.table_name AND k.column_name IN ('workspace_id', 'currency', 'status')
-) g
-WHERE a.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND a.column_name LIKE '%\_minor' AND a.data_type IN ('bigint', 'integer')
-\gexec
-SQL
-}
+sql() { docker exec -i postgres sh -c 'psql -U "$POSTGRES_USER" -d "$0" -Atq -v ON_ERROR_STOP=1 "$@"' "$@"; }
 start() {
   CRM_IMAGE="$1" docker compose up -d --no-deps --no-build "${apps[@]}"
 }
@@ -67,9 +40,15 @@ sql postgres <<<"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity W
 echo "== taking ${pristine} as the way back"
 sql postgres <<<"CREATE DATABASE \"${pristine}\" OWNER crm_ops TEMPLATE \"${db}\";" || { start "$serving"; exit 1; }
 
-before="$(totals)" || rollback "the totals could not be read"
-columns_before="$(columns)" || rollback "the columns could not be read"
-echo "== $(grep -c '^[a-z_]*=' <<<"$before") tables and $(grep -c '\[' <<<"$before") money totals before"
+echo "== reading the tables being replaced"
+tables="$(sql "$db" <<'SQL'
+SELECT format('CREATE TABLE previous.%I (%s);', c.relname,
+    string_agg(format('%I %s', a.attname, format_type(a.atttypid, a.atttypmod)), ', ' ORDER BY a.attnum))
+FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
+WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> 'migrations'
+GROUP BY c.relname ORDER BY c.relname
+SQL
+)" || rollback "the tables could not be read"
 
 echo "== dumping the rows to ${dump}"
 docker exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$0" --data-only --format=custom --exclude-table-data=migrations' "$db" > "$dump" \
@@ -78,21 +57,24 @@ docker exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$0" --data-only --fo
 echo "== rebuilding the schema at ${tag}"
 CRM_IMAGE="$image" docker compose run --rm --no-deps migrate migrate:fresh --force || rollback "migrate:fresh failed"
 
-echo "== reloading the rows"
-docker exec -i postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$0" --data-only --disable-triggers --single-transaction --exit-on-error' "$db" < "$dump" \
-  || rollback "the rows did not reload"
+echo "== loading the rows into the previous schema"
+{
+  echo 'CREATE SCHEMA previous;'
+  echo "$tables"
+  docker exec -i postgres pg_restore --data-only -f - < "$dump" \
+    | sed -E '/^SELECT pg_catalog\.setval\(/d; s/^COPY public\./COPY previous./'
+} | sql "$db" --single-transaction >/dev/null || rollback "the rows did not load"
 
-columns_after="$(columns)" || rollback "the columns could not be read after restoring"
-added="$(comm -13 <(echo "$columns_before") <(echo "$columns_after") | tr '\n' ' ')" || rollback "the columns could not be compared"
-echo "== filling derived columns among the $(wc -w <<<"$added" | tr -d ' ') new ones"
-sql "$db" <<<"SELECT restore_derived_columns(string_to_array(trim('${added}'), ' '));" >/dev/null || rollback "derived columns did not fill"
-
-after="$(totals)" || rollback "the totals could not be read"
-lost="$(comm -23 <(echo "$before") <(echo "$after"))"
-[ -z "$lost" ] || rollback "rows or money totals changed; before, and missing after: ${lost}"
-echo "== every table has its rows and every money total matches by workspace, currency and status"
-gained="$(comm -13 <(echo "$before") <(echo "$after") | grep -v '^[a-z_]*=0$' || true)"
-[ -z "$gained" ] || echo "== new in this schema: $(tr '\n' ' ' <<<"$gained")"
+echo "== carrying the rows into the new schema"
+report="$(sql "$db" <<'SQL'
+BEGIN;
+SET LOCAL session_replication_role = replica;
+SELECT carry_over();
+DROP SCHEMA previous CASCADE;
+COMMIT;
+SQL
+)" || rollback "the rows did not carry over"
+echo "== ${report}"
 
 ./deploy "$tag" || rollback "the deploy failed"
 echo "== rebuilt ${db} at ${tag}; the way back is ${pristine}, the rows are in ${dump}"

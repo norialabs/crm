@@ -165,7 +165,7 @@ export function CloseButton({
             title={label}
             onClick={onClose}
             className={cx(
-                'inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                'inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:size-7',
                 className,
             )}
         >
@@ -359,7 +359,8 @@ function PickerMenu({
         } catch {
             // Already showing, or the browser has no popover support; fixed positioning still applies.
         }
-        search.current?.focus({ preventScroll: true });
+        const coarse = window.matchMedia('(pointer: coarse)').matches;
+        if (!coarse || options.length > 6) search.current?.focus({ preventScroll: true });
         const position = () => {
             const box = anchor.getBoundingClientRect();
             const width = Math.min(Math.max(box.width, 240), window.innerWidth - 16);
@@ -854,12 +855,14 @@ export function PageHeader({
     title,
     eyebrow,
     actions,
+    controls,
     children,
     collapsible,
 }: {
     title: ReactNode;
     eyebrow?: ReactNode;
     actions?: ReactNode;
+    controls?: ReactNode;
     children?: ReactNode;
     collapsible?: boolean;
 }) {
@@ -873,13 +876,14 @@ export function PageHeader({
         <header className="flex flex-col gap-3 border-b bg-card/60 px-4 py-3 sm:px-6 sm:py-4">
             <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2.5">
                 <div className="flex max-w-full min-w-0 flex-col gap-1">
-                    {eyebrow && <span className="eyebrow max-sm:hidden">{eyebrow}</span>}
+                    {eyebrow && <span className="eyebrow">{eyebrow}</span>}
                     <h1 className="truncate font-display text-xl font-semibold sm:text-2xl">{title}</h1>
                 </div>
                 {actions && (
                     <div className="flex max-w-full flex-wrap items-center gap-2 sm:justify-end">{actions}</div>
                 )}
             </div>
+            {controls && <div className="flex flex-wrap items-center gap-2">{controls}</div>}
             {collapsible && children && (
                 <button
                     type="button"
@@ -947,11 +951,14 @@ export function Dialog({
         if (!dialog) return;
         if (open && !dialog.open) {
             dialog.showModal();
-            dialog
-                .querySelector<HTMLElement>(
+            const first =
+                dialog.querySelector<HTMLElement>(
                     'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([disabled]), textarea:not([disabled])',
-                )
-                ?.focus();
+                ) ??
+                dialog.querySelector<HTMLElement>(
+                    'button:not([disabled]):not([aria-label="Close"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+                );
+            first?.focus();
         }
         if (!open && dialog.open) dialog.close();
     }, [open]);
@@ -961,6 +968,9 @@ export function Dialog({
             ref={ref}
             aria-label={hideHeader ? title : undefined}
             onClose={onClose}
+            onClick={(event) => {
+                if (event.target === ref.current) onClose();
+            }}
             className={cx(
                 'm-0 max-h-dvh bg-card p-0 text-foreground shadow-2xl backdrop:bg-black/25',
                 side
@@ -1241,7 +1251,7 @@ export function InlineSelect({
                 )}
             >
                 <span>{children}</span>
-                <ChevronDown className="size-3 shrink-0 text-muted-foreground opacity-0 group-hover/inline:opacity-100" />
+                <ChevronDown className="size-3 shrink-0 text-muted-foreground opacity-45 transition-opacity group-hover/inline:opacity-100 [@media(hover:none)]:opacity-65" />
             </button>
             {open && trigger.current && (
                 <PickerMenu
@@ -1288,7 +1298,7 @@ export function InlineEdit({
             <button
                 type="button"
                 aria-label={label}
-                className="-mx-1 inline-flex items-center gap-1 rounded px-1 whitespace-nowrap hover:bg-accent"
+                className="-mx-1 inline-flex items-center gap-1 rounded px-1 whitespace-nowrap underline decoration-border decoration-dashed underline-offset-4 hover:bg-accent hover:decoration-foreground/40"
                 onClick={() => {
                     setDraft(value);
                     setEditing(true);
@@ -1337,7 +1347,7 @@ export function Pagination<T>({ page }: { page: Paginated<T> }) {
             title={label}
             disabled={disabled}
             onClick={() => go(target)}
-            className="inline-flex size-8 items-center justify-center rounded-md border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+            className="inline-flex size-9 items-center justify-center rounded-md border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40 sm:size-8"
         >
             <Icon className="size-4" />
         </button>
@@ -1382,7 +1392,7 @@ export function Pagination<T>({ page }: { page: Paginated<T> }) {
                                 aria-current={number === current ? 'page' : undefined}
                                 onClick={() => go(number)}
                                 className={cx(
-                                    'figure inline-flex h-8 min-w-8 items-center justify-center rounded-md border px-2 transition-colors',
+                                    'figure inline-flex h-9 min-w-9 items-center justify-center rounded-md border px-2 transition-colors sm:h-8 sm:min-w-8',
                                     number === current
                                         ? 'border-primary bg-primary text-primary-foreground'
                                         : 'bg-card text-foreground hover:bg-accent',
@@ -1430,9 +1440,25 @@ export function Segmented<T extends string>({
     );
 }
 
-export function Table({ children, nowrap, scroll }: { children: ReactNode; nowrap?: boolean; scroll?: boolean }) {
+export function Table({
+    children,
+    nowrap,
+    scroll,
+    stack = Boolean(scroll),
+}: {
+    children: ReactNode;
+    nowrap?: boolean;
+    scroll?: boolean;
+    stack?: boolean;
+}) {
     return (
-        <div className={cx('overflow-x-auto', scroll && 'table-stack max-h-[calc(100dvh-18rem)] overflow-y-auto')}>
+        <div
+            className={cx(
+                'overflow-x-auto',
+                stack && 'table-stack',
+                scroll && 'max-h-[calc(100dvh-18rem)] overflow-y-auto',
+            )}
+        >
             <table
                 className={cx(
                     'w-full text-sm',
@@ -1668,7 +1694,7 @@ export function RowActions({
                     aria-expanded={!!place}
                     onClick={toggle}
                     className={cx(
-                        'inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                        'inline-flex size-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground sm:size-8',
                         place && 'bg-accent text-foreground',
                     )}
                 >

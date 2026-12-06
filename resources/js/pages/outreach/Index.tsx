@@ -9,6 +9,7 @@ import {
     Input,
     PageHeader,
     Panel,
+    Segmented,
     Select,
     Textarea,
 } from '@/components/ui';
@@ -175,6 +176,13 @@ export default function Outreach({
 }) {
     const tenant = useTenant();
     const manage = tenant.role !== 'member';
+    const [tab, setTab] = useState<'queue' | 'discover' | 'settings'>('queue');
+    const tabs: Array<{ value: 'queue' | 'discover' | 'settings'; label: string }> = [
+        { value: 'queue', label: `Queue (${ready.length + waiting.length})` },
+        { value: 'discover', label: `Discover (${discoveries.length})` },
+        ...(manage ? [{ value: 'settings' as const, label: 'Settings' }] : []),
+    ];
+
     return (
         <>
             <Head title="Outreach" />
@@ -182,9 +190,10 @@ export default function Outreach({
                 eyebrow={tenant.name}
                 title="Outreach"
                 actions={<ButtonLink href="/companies">Companies</ButtonLink>}
+                controls={<Segmented value={tab} onChange={setTab} options={tabs} />}
             />
-            <div className="grid gap-4 p-4 sm:p-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
-                <div className="min-w-0 space-y-4">
+            {tab === 'queue' && (
+                <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
                     {company.id && <QueueCompany key={company.id} company={company} stages={stages} />}
                     {imports.length > 0 && <ImportedOpeners imports={imports} stages={stages} />}
                     <Panel title="Due now" note={`${ready.length} ${ready.length === 1 ? 'message' : 'messages'}`}>
@@ -208,15 +217,29 @@ export default function Outreach({
                             </div>
                         </Panel>
                     )}
-                    <Discovered discoveries={discoveries} searches={searches} />
                 </div>
-                <div className="min-w-0 space-y-4">
-                    <DirectorySearch />
-                    <SavedSearches searches={searches} />
-                    <FindCompanies configured={places_configured} limit={settings.monthly_limit} used={places_used} />
-                    {manage && <OutreachSettings settings={settings} />}
+            )}
+            {tab === 'discover' && (
+                <div className="grid gap-4 p-4 sm:p-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+                    <div className="min-w-0 space-y-4">
+                        <Discovered discoveries={discoveries} searches={searches} />
+                    </div>
+                    <div className="min-w-0 space-y-4">
+                        <DirectorySearch />
+                        <SavedSearches searches={searches} />
+                        <FindCompanies
+                            configured={places_configured}
+                            limit={settings.monthly_limit}
+                            used={places_used}
+                        />
+                    </div>
                 </div>
-            </div>
+            )}
+            {tab === 'settings' && manage && (
+                <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">
+                    <OutreachSettings settings={settings} />
+                </div>
+            )}
         </>
     );
 }
@@ -998,7 +1021,7 @@ function OutreachEntry({ entry, due }: { entry: Entry; due: boolean }) {
                     <div className="flex flex-wrap items-center gap-2">
                         {opened ? (
                             <a
-                                className="rounded border px-3 py-2 text-sm font-medium"
+                                className="inline-flex h-11 items-center justify-center rounded-md border border-input bg-card px-3.5 text-sm font-medium text-foreground transition-colors hover:bg-accent sm:h-10"
                                 href={outboundLink}
                                 target="_blank"
                                 rel="noreferrer"
@@ -1067,10 +1090,19 @@ function OutreachEntry({ entry, due }: { entry: Entry; due: boolean }) {
                 tone="ghost"
                 disabled={op.busy}
                 onClick={() =>
-                    op.run(async () => {
-                        await postJSON(root, {}, 'DELETE');
-                        router.reload();
-                    })
+                    confirmFirst(
+                        {
+                            title: `Cancel outreach to ${entry.company.name}?`,
+                            description: 'This removes the company from your outreach queue.',
+                            confirmLabel: 'Cancel outreach',
+                            destructive: true,
+                        },
+                        () =>
+                            op.run(async () => {
+                                await postJSON(root, {}, 'DELETE');
+                                router.reload();
+                            }),
+                    )
                 }
             >
                 Cancel outreach

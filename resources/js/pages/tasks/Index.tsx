@@ -1,5 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { useState } from 'react';
 import { CompleteToggle, Composer, TaskRow, activityActions, editActivity, kindIcon } from '@/components/activity';
 import { ExportMenu, ImportButton } from '@/components/transfer';
 import {
@@ -9,6 +10,7 @@ import {
     Button,
     ClearFilters,
     Combobox,
+    Dialog,
     Empty,
     PageHeader,
     Pagination,
@@ -25,7 +27,7 @@ import {
     useListQuery,
 } from '@/components/ui';
 import { dateTime, fullName } from '@/lib/format';
-import { useTenant } from '@/layouts';
+import { useOpenOnNew, useTenant } from '@/layouts';
 import type { Activity, ActivityKind, Lookups, Paginated } from '@/types';
 
 type Whose = 'mine' | 'everyone';
@@ -61,6 +63,8 @@ const kindLabels: Record<ActivityKind, string> = {
 
 export default function ActivitiesIndex({ agenda, calendar, table, lookups, whose, filters }: Props) {
     const view: View = filters.view ?? 'list';
+    const [creating, setCreating] = useState(false);
+    useOpenOnNew(() => setCreating(true));
     const { visit } = useListQuery();
     const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
 
@@ -81,32 +85,39 @@ export default function ActivitiesIndex({ agenda, calendar, table, lookups, whos
                     <>
                         <ImportButton kind="activities" />
                         <ExportMenu list="activities" />
+                        <Button tone="primary" icon={<Plus />} onClick={() => setCreating(true)}>
+                            New task
+                        </Button>
+                    </>
+                }
+                controls={
+                    <>
+                        <Segmented
+                            value={whose}
+                            onChange={(value) => navigate({ whose: value, assignee: null })}
+                            options={[
+                                { value: 'mine', label: 'Mine' },
+                                { value: 'everyone', label: 'Everyone' },
+                            ]}
+                        />
+                        <Segmented
+                            value={view}
+                            onChange={(value) =>
+                                visit(
+                                    { view: value === 'list' ? null : value, week: null, sort: null, dir: null },
+                                    { replace: true },
+                                )
+                            }
+                            options={[
+                                { value: 'list', label: 'Agenda' },
+                                { value: 'table', label: 'Table' },
+                                { value: 'week', label: 'Week' },
+                            ]}
+                        />
                     </>
                 }
             >
                 <div className="flex flex-wrap gap-2">
-                    <Segmented
-                        value={whose}
-                        onChange={(value) => navigate({ whose: value, assignee: null })}
-                        options={[
-                            { value: 'mine', label: 'Mine' },
-                            { value: 'everyone', label: 'Everyone' },
-                        ]}
-                    />
-                    <Segmented
-                        value={view}
-                        onChange={(value) =>
-                            visit(
-                                { view: value === 'list' ? null : value, week: null, sort: null, dir: null },
-                                { replace: true },
-                            )
-                        }
-                        options={[
-                            { value: 'list', label: 'Agenda' },
-                            { value: 'table', label: 'Table' },
-                            { value: 'week', label: 'Week' },
-                        ]}
-                    />
                     <SearchInput placeholder="Search tasks" className="w-56" />
                     <div className="w-36">
                         <Select
@@ -194,6 +205,9 @@ export default function ActivitiesIndex({ agenda, calendar, table, lookups, whos
                     </aside>
                 </div>
             )}
+            <Dialog open={creating} onClose={() => setCreating(false)} title="New task">
+                <Composer links={{}} members={lookups.members} defaultKind="task" onDone={() => setCreating(false)} />
+            </Dialog>
         </>
     );
 }
@@ -369,7 +383,7 @@ function WeekView({
                 </span>
                 <span className="ml-auto text-xs text-muted-foreground">{calendar.activities.length} planned</span>
             </div>
-            <div className="grid gap-px overflow-hidden rounded-lg border bg-border md:grid-cols-7">
+            <div className="grid gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
                 {days.map((day) => {
                     const items = calendar.activities.filter(
                         (activity) => activity.due_at && dayOf.format(new Date(activity.due_at)) === day,

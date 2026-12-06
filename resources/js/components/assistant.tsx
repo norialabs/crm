@@ -68,12 +68,21 @@ export function AssistantPanel({
         errors: useShared().errors,
         flash: usePage().flash as Record<string, unknown> | undefined,
     };
+    function parseJSON<T>(raw: string | undefined): T | null {
+        if (!raw) return null;
+        try {
+            return JSON.parse(raw) as T;
+        } catch {
+            return null;
+        }
+    }
+
     const [busy, setBusy] = useState(false);
     const [assessing, setAssessing] = useState(false);
     const [notes, setNotes] = useState(false);
-    const assessment = health ? (JSON.parse(health.content) as HealthContent) : null;
+    const assessment = parseJSON<HealthContent>(health?.content);
     const [created, setCreated] = useState<string[]>([]);
-    const content = summary ? (JSON.parse(summary.content) as SummaryContent) : null;
+    const content = parseJSON<SummaryContent>(summary?.content);
     const followUps = flash?.ai_notes as
         | { action_items: AISuggestion[]; value: string; close_date: string }
         | undefined;
@@ -631,8 +640,9 @@ export function AskDrawer() {
                                 <button
                                     key={example}
                                     type="button"
-                                    className="flex w-full items-center gap-2 rounded-md border bg-background px-3 py-2 text-left text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-accent"
-                                    onClick={() => setQuestion(example)}
+                                    disabled={busy}
+                                    className="flex w-full items-center gap-2 rounded-md border bg-background px-3 py-2 text-left text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-accent disabled:opacity-50"
+                                    onClick={() => void ask(example)}
                                 >
                                     <Sparkles className="size-3.5 shrink-0 text-primary" />
                                     <span>{example}</span>
@@ -640,41 +650,45 @@ export function AskDrawer() {
                             ))}
                         </div>
                     )}
-                    {turns.map((turn, index) => (
-                        <div
-                            key={index}
-                            className={cx(
-                                'rounded-md px-3 py-2',
-                                turn.role === 'user' ? 'ml-8 bg-secondary' : 'mr-8 border bg-card',
-                            )}
-                        >
-                            {turn.role === 'assistant' ? <Answer text={turn.content} /> : <p>{turn.content}</p>}
-                            {turn.actions && turn.actions.length > 0 && (
-                                <div className="mt-2 space-y-2">
-                                    {turn.actions.map((action) => (
-                                        <ActionCard
-                                            key={action.id}
-                                            action={action}
-                                            onChange={(next) =>
-                                                setTurns((current) =>
-                                                    current.map((entry, at) =>
-                                                        at === index
-                                                            ? {
-                                                                  ...entry,
-                                                                  actions: entry.actions?.map((old) =>
-                                                                      old.id === next.id ? next : old,
-                                                                  ),
-                                                              }
-                                                            : entry,
-                                                    ),
-                                                )
-                                            }
-                                        />
-                                    ))}
+                    {turns.length > 0 && (
+                        <div aria-live="polite" className="space-y-3">
+                            {turns.map((turn, index) => (
+                                <div
+                                    key={index}
+                                    className={cx(
+                                        'rounded-md px-3 py-2',
+                                        turn.role === 'user' ? 'ml-8 bg-secondary' : 'mr-8 border bg-card',
+                                    )}
+                                >
+                                    {turn.role === 'assistant' ? <Answer text={turn.content} /> : <p>{turn.content}</p>}
+                                    {turn.actions && turn.actions.length > 0 && (
+                                        <div className="mt-2 space-y-2">
+                                            {turn.actions.map((action) => (
+                                                <ActionCard
+                                                    key={action.id}
+                                                    action={action}
+                                                    onChange={(next) =>
+                                                        setTurns((current) =>
+                                                            current.map((entry, at) =>
+                                                                at === index
+                                                                    ? {
+                                                                          ...entry,
+                                                                          actions: entry.actions?.map((old) =>
+                                                                              old.id === next.id ? next : old,
+                                                                          ),
+                                                                      }
+                                                                    : entry,
+                                                            ),
+                                                        )
+                                                    }
+                                                />
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
-                            )}
+                            ))}
                         </div>
-                    ))}
+                    )}
                     {busy && (
                         <div className="mr-8 flex items-center gap-2 rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground">
                             <span className="inline-flex gap-1">

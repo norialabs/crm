@@ -17,6 +17,7 @@ resources/brand/source
 compose.yaml
 vps.Caddyfile
 deploy
+ci-deploy
 rebuild-db
 .dockerignore
 .air.toml

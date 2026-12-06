@@ -1,6 +1,6 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import { ArrowDown, ArrowUp, Copy, ExternalLink, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
-import { RequestError, postJSON } from '@/lib/http';
+import { RequestError, confirmFirst, postJSON } from '@/lib/http';
 import { useState } from 'react';
 import { Badge, Button, Dialog, Empty, Field, Input, PageHeader, Panel, Select, Textarea, cx } from '@/components/ui';
 import { fieldKindLabels } from '@/lib/format';
@@ -146,7 +146,19 @@ export default function FormSettings(props: Props) {
                                                 icon={<Trash2 />}
                                                 aria-label={`Remove ${form.name}`}
                                                 onClick={() =>
-                                                    router.delete(`/forms/${form.id}`, { preserveScroll: true })
+                                                    confirmFirst(
+                                                        {
+                                                            title: `Remove ${form.name}?`,
+                                                            description:
+                                                                'The hosted form link will stop accepting submissions.',
+                                                            confirmLabel: 'Remove',
+                                                            destructive: true,
+                                                        },
+                                                        () =>
+                                                            router.delete(`/forms/${form.id}`, {
+                                                                preserveScroll: true,
+                                                            }),
+                                                    )
                                                 }
                                             />
                                         </div>

@@ -141,7 +141,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                 </ReadoutGrid>
 
                 <Panel title="By person" flush note={`${date(period.start)} to ${date(period.end)}`}>
-                    <Table nowrap>
+                    <Table nowrap stack>
                         <thead>
                             <tr>
                                 <Th>Person</Th>
@@ -164,7 +164,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                 return (
                                     <tr key={row.user_id}>
                                         <Td>{row.name}</Td>
-                                        <Td align="right">
+                                        <Td label="Quota" align="right">
                                             {can_manage && period.span === 'month' ? (
                                                 <QuotaInput row={row} month={period.month} currency={currency} />
                                             ) : (
@@ -173,10 +173,10 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                                 </span>
                                             )}
                                         </Td>
-                                        <Td align="right" className="figure text-success">
+                                        <Td label="Won" align="right" className="figure text-success">
                                             {money(row.won_minor, currency)}
                                         </Td>
-                                        <Td align="right" className="figure">
+                                        <Td label="Attainment" align="right" className="figure">
                                             {attainment === null ? (
                                                 '-'
                                             ) : (
@@ -193,16 +193,16 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                                 </span>
                                             )}
                                         </Td>
-                                        <Td align="right" className="figure">
+                                        <Td label="Commit" align="right" className="figure">
                                             {money(row.commit_minor, currency)}
                                         </Td>
-                                        <Td align="right" className="figure">
+                                        <Td label="Best case" align="right" className="figure">
                                             {money(row.best_case_minor, currency)}
                                         </Td>
-                                        <Td align="right" className="figure text-muted-foreground">
+                                        <Td label="Pipeline" align="right" className="figure text-muted-foreground">
                                             {money(row.pipeline_minor, currency)}
                                         </Td>
-                                        <Td align="right" className="figure">
+                                        <Td label="Gap" align="right" className="figure">
                                             {row.quota_minor ? money(gap, currency) : '-'}
                                         </Td>
                                         <ActionsTd>
@@ -237,7 +237,7 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                     {deals.length === 0 ? (
                         <Empty title="No open deals expected to close in this period" />
                     ) : (
-                        <Table nowrap>
+                        <Table nowrap stack>
                             <thead>
                                 <tr>
                                     <Th>Deal</Th>
@@ -258,15 +258,17 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                                 {deal.title}
                                             </Link>
                                         </Td>
-                                        <Td>{names.get(deal.owner_id) ?? '-'}</Td>
-                                        <Td className="text-muted-foreground">
+                                        <Td label="Owner">{names.get(deal.owner_id) ?? '-'}</Td>
+                                        <Td label="Stage" className="text-muted-foreground">
                                             {deal.stage} <span className="figure text-xs">{deal.probability}%</span>
                                         </Td>
-                                        <Td className="figure text-xs">{date(deal.expected_close_on)}</Td>
-                                        <Td align="right" className="figure">
+                                        <Td label="Close" className="figure text-xs">
+                                            {date(deal.expected_close_on)}
+                                        </Td>
+                                        <Td label="Value" align="right" className="figure">
                                             {money(deal.value_minor, deal.currency)}
                                         </Td>
-                                        <Td align="right" className="figure">
+                                        <Td label="Predicted" align="right" className="figure">
                                             <span
                                                 title={deal.predicted_why}
                                                 className={cx(
@@ -276,8 +278,13 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
                                             >
                                                 {deal.predicted}%
                                             </span>
+                                            {deal.predicted_why && (
+                                                <span className="block max-w-44 truncate text-[11px] font-sans text-muted-foreground sm:hidden">
+                                                    {deal.predicted_why}
+                                                </span>
+                                            )}
                                         </Td>
-                                        <Td>
+                                        <Td label="Category">
                                             <div className="w-44">
                                                 <Select
                                                     dense
@@ -349,13 +356,15 @@ export default function Forecast({ period, rows, deals, categories, can_manage }
 }
 
 function QuotaInput({ row, month, currency }: { row: Row; month: string; currency: string }) {
-    const [value, setValue] = useState(row.month_quota_minor ? toMajor(row.month_quota_minor, currency) : '');
+    const initial = row.month_quota_minor ? toMajor(row.month_quota_minor, currency) : '';
+    const [value, setValue] = useState(initial);
 
     return (
         <form
             className="ml-auto w-28"
             onSubmit={(event) => {
                 event.preventDefault();
+                if (value.trim() === initial) return;
                 router.put('/quotas', { user_id: row.user_id, month, amount: value || '0' }, { preserveScroll: true });
             }}
         >
@@ -367,7 +376,9 @@ function QuotaInput({ row, month, currency }: { row: Row; month: string; currenc
                 className="figure text-right"
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
-                onBlur={(event) => event.currentTarget.form?.requestSubmit()}
+                onBlur={(event) => {
+                    if (value.trim() !== initial) event.currentTarget.form?.requestSubmit();
+                }}
             />
         </form>
     );

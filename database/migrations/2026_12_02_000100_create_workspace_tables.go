@@ -1,9 +1,27 @@
 package migrations
 
-import "context"
+import (
+	"context"
+
+	"go.laravel.com/schema"
+)
 
 func createWorkspaceTables(ctx context.Context) error {
-	return run(ctx, []string{
+	for _, create := range []func(context.Context) error{
+		createWorkspaceContextFunctions,
+		createIdentityTables,
+		createWorkspaceAccessTables,
+	} {
+		if err := create(ctx); err != nil {
+			return err
+		}
+	}
+
+	return protectWorkspaceTables(ctx, "memberships", "invitations", "teams", "team_members", "api_tokens", "webhook_endpoints", "imports", "oauth_codes")
+}
+
+func createWorkspaceContextFunctions(ctx context.Context) error {
+	return execStatements(ctx,
 		`CREATE FUNCTION app_workspace_id() RETURNS uuid LANGUAGE sql STABLE
         AS $$ SELECT nullif(current_setting('app.workspace_id', true), '')::uuid $$`,
 		`CREATE FUNCTION app_user_id() RETURNS uuid LANGUAGE sql STABLE
@@ -18,182 +36,211 @@ func createWorkspaceTables(ctx context.Context) error {
         AS $$ SELECT nullif(current_setting('app.token_hash', true), '') $$`,
 		`CREATE FUNCTION app_platform_user_id() RETURNS uuid LANGUAGE sql STABLE
         AS $$ SELECT nullif(current_setting('app.platform_user_id', true), '')::uuid $$`,
-		`CREATE TABLE workspaces (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        name varchar(128) NOT NULL,
-        slug varchar(64) NOT NULL,
-        currency varchar(3) NOT NULL,
-        timezone varchar(64) NOT NULL DEFAULT 'Africa/Nairobi',
-        telegram_chat varchar(64),
-        telegram_deals_topic integer,
-        telegram_partners_topic integer,
-        telegram_commissions_topic integer,
-        telegram_team_topic integer,
-        telegram_automations_topic integer,
-        member_visibility varchar(16) NOT NULL DEFAULT 'everyone',
-        tax_bps integer NOT NULL DEFAULT 0,
-        quote_terms text,
-        last_quote_number integer NOT NULL DEFAULT 0,
-        reach_signing_secret text,
-        ai_enabled boolean NOT NULL DEFAULT false,
-        ai_provider varchar(16) NOT NULL DEFAULT 'openrouter',
-        ai_openrouter_key text,
-        ai_anthropic_key text,
-        ai_openai_key text,
-        ai_model varchar(64),
-        ai_quick_model varchar(64),
-        ai_applies_changes boolean NOT NULL DEFAULT false,
-        ai_sends_messages boolean NOT NULL DEFAULT false,
-        ai_budget_minor bigint,
-        ai_budget_currency varchar(3) NOT NULL DEFAULT 'USD',
-        places_monthly_limit integer,
-        places_used integer NOT NULL DEFAULT 0,
-        places_month varchar(8),
-        ideal_customer text,
-        brand_color varchar(8),
-        logo_path varchar(512),
-        quote_approval_bps integer CHECK (quote_approval_bps BETWEEN 0 AND 10000),
-        message_retention_days integer,
-        outreach_needs_consent boolean NOT NULL DEFAULT false,
-        outreach_follow_up_days integer NOT NULL DEFAULT 3,
-        outreach_close_days integer NOT NULL DEFAULT 7,
-        outreach_lose_deals boolean NOT NULL DEFAULT true,
-        outreach_opt_out_words text,
-        partners_enabled boolean NOT NULL DEFAULT false,
-        sms_alerts boolean NOT NULL DEFAULT false,
-        whatsapp_alerts boolean NOT NULL DEFAULT false,
-        deletion_requested_at timestamptz,
-        suspended_at timestamptz,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL,
-        CONSTRAINT workspaces_tax_bps_range CHECK (tax_bps BETWEEN 0 AND 10000),
-        CONSTRAINT workspaces_message_retention_days_range CHECK (message_retention_days BETWEEN 30 AND 3650),
-        CONSTRAINT workspaces_outreach_days_range CHECK (outreach_follow_up_days BETWEEN 1 AND 365
-            AND outreach_close_days BETWEEN 1 AND 3650),
-        CONSTRAINT workspaces_telegram_topics_range CHECK (
-            telegram_deals_topic > 1 AND telegram_partners_topic > 1 AND telegram_commissions_topic > 1
-            AND telegram_team_topic > 1 AND telegram_automations_topic > 1)
-    )`,
-		`CREATE UNIQUE INDEX workspaces_slug_unique ON workspaces (slug)`,
-		`CREATE TABLE users (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        name varchar(128) NOT NULL,
-        email varchar(256) NOT NULL,
-        email_verified_at timestamptz,
-        phone varchar(16),
-        avatar_path varchar(256),
-        password varchar(256),
-        remember_token varchar(128),
-        two_factor_secret text,
-        two_factor_recovery_codes text,
-        two_factor_confirmed_at timestamptz,
-        two_factor_last_step bigint,
-        current_workspace_id uuid REFERENCES workspaces (id) ON DELETE SET NULL,
-        telegram_chat varchar(32),
-        whatsapp_phone varchar(16),
-        platform_role varchar(16),
-        retired_at timestamptz,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL
-    )`,
-		`CREATE UNIQUE INDEX users_email_unique ON users (email)`,
-		`CREATE INDEX users_current_workspace_id_index ON users (current_workspace_id)`,
+	)
+}
+
+func createIdentityTables(ctx context.Context) error {
+	if err := createTable(ctx, "workspaces", func(table *schema.Blueprint) {
+		uuidID(table)
+		table.String("name").Length(128)
+		table.String("slug").Length(64).Unique()
+		table.String("currency").Length(3)
+		table.String("timezone").Length(64).Default("Africa/Nairobi")
+		table.String("telegram_chat").Length(64).Nullable()
+		table.Integer("telegram_deals_topic").Nullable()
+		table.Integer("telegram_partners_topic").Nullable()
+		table.Integer("telegram_commissions_topic").Nullable()
+		table.Integer("telegram_team_topic").Nullable()
+		table.Integer("telegram_automations_topic").Nullable()
+		table.String("member_visibility").Length(16).Default("everyone")
+		table.Integer("tax_bps").Default(0)
+		table.Text("quote_terms").Nullable()
+		table.Integer("last_quote_number").Default(0)
+		table.Text("reach_signing_secret").Nullable()
+		table.Boolean("ai_enabled").Default(false)
+		table.String("ai_provider").Length(16).Default("openrouter")
+		table.Text("ai_openrouter_key").Nullable()
+		table.Text("ai_anthropic_key").Nullable()
+		table.Text("ai_openai_key").Nullable()
+		table.String("ai_model").Length(64).Nullable()
+		table.String("ai_quick_model").Length(64).Nullable()
+		table.Boolean("ai_applies_changes").Default(false)
+		table.Boolean("ai_sends_messages").Default(false)
+		table.BigInteger("ai_budget_minor").Nullable()
+		table.String("ai_budget_currency").Length(3).Default("USD")
+		table.Integer("places_monthly_limit").Nullable()
+		table.Integer("places_used").Default(0)
+		table.String("places_month").Length(8).Nullable()
+		table.Text("ideal_customer").Nullable()
+		table.String("brand_color").Length(8).Nullable()
+		table.String("logo_path").Length(512).Nullable()
+		table.Integer("quote_approval_bps").Nullable()
+		table.Integer("message_retention_days").Nullable()
+		table.Boolean("outreach_needs_consent").Default(false)
+		table.Integer("outreach_follow_up_days").Default(3)
+		table.Integer("outreach_close_days").Default(7)
+		table.Boolean("outreach_lose_deals").Default(true)
+		table.Text("outreach_opt_out_words").Nullable()
+		table.Boolean("partners_enabled").Default(false)
+		table.Boolean("sms_alerts").Default(false)
+		table.Boolean("whatsapp_alerts").Default(false)
+		table.Timestamp("deletion_requested_at").Nullable()
+		table.Timestamp("suspended_at").Nullable()
+		requiredTimestamps(table)
+
+		table.Check("workspaces_quote_approval_bps_check", "quote_approval_bps BETWEEN 0 AND 10000")
+		table.Check("workspaces_tax_bps_range", "tax_bps BETWEEN 0 AND 10000")
+		table.Check("workspaces_message_retention_days_range", "message_retention_days BETWEEN 30 AND 3650")
+		table.Check("workspaces_outreach_days_range", "outreach_follow_up_days BETWEEN 1 AND 365 AND outreach_close_days BETWEEN 1 AND 3650")
+		table.Check("workspaces_telegram_topics_range", `telegram_deals_topic > 1 AND telegram_partners_topic > 1
+            AND telegram_commissions_topic > 1 AND telegram_team_topic > 1 AND telegram_automations_topic > 1`)
+	}); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "users", func(table *schema.Blueprint) {
+		uuidID(table)
+		table.String("name").Length(128)
+		table.String("email").Length(256).Unique()
+		table.Timestamp("email_verified_at").Nullable()
+		table.String("phone").Length(16).Nullable()
+		table.String("avatar_path").Length(256).Nullable()
+		table.String("password").Length(256).Nullable()
+		table.String("remember_token").Length(128).Nullable()
+		table.Text("two_factor_secret").Nullable()
+		table.Text("two_factor_recovery_codes").Nullable()
+		table.Timestamp("two_factor_confirmed_at").Nullable()
+		table.BigInteger("two_factor_last_step").Nullable()
+		table.ForeignUUID("current_workspace_id").Nullable().References("workspaces").NullOnDelete().Name("users_current_workspace_id_fkey")
+		table.String("telegram_chat").Length(32).Nullable()
+		table.String("whatsapp_phone").Length(16).Nullable()
+		table.String("platform_role").Length(16).Nullable()
+		table.Timestamp("retired_at").Nullable()
+		requiredTimestamps(table)
+
+		table.Index("current_workspace_id")
+	},
 		`CREATE UNIQUE INDEX users_telegram_chat_unique ON users (telegram_chat) WHERE telegram_chat IS NOT NULL`,
 		`CREATE UNIQUE INDEX users_whatsapp_phone_unique ON users (whatsapp_phone) WHERE whatsapp_phone IS NOT NULL`,
-		`CREATE TABLE user_identities (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-        provider varchar(32) NOT NULL,
-        subject varchar(256) NOT NULL,
-        email varchar(256),
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL
-    )`,
-		`CREATE UNIQUE INDEX user_identities_provider_subject_unique ON user_identities (provider, subject)`,
-		`CREATE INDEX user_identities_user_id_index ON user_identities (user_id)`,
-		`CREATE TABLE passkeys (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-        name varchar(64) NOT NULL,
-        credential_id varchar(512) NOT NULL,
-        public_key text NOT NULL,
-        algorithm integer NOT NULL,
-        sign_count bigint NOT NULL DEFAULT 0,
-        last_used_at timestamptz,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL
-    )`,
-		`CREATE UNIQUE INDEX passkeys_credential_id_unique ON passkeys (credential_id)`,
-		`CREATE INDEX passkeys_user_id_index ON passkeys (user_id)`,
-		`CREATE TABLE sessions (
-        id varchar(128) PRIMARY KEY,
-        user_id uuid REFERENCES users (id) ON DELETE CASCADE,
-        ip_address varchar(64),
-        user_agent text,
-        payload text NOT NULL,
-        last_activity timestamptz NOT NULL
-    )`,
-		`CREATE INDEX sessions_user_id_index ON sessions (user_id)`,
-		`CREATE INDEX sessions_last_activity_index ON sessions (last_activity)`,
-		`CREATE TABLE memberships (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        user_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
-        role varchar(16) NOT NULL,
-        deleted_at timestamptz,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL
-    )`,
-		`CREATE UNIQUE INDEX memberships_workspace_id_user_id_unique ON memberships (workspace_id, user_id)`,
-		`CREATE INDEX memberships_user_id_index ON memberships (user_id)`,
+	); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "user_identities", func(table *schema.Blueprint) {
+		uuidID(table)
+		table.ForeignUUID("user_id").Constrained().CascadeOnDelete().Name("user_identities_user_id_fkey")
+		table.String("provider").Length(32)
+		table.String("subject").Length(256)
+		table.String("email").Length(256).Nullable()
+		requiredTimestamps(table)
+
+		table.Unique("provider", "subject")
+		table.Index("user_id")
+	}); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "passkeys", func(table *schema.Blueprint) {
+		uuidID(table)
+		table.ForeignUUID("user_id").Constrained().CascadeOnDelete().Name("passkeys_user_id_fkey")
+		table.String("name").Length(64)
+		table.String("credential_id").Length(512).Unique()
+		table.Text("public_key")
+		table.Integer("algorithm")
+		table.BigInteger("sign_count").Default(0)
+		table.Timestamp("last_used_at").Nullable()
+		requiredTimestamps(table)
+
+		table.Index("user_id")
+	}); err != nil {
+		return err
+	}
+
+	return createTable(ctx, "sessions", func(table *schema.Blueprint) {
+		table.String("id").Length(128).Primary()
+		table.ForeignUUID("user_id").Nullable().Constrained().CascadeOnDelete().Name("sessions_user_id_fkey")
+		table.String("ip_address").Length(64).Nullable()
+		table.Text("user_agent").Nullable()
+		table.Text("payload")
+		table.Timestamp("last_activity").Index()
+
+		table.Index("user_id")
+	})
+}
+
+func createWorkspaceAccessTables(ctx context.Context) error {
+	if err := createTable(ctx, "memberships", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "memberships")
+		table.ForeignUUID("user_id").Constrained().RestrictOnDelete().Name("memberships_user_id_fkey")
+		table.String("role").Length(16)
+		table.SoftDeletes()
+		requiredTimestamps(table)
+
+		table.Unique("workspace_id", "user_id")
+		table.Index("user_id")
+	},
 		`CREATE POLICY memberships_own_seats ON memberships FOR SELECT
         USING (user_id = app_user_id() AND deleted_at IS NULL)`,
 		`CREATE POLICY memberships_platform ON memberships FOR SELECT
         USING (EXISTS (SELECT 1 FROM users u WHERE u.id = app_platform_user_id()
             AND u.platform_role IS NOT NULL AND u.retired_at IS NULL))`,
-		`CREATE TABLE invitations (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        email varchar(256) NOT NULL,
-        role varchar(16) NOT NULL,
-        token_hash varchar(64) NOT NULL,
-        inviter_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
-        expires_at timestamptz NOT NULL,
-        accepted_at timestamptz,
-        deleted_at timestamptz,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL
-    )`,
-		`CREATE UNIQUE INDEX invitations_token_hash_unique ON invitations (token_hash)`,
+	); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "invitations", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "invitations")
+		table.String("email").Length(256)
+		table.String("role").Length(16)
+		table.String("token_hash").Length(64).Unique()
+		table.ForeignUUID("inviter_id").References("users").RestrictOnDelete().Name("invitations_inviter_id_fkey")
+		table.Timestamp("expires_at")
+		table.Timestamp("accepted_at").Nullable()
+		table.SoftDeletes()
+		requiredTimestamps(table)
+
+		table.Index("workspace_id", "inviter_id")
+	},
 		`CREATE UNIQUE INDEX invitations_workspace_id_email_pending_unique ON invitations (workspace_id, email)
         WHERE accepted_at IS NULL AND deleted_at IS NULL`,
-		`CREATE INDEX invitations_workspace_id_inviter_id_index ON invitations (workspace_id, inviter_id)`,
 		`CREATE POLICY invitations_by_token ON invitations FOR SELECT
         USING (token_hash = app_invitation_token() AND deleted_at IS NULL)`,
-		`CREATE TABLE teams (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        name varchar(64) NOT NULL,
-        deleted_at timestamptz,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL,
-        CONSTRAINT teams_workspace_id_id_unique UNIQUE (workspace_id, id)
-    )`,
+	); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "teams", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "teams")
+		table.String("name").Length(64)
+		table.SoftDeletes()
+		requiredTimestamps(table)
+
+		workspaceKey(table)
+	},
 		`CREATE UNIQUE INDEX teams_workspace_id_name_live_unique ON teams (workspace_id, lower(name)) WHERE deleted_at IS NULL`,
-		`CREATE TABLE team_members (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        team_id uuid NOT NULL,
-        user_id uuid NOT NULL,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL,
-        CONSTRAINT team_members_team_id_foreign FOREIGN KEY (workspace_id, team_id)
-            REFERENCES teams (workspace_id, id) ON DELETE CASCADE,
-        CONSTRAINT team_members_user_id_foreign FOREIGN KEY (workspace_id, user_id)
-            REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
-    )`,
-		`CREATE UNIQUE INDEX team_members_workspace_id_team_id_user_id_unique ON team_members (workspace_id, team_id, user_id)`,
-		`CREATE INDEX team_members_workspace_id_user_id_index ON team_members (workspace_id, user_id)`,
+	); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "team_members", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "team_members")
+		table.UUID("team_id")
+		table.UUID("user_id")
+		requiredTimestamps(table)
+
+		table.Foreign("workspace_id", "team_id").References("teams", "workspace_id", "id").CascadeOnDelete().Name("team_members_team_id_foreign")
+		table.Foreign("workspace_id", "user_id").References("memberships", "workspace_id", "user_id").CascadeOnDelete().Name("team_members_user_id_foreign")
+		table.Unique("workspace_id", "team_id", "user_id")
+		table.Index("workspace_id", "user_id")
+	}); err != nil {
+		return err
+	}
+
+	if err := execStatements(ctx,
 		`CREATE FUNCTION app_can_see(owner uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
         SELECT CASE app_viewer_scope()
             WHEN 'own' THEN owner IS NULL OR owner = app_viewer_id()
@@ -205,86 +252,104 @@ func createWorkspaceTables(ctx context.Context) error {
             ELSE true
         END
     $$`,
-		`CREATE TABLE oauth_clients (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        client_id varchar(2048) NOT NULL UNIQUE,
-        name varchar(128) NOT NULL,
-        redirect_uris text NOT NULL,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL
-    )`,
-		`CREATE TABLE api_tokens (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        user_id uuid NOT NULL,
-        name varchar(64) NOT NULL,
-        prefix varchar(16) NOT NULL,
-        token_hash varchar(64) NOT NULL,
-        ability varchar(16) NOT NULL,
-        last_used_at timestamptz,
-        expires_at timestamptz,
-        revoked_at timestamptz,
-        oauth_client_id uuid REFERENCES oauth_clients (id) ON DELETE CASCADE,
-        oauth_resource varchar(2048),
-        refresh_hash varchar(64),
-        refresh_expires_at timestamptz,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL,
-        CONSTRAINT api_tokens_workspace_id_id_unique UNIQUE (workspace_id, id),
-        CONSTRAINT api_tokens_user_id_foreign FOREIGN KEY (workspace_id, user_id)
-            REFERENCES memberships (workspace_id, user_id) ON DELETE CASCADE
-    )`,
-		`CREATE UNIQUE INDEX api_tokens_token_hash_unique ON api_tokens (token_hash)`,
-		`CREATE INDEX api_tokens_workspace_id_user_id_index ON api_tokens (workspace_id, user_id)`,
+	); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "oauth_clients", func(table *schema.Blueprint) {
+		uuidID(table)
+		table.String("client_id").Length(2048)
+		table.String("name").Length(128)
+		table.Text("redirect_uris")
+		requiredTimestamps(table)
+
+		table.Unique("client_id").Name("oauth_clients_client_id_key")
+	}); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "api_tokens", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "api_tokens")
+		table.UUID("user_id")
+		table.String("name").Length(64)
+		table.String("prefix").Length(16)
+		table.String("token_hash").Length(64).Unique()
+		table.String("ability").Length(16)
+		table.Timestamp("last_used_at").Nullable()
+		table.Timestamp("expires_at").Nullable()
+		table.Timestamp("revoked_at").Nullable()
+		table.ForeignUUID("oauth_client_id").Nullable().Constrained().CascadeOnDelete().Name("api_tokens_oauth_client_id_fkey")
+		table.String("oauth_resource").Length(2048).Nullable()
+		table.String("refresh_hash").Length(64).Nullable()
+		table.Timestamp("refresh_expires_at").Nullable()
+		requiredTimestamps(table)
+
+		workspaceKey(table)
+		table.Foreign("workspace_id", "user_id").References("memberships", "workspace_id", "user_id").CascadeOnDelete().Name("api_tokens_user_id_foreign")
+		table.Index("workspace_id", "user_id")
+	},
 		`CREATE POLICY api_tokens_by_hash ON api_tokens FOR SELECT USING (token_hash = app_token_hash())`,
 		`CREATE UNIQUE INDEX api_tokens_refresh_hash_unique ON api_tokens (refresh_hash) WHERE refresh_hash IS NOT NULL`,
 		`CREATE POLICY api_tokens_by_refresh ON api_tokens FOR SELECT USING (refresh_hash = app_token_hash())`,
-		`CREATE TABLE oauth_codes (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-        oauth_client_id uuid NOT NULL REFERENCES oauth_clients (id) ON DELETE CASCADE,
-        code_hash varchar(64) NOT NULL UNIQUE,
-        redirect_uri varchar(2048) NOT NULL,
-        code_challenge varchar(128) NOT NULL,
-        ability varchar(16) NOT NULL,
-        resource varchar(2048),
-        expires_at timestamptz NOT NULL,
-        used_at timestamptz,
-        created_at timestamptz NOT NULL,
-        CONSTRAINT oauth_codes_workspace_id_id_unique UNIQUE (workspace_id, id)
-    )`,
+	); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "oauth_codes", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "oauth_codes")
+		table.ForeignUUID("user_id").Constrained().CascadeOnDelete().Name("oauth_codes_user_id_fkey")
+		table.ForeignUUID("oauth_client_id").Constrained().CascadeOnDelete().Name("oauth_codes_oauth_client_id_fkey")
+		table.String("code_hash").Length(64)
+		table.String("redirect_uri").Length(2048)
+		table.String("code_challenge").Length(128)
+		table.String("ability").Length(16)
+		table.String("resource").Length(2048).Nullable()
+		table.Timestamp("expires_at")
+		table.Timestamp("used_at").Nullable()
+		table.Timestamp("created_at")
+
+		table.Unique("code_hash").Name("oauth_codes_code_hash_key")
+		workspaceKey(table)
+	},
 		`CREATE POLICY oauth_codes_by_hash ON oauth_codes FOR SELECT USING (code_hash = app_token_hash())`,
-		`CREATE TABLE webhook_endpoints (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        url varchar(1024) NOT NULL,
-        description varchar(256),
-        events varchar(2048) NOT NULL,
-        secret text NOT NULL,
-        creator_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
-        disabled_at timestamptz,
-        deleted_at timestamptz,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL,
-        CONSTRAINT webhook_endpoints_workspace_id_id_unique UNIQUE (workspace_id, id)
-    )`,
-		`CREATE INDEX webhook_endpoints_workspace_id_creator_id_index ON webhook_endpoints (workspace_id, creator_id)`,
-		`CREATE TABLE imports (
-        id uuid PRIMARY KEY DEFAULT uuidv7(),
-        workspace_id uuid NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
-        kind varchar(32) NOT NULL,
-        file_name varchar(256) NOT NULL,
-        importer_id uuid NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
-        created_count integer NOT NULL DEFAULT 0,
-        updated_count integer NOT NULL DEFAULT 0,
-        skipped_count integer NOT NULL DEFAULT 0,
-        undone_at timestamptz,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL,
-        CONSTRAINT imports_workspace_id_id_unique UNIQUE (workspace_id, id)
-    )`,
-		`CREATE INDEX imports_workspace_id_created_at_index ON imports (workspace_id, created_at)`,
-		`CREATE INDEX imports_workspace_id_importer_id_index ON imports (workspace_id, importer_id)`,
-	}, "memberships", "invitations", "teams", "team_members", "api_tokens", "webhook_endpoints", "imports", "oauth_codes")
+	); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "webhook_endpoints", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "webhook_endpoints")
+		table.String("url").Length(1024)
+		table.String("description").Length(256).Nullable()
+		table.String("events").Length(2048)
+		table.Text("secret")
+		table.ForeignUUID("creator_id").References("users").RestrictOnDelete().Name("webhook_endpoints_creator_id_fkey")
+		table.Timestamp("disabled_at").Nullable()
+		table.SoftDeletes()
+		requiredTimestamps(table)
+
+		workspaceKey(table)
+		table.Index("workspace_id", "creator_id")
+	}); err != nil {
+		return err
+	}
+
+	return createTable(ctx, "imports", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "imports")
+		table.String("kind").Length(32)
+		table.String("file_name").Length(256)
+		table.ForeignUUID("importer_id").References("users").RestrictOnDelete().Name("imports_importer_id_fkey")
+		table.Integer("created_count").Default(0)
+		table.Integer("updated_count").Default(0)
+		table.Integer("skipped_count").Default(0)
+		table.Timestamp("undone_at").Nullable()
+		requiredTimestamps(table)
+
+		workspaceKey(table)
+		table.Index("workspace_id", "created_at")
+		table.Index("workspace_id", "importer_id")
+	})
 }

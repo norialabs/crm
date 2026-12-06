@@ -52,6 +52,7 @@ import {
     Input,
     Panel,
     RowActions,
+    Segmented,
     Select,
     StatusBadge,
     Textarea,
@@ -63,6 +64,7 @@ import { ActivityItem, Composer, NextUp, type Links } from '@/components/activit
 import { ActionCard, AssistantPanel } from '@/components/assistant';
 import { MessageComposer, MessageItem, phoneActions } from '@/components/messages';
 import { ago, currencySymbol, dateTime, fullName, money } from '@/lib/format';
+import { confirmFirst } from '@/lib/http';
 import { useShared, useTenant } from '@/layouts';
 import type {
     Activity,
@@ -170,37 +172,56 @@ export function RecordPage({
     main?: ReactNode;
     history?: HistoryExtra[];
 }) {
+    const [tab, setTab] = useState<'overview' | 'timeline'>('overview');
+
     return (
-        <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] 2xl:grid-cols-[23rem_minmax(0,1fr)]">
-            <aside className="min-w-0 space-y-4 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:[scrollbar-width:thin]">
-                {side}
-                <ScorePanel entity={entity} id={id} score={extras.score} fit={extras.fit} />
-                <KnownBy links={extras.links} />
-                <DetailsPanel entity={entity} id={id} fields={extras.fields} />
-                <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />
-                <FilesPanel entity={entity} id={id} attachments={extras.attachments} />
-            </aside>
-            <div className="min-w-0 space-y-4">
-                <RecordComposer
-                    entity={entity}
-                    id={id}
-                    links={links}
-                    members={lookups.members}
-                    phone={phone}
-                    name={name}
+        <div className="space-y-4 p-4 sm:p-6">
+            <div className="lg:hidden">
+                <Segmented
+                    value={tab}
+                    onChange={setTab}
+                    options={[
+                        { value: 'overview', label: 'Overview' },
+                        { value: 'timeline', label: 'Timeline' },
+                    ]}
                 />
-                <RecordSuggestions suggestions={extras.suggestions} />
-                <NextUp activities={activities} />
-                {main}
-                <AssistantPanel entity={entity} id={id} summary={extras.summary} health={extras.health} />
-                <RecordHistory
-                    activities={activities}
-                    messages={extras.messages}
-                    events={extras.history}
-                    extra={history}
-                    fields={extras.fields}
-                    lookups={lookups}
-                />
+            </div>
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] 2xl:grid-cols-[23rem_minmax(0,1fr)]">
+                <aside
+                    className={cx(
+                        'min-w-0 space-y-4 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:[scrollbar-width:thin]',
+                        tab !== 'overview' && 'max-lg:hidden',
+                    )}
+                >
+                    {side}
+                    <ScorePanel entity={entity} id={id} score={extras.score} fit={extras.fit} />
+                    <KnownBy links={extras.links} />
+                    <DetailsPanel entity={entity} id={id} fields={extras.fields} />
+                    <TagsPanel entity={entity} id={id} tags={extras.tags} allTags={extras.all_tags} />
+                    <FilesPanel entity={entity} id={id} attachments={extras.attachments} />
+                </aside>
+                <div className={cx('min-w-0 space-y-4', tab !== 'timeline' && 'max-lg:hidden')}>
+                    <RecordComposer
+                        entity={entity}
+                        id={id}
+                        links={links}
+                        members={lookups.members}
+                        phone={phone}
+                        name={name}
+                    />
+                    <RecordSuggestions suggestions={extras.suggestions} />
+                    <NextUp activities={activities} />
+                    {main}
+                    <AssistantPanel entity={entity} id={id} summary={extras.summary} health={extras.health} />
+                    <RecordHistory
+                        activities={activities}
+                        messages={extras.messages}
+                        events={extras.history}
+                        extra={history}
+                        fields={extras.fields}
+                        lookups={lookups}
+                    />
+                </div>
             </div>
         </div>
     );
@@ -248,7 +269,14 @@ function ScorePanel({
 }) {
     const [busy, setBusy] = useState(false);
     if (!score) return null;
-    const judged = fit ? (JSON.parse(fit.content) as { fit: string; why: string }) : null;
+    let judged: { fit: string; why: string } | null = null;
+    if (fit) {
+        try {
+            judged = JSON.parse(fit.content) as { fit: string; why: string };
+        } catch {
+            judged = null;
+        }
+    }
 
     return (
         <Panel
@@ -1345,7 +1373,16 @@ function ViewChip({ view, active, base }: { view: SavedView; active: boolean; ba
                     type="button"
                     aria-label={`Remove view ${view.name}`}
                     className="hover:text-destructive"
-                    onClick={() => router.delete(`/views/${view.id}`, { preserveScroll: true })}
+                    onClick={() =>
+                        confirmFirst(
+                            {
+                                title: `Remove saved view "${view.name}"?`,
+                                confirmLabel: 'Remove',
+                                destructive: true,
+                            },
+                            () => router.delete(`/views/${view.id}`, { preserveScroll: true }),
+                        )
+                    }
                 >
                     <X className="size-3" />
                 </button>
@@ -2014,6 +2051,10 @@ export function CommandPalette() {
                     )}
                     <input
                         autoFocus
+                        role="combobox"
+                        aria-expanded={open}
+                        aria-controls="command-palette-list"
+                        aria-activedescendant={items[cursor] ? `command-palette-item-${cursor}` : undefined}
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
                         onKeyDown={(event) => {
@@ -2034,7 +2075,7 @@ export function CommandPalette() {
                     />
                     <CloseButton onClose={() => setOpen(false)} />
                 </div>
-                <ul ref={list} className="max-h-[60vh] overflow-y-auto py-1">
+                <ul ref={list} id="command-palette-list" role="listbox" className="max-h-[60vh] overflow-y-auto py-1">
                     {typed.length >= 2 && !searching && hits.length === 0 && (
                         <li className="px-4 pt-2 text-xs text-muted-foreground">No records match "{typed}".</li>
                     )}
@@ -2045,14 +2086,17 @@ export function CommandPalette() {
                         const Icon = item.icon;
                         const heading = item.group !== items[index - 1]?.group;
                         return (
-                            <li key={item.id}>
+                            <li key={item.id} role="presentation">
                                 {heading && (
                                     <p className={cx('eyebrow px-4 pt-2.5 pb-1', index > 0 && 'mt-1 border-t')}>
                                         {item.group}
                                     </p>
                                 )}
                                 <button
+                                    id={`command-palette-item-${index}`}
                                     type="button"
+                                    role="option"
+                                    aria-selected={index === cursor}
                                     data-index={index}
                                     onMouseMove={() => cursor !== index && setCursor(index)}
                                     onClick={() => choose(item)}
@@ -2124,9 +2168,15 @@ export function SearchButton({ children, compact }: { children?: ReactNode; comp
     );
 }
 
-export function dealActions(deal: Deal, edit?: () => void): MaybeAction[] {
+export function dealActions(
+    deal: Deal,
+    edit?: () => void,
+    onOutcome?: (outcome: 'won' | 'lost') => void,
+): MaybeAction[] {
     const outcome = (value: 'won' | 'lost') => () =>
-        router.post(`/deals/${deal.id}/outcome`, { outcome: value }, { preserveScroll: true });
+        onOutcome
+            ? onOutcome(value)
+            : router.post(`/deals/${deal.id}/outcome`, { outcome: value }, { preserveScroll: true });
 
     return [
         { label: 'Open', icon: ExternalLink, href: `/deals/${deal.id}` },
@@ -2136,10 +2186,12 @@ export function dealActions(deal: Deal, edit?: () => void): MaybeAction[] {
             label: 'Mark lost',
             icon: ThumbsDown,
             onSelect: outcome('lost'),
-            confirm: {
-                title: `Mark ${deal.title} lost?`,
-                description: 'You can add the reason on the deal, and reopen it later if it comes back.',
-            },
+            confirm: onOutcome
+                ? undefined
+                : {
+                      title: `Mark ${deal.title} lost?`,
+                      description: 'You can add the reason on the deal, and reopen it later if it comes back.',
+                  },
         },
         deal.status !== 'open' && {
             label: 'Reopen',

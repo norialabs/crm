@@ -315,6 +315,7 @@ function ConsentPanel({
                 {history.length > 0 ? (
                     <button
                         type="button"
+                        aria-expanded={showHistory}
                         className="text-xs text-muted-foreground hover:text-foreground"
                         onClick={() => setShowHistory((open) => !open)}
                     >

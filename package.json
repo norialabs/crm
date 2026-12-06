@@ -1,5 +1,6 @@
 {
     "private": true,
+    "license": "AGPL-3.0-only",
     "type": "module",
     "scripts": {
         "dev": "concurrently --kill-others --names server,queue,vite --prefix-colors blue,green,magenta \"npm run dev:server\" \"npm run dev:queue\" \"npm run dev:vite\"",

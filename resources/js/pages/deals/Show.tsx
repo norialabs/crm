@@ -1,4 +1,3 @@
-import { confirmFirst } from '@/lib/http';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
     ArrowRightLeft,
@@ -141,20 +140,14 @@ export default function DealShow({
                         return (
                             <li key={stage.id} className="min-w-28 flex-1">
                                 <button
+                                    type="button"
+                                    aria-current={current ? 'step' : undefined}
                                     disabled={!open || current}
                                     onClick={() =>
-                                        confirmFirst(
-                                            {
-                                                title: `Move ${deal.title} to ${stage.name}?`,
-                                                description: 'The move is recorded in its history.',
-                                                confirmLabel: 'Move',
-                                            },
-                                            () =>
-                                                router.put(
-                                                    `/deals/${deal.id}/stage`,
-                                                    { pipeline_stage_id: stage.id },
-                                                    { preserveScroll: true },
-                                                ),
+                                        router.put(
+                                            `/deals/${deal.id}/stage`,
+                                            { pipeline_stage_id: stage.id },
+                                            { preserveScroll: true },
                                         )
                                     }
                                     className={cx(
@@ -321,6 +314,31 @@ function SummaryPanel({ deal, stage }: { deal: Deal; stage?: { name: string; pro
                         ) : (
                             'Direct'
                         )}
+                    </Detail>
+                )}
+                {deal.status === 'open' && (
+                    <Detail label="Forecast">
+                        <div className="w-36">
+                            <Select
+                                dense
+                                aria-label="Forecast category"
+                                value={deal.forecast_category ?? ''}
+                                onChange={(event) =>
+                                    router.put(
+                                        `/deals/${deal.id}/forecast`,
+                                        { category: event.target.value || null },
+                                        { preserveScroll: true },
+                                    )
+                                }
+                            >
+                                <option value="">From the stage</option>
+                                {Object.entries(forecastLabels).map(([value, label]) => (
+                                    <option key={value} value={value}>
+                                        {label}
+                                    </option>
+                                ))}
+                            </Select>
+                        </div>
                     </Detail>
                 )}
                 <Detail label="Created">
@@ -501,7 +519,7 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                         : 'Add products to the catalog to itemize deals.'}
                 </Empty>
             ) : (
-                <Table>
+                <Table stack>
                     <thead>
                         <tr>
                             <Th>Product</Th>
@@ -521,18 +539,18 @@ function Lines({ deal, lines, lookups }: { deal: Deal; lines: DealLine[]; lookup
                                         {line.product.code}
                                     </span>
                                 </Td>
-                                <Td align="right" className="figure">
+                                <Td label="Qty" align="right" className="figure">
                                     {line.quantity}
                                 </Td>
-                                <Td align="right" className="figure">
+                                <Td label="Unit" align="right" className="figure">
                                     {money(line.unit_price_minor, line.currency)}
                                 </Td>
                                 {discounted && (
-                                    <Td align="right" className="figure text-muted-foreground">
+                                    <Td label="Discount" align="right" className="figure text-muted-foreground">
                                         {line.discount_bps > 0 ? percent(line.discount_bps) : '-'}
                                     </Td>
                                 )}
-                                <Td align="right" className="figure">
+                                <Td label="Total" align="right" className="figure">
                                     {money(lineTotal(line), line.currency)}
                                 </Td>
                                 <ActionsTd>
@@ -715,15 +733,31 @@ function LineEditor({ deal, line, onDone }: { deal: Deal; line: DealLine; onDone
     );
 }
 
+const forecastLabels = { pipeline: 'Pipeline', best_case: 'Best case', commit: 'Commit', omitted: 'Omitted' };
+
 function QuotesPanel({ deal, quotes }: { deal: Deal; quotes: Quote[] }) {
-    const forecastLabels = { pipeline: 'Pipeline', best_case: 'Best case', commit: 'Commit', omitted: 'Omitted' };
+    const [creating, setCreating] = useState(false);
 
     return (
         <Panel
             title="Quotes"
             flush
             actions={
-                <Button size="sm" icon={<Plus />} onClick={() => router.post(`/deals/${deal.id}/quotes`)}>
+                <Button
+                    size="sm"
+                    icon={<Plus />}
+                    loading={creating}
+                    onClick={() =>
+                        router.post(
+                            `/deals/${deal.id}/quotes`,
+                            {},
+                            {
+                                onStart: () => setCreating(true),
+                                onFinish: () => setCreating(false),
+                            },
+                        )
+                    }
+                >
                     New quote
                 </Button>
             }
@@ -741,38 +775,13 @@ function QuotesPanel({ deal, quotes }: { deal: Deal; quotes: Quote[] }) {
                                 <span className="figure">Q-{String(quote.number).padStart(4, '0')}</span>{' '}
                                 <span className="text-muted-foreground">{quote.title}</span>
                             </Link>
-                            <span className="figure text-xs">
+                            <span className="figure shrink-0 text-xs">
                                 {money(quote.total_minor, quote.currency, { compact: true })}
                             </span>
                             <Badge tone={quoteTone(quote.status)}>{quote.status}</Badge>
                         </li>
                     ))}
                 </ul>
-            )}
-            {deal.status === 'open' && (
-                <div className="flex items-center justify-between gap-2 border-t px-4 py-2.5">
-                    <span className="text-xs text-muted-foreground">Forecast</span>
-                    <div className="w-36">
-                        <Select
-                            dense
-                            value={deal.forecast_category ?? ''}
-                            onChange={(event) =>
-                                router.put(
-                                    `/deals/${deal.id}/forecast`,
-                                    { category: event.target.value || null },
-                                    { preserveScroll: true },
-                                )
-                            }
-                        >
-                            <option value="">From the stage</option>
-                            {Object.entries(forecastLabels).map(([value, label]) => (
-                                <option key={value} value={value}>
-                                    {label}
-                                </option>
-                            ))}
-                        </Select>
-                    </div>
-                </div>
             )}
         </Panel>
     );

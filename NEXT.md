@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-05.
+Last updated 2026-12-06.
 
 ## Current build
 
@@ -325,10 +325,20 @@ stored, as Google's terms require; stored prospects come from OpenStreetMap.
 
 ### 16. Finish the UI overhaul
 
-- Phone and tablet layouts: check every list, record page and the board at narrow widths.
-- Reduce the JavaScript phones download on the first visit by moving page-specific code out of the
-  main bundle.
-- Dashboard polish.
+- Done: phone and tablet layouts across lists, record pages (mobile `Overview | Timeline` tabs),
+  Forecast, Tasks Week view, charts, Settings tabs (with active-tab scroll and Workspace section
+  jump-links), and the Deals board (visible mobile breadcrumbs and view switchers, stage-jumper
+  pills on narrow boards, stacked Forecast and Products tables, touch-friendly targets and
+  interactive charts).
+- Done: first-visit JS optimization by gating lazy overlays (`CommandPalette`, `AskDrawer`,
+  `ScheduleNext`, `EditActivity`, `PhoneSend`) on demand (~98 KB deferred) and splitting `vendor`
+  (`node_modules`) into its own long-term cached chunk in `vite.config.ts`.
+- Done: Dashboard polish (fixed duplicate pinned reports inside the top readout grid, compacted the
+  forecast strip, fixed narrow partner rows and truncation) plus smoother Kanban/stage/task
+  interactions (instant optimistic moves and completions, unified `CloseDialog` across Board,
+  List and DealShow, confirmations on destructive deletes, tabbed Outreach, forecast category in
+  Deal summary, `New task` in all Tasks views, combobox ARIA on `CommandPalette`, and one-click
+  example prompts in `AskDrawer`).
 - Done: the deals list edits value and expected close in place through a single-field
   `PATCH /deals/{deal}`; a deal whose value comes from its products refuses a typed value.
 - Done: every select is a searchable picker (one `PickerMenu` behind `Select`, `Combobox` and
@@ -405,12 +415,16 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 ## Working locally
 
 - `npm run verify` runs every check. Run `git config core.hooksPath .githooks` once per clone so it
-  runs before each push. GitHub Actions only runs the light checks.
+  runs before each push. GitHub Actions runs the full Go, carry-over, typecheck, lint and build suite.
+- Migrations build tables, columns, constraints and indexes with the Laravel schema builder and keep
+  SQL for row-level security, partial indexes, triggers and functions. The framework's feature flag
+  and workflow tables are created but not used yet.
 - Never add a forward migration: edit the file that owns the table. Locally, `go run . migrate:fresh`
-  then `go run . demo:seed` rebuilds; production is rebuilt with `./rebuild-db <tag>`, which reloads
-  every row, fills new derived columns (including deal base values and workspace quote counters),
-  and compares existing row counts and money totals before deploying. Drop the `crm_go_test_*`
-  databases so tests rebuild them.
+  then `go run . demo:seed` rebuilds; production is rebuilt with `./rebuild-db <tag>`, which is
+  generic and driven by `carry_over()` in `create_schema_guards.go` (declare any table/column
+  renames, transforms or drops there instead of editing `rebuild-db`). Release auto-deploys `main`
+  when migrations did not change, and gates on `production-rebuild` when they did. Drop the
+  `crm_go_test_*` databases so tests rebuild them.
 - Evals: `OPENROUTER_API_KEY=... go test -tags evals ./tests/feature -run Eval -v`, with
   `EVAL_MODEL=<id>` to try one model. Run them after changing a prompt, a tool or the offered models.
 - Sign in as `demo@noria.co.ke`. Local Reach delivers email to the Mailpit on port 8035, not 8025.

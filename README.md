@@ -1,12 +1,22 @@
 # Noria CRM
 
-A general-purpose CRM: deals and pipelines, companies and contacts, one inbox for email,
-WhatsApp and SMS, tasks and calendar, quotes, forecasts, products, automations and AI. Businesses that
-sell through agents or resellers turn on Partners and commission under Settings, Features; it is off
-by default. Built on Laravel for Go with Inertia and React, in workspaces so a team shares one and a
-second business can have its own.
+A general-purpose, AI-native CRM built on Laravel for Go with Inertia, React, TypeScript, and
+Tailwind CSS. Workspaces keep every business isolated with PostgreSQL row-level security.
+
+Core capabilities include deals and pipelines (board and list), companies and contacts, a unified
+inbox for email, WhatsApp and SMS, tasks and Google/Cal.com calendars, quotes with server-side PDFs
+and approvals, multi-currency forecasting, a report builder, custom objects and custom fields, lead
+capture forms, workspace knowledge, automations and sequences, prospecting/outreach, a REST API, and
+an OAuth 2.1 MCP server for Claude and ChatGPT. Businesses that sell through agents or resellers can
+turn on Partners and commission under Settings, Features (off by default).
 
 The PHP version this replaces is archived at `norialabs/crm-legacy`.
+
+- [Contributing](CONTRIBUTING.md)
+- [Security Policy](SECURITY.md)
+- [Code of Conduct](CODE_OF_CONDUCT.md)
+- [Roadmap](NEXT.md)
+- [License (AGPL-3.0)](LICENSE)
 
 ## Running it locally
 
@@ -110,9 +120,48 @@ follow-up; `calls.SaveRecording` stores a recording and queues its transcription
 behavior lives in `call_settings`. Plugging in a provider means adding its signed webhook, mapping
 its payload to `calls.Call`, and adding the settings screen.
 
+## Schema and migrations (design decision)
+
+Noria CRM intentionally does **not** follow the traditional pattern of one migration file per table
+plus an ever-growing chain of forward `ALTER` migrations. That is a deliberate architectural choice:
+
+1. **Lumped domain migration files**: Related tables, columns, constraints, indexes, row-level
+   security policies, and triggers are grouped together into a handful of area files under
+   `database/migrations/`:
+   - `0001_01_01_000000_create_framework_tables.go` - sessions, jobs, cache, framework internals
+   - `2026_12_02_000100_create_workspace_tables.go` - users, workspaces, memberships, access, teams
+   - `2026_12_02_000200_create_crm_tables.go` - pipelines, deals, companies, contacts, products, quotes, partners, custom objects
+   - `2026_12_02_000300_create_engagement_tables.go` - activities, messages, automations, sequences, forms, outreach, AI, knowledge
+   - `2026_12_02_000400_create_schema_guards.go` - money bounds, append-only triggers, search indexes, derived-column restores, and `carry_over()`
+
+   Keeping related work in one file makes the full schema of an area readable in one place without
+   mentally replaying dozens of historical diffs.
+
+2. **Edit migrations in place, never add forward `ALTER` migrations**: When a table changes, you edit
+   the migration file that owns it directly.
+
+3. **Rebuild the database instead of incremental `ALTER`s**:
+   - **Locally**: run `go run . migrate:fresh` followed by `go run . demo:seed`.
+   - **In production**: `./rebuild-db <tag>` stops the app, copies the database aside, dumps the old
+     rows to `backups/`, runs `migrate:fresh` at the new release, loads the old rows into a
+     `previous` schema, and executes `carry_over()` (generated from `create_schema_guards.go`).
+     `carry_over()` copies every matching table and column, verifies every row count and money total
+     by workspace, currency and status, refuses any unmapped old column, runs declared renames,
+     rewrites, or intentional drops (`renamedTables`, `carriedColumns`, `droppedData`,
+     `carriedRewrites`), fills trigger-computed `derivedColumns`, and resets sequences. Any failure
+     restores the copy and restarts the previous release automatically.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and `schema-conventions.toml` for the full schema rules.
+
 ## Checks
 
-Everything runs locally before a push:
+Run the full verification suite locally before pushing:
+
+```shell
+npm run verify
+```
+
+Or run each check individually:
 
 ```shell
 test -z "$(gofmt -l .)"
@@ -121,8 +170,10 @@ go test ./...
 npm run types:check && npm run check && npm run build
 ```
 
-CI runs formatting, vet, the unit tests, the frontend checks and build, and a check that
-`.env.example` carries no secret values. The database suite does not run in CI.
+Run `git config core.hooksPath .githooks` once per clone to run `npm run verify` automatically before
+every push. CI runs formatting, `go vet`, the full Go + PostgreSQL feature test suite, the
+`carry_over` rebuild check, TypeScript typechecking, lint/format checks, the production frontend
+build, and a check that `.env.example` carries no secret values.
 
 ## Deploying
 
@@ -147,10 +198,17 @@ built on the host's shared `edge` and `access_log` snippets.
 When the schema changes, ship with `./rebuild-db main-<sha>` in place of `./deploy`. Migrations are
 edited in place, never added, so production is rebuilt rather than migrated: it stops the app, copies
 `crm_core` aside as `crm_core_pre_<time>`, counts every table, dumps the rows to `backups/`, runs
-`migrate:fresh` at the new release, reloads the rows and compares every count. Any failure or mismatch
-puts the copy back and restarts the old release; on success it hands over to `./deploy`.
+`migrate:fresh` at the new release, loads the old rows into a `previous` schema and runs
+`carry_over()` (generated from `database/migrations/2026_12_02_000400_create_schema_guards.go`),
+which carries every table and column across, verifies every row count and money total, fills new
+derived columns and resets sequences. Any unmapped old column, failure or mismatch puts the copy
+back and restarts the old release; on success it hands over to `./deploy`.
 
-To ship: merge into `main`, wait for Release, then `ssh norialabs-vm1 ~/docker/crm/deploy main-<sha>`.
+To ship: merge into `main`. Release builds the image and checks whether `database/migrations/`
+changed since the previous build. If it did not, the `deploy` job runs `./deploy <tag>` through
+the `production` environment; if it did, the `rebuild` job waits for approval on the
+`production-rebuild` environment and runs `./rebuild-db <tag>`. Both connect over SSH to a
+forced-command key wired to `./ci-deploy`.
 
 `platform:owner` gives someone a verified account, the platform owner role that opens `/platform`,
 and ownership of the named workspace, creating either as needed; running it again changes nothing
@@ -188,3 +246,10 @@ docker compose up -d
 ```
 
 `./deploy` ships a new version without downtime by recreating one color at a time.
+
+## License
+
+Noria CRM is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
+
+"Noria" and "Noria CRM" are trademarks of Noria Labs. The AGPL-3.0 license does not grant
+permission to use Noria Labs' names, logos or branding for forks or hosted services.

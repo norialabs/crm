@@ -1,6 +1,6 @@
 import { Head, Link } from '@inertiajs/react';
 import { ExternalLink, Inbox as InboxIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
     MessageComposer,
     MessageRow,
@@ -39,8 +39,18 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
     const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
     const [selectedId, setSelectedId] = useState<string | null>(() => messages.data[0]?.id ?? null);
     const [mobileReading, setMobileReading] = useState<Message | null>(null);
+    const listRef = useRef<HTMLUListElement>(null);
     const oldest = params.get('dir') === 'asc';
     const active = messages.data.find((message) => message.id === selectedId) ?? messages.data[0] ?? null;
+
+    useEffect(() => {
+        const media = window.matchMedia('(min-width: 1024px)');
+        const sync = () => {
+            if (media.matches) setMobileReading(null);
+        };
+        media.addEventListener('change', sync);
+        return () => media.removeEventListener('change', sync);
+    }, []);
 
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
@@ -55,7 +65,10 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
             const nextIndex =
                 event.key === 'j' ? Math.min(messages.data.length - 1, index + 1) : Math.max(0, index - 1);
             const next = messages.data[nextIndex];
-            if (next) setSelectedId(next.id);
+            if (next) {
+                setSelectedId(next.id);
+                (listRef.current?.children[nextIndex] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest' });
+            }
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
@@ -63,14 +76,17 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
 
     const openMessage = (message: Message) => {
         setSelectedId(message.id);
-        if (window.innerWidth < 1024) setMobileReading(message);
+        if (!window.matchMedia('(min-width: 1024px)').matches) setMobileReading(message);
     };
 
     return (
         <>
             <Head title="Inbox" />
-            <PageHeader collapsible eyebrow="Conversations" title="Inbox">
-                <div className="flex flex-wrap items-center gap-2">
+            <PageHeader
+                collapsible
+                eyebrow="Conversations"
+                title="Inbox"
+                controls={
                     <Segmented
                         value={filters.channel ?? 'all'}
                         onChange={(channel) => navigate({ channel: channel === 'all' ? null : (channel as Channel) })}
@@ -81,6 +97,9 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
                             { value: 'sms', label: 'SMS' },
                         ]}
                     />
+                }
+            >
+                <div className="flex flex-wrap items-center gap-2">
                     <div className="w-36">
                         <Select
                             aria-label="Direction"
@@ -136,7 +155,7 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
                 ) : (
                     <div className="overflow-hidden rounded-lg border bg-card lg:grid lg:min-h-[calc(100dvh-14rem)] lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,30rem)_minmax(0,1fr)]">
                         <div className="flex flex-col lg:max-h-[calc(100dvh-14rem)] lg:border-r">
-                            <ul className="flex-1 overflow-y-auto">
+                            <ul ref={listRef} className="flex-1 overflow-y-auto">
                                 {messages.data.map((message) => (
                                     <MessageRow
                                         key={message.id}

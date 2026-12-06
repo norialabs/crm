@@ -32,10 +32,12 @@ export default function Reports({
     const [name, setName] = useState('');
     const [question, setQuestion] = useState('');
     const [asking, setAsking] = useState(false);
+    const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
         let current = true;
+        setLoading(true);
         postJSON<ReportResult>('/reports/preview', { spec })
             .then((fresh) => {
                 if (!current) return;
@@ -46,7 +48,8 @@ export default function Reports({
                 (failure) =>
                     current &&
                     setError(failure instanceof RequestError ? failure.message : 'The report could not run.'),
-            );
+            )
+            .finally(() => current && setLoading(false));
         return () => {
             current = false;
         };
@@ -94,14 +97,22 @@ export default function Reports({
                         </form>
                     </Panel>
                 )}
-                <Panel title="Build a report" note={result?.title}>
+                <Panel title="Build a report" note={loading ? 'Updating...' : result?.title}>
                     <div className="space-y-4">
                         <ReportBuilder spec={spec} onChange={setSpec} members={members} pipelines={pipelines} />
-                        <div className="rounded-md border p-4">
+                        <div
+                            className={
+                                loading
+                                    ? 'rounded-md border p-4 opacity-60 transition-opacity'
+                                    : 'rounded-md border p-4'
+                            }
+                        >
                             {error ? (
                                 <p className="text-sm text-destructive">{error}</p>
+                            ) : result ? (
+                                <ReportChart result={result} />
                             ) : (
-                                result && <ReportChart result={result} />
+                                <p className="py-6 text-center text-sm text-muted-foreground">Running report...</p>
                             )}
                         </div>
                         <form

@@ -36,7 +36,6 @@ import {
     type MaybeAction,
 } from '@/components/ui';
 import { ago, dateTime, fullName, localInput } from '@/lib/format';
-import { confirmFirst } from '@/lib/http';
 import { sendFromPhone, type PhoneSendRequest } from '@/components/messages';
 import { useShared, useTenant } from '@/layouts';
 import type { Activity, ActivityKind, CallDirection, CallOutcome, Choice } from '@/types';
@@ -371,6 +370,7 @@ export function Composer({
                         <button
                             key={value}
                             type="button"
+                            aria-pressed={form.data.kind === value}
                             title={value === 'email' && onEmail ? 'Write and send an email' : undefined}
                             onClick={() => (value === 'email' && onEmail ? onEmail() : form.setData('kind', value))}
                             className={cx(
@@ -730,17 +730,12 @@ export function CompleteToggle({ activity }: { activity: Activity }) {
     return (
         <button
             type="button"
+            aria-pressed={done}
+            aria-label={done ? `Mark ${activity.subject} not done` : `Mark ${activity.subject} done`}
             title={done ? 'Mark as not done' : 'Mark as done'}
-            onClick={() =>
-                confirmFirst(
-                    done
-                        ? { title: `Mark "${activity.subject}" not done?`, confirmLabel: 'Mark not done' }
-                        : { title: `Mark "${activity.subject}" done?`, confirmLabel: 'Mark done' },
-                    () => complete(),
-                )
-            }
+            onClick={complete}
             className={cx(
-                'flex size-7 items-center justify-center rounded-md transition-colors',
+                'flex size-9 items-center justify-center rounded-md transition-colors sm:size-7',
                 done ? 'text-success' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
             )}
         >
