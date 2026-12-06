@@ -3,15 +3,22 @@ name: Release
 on:
     push:
         branches: [main]
-        paths-ignore:
-            - '**/*.md'
-            - '.githooks/**'
-            - '.agents/**'
-            - compose.yaml
-            - vps.Caddyfile
-            - deploy
-            - ci-deploy
-            - rebuild-db
+        paths:
+            - '**/*.go'
+            - '!tests/**'
+            - '!**/*_test.go'
+            - go.mod
+            - go.sum
+            - 'database/schema/**'
+            - 'resources/**'
+            - 'public/**'
+            - 'pdf/fonts/**'
+            - package.json
+            - package-lock.json
+            - vite.config.ts
+            - tsconfig.json
+            - Dockerfile
+            - .dockerignore
     workflow_dispatch:
 
 permissions:
