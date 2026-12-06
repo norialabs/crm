@@ -25,6 +25,15 @@ export default defineConfig({
         react(),
         tailwindcss(),
     ]),
+    build: {
+        rolldownOptions: {
+            output: {
+                codeSplitting: {
+                    groups: [{ name: 'vendor', test: /node_modules/ }],
+                },
+            },
+        },
+    },
     server: {
         host: 'localhost',
         watch: { ignored: ['**/storage/**'] },

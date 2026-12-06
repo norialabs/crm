@@ -80,12 +80,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                 title="Contacts"
                 actions={
                     <>
-                        <ButtonLink
-                            tone="ghost"
-                            icon={<Copy />}
-                            href={'/duplicates?entity=contact'}
-                            className="max-sm:hidden"
-                        >
+                        <ButtonLink tone="ghost" icon={<Copy />} href={'/duplicates?entity=contact'}>
                             Duplicates
                         </ButtonLink>
                         <ImportButton kind="contacts" />
@@ -132,7 +127,7 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                     {contacts.data.length === 0 ? (
                         <Empty
                             title={
-                                filters.q || filters.owner || filters.tag || filters.field
+                                filters.q || filters.owner || filters.tag || filters.field || filters.hot
                                     ? 'No contacts match'
                                     : 'No contacts yet'
                             }

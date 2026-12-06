@@ -121,6 +121,8 @@ export default function AccessSettings(props: Props) {
 }
 
 function Reveal({ title, value, note }: { title: string; value: string; note: string }) {
+    const [copied, setCopied] = useState(false);
+
     return (
         <div className="rounded-lg border border-warning/40 bg-warning/10 p-4">
             <p className="text-sm font-medium">{title}</p>
@@ -128,8 +130,15 @@ function Reveal({ title, value, note }: { title: string; value: string; note: st
                 <code className="figure min-w-0 flex-1 truncate rounded-md border bg-card px-3 py-2 text-sm">
                     {value}
                 </code>
-                <Button icon={<Copy />} onClick={() => navigator.clipboard?.writeText(value)}>
-                    Copy
+                <Button
+                    icon={<Copy />}
+                    onClick={() => {
+                        void navigator.clipboard?.writeText(value);
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 2000);
+                    }}
+                >
+                    {copied ? 'Copied' : 'Copy'}
                 </Button>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">{note}</p>

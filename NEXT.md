@@ -325,10 +325,20 @@ stored, as Google's terms require; stored prospects come from OpenStreetMap.
 
 ### 16. Finish the UI overhaul
 
-- Phone and tablet layouts: check every list, record page and the board at narrow widths.
-- Reduce the JavaScript phones download on the first visit by moving page-specific code out of the
-  main bundle.
-- Dashboard polish.
+- Done: phone and tablet layouts across lists, record pages (mobile `Overview | Timeline` tabs),
+  Forecast, Tasks Week view, charts, Settings tabs (with active-tab scroll and Workspace section
+  jump-links), and the Deals board (visible mobile breadcrumbs and view switchers, stage-jumper
+  pills on narrow boards, stacked Forecast and Products tables, touch-friendly targets and
+  interactive charts).
+- Done: first-visit JS optimization by gating lazy overlays (`CommandPalette`, `AskDrawer`,
+  `ScheduleNext`, `EditActivity`, `PhoneSend`) on demand (~98 KB deferred) and splitting `vendor`
+  (`node_modules`) into its own long-term cached chunk in `vite.config.ts`.
+- Done: Dashboard polish (fixed duplicate pinned reports inside the top readout grid, compacted the
+  forecast strip, fixed narrow partner rows and truncation) plus smoother Kanban/stage/task
+  interactions (instant optimistic moves and completions, unified `CloseDialog` across Board,
+  List and DealShow, confirmations on destructive deletes, tabbed Outreach, forecast category in
+  Deal summary, `New task` in all Tasks views, combobox ARIA on `CommandPalette`, and one-click
+  example prompts in `AskDrawer`).
 - Done: the deals list edits value and expected close in place through a single-field
   `PATCH /deals/{deal}`; a deal whose value comes from its products refuses a typed value.
 - Done: every select is a searchable picker (one `PickerMenu` behind `Select`, `Combobox` and

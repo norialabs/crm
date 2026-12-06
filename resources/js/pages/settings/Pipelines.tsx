@@ -506,17 +506,19 @@ function StageRow({
         <li className={cx(stageGrid, 'border-b border-rule py-2')}>
             <div className="flex flex-col items-center">
                 <button
+                    type="button"
                     disabled={!canManage || !onUp}
                     onClick={onUp}
-                    className="text-muted-foreground disabled:opacity-20"
+                    className="inline-flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-20 sm:size-6"
                     aria-label="Move up"
                 >
                     <ArrowUp className="size-3.5" />
                 </button>
                 <button
+                    type="button"
                     disabled={!canManage || !onDown}
                     onClick={onDown}
-                    className="text-muted-foreground disabled:opacity-20"
+                    className="inline-flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-20 sm:size-6"
                     aria-label="Move down"
                 >
                     <ArrowDown className="size-3.5" />

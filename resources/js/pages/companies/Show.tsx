@@ -31,6 +31,7 @@ interface Props {
 export default function Companieshow({ company, contacts, deals, activities, lookups, extras }: Props) {
     const tenant = useTenant();
     const [sheet, setSheet] = useState<'edit' | 'deal' | 'contact' | null>(null);
+    const [enriching, setEnriching] = useState(false);
     const sum = (status: Deal['status']) =>
         deals.filter((deal) => deal.status === status).reduce((total, deal) => total + deal.base_value_minor, 0);
 
@@ -46,8 +47,17 @@ export default function Companieshow({ company, contacts, deals, activities, loo
                             <Button
                                 tone="ghost"
                                 icon={<Sparkles />}
+                                loading={enriching}
                                 onClick={() =>
-                                    router.post(`/companies/${company.id}/enrichment`, {}, { preserveScroll: true })
+                                    router.post(
+                                        `/companies/${company.id}/enrichment`,
+                                        {},
+                                        {
+                                            preserveScroll: true,
+                                            onStart: () => setEnriching(true),
+                                            onFinish: () => setEnriching(false),
+                                        },
+                                    )
                                 }
                             >
                                 Fill from website
@@ -80,7 +90,7 @@ export default function Companieshow({ company, contacts, deals, activities, loo
                 <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
                     {company.website && (
                         <a
-                            href={company.website}
+                            href={company.website.startsWith('http') ? company.website : `https://${company.website}`}
                             target="_blank"
                             rel="noreferrer"
                             className="flex items-center gap-1.5 hover:text-primary"

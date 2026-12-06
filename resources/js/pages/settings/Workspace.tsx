@@ -141,6 +141,8 @@ export default function WorkspaceSettings({
     const general = useForm({
         name: workspace.name,
         timezone: workspace.timezone,
+    });
+    const telegram = useForm({
         telegram_chat: workspace.telegram_chat ?? '',
         telegram_deals_topic: String(workspace.telegram_deals_topic ?? ''),
         telegram_partners_topic: String(workspace.telegram_partners_topic ?? ''),
@@ -160,394 +162,450 @@ export default function WorkspaceSettings({
                 <SettingsTabs current="workspace" />
             </PageHeader>
             <div className="grid max-w-5xl gap-4 p-4 sm:p-6">
-                <Panel title="Workspace">
-                    <form
-                        className="grid gap-4 sm:grid-cols-[1fr_16rem_auto] sm:items-start"
-                        onSubmit={(event) => {
-                            event.preventDefault();
-                            general.put('/settings/workspace', { preserveScroll: true });
-                        }}
-                    >
-                        <Field label="Name" error={general.errors.name}>
-                            <Input
-                                placeholder="Workspace name"
-                                disabled={!canManage}
-                                value={general.data.name}
-                                onChange={(event) => general.setData('name', event.target.value)}
-                            />
-                        </Field>
-                        <Field
-                            label="Timezone"
-                            error={general.errors.timezone}
-                            hint="Due dates and month boundaries use it"
+                <nav
+                    aria-label="Workspace sections"
+                    className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                >
+                    {[
+                        { href: '#ws-general', label: 'General' },
+                        { href: '#ws-alerts', label: 'Alerts & channels' },
+                        ...(canManage
+                            ? [
+                                  { href: '#ws-sales', label: 'Brand & sales' },
+                                  { href: '#ws-ai', label: 'AI & privacy' },
+                              ]
+                            : []),
+                        { href: '#ws-team', label: `Team (${members.length})` },
+                    ].map((section) => (
+                        <a
+                            key={section.href}
+                            href={section.href}
+                            className="shrink-0 rounded-full border bg-card px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-ring/40 hover:text-foreground"
                         >
-                            <Input
-                                placeholder="Africa/Nairobi"
-                                disabled={!canManage}
-                                className="figure"
-                                value={general.data.timezone}
-                                onChange={(event) => general.setData('timezone', event.target.value)}
-                            />
-                        </Field>
-                        {canManage && (
-                            <FieldAction>
-                                <Button
-                                    type="submit"
-                                    tone="primary"
-                                    icon={<Check />}
-                                    loading={general.processing}
-                                    disabled={!general.isDirty}
-                                >
-                                    Save
-                                </Button>
-                            </FieldAction>
-                        )}
-                    </form>
-                    <p className="mt-3 text-xs text-muted-foreground">
-                        Currency{' '}
-                        <span className="figure text-foreground">
-                            {workspace.currency} ({currencySymbol(workspace.currency)})
-                        </span>
-                        {tenant.partners && (
-                            <>
-                                . Partner portal at <span className="figure text-foreground">/p/{workspace.slug}</span>
-                            </>
-                        )}
-                        .
-                    </p>
-                </Panel>
-
-                <Panel title="Telegram alerts" note="New deals, deals won and lost, accepted quotes and new members">
-                    <form
-                        className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-start"
-                        onSubmit={(event) => {
-                            event.preventDefault();
-                            general.transform((data) => ({ ...data, telegram_chat: data.telegram_chat || null }));
-                            general.put('/settings/workspace', { preserveScroll: true });
-                        }}
-                    >
-                        <Field
-                            label="Chat ID"
-                            error={general.errors.telegram_chat}
-                            hint="A group: add the Noria CRM bot to it and paste the group's ID, which starts with a minus sign, or its @username if public. A person: send the bot /start and paste their numeric ID."
+                            {section.label}
+                        </a>
+                    ))}
+                </nav>
+                <div id="ws-general" className="scroll-mt-20 space-y-4">
+                    <Panel title="Workspace">
+                        <form
+                            className="grid gap-4 sm:grid-cols-[1fr_16rem_auto] sm:items-start"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                general.transform((data) => ({
+                                    ...telegram.data,
+                                    telegram_chat: telegram.data.telegram_chat || null,
+                                    ...data,
+                                }));
+                                general.put('/settings/workspace', { preserveScroll: true });
+                            }}
                         >
-                            <Input
-                                placeholder="123456789, -1001234567890 or @channel"
-                                disabled={!canManage}
-                                className="figure"
-                                value={general.data.telegram_chat}
-                                onChange={(event) => general.setData('telegram_chat', event.target.value)}
-                            />
-                        </Field>
-                        {canManage && (
-                            <FieldAction>
-                                <Button
-                                    type="submit"
-                                    tone="primary"
-                                    icon={<Check />}
-                                    loading={general.processing}
-                                    disabled={!general.isDirty}
-                                >
-                                    Save
-                                </Button>
-                                <Button
-                                    icon={<Send />}
-                                    disabled={!workspace.telegram_chat || general.isDirty}
-                                    onClick={() => router.post('/telegram-test', {}, { preserveScroll: true })}
-                                >
-                                    Send test
-                                </Button>
-                            </FieldAction>
-                        )}
-                        {/^\s*[-@]/.test(general.data.telegram_chat) && (
-                            <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 lg:grid-cols-3">
-                                <p className="text-sm text-muted-foreground sm:col-span-2 lg:col-span-3">
-                                    If the group uses topics, send each kind of alert to its own one: in Telegram, copy
-                                    the link of any message in the topic and paste it here. Leave a field empty to post
-                                    in General.
-                                </p>
-                                {topicFields
-                                    .filter(
-                                        ([field]) =>
-                                            tenant.partners ||
-                                            (field !== 'telegram_partners_topic' &&
-                                                field !== 'telegram_commissions_topic'),
-                                    )
-                                    .map(([field, label]) => (
-                                        <Field key={field} label={label} error={general.errors[field]}>
-                                            <Input
-                                                placeholder="Topic link or number"
-                                                disabled={!canManage}
-                                                className="figure"
-                                                value={general.data[field]}
-                                                onChange={(event) => general.setData(field, event.target.value)}
-                                            />
-                                        </Field>
-                                    ))}
-                            </div>
-                        )}
-                    </form>
-                </Panel>
+                            <Field label="Name" error={general.errors.name}>
+                                <Input
+                                    placeholder="Workspace name"
+                                    disabled={!canManage}
+                                    value={general.data.name}
+                                    onChange={(event) => general.setData('name', event.target.value)}
+                                />
+                            </Field>
+                            <Field
+                                label="Timezone"
+                                error={general.errors.timezone}
+                                hint="Due dates and month boundaries use it"
+                            >
+                                <Input
+                                    placeholder="Africa/Nairobi"
+                                    disabled={!canManage}
+                                    className="figure"
+                                    value={general.data.timezone}
+                                    onChange={(event) => general.setData('timezone', event.target.value)}
+                                />
+                            </Field>
+                            {canManage && (
+                                <FieldAction>
+                                    <Button
+                                        type="submit"
+                                        tone="primary"
+                                        icon={<Check />}
+                                        loading={general.processing}
+                                        disabled={!general.isDirty}
+                                    >
+                                        Save
+                                    </Button>
+                                </FieldAction>
+                            )}
+                        </form>
+                        <p className="mt-3 text-xs text-muted-foreground">
+                            Currency{' '}
+                            <span className="figure text-foreground">
+                                {workspace.currency} ({currencySymbol(workspace.currency)})
+                            </span>
+                            {tenant.partners && (
+                                <>
+                                    . Partner portal at{' '}
+                                    <span className="figure text-foreground">/p/{workspace.slug}</span>
+                                </>
+                            )}
+                            .
+                        </p>
+                    </Panel>
+                    <Features partners={tenant.partners} canManage={canManage} />
+                </div>
 
-                <Features partners={tenant.partners} canManage={canManage} />
-                <TextAlerts workspace={workspace} whatsappReady={messaging.whatsapp_ready} canManage={canManage} />
-                {canManage && <BrandPanel brand={brand} />}
-                {canManage && <QuoteDefaults workspace={workspace} />}
-                {canManage && <ExchangeRates workspace={workspace} rates={rates} currencies={currencies} />}
-                {canManage && <Messaging messaging={messaging} />}
-                {canManage && <Assistant ai={ai} />}
-                {canManage && <Privacy privacy={privacy} />}
-
-                <Panel title="Team" note={`${members.length} members`} flush>
-                    <Table>
-                        <thead>
-                            <tr>
-                                <Th>Member</Th>
-                                <Th>Role</Th>
-                                <Th>Joined</Th>
-                                <ActionsTh />
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {members.map((member) => {
-                                const isMe = member.user_id === tenant.user_id;
-                                const editable =
-                                    canManage && !isMe && (tenant.role === 'owner' || member.role !== 'owner');
-
-                                return (
-                                    <tr key={member.id}>
-                                        <Td>
-                                            <span className="flex items-center gap-3">
-                                                <Avatar
-                                                    user={{
-                                                        id: member.user_id,
-                                                        name: member.name,
-                                                        avatar: member.avatar,
-                                                    }}
+                <div id="ws-alerts" className="scroll-mt-20 space-y-4">
+                    <Panel
+                        title="Telegram alerts"
+                        note="New deals, deals won and lost, accepted quotes and new members"
+                    >
+                        <form
+                            className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-start"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                telegram.transform((data) => ({
+                                    name: workspace.name,
+                                    timezone: workspace.timezone,
+                                    ...data,
+                                    telegram_chat: data.telegram_chat || null,
+                                }));
+                                telegram.put('/settings/workspace', { preserveScroll: true });
+                            }}
+                        >
+                            <Field
+                                label="Chat ID"
+                                error={telegram.errors.telegram_chat}
+                                hint="A group: add the Noria CRM bot to it and paste the group's ID, which starts with a minus sign, or its @username if public. A person: send the bot /start and paste their numeric ID."
+                            >
+                                <Input
+                                    placeholder="123456789, -1001234567890 or @channel"
+                                    disabled={!canManage}
+                                    className="figure"
+                                    value={telegram.data.telegram_chat}
+                                    onChange={(event) => telegram.setData('telegram_chat', event.target.value)}
+                                />
+                            </Field>
+                            {canManage && (
+                                <FieldAction>
+                                    <Button
+                                        type="submit"
+                                        tone="primary"
+                                        icon={<Check />}
+                                        loading={telegram.processing}
+                                        disabled={!telegram.isDirty}
+                                    >
+                                        Save
+                                    </Button>
+                                    <Button
+                                        icon={<Send />}
+                                        disabled={!workspace.telegram_chat || telegram.isDirty}
+                                        onClick={() => router.post('/telegram-test', {}, { preserveScroll: true })}
+                                    >
+                                        Send test
+                                    </Button>
+                                </FieldAction>
+                            )}
+                            {/^\s*[-@]/.test(telegram.data.telegram_chat) && (
+                                <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2 lg:grid-cols-3">
+                                    <p className="text-sm text-muted-foreground sm:col-span-2 lg:col-span-3">
+                                        If the group uses topics, send each kind of alert to its own one: in Telegram,
+                                        copy the link of any message in the topic and paste it here. Leave a field empty
+                                        to post in General.
+                                    </p>
+                                    {topicFields
+                                        .filter(
+                                            ([field]) =>
+                                                tenant.partners ||
+                                                (field !== 'telegram_partners_topic' &&
+                                                    field !== 'telegram_commissions_topic'),
+                                        )
+                                        .map(([field, label]) => (
+                                            <Field key={field} label={label} error={telegram.errors[field]}>
+                                                <Input
+                                                    placeholder="Topic link or number"
+                                                    disabled={!canManage}
+                                                    className="figure"
+                                                    value={telegram.data[field]}
+                                                    onChange={(event) => telegram.setData(field, event.target.value)}
                                                 />
-                                                <span className="min-w-0">
-                                                    <span className="font-medium">{member.name}</span>
-                                                    {isMe && (
-                                                        <span className="ml-2 text-xs text-muted-foreground">you</span>
-                                                    )}
-                                                    <span className="figure block text-xs text-muted-foreground">
-                                                        {member.email}
-                                                        {member.phone && <> - {member.phone}</>}
+                                            </Field>
+                                        ))}
+                                </div>
+                            )}
+                        </form>
+                    </Panel>
+
+                    <TextAlerts workspace={workspace} whatsappReady={messaging.whatsapp_ready} canManage={canManage} />
+                    {canManage && <Messaging messaging={messaging} />}
+                </div>
+
+                {canManage && (
+                    <div id="ws-sales" className="scroll-mt-20 space-y-4">
+                        <BrandPanel brand={brand} />
+                        <QuoteDefaults workspace={workspace} />
+                        <ExchangeRates workspace={workspace} rates={rates} currencies={currencies} />
+                    </div>
+                )}
+                {canManage && (
+                    <div id="ws-ai" className="scroll-mt-20 space-y-4">
+                        <Assistant ai={ai} />
+                        <Privacy privacy={privacy} />
+                    </div>
+                )}
+
+                <div id="ws-team" className="scroll-mt-20 space-y-4">
+                    <Panel title="Team" note={`${members.length} members`} flush>
+                        <Table stack>
+                            <thead>
+                                <tr>
+                                    <Th>Member</Th>
+                                    <Th>Role</Th>
+                                    <Th>Joined</Th>
+                                    <ActionsTh />
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {members.map((member) => {
+                                    const isMe = member.user_id === tenant.user_id;
+                                    const editable =
+                                        canManage && !isMe && (tenant.role === 'owner' || member.role !== 'owner');
+
+                                    return (
+                                        <tr key={member.id}>
+                                            <Td>
+                                                <span className="flex items-center gap-3">
+                                                    <Avatar
+                                                        user={{
+                                                            id: member.user_id,
+                                                            name: member.name,
+                                                            avatar: member.avatar,
+                                                        }}
+                                                    />
+                                                    <span className="min-w-0">
+                                                        <span className="font-medium">{member.name}</span>
+                                                        {isMe && (
+                                                            <span className="ml-2 text-xs text-muted-foreground">
+                                                                you
+                                                            </span>
+                                                        )}
+                                                        <span className="figure block text-xs text-muted-foreground">
+                                                            {member.email}
+                                                            {member.phone && <> - {member.phone}</>}
+                                                        </span>
                                                     </span>
                                                 </span>
-                                            </span>
-                                        </Td>
-                                        <Td>
-                                            {editable ? (
-                                                <div className="w-32">
-                                                    <Select
-                                                        value={member.role}
-                                                        onChange={(event) =>
-                                                            router.put(
-                                                                `/members/${member.id}`,
-                                                                { role: event.target.value },
-                                                                { preserveScroll: true },
-                                                            )
-                                                        }
-                                                    >
-                                                        {grantable.map((role) => (
-                                                            <option key={role} value={role}>
-                                                                {role[0]?.toUpperCase() + role.slice(1)}
-                                                            </option>
-                                                        ))}
-                                                    </Select>
-                                                </div>
-                                            ) : (
-                                                <Badge tone={member.role === 'owner' ? 'primary' : 'neutral'}>
-                                                    {member.role}
-                                                </Badge>
-                                            )}
-                                        </Td>
-                                        <Td className="figure text-xs text-muted-foreground">
-                                            {date(member.joined_at, tenant.timezone)}
-                                        </Td>
-                                        <ActionsTd>
-                                            <RowActions
-                                                label={`Actions for ${member.name}`}
-                                                actions={[
-                                                    {
-                                                        label: 'Email',
-                                                        icon: Mail,
-                                                        href: `mailto:${member.email}`,
-                                                        external: true,
-                                                    },
-                                                    ...phoneActions(member.phone),
-                                                    tenant.role === 'owner' &&
-                                                        !isMe && {
-                                                            label: 'Hand the workspace over',
-                                                            icon: Crown,
-                                                            onSelect: () =>
-                                                                router.post(
-                                                                    `/members/${member.id}/ownership`,
-                                                                    {},
+                                            </Td>
+                                            <Td>
+                                                {editable ? (
+                                                    <div className="w-32">
+                                                        <Select
+                                                            value={member.role}
+                                                            onChange={(event) =>
+                                                                router.put(
+                                                                    `/members/${member.id}`,
+                                                                    { role: event.target.value },
                                                                     { preserveScroll: true },
-                                                                ),
+                                                                )
+                                                            }
+                                                        >
+                                                            {grantable.map((role) => (
+                                                                <option key={role} value={role}>
+                                                                    {role[0]?.toUpperCase() + role.slice(1)}
+                                                                </option>
+                                                            ))}
+                                                        </Select>
+                                                    </div>
+                                                ) : (
+                                                    <Badge tone={member.role === 'owner' ? 'primary' : 'neutral'}>
+                                                        {member.role}
+                                                    </Badge>
+                                                )}
+                                            </Td>
+                                            <Td className="figure text-xs text-muted-foreground">
+                                                {date(member.joined_at, tenant.timezone)}
+                                            </Td>
+                                            <ActionsTd>
+                                                <RowActions
+                                                    label={`Actions for ${member.name}`}
+                                                    actions={[
+                                                        {
+                                                            label: 'Email',
+                                                            icon: Mail,
+                                                            href: `mailto:${member.email}`,
+                                                            external: true,
+                                                        },
+                                                        ...phoneActions(member.phone),
+                                                        tenant.role === 'owner' &&
+                                                            !isMe && {
+                                                                label: 'Hand the workspace over',
+                                                                icon: Crown,
+                                                                onSelect: () =>
+                                                                    router.post(
+                                                                        `/members/${member.id}/ownership`,
+                                                                        {},
+                                                                        { preserveScroll: true },
+                                                                    ),
+                                                                confirm: {
+                                                                    title: `Hand ${tenant.name} to ${member.name}?`,
+                                                                    description:
+                                                                        'They become an owner and you step down to admin.',
+                                                                    confirmLabel: 'Hand over',
+                                                                },
+                                                            },
+                                                        (editable || isMe) && {
+                                                            label: isMe ? 'Leave workspace' : 'Remove from workspace',
+                                                            icon: isMe ? LogOut : UserMinus,
+                                                            destructive: true,
+                                                            onSelect: () =>
+                                                                router.delete(`/members/${member.id}`, {
+                                                                    preserveScroll: true,
+                                                                }),
                                                             confirm: {
-                                                                title: `Hand ${tenant.name} to ${member.name}?`,
-                                                                description:
-                                                                    'They become an owner and you step down to admin.',
-                                                                confirmLabel: 'Hand over',
+                                                                title: isMe
+                                                                    ? `Leave ${tenant.name}?`
+                                                                    : `Remove ${member.name}?`,
+                                                                description: isMe
+                                                                    ? 'Your deals pass to an owner, and you lose access until invited again.'
+                                                                    : 'Their deals pass to you. They keep their account and can be invited again.',
+                                                                confirmLabel: isMe ? 'Leave' : 'Remove',
                                                             },
                                                         },
-                                                    (editable || isMe) && {
-                                                        label: isMe ? 'Leave workspace' : 'Remove from workspace',
-                                                        icon: isMe ? LogOut : UserMinus,
+                                                    ]}
+                                                />
+                                            </ActionsTd>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </Table>
+                        {(errors.member || errors.role) && (
+                            <p className="px-4 py-2 text-xs text-destructive">{errors.member ?? errors.role}</p>
+                        )}
+                    </Panel>
+
+                    {canManage && (
+                        <Panel title="Invite someone">
+                            <form
+                                className="grid gap-4 sm:grid-cols-[1fr_10rem_auto] sm:items-start"
+                                onSubmit={(event) => {
+                                    event.preventDefault();
+                                    invite.post('/invitations', {
+                                        preserveScroll: true,
+                                        onSuccess: () => invite.reset('email'),
+                                    });
+                                }}
+                            >
+                                <Field label="Email" error={invite.errors.email}>
+                                    <Input
+                                        placeholder="colleague@company.co.ke"
+                                        type="email"
+                                        value={invite.data.email}
+                                        onChange={(event) => invite.setData('email', event.target.value)}
+                                    />
+                                </Field>
+                                <Field label="Role" error={invite.errors.role}>
+                                    <Select
+                                        value={invite.data.role}
+                                        onChange={(event) => invite.setData('role', event.target.value as Role)}
+                                    >
+                                        {grantable.map((role) => (
+                                            <option key={role} value={role}>
+                                                {role[0]?.toUpperCase() + role.slice(1)}
+                                            </option>
+                                        ))}
+                                    </Select>
+                                </Field>
+                                <FieldAction>
+                                    <Button type="submit" tone="primary" icon={<Send />} loading={invite.processing}>
+                                        Invite
+                                    </Button>
+                                </FieldAction>
+                            </form>
+                            {typeof invitationUrl === 'string' && (
+                                <div className="mt-4 flex items-center gap-2 rounded-md border border-primary/30 bg-primary/5 p-3">
+                                    <code className="figure min-w-0 flex-1 truncate text-xs">{invitationUrl}</code>
+                                    <Button
+                                        size="sm"
+                                        icon={<Copy />}
+                                        onClick={() => {
+                                            void navigator.clipboard.writeText(invitationUrl);
+                                            setCopied(true);
+                                        }}
+                                    >
+                                        {copied ? 'Copied' : 'Copy link'}
+                                    </Button>
+                                </div>
+                            )}
+                            <p className="mt-3 text-xs text-muted-foreground">
+                                Send the link however you like. It works once, for that email address, for 14 days.
+                            </p>
+                        </Panel>
+                    )}
+
+                    {invitations.length > 0 && (
+                        <Panel title="Pending invitations" flush>
+                            <ul>
+                                {invitations.map((invitation) => (
+                                    <li
+                                        key={invitation.id}
+                                        className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <p className="figure truncate text-sm">{invitation.email}</p>
+                                            <p className="text-xs text-muted-foreground">
+                                                {invitation.role}, invited {ago(invitation.created_at)}
+                                                {invitation.inviter && ` by ${invitation.inviter.name}`}, expires{' '}
+                                                {date(invitation.expires_at)}
+                                            </p>
+                                        </div>
+                                        {canManage && (
+                                            <RowActions
+                                                label={`Actions for ${invitation.email}`}
+                                                actions={[
+                                                    {
+                                                        label: 'Send a new link',
+                                                        icon: Send,
+                                                        onSelect: () =>
+                                                            router.post(
+                                                                '/invitations',
+                                                                { email: invitation.email, role: invitation.role },
+                                                                { preserveScroll: true },
+                                                            ),
+                                                        confirm: {
+                                                            title: `Send ${invitation.email} a new link?`,
+                                                            description:
+                                                                'The link they have stops working, and the new one lasts 14 days.',
+                                                            confirmLabel: 'Send',
+                                                        },
+                                                    },
+                                                    {
+                                                        label: 'Copy email',
+                                                        icon: Copy,
+                                                        onSelect: () =>
+                                                            navigator.clipboard?.writeText(invitation.email),
+                                                    },
+                                                    {
+                                                        label: 'Revoke',
+                                                        icon: X,
                                                         destructive: true,
                                                         onSelect: () =>
-                                                            router.delete(`/members/${member.id}`, {
+                                                            router.delete(`/invitations/${invitation.id}`, {
                                                                 preserveScroll: true,
                                                             }),
                                                         confirm: {
-                                                            title: isMe
-                                                                ? `Leave ${tenant.name}?`
-                                                                : `Remove ${member.name}?`,
-                                                            description: isMe
-                                                                ? 'Your deals pass to an owner, and you lose access until invited again.'
-                                                                : 'Their deals pass to you. They keep their account and can be invited again.',
-                                                            confirmLabel: isMe ? 'Leave' : 'Remove',
+                                                            title: `Revoke the invitation to ${invitation.email}?`,
+                                                            description: 'Their link stops working.',
+                                                            confirmLabel: 'Revoke',
                                                         },
                                                     },
                                                 ]}
                                             />
-                                        </ActionsTd>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </Table>
-                    {(errors.member || errors.role) && (
-                        <p className="px-4 py-2 text-xs text-destructive">{errors.member ?? errors.role}</p>
+                                        )}
+                                    </li>
+                                ))}
+                            </ul>
+                        </Panel>
                     )}
-                </Panel>
-
-                {canManage && (
-                    <Panel title="Invite someone">
-                        <form
-                            className="grid gap-4 sm:grid-cols-[1fr_10rem_auto] sm:items-start"
-                            onSubmit={(event) => {
-                                event.preventDefault();
-                                invite.post('/invitations', {
-                                    preserveScroll: true,
-                                    onSuccess: () => invite.reset('email'),
-                                });
-                            }}
-                        >
-                            <Field label="Email" error={invite.errors.email}>
-                                <Input
-                                    placeholder="colleague@company.co.ke"
-                                    type="email"
-                                    value={invite.data.email}
-                                    onChange={(event) => invite.setData('email', event.target.value)}
-                                />
-                            </Field>
-                            <Field label="Role" error={invite.errors.role}>
-                                <Select
-                                    value={invite.data.role}
-                                    onChange={(event) => invite.setData('role', event.target.value as Role)}
-                                >
-                                    {grantable.map((role) => (
-                                        <option key={role} value={role}>
-                                            {role[0]?.toUpperCase() + role.slice(1)}
-                                        </option>
-                                    ))}
-                                </Select>
-                            </Field>
-                            <FieldAction>
-                                <Button type="submit" tone="primary" icon={<Send />} loading={invite.processing}>
-                                    Invite
-                                </Button>
-                            </FieldAction>
-                        </form>
-                        {typeof invitationUrl === 'string' && (
-                            <div className="mt-4 flex items-center gap-2 rounded-md border border-primary/30 bg-primary/5 p-3">
-                                <code className="figure min-w-0 flex-1 truncate text-xs">{invitationUrl}</code>
-                                <Button
-                                    size="sm"
-                                    icon={<Copy />}
-                                    onClick={() => {
-                                        void navigator.clipboard.writeText(invitationUrl);
-                                        setCopied(true);
-                                    }}
-                                >
-                                    {copied ? 'Copied' : 'Copy link'}
-                                </Button>
-                            </div>
-                        )}
-                        <p className="mt-3 text-xs text-muted-foreground">
-                            Send the link however you like. It works once, for that email address, for 14 days.
-                        </p>
-                    </Panel>
-                )}
-
-                {invitations.length > 0 && (
-                    <Panel title="Pending invitations" flush>
-                        <ul>
-                            {invitations.map((invitation) => (
-                                <li
-                                    key={invitation.id}
-                                    className="flex items-center gap-3 border-b border-rule px-4 py-2.5 last:border-0"
-                                >
-                                    <div className="min-w-0 flex-1">
-                                        <p className="figure truncate text-sm">{invitation.email}</p>
-                                        <p className="text-xs text-muted-foreground">
-                                            {invitation.role}, invited {ago(invitation.created_at)}
-                                            {invitation.inviter && ` by ${invitation.inviter.name}`}, expires{' '}
-                                            {date(invitation.expires_at)}
-                                        </p>
-                                    </div>
-                                    {canManage && (
-                                        <RowActions
-                                            label={`Actions for ${invitation.email}`}
-                                            actions={[
-                                                {
-                                                    label: 'Send a new link',
-                                                    icon: Send,
-                                                    onSelect: () =>
-                                                        router.post(
-                                                            '/invitations',
-                                                            { email: invitation.email, role: invitation.role },
-                                                            { preserveScroll: true },
-                                                        ),
-                                                    confirm: {
-                                                        title: `Send ${invitation.email} a new link?`,
-                                                        description:
-                                                            'The link they have stops working, and the new one lasts 14 days.',
-                                                        confirmLabel: 'Send',
-                                                    },
-                                                },
-                                                {
-                                                    label: 'Copy email',
-                                                    icon: Copy,
-                                                    onSelect: () => navigator.clipboard?.writeText(invitation.email),
-                                                },
-                                                {
-                                                    label: 'Revoke',
-                                                    icon: X,
-                                                    destructive: true,
-                                                    onSelect: () =>
-                                                        router.delete(`/invitations/${invitation.id}`, {
-                                                            preserveScroll: true,
-                                                        }),
-                                                    confirm: {
-                                                        title: `Revoke the invitation to ${invitation.email}?`,
-                                                        description: 'Their link stops working.',
-                                                        confirmLabel: 'Revoke',
-                                                    },
-                                                },
-                                            ]}
-                                        />
-                                    )}
-                                </li>
-                            ))}
-                        </ul>
-                    </Panel>
-                )}
-                {tenant.role === 'owner' && <DeleteWorkspace name={tenant.name} />}
+                    {tenant.role === 'owner' && <DeleteWorkspace name={tenant.name} />}
+                </div>
             </div>
         </>
     );

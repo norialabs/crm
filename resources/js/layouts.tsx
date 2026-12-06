@@ -51,6 +51,45 @@ const PhoneSend = lazy(() => import('@/components/messages').then((m) => ({ defa
 const AskDrawer = lazy(() => import('@/components/assistant').then((m) => ({ default: m.AskDrawer })));
 const CommandPalette = lazy(() => import('@/components/records').then((m) => ({ default: m.CommandPalette })));
 
+function Replay({ eventName, detail }: { eventName: string; detail: unknown }) {
+    useEffect(() => {
+        window.dispatchEvent(detail === undefined ? new Event(eventName) : new CustomEvent(eventName, { detail }));
+    }, [eventName, detail]);
+    return null;
+}
+
+function LazyOverlay({ eventName, cmdK, children }: { eventName: string; cmdK?: boolean; children: ReactNode }) {
+    const [pending, setPending] = useState<{ detail: unknown } | null>(null);
+
+    useEffect(() => {
+        if (pending) return;
+        const wake = (event: Event) => {
+            setPending({ detail: (event as CustomEvent).detail });
+        };
+        const onKey = (event: globalThis.KeyboardEvent) => {
+            if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+                event.preventDefault();
+                setPending({ detail: undefined });
+            }
+        };
+        window.addEventListener(eventName, wake);
+        if (cmdK) window.addEventListener('keydown', onKey);
+        return () => {
+            window.removeEventListener(eventName, wake);
+            if (cmdK) window.removeEventListener('keydown', onKey);
+        };
+    }, [eventName, cmdK, pending]);
+
+    if (!pending) return null;
+
+    return (
+        <Suspense fallback={null}>
+            {children}
+            <Replay eventName={eventName} detail={pending.detail} />
+        </Suspense>
+    );
+}
+
 function SidebarSearchButton({ compact }: { compact?: boolean }) {
     return (
         <button
@@ -169,7 +208,7 @@ const quickAdds = [
     { key: 'd', label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
     { key: 'p', label: 'Contact', href: '/contacts?new=1', icon: Users },
     { key: 'o', label: 'Company', href: '/companies?new=1', icon: Building2 },
-    { key: 't', label: 'Task', href: '/tasks', icon: ListChecks },
+    { key: 't', label: 'Task', href: '/tasks?new=1', icon: ListChecks },
 ];
 
 function typing(target: EventTarget | null): boolean {
@@ -381,7 +420,21 @@ export function AppLayout({ children }: { children: ReactNode }) {
                     >
                         {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
                     </button>
-                    <span className="hidden text-xs font-medium text-muted-foreground lg:inline">{tenant.name}</span>
+                    {collapsed ? (
+                        <button
+                            type="button"
+                            onClick={() => window.dispatchEvent(new Event('open-search'))}
+                            className="hidden h-8 w-64 items-center gap-2 rounded-md border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:border-ring/40 hover:text-foreground lg:inline-flex"
+                        >
+                            <Search className="size-3.5 shrink-0" />
+                            <span className="flex-1 text-left">Search records or commands</span>
+                            <kbd className="figure rounded border px-1 text-[10px]">{modifierKey} K</kbd>
+                        </button>
+                    ) : (
+                        <span className="hidden text-xs font-medium text-muted-foreground lg:inline">
+                            {tenant.name}
+                        </span>
+                    )}
                     <BrandMark className="size-6 lg:hidden" />
                     <button
                         type="button"
@@ -430,13 +483,21 @@ export function AppLayout({ children }: { children: ReactNode }) {
             </div>
             <Toasts />
             <ShortcutsDialog />
-            <Suspense fallback={null}>
+            <LazyOverlay eventName="open-search" cmdK>
                 <CommandPalette />
+            </LazyOverlay>
+            <LazyOverlay eventName="open-ask">
                 <AskDrawer />
+            </LazyOverlay>
+            <LazyOverlay eventName="noria:schedule-next">
                 <ScheduleNext />
+            </LazyOverlay>
+            <LazyOverlay eventName="noria:edit-activity">
                 <EditActivity />
+            </LazyOverlay>
+            <LazyOverlay eventName="noria:phone-send">
                 <PhoneSend />
-            </Suspense>
+            </LazyOverlay>
         </div>
     );
 }
@@ -529,7 +590,7 @@ const quickCreates = [
     { label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
     { label: 'Contact', href: '/contacts?new=1', icon: Users },
     { label: 'Company', href: '/companies?new=1', icon: Building2 },
-    { label: 'Task', href: '/tasks?view=table', icon: ListChecks },
+    { label: 'Task', href: '/tasks?new=1', icon: ListChecks },
 ];
 
 function BottomSheet({
@@ -543,14 +604,19 @@ function BottomSheet({
     title: string;
     children: ReactNode;
 }) {
+    const panel = useRef<HTMLDivElement>(null);
+
     useEffect(() => {
         if (!open) return;
+        const previous = document.activeElement as HTMLElement | null;
+        panel.current?.focus();
         const onKey = (event: globalThis.KeyboardEvent) => event.key === 'Escape' && onClose();
         document.addEventListener('keydown', onKey);
         document.body.style.overflow = 'hidden';
         return () => {
             document.removeEventListener('keydown', onKey);
             document.body.style.overflow = '';
+            previous?.focus();
         };
     }, [open, onClose]);
 
@@ -564,7 +630,11 @@ function BottomSheet({
                 className="absolute inset-0 animate-fade-in bg-black/40"
                 onClick={onClose}
             />
-            <div className="absolute inset-x-0 bottom-0 max-h-[85dvh] animate-sheet-up overflow-y-auto rounded-t-2xl border-t bg-card pb-[calc(env(safe-area-inset-bottom)+1rem)] shadow-2xl">
+            <div
+                ref={panel}
+                tabIndex={-1}
+                className="absolute inset-x-0 bottom-0 max-h-[85dvh] animate-sheet-up overflow-y-auto rounded-t-2xl border-t bg-card pb-[calc(env(safe-area-inset-bottom)+1rem)] shadow-2xl outline-none"
+            >
                 <div className="sticky top-0 bg-card pt-2.5 pb-1">
                     <span className="mx-auto block h-1 w-10 rounded-full bg-border" />
                     <div className="flex items-center justify-between gap-2 pt-2 pr-3 pl-5">
@@ -1651,6 +1721,7 @@ export function PortalGuestLayout({ children }: { children: ReactNode }) {
 }
 
 export function SettingsTabs({ current }: { current: string }) {
+    const nav = useRef<HTMLElement>(null);
     const tabs = [
         { key: 'workspace', label: 'Workspace', href: '/settings/workspace' },
         { key: 'pipelines', label: 'Pipelines', href: '/settings/pipelines' },
@@ -1665,23 +1736,40 @@ export function SettingsTabs({ current }: { current: string }) {
         { key: 'trash', label: 'Deleted', href: '/settings/deleted' },
     ];
 
+    useEffect(() => {
+        nav.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({
+            inline: 'center',
+            block: 'nearest',
+        });
+    }, [current]);
+
     return (
-        <nav className="-mx-4 flex gap-1 overflow-x-auto border-b px-4 [scrollbar-width:none] sm:mx-0 sm:px-0">
-            {tabs.map((tab) => (
-                <Link
-                    key={tab.key}
-                    href={tab.href}
-                    className={cx(
-                        '-mb-px shrink-0 border-b-2 px-3 py-2 text-sm whitespace-nowrap transition-colors',
-                        tab.key === current
-                            ? 'border-primary font-medium text-foreground'
-                            : 'border-transparent text-muted-foreground hover:text-foreground',
-                    )}
-                >
-                    {tab.label}
-                </Link>
-            ))}
-        </nav>
+        <div className="relative -mx-4 sm:mx-0">
+            <nav
+                ref={nav}
+                className="flex gap-1 overflow-x-auto border-b px-4 [scrollbar-width:none] sm:px-0 [&::-webkit-scrollbar]:hidden"
+            >
+                {tabs.map((tab) => (
+                    <Link
+                        key={tab.key}
+                        href={tab.href}
+                        aria-current={tab.key === current ? 'page' : undefined}
+                        className={cx(
+                            '-mb-px shrink-0 border-b-2 px-3 py-2 text-sm whitespace-nowrap transition-colors',
+                            tab.key === current
+                                ? 'border-primary font-medium text-foreground'
+                                : 'border-transparent text-muted-foreground hover:text-foreground',
+                        )}
+                    >
+                        {tab.label}
+                    </Link>
+                ))}
+            </nav>
+            <div
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-card to-transparent sm:hidden"
+            />
+        </div>
     );
 }
 

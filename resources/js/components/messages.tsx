@@ -16,7 +16,7 @@ import {
     Smartphone,
     User,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DraftButton } from '@/components/assistant';
 import {
     Badge,
@@ -73,7 +73,7 @@ export function phoneActions(phone: string | null | undefined): MaybeAction[] {
 
 export function PhoneLinks({ phone }: { phone: string }) {
     const whatsapp = whatsappLink(phone);
-    const icon = 'flex size-6 items-center justify-center rounded-md transition-colors hover:bg-accent';
+    const icon = 'flex size-9 items-center justify-center rounded-md transition-colors hover:bg-accent sm:size-6';
 
     return (
         <span className="inline-flex items-center gap-0.5">
@@ -185,7 +185,7 @@ export function MessageComposer({
                 onChange={(event) => form.setData('body', event.target.value)}
             />
             {form.errors.body && <p className="text-xs text-destructive">{form.errors.body}</p>}
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
                 <BookingLinkButton
                     onPick={(link) =>
                         form.setData('body', form.data.body.trim() ? `${form.data.body.trimEnd()}\n\n${link}` : link)
@@ -404,7 +404,7 @@ function PhoneSender({
                     ))}
                 </Select>
             </Field>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
                 <Button
                     size="sm"
                     icon={
@@ -587,8 +587,24 @@ function BookingLinkButton({ onPick }: { onPick: (url: string) => void }) {
         }
     };
 
+    const root = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!open) return;
+        const close = (event: MouseEvent | KeyboardEvent) => {
+            if (event instanceof KeyboardEvent ? event.key === 'Escape' : !root.current?.contains(event.target as Node))
+                setOpen(false);
+        };
+        document.addEventListener('mousedown', close);
+        document.addEventListener('keydown', close);
+        return () => {
+            document.removeEventListener('mousedown', close);
+            document.removeEventListener('keydown', close);
+        };
+    }, [open]);
+
     return (
-        <div className="relative">
+        <div ref={root} className="relative">
             <Button size="sm" tone="ghost" icon={<CalendarPlus />} loading={loading} onClick={load}>
                 Booking link
             </Button>

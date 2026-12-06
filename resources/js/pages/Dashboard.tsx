@@ -114,24 +114,6 @@ export default function Dashboard(props: Props) {
                                 : `${Math.round(props.cycle.average_cycle_days)} days to win, on average`
                         }
                     />
-                    {props.reports.length > 0 && (
-                        <div className="grid gap-4 lg:grid-cols-2">
-                            {props.reports.map((report) => (
-                                <Panel
-                                    key={report.id}
-                                    title={
-                                        <Link href={`/reports/${report.id}`} className="hover:underline">
-                                            {report.name}
-                                        </Link>
-                                    }
-                                    note={report.result.title}
-                                >
-                                    <ReportChart result={report.result} />
-                                </Panel>
-                            ))}
-                        </div>
-                    )}
-
                     {tenant.partners && (
                         <Readout
                             label="Commission owed"
@@ -179,7 +161,7 @@ export default function Dashboard(props: Props) {
                                                 {deal.reasons ?? deal.company ?? deal.owner}
                                             </span>
                                         </div>
-                                        <div className="text-right">
+                                        <div className="shrink-0 text-right">
                                             <span className="figure block text-xs">
                                                 {money(deal.value_minor, currency, { compact: true })}
                                             </span>
@@ -347,23 +329,25 @@ export default function Dashboard(props: Props) {
                                 {props.partners.map((partner) => (
                                     <li
                                         key={partner.partner_id}
-                                        className="grid grid-cols-[1fr_auto_auto] items-center gap-6 border-b border-rule px-4 py-2.5 transition-colors last:border-0 hover:bg-accent/50"
+                                        className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-rule px-4 py-2.5 transition-colors last:border-0 hover:bg-accent/50"
                                     >
                                         <Link
                                             href={`/partners/${partner.partner_id}`}
-                                            className="truncate text-sm font-medium hover:text-primary"
+                                            className="min-w-0 flex-1 truncate text-sm font-medium hover:text-primary"
                                         >
                                             {partner.partner}
                                         </Link>
-                                        <span className="figure text-right text-sm text-success">
-                                            {money(partner.won_value_minor, currency)}
-                                            <span className="ml-1.5 text-xs text-muted-foreground">
-                                                {partner.won_deals} won
+                                        <div className="flex shrink-0 items-baseline gap-4">
+                                            <span className="figure text-right text-sm text-success">
+                                                {money(partner.won_value_minor, currency, { compact: true })}
+                                                <span className="ml-1.5 text-xs text-muted-foreground">
+                                                    {partner.won_deals} won
+                                                </span>
                                             </span>
-                                        </span>
-                                        <span className="figure w-40 text-right text-xs text-muted-foreground">
-                                            {money(partner.open_value_minor, currency, { compact: true })} open
-                                        </span>
+                                            <span className="figure text-right text-xs text-muted-foreground">
+                                                {money(partner.open_value_minor, currency, { compact: true })} open
+                                            </span>
+                                        </div>
                                     </li>
                                 ))}
                             </ul>
@@ -403,30 +387,44 @@ function ForecastPanel({ forecast, currency }: { forecast: Props['forecast']; cu
             }
         >
             <div className="space-y-3">
-                <ReadoutGrid columns={5}>
-                    <Readout label="Quota" value={money(forecast.quota_minor, currency, { compact: true })} />
-                    <Readout
-                        label="Won"
-                        value={money(forecast.won_minor, currency, { compact: true })}
-                        detail={attained === null ? 'No quota' : `${attained}% of quota`}
-                        tone={attained !== null && attained >= 100 ? 'success' : undefined}
-                    />
-                    <Readout
-                        label="Commit"
-                        value={money(forecast.commit_minor, currency, { compact: true })}
-                        detail="Open, committed"
-                    />
-                    <Readout
-                        label="Best case"
-                        value={money(forecast.best_case_minor, currency, { compact: true })}
-                        detail="Open, likely but not committed"
-                    />
-                    <Readout
-                        label="Pipeline"
-                        value={money(forecast.pipeline_minor, currency, { compact: true })}
-                        detail="Open, the rest"
-                    />
-                </ReadoutGrid>
+                <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
+                    <div>
+                        <span className="eyebrow block">Quota</span>
+                        <span className="figure text-base font-medium">
+                            {money(forecast.quota_minor, currency, { compact: true })}
+                        </span>
+                    </div>
+                    <div>
+                        <span className="eyebrow block">Won</span>
+                        <span
+                            className={
+                                attained !== null && attained >= 100
+                                    ? 'figure text-base font-medium text-success'
+                                    : 'figure text-base font-medium'
+                            }
+                        >
+                            {money(forecast.won_minor, currency, { compact: true })}
+                        </span>
+                    </div>
+                    <div>
+                        <span className="eyebrow block">Commit</span>
+                        <span className="figure text-base font-medium">
+                            {money(forecast.commit_minor, currency, { compact: true })}
+                        </span>
+                    </div>
+                    <div>
+                        <span className="eyebrow block">Best case</span>
+                        <span className="figure text-base font-medium">
+                            {money(forecast.best_case_minor, currency, { compact: true })}
+                        </span>
+                    </div>
+                    <div>
+                        <span className="eyebrow block">Pipeline</span>
+                        <span className="figure text-base font-medium text-muted-foreground">
+                            {money(forecast.pipeline_minor, currency, { compact: true })}
+                        </span>
+                    </div>
+                </div>
                 <div className="relative h-2.5 overflow-hidden rounded-sm bg-secondary" aria-hidden>
                     <span className="absolute inset-y-0 left-0 bg-primary/25" style={{ width: width(bestCase) }} />
                     <span className="absolute inset-y-0 left-0 bg-primary/55" style={{ width: width(committed) }} />
@@ -481,11 +479,11 @@ function DealList({ deals, empty, detail }: { deals: Deal[]; empty: string; deta
                         <Link href={`/deals/${deal.id}`} className="block truncate text-sm hover:text-primary">
                             {deal.title}
                         </Link>
-                        <span className="truncate text-xs text-muted-foreground">
+                        <span className="block truncate text-xs text-muted-foreground">
                             {deal.company?.name ?? 'No company'}
                         </span>
                     </div>
-                    <div className="text-right">
+                    <div className="shrink-0 text-right">
                         <span className="figure block text-xs">
                             {money(deal.value_minor, deal.currency, { compact: true })}
                         </span>

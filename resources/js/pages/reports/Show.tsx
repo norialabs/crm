@@ -3,7 +3,7 @@ import { Save, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ReportBuilder, type ReportResult, type ReportSpec, ReportChart } from '@/components/charts';
 import { Button, Field, Input, PageHeader, Panel } from '@/components/ui';
-import { RequestError, postJSON } from '@/lib/http';
+import { RequestError, confirmFirst, postJSON } from '@/lib/http';
 import type { Choice } from '@/types';
 
 interface Report {
@@ -33,18 +33,28 @@ export default function ReportShow({
     const [name, setName] = useState(report.name);
     const [shared, setShared] = useState(report.shared);
     const [pinned, setPinned] = useState(report.pinned);
+    const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
         if (spec === result.spec) return;
+        let current = true;
+        setLoading(true);
         postJSON<ReportResult>('/reports/preview', { spec })
             .then((fresh) => {
+                if (!current) return;
                 setShown(fresh);
                 setError(null);
             })
-            .catch((failure) =>
-                setError(failure instanceof RequestError ? failure.message : 'The report could not run.'),
-            );
+            .catch(
+                (failure) =>
+                    current &&
+                    setError(failure instanceof RequestError ? failure.message : 'The report could not run.'),
+            )
+            .finally(() => current && setLoading(false));
+        return () => {
+            current = false;
+        };
     }, [spec, result.spec]);
 
     return (
@@ -59,14 +69,29 @@ export default function ReportShow({
                             tone="ghost"
                             icon={<Trash2 />}
                             aria-label="Delete report"
-                            onClick={() => router.delete(`/reports/${report.id}`)}
+                            onClick={() =>
+                                confirmFirst(
+                                    {
+                                        title: `Delete ${report.name}?`,
+                                        description: 'This removes the saved report for everyone who can see it.',
+                                        confirmLabel: 'Delete',
+                                        destructive: true,
+                                    },
+                                    () => router.delete(`/reports/${report.id}`),
+                                )
+                            }
                         />
                     )
                 }
             />
             <div className="grid max-w-6xl gap-4 p-4 sm:p-6">
-                <Panel title={shown.title} note={report.creator ? `By ${report.creator.name}` : undefined}>
-                    {error ? <p className="text-sm text-destructive">{error}</p> : <ReportChart result={shown} />}
+                <Panel
+                    title={shown.title}
+                    note={loading ? 'Updating...' : report.creator ? `By ${report.creator.name}` : undefined}
+                >
+                    <div className={loading ? 'opacity-60 transition-opacity' : undefined}>
+                        {error ? <p className="text-sm text-destructive">{error}</p> : <ReportChart result={shown} />}
+                    </div>
                 </Panel>
                 {editable && (
                     <Panel title="Change it">

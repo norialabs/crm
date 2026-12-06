@@ -33,12 +33,16 @@ export function MonthBars({ points, currency }: { points: MonthPoint[]; currency
                 </div>
                 <div className="relative flex h-36 items-end gap-2" onMouseLeave={() => setHover(null)}>
                     {months.map((point, index) => (
-                        <div
+                        <button
                             key={point.month}
-                            className="flex h-full flex-1 flex-col justify-end gap-1.5"
+                            type="button"
+                            aria-label={`${monthLabel(point.month, true)}: ${money(point.won_value_minor, currency)}, ${count(point.won_deals)} won`}
+                            className="flex h-full flex-1 flex-col justify-end gap-1.5 text-left"
                             onMouseEnter={() => setHover(index)}
+                            onFocus={() => setHover(index)}
+                            onClick={() => setHover(index)}
                         >
-                            <div className="relative flex-1">
+                            <div className="relative w-full flex-1">
                                 <div
                                     className={cx(
                                         'absolute inset-x-0 bottom-0 rounded-t-sm transition-[height,opacity] duration-300',
@@ -52,13 +56,13 @@ export function MonthBars({ points, currency }: { points: MonthPoint[]; currency
                             </div>
                             <span
                                 className={cx(
-                                    'text-center text-[10px] transition-colors',
+                                    'w-full text-center text-[10px] transition-colors',
                                     hover === index ? 'font-medium text-foreground' : 'text-muted-foreground',
                                 )}
                             >
                                 {monthLabel(point.month)}
                             </span>
-                        </div>
+                        </button>
                     ))}
                 </div>
             </div>
@@ -90,12 +94,12 @@ export function StageBars({ stages, currency }: { stages: StagePoint[]; currency
             {stages.map((stage, index) => (
                 <li
                     key={stage.stage_id}
-                    className="-mx-1.5 grid grid-cols-[7rem_1fr_auto] items-center gap-3 rounded-sm px-1.5 py-0.5 text-sm transition-colors hover:bg-accent/50"
+                    className="-mx-1.5 grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 rounded-sm px-1.5 py-1 text-sm transition-colors hover:bg-accent/50 sm:grid-cols-[7rem_1fr_auto] sm:py-0.5"
                 >
                     <span className="truncate text-muted-foreground" title={`${stage.stage} (${stage.probability}%)`}>
                         {stage.stage}
                     </span>
-                    <div className="h-5 rounded-sm bg-[var(--chart-grid)]/60">
+                    <div className="col-span-2 h-4 rounded-sm bg-[var(--chart-grid)]/60 sm:order-none sm:col-span-1 sm:h-5">
                         <div
                             className="h-full rounded-sm transition-[width] duration-700"
                             style={{
@@ -112,7 +116,7 @@ export function StageBars({ stages, currency }: { stages: StagePoint[]; currency
                             }}
                         />
                     </div>
-                    <span className="figure w-36 text-right text-xs">
+                    <span className="figure order-first col-start-2 row-start-1 text-right text-xs sm:order-none sm:col-start-auto sm:row-start-auto sm:w-36">
                         {money(stage.value_minor, currency, { compact: true })}
                         <span className="ml-1.5 text-muted-foreground">{count(stage.deals)}</span>
                     </span>
@@ -390,40 +394,43 @@ function ReportGroups({ result }: { result: ReportResult }) {
         );
     }
     if (result.spec.chart === 'column') {
+        const wide = rows.length > 8;
         return (
-            <div className="relative">
-                <div
-                    className="pointer-events-none absolute inset-x-0 top-4 bottom-5 flex flex-col justify-between"
-                    aria-hidden
-                >
-                    <span className="border-t border-dashed border-[var(--chart-grid)]" />
-                    <span className="border-t border-dashed border-[var(--chart-grid)]" />
-                    <span className="border-t border-dashed border-[var(--chart-grid)]" />
-                </div>
-                <div className="relative flex h-44 items-end gap-1.5">
-                    {rows.map((row) => (
-                        <div
-                            key={row.key}
-                            className="group flex h-full min-w-0 flex-1 flex-col justify-end gap-1"
-                            title={`${timeLabel(result, row.label)}: ${reportValue(result, row.value)}`}
-                        >
-                            <span className="figure truncate text-center text-[10px] text-muted-foreground group-hover:text-foreground">
-                                {reportValue(result, row.value, true)}
-                            </span>
-                            <div className="relative flex-1">
-                                <div
-                                    className="absolute inset-x-0 bottom-0 rounded-t-sm transition-opacity group-hover:opacity-85"
-                                    style={{
-                                        height: `${Math.max(row.value > 0 ? 3 : 1, (row.value / peak) * 100)}%`,
-                                        background: row.value > 0 ? 'var(--chart-1)' : 'var(--chart-grid)',
-                                    }}
-                                />
+            <div className={cx('relative', wide && 'overflow-x-auto pb-1')}>
+                <div className={cx('relative', wide && 'min-w-[34rem]')}>
+                    <div
+                        className="pointer-events-none absolute inset-x-0 top-4 bottom-5 flex flex-col justify-between"
+                        aria-hidden
+                    >
+                        <span className="border-t border-dashed border-[var(--chart-grid)]" />
+                        <span className="border-t border-dashed border-[var(--chart-grid)]" />
+                        <span className="border-t border-dashed border-[var(--chart-grid)]" />
+                    </div>
+                    <div className="relative flex h-44 items-end gap-1.5">
+                        {rows.map((row) => (
+                            <div
+                                key={row.key}
+                                className="group flex h-full min-w-0 flex-1 flex-col justify-end gap-1"
+                                title={`${timeLabel(result, row.label)}: ${reportValue(result, row.value)}`}
+                            >
+                                <span className="figure truncate text-center text-[10px] text-muted-foreground group-hover:text-foreground">
+                                    {reportValue(result, row.value, true)}
+                                </span>
+                                <div className="relative flex-1">
+                                    <div
+                                        className="absolute inset-x-0 bottom-0 rounded-t-sm transition-opacity group-hover:opacity-85"
+                                        style={{
+                                            height: `${Math.max(row.value > 0 ? 3 : 1, (row.value / peak) * 100)}%`,
+                                            background: row.value > 0 ? 'var(--chart-1)' : 'var(--chart-grid)',
+                                        }}
+                                    />
+                                </div>
+                                <span className="truncate text-center text-[10px] text-muted-foreground group-hover:text-foreground">
+                                    {timeLabel(result, row.label)}
+                                </span>
                             </div>
-                            <span className="truncate text-center text-[10px] text-muted-foreground group-hover:text-foreground">
-                                {timeLabel(result, row.label)}
-                            </span>
-                        </div>
-                    ))}
+                        ))}
+                    </div>
                 </div>
             </div>
         );
@@ -434,12 +441,12 @@ function ReportGroups({ result }: { result: ReportResult }) {
             {rows.map((row) => (
                 <li
                     key={row.key}
-                    className="-mx-1.5 grid grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-3 rounded-sm px-1.5 py-0.5 text-sm transition-colors hover:bg-accent/50"
+                    className="-mx-1.5 grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 rounded-sm px-1.5 py-1 text-sm transition-colors hover:bg-accent/50 sm:grid-cols-[minmax(0,9rem)_1fr_auto] sm:py-0.5"
                 >
                     <span className="truncate text-muted-foreground" title={row.label}>
                         {timeLabel(result, row.label)}
                     </span>
-                    <div className="h-5 rounded-sm bg-[var(--chart-grid)]/60">
+                    <div className="col-span-2 h-4 rounded-sm bg-[var(--chart-grid)]/60 sm:col-span-1 sm:h-5">
                         <div
                             className="h-full rounded-sm"
                             style={{
@@ -448,7 +455,9 @@ function ReportGroups({ result }: { result: ReportResult }) {
                             }}
                         />
                     </div>
-                    <span className="figure w-28 text-right text-xs">{reportValue(result, row.value, true)}</span>
+                    <span className="figure col-start-2 row-start-1 text-right text-xs sm:col-start-auto sm:row-start-auto sm:w-28">
+                        {reportValue(result, row.value, true)}
+                    </span>
                 </li>
             ))}
         </ul>

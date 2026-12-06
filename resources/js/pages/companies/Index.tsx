@@ -82,12 +82,7 @@ export default function CompaniesIndex({ companies, members, filters, extras }: 
                 title="Companies"
                 actions={
                     <>
-                        <ButtonLink
-                            tone="ghost"
-                            icon={<Copy />}
-                            href={'/duplicates?entity=company'}
-                            className="max-sm:hidden"
-                        >
+                        <ButtonLink tone="ghost" icon={<Copy />} href={'/duplicates?entity=company'}>
                             Duplicates
                         </ButtonLink>
                         <ImportButton kind="companies" />
@@ -141,7 +136,12 @@ export default function CompaniesIndex({ companies, members, filters, extras }: 
                     {companies.data.length === 0 ? (
                         <Empty
                             title={
-                                filters.q || filters.owner || filters.tag || filters.field
+                                filters.q ||
+                                filters.owner ||
+                                filters.tag ||
+                                filters.field ||
+                                filters.hot ||
+                                filters.no_deal
                                     ? 'No companies match'
                                     : 'No companies yet'
                             }
