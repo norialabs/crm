@@ -410,10 +410,11 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
   SQL for row-level security, partial indexes, triggers and functions. The framework's feature flag
   and workflow tables are created but not used yet.
 - Never add a forward migration: edit the file that owns the table. Locally, `go run . migrate:fresh`
-  then `go run . demo:seed` rebuilds; production is rebuilt with `./rebuild-db <tag>`, which reloads
-  every row, fills new derived columns (including deal base values and workspace quote counters),
-  and compares existing row counts and money totals before deploying. Drop the `crm_go_test_*`
-  databases so tests rebuild them.
+  then `go run . demo:seed` rebuilds; production is rebuilt with `./rebuild-db <tag>`, which is
+  generic and driven by `carry_over()` in `create_schema_guards.go` (declare any table/column
+  renames, transforms or drops there instead of editing `rebuild-db`). Release auto-deploys `main`
+  when migrations did not change, and gates on `production-rebuild` when they did. Drop the
+  `crm_go_test_*` databases so tests rebuild them.
 - Evals: `OPENROUTER_API_KEY=... go test -tags evals ./tests/feature -run Eval -v`, with
   `EVAL_MODEL=<id>` to try one model. Run them after changing a prompt, a tool or the offered models.
 - Sign in as `demo@noria.co.ke`. Local Reach delivers email to the Mailpit on port 8035, not 8025.

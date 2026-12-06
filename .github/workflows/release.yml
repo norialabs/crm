@@ -10,6 +10,7 @@ on:
             - compose.yaml
             - vps.Caddyfile
             - deploy
+            - ci-deploy
             - rebuild-db
     workflow_dispatch:
 
@@ -34,6 +35,7 @@ jobs:
             contents: write
         outputs:
             version: ${{ steps.reserve.outputs.version }}
+            schema_changed: ${{ steps.reserve.outputs.schema_changed }}
         steps:
             - uses: actions/checkout@v7
 
@@ -41,38 +43,62 @@ jobs:
               id: reserve
               env:
                   BRANCH: ${{ github.ref_name }}
+                  BEFORE_SHA: ${{ github.event.before }}
               run: |
                   set -euo pipefail
 
                   existing="$(git ls-remote --tags --refs origin "refs/tags/build/${BRANCH}/*" \
                     | awk -v sha="${GITHUB_SHA}" '$1 == sha { sub(".*/", "", $2); print $2 }' | sort -n | tail -1)"
 
+                  build=""
                   if [ -n "$existing" ]; then
                     echo "reusing build ${existing}, already tagged on this commit"
-                    echo "version=1.0.${existing}" >> "${GITHUB_OUTPUT}"
-                    exit 0
+                    build="${existing}"
+                  else
+                    git config user.name 'github-actions[bot]'
+                    git config user.email 'github-actions[bot]@users.noreply.github.com'
+
+                    for attempt in 1 2 3 4 5; do
+                      last="$(git ls-remote --tags --refs origin "refs/tags/build/${BRANCH}/*" \
+                        | sed 's#.*/##' | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
+                      candidate="$(( ${last:-0} + 1 ))"
+
+                      if git tag "build/${BRANCH}/${candidate}" "${GITHUB_SHA}" \
+                        && git push origin "build/${BRANCH}/${candidate}"; then
+                        build="${candidate}"
+                        break
+                      fi
+
+                      git tag -d "build/${BRANCH}/${candidate}" || true
+                      sleep "$(( attempt * 3 ))"
+                    done
+
+                    if [ -z "$build" ]; then
+                      echo "could not reserve a build number for ${BRANCH}" >&2
+                      exit 1
+                    fi
                   fi
 
-                  git config user.name 'github-actions[bot]'
-                  git config user.email 'github-actions[bot]@users.noreply.github.com'
+                  echo "version=1.0.${build}" >> "${GITHUB_OUTPUT}"
 
-                  for attempt in 1 2 3 4 5; do
-                    last="$(git ls-remote --tags --refs origin "refs/tags/build/${BRANCH}/*" \
-                      | sed 's#.*/##' | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
-                    build="$(( ${last:-0} + 1 ))"
+                  schema_changed=true
+                  prev_tag=""
+                  if [ "${build}" -gt 1 ]; then
+                    prev_tag="refs/tags/build/${BRANCH}/$(( build - 1 ))"
+                  fi
 
-                    if git tag "build/${BRANCH}/${build}" "${GITHUB_SHA}" \
-                      && git push origin "build/${BRANCH}/${build}"; then
-                      echo "version=1.0.${build}" >> "${GITHUB_OUTPUT}"
-                      exit 0
+                  if [ -n "${prev_tag}" ] && git fetch --no-tags --depth=1 origin "${prev_tag}" 2>/dev/null; then
+                    if git diff --quiet FETCH_HEAD "${GITHUB_SHA}" -- database/migrations/; then
+                      schema_changed=false
                     fi
+                  elif [ -n "${BEFORE_SHA}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ] \
+                    && git fetch --no-tags --depth=1 origin "${BEFORE_SHA}" 2>/dev/null; then
+                    if git diff --quiet FETCH_HEAD "${GITHUB_SHA}" -- database/migrations/; then
+                      schema_changed=false
+                    fi
+                  fi
 
-                    git tag -d "build/${BRANCH}/${build}" || true
-                    sleep "$(( attempt * 3 ))"
-                  done
-
-                  echo "could not reserve a build number for ${BRANCH}" >&2
-                  exit 1
+                  echo "schema_changed=${schema_changed}" >> "${GITHUB_OUTPUT}"
 
     build:
         name: Build ${{ matrix.arch }}
@@ -177,3 +203,59 @@ jobs:
                     echo "${IMAGE}@${index}"
                     echo '```'
                   } >> "${GITHUB_STEP_SUMMARY}"
+
+    deploy:
+        name: Deploy to production
+        needs: [version, publish]
+        if: github.ref == 'refs/heads/main' && needs.version.outputs.schema_changed == 'false'
+        environment: production
+        runs-on: ubuntu-26.04
+        timeout-minutes: 10
+        steps:
+            - name: Deploy release
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+                  VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+                  VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+                  TAG: main-${{ needs.version.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "${VPS_HOST}" ] || [ -z "${VPS_SSH_KEY}" ]; then
+                    echo "Auto-deploy is not configured yet. Run manually on the VPS: ./deploy ${TAG}" >> "${GITHUB_STEP_SUMMARY}"
+                    exit 0
+                  fi
+                  install -d -m 700 ~/.ssh
+                  printf '%s\n' "${VPS_SSH_KEY}" > ~/.ssh/deploy_key
+                  chmod 600 ~/.ssh/deploy_key
+                  printf '%s\n' "${VPS_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+                  ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+                    "${VPS_USER}@${VPS_HOST}" "deploy ${TAG}"
+
+    rebuild:
+        name: Rebuild database and deploy
+        needs: [version, publish]
+        if: github.ref == 'refs/heads/main' && needs.version.outputs.schema_changed == 'true'
+        environment: production-rebuild
+        runs-on: ubuntu-26.04
+        timeout-minutes: 15
+        steps:
+            - name: Rebuild database and deploy release
+              env:
+                  VPS_HOST: ${{ secrets.VPS_HOST }}
+                  VPS_USER: ${{ secrets.VPS_USER }}
+                  VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+                  VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+                  TAG: main-${{ needs.version.outputs.version }}
+              run: |
+                  set -euo pipefail
+                  if [ -z "${VPS_HOST}" ] || [ -z "${VPS_SSH_KEY}" ]; then
+                    echo "Schema changed; auto-rebuild is not configured yet. Run manually on the VPS: ./rebuild-db ${TAG}" >> "${GITHUB_STEP_SUMMARY}"
+                    exit 0
+                  fi
+                  install -d -m 700 ~/.ssh
+                  printf '%s\n' "${VPS_SSH_KEY}" > ~/.ssh/deploy_key
+                  chmod 600 ~/.ssh/deploy_key
+                  printf '%s\n' "${VPS_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+                  ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+                    "${VPS_USER}@${VPS_HOST}" "rebuild ${TAG}"
