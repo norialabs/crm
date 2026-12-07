@@ -53,10 +53,25 @@ interface Rate {
     deals: number;
 }
 
+interface ChannelConnectionItem {
+    id: string;
+    channel: 'email' | 'sms' | 'whatsapp' | 'telegram';
+    provider: string;
+    name: string;
+    sender: string;
+    is_default: boolean;
+    enabled: boolean;
+    status: string;
+    config?: Record<string, unknown>;
+    verified_at: string | null;
+    last_error: string | null;
+}
+
 interface Props {
     brand: WorkspaceBrand;
     rates: Rate[];
     currencies: string[];
+    channel_connections: ChannelConnectionItem[];
     workspace: Workspace;
     members: Member[];
     invitations: Invitation[];
@@ -130,6 +145,7 @@ export default function WorkspaceSettings({
     brand,
     rates,
     currencies,
+    channel_connections,
     workspace,
     members,
     invitations,
@@ -339,7 +355,7 @@ export default function WorkspaceSettings({
                     </Panel>
 
                     <TextAlerts workspace={workspace} whatsappReady={messaging.whatsapp_ready} canManage={canManage} />
-                    {canManage && <Messaging messaging={messaging} />}
+                    {canManage && <Messaging messaging={messaging} connections={channel_connections} />}
                 </div>
 
                 {canManage && (
@@ -1154,11 +1170,187 @@ function NativeMessaging({ channel, connection }: { channel: NativeChannel; conn
     );
 }
 
-function Messaging({ messaging }: { messaging: Props['messaging'] }) {
+function Messaging({
+    messaging,
+    connections,
+}: {
+    messaging: Props['messaging'];
+    connections: ChannelConnectionItem[];
+}) {
     const form = useForm({ reach_signing_secret: '' });
+    const [adding, setAdding] = useState(false);
+    const addForm = useForm({
+        channel: 'email' as ChannelConnectionItem['channel'],
+        provider: 'ses',
+        name: '',
+        sender: '',
+        domain: '',
+        region: 'af-south-1',
+        mode: 'managed',
+        is_default: true,
+        enabled: true,
+    });
+
+    const providerOptions: Record<ChannelConnectionItem['channel'], string[]> = {
+        email: ['ses', 'reach'],
+        sms: ['onfon', 'africas_talking', 'twilio', 'reach'],
+        whatsapp: ['whatsapp_cloud', 'reach'],
+        telegram: ['telegram', 'reach'],
+    };
 
     return (
-        <Panel title="WhatsApp and SMS">
+        <Panel
+            title="Messaging channels"
+            actions={
+                <Button size="sm" icon={<Plus />} onClick={() => setAdding((open) => !open)}>
+                    {adding ? 'Close' : 'Add channel'}
+                </Button>
+            }
+        >
+            {adding && (
+                <form
+                    className="mb-5 space-y-3 rounded-md border border-rule bg-muted/30 p-3 text-sm"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        addForm.post('/messaging/connections', {
+                            preserveScroll: true,
+                            onSuccess: () => {
+                                addForm.reset('name', 'sender', 'domain');
+                                setAdding(false);
+                            },
+                        });
+                    }}
+                >
+                    <div className="grid gap-2 sm:grid-cols-3">
+                        <Field label="Channel" error={addForm.errors.channel}>
+                            <Select
+                                value={addForm.data.channel}
+                                onChange={(event) => {
+                                    const next = event.target.value as ChannelConnectionItem['channel'];
+                                    addForm.setData({
+                                        ...addForm.data,
+                                        channel: next,
+                                        provider: providerOptions[next][0],
+                                    });
+                                }}
+                            >
+                                <option value="email">Email</option>
+                                <option value="sms">SMS</option>
+                                <option value="whatsapp">WhatsApp</option>
+                                <option value="telegram">Telegram</option>
+                            </Select>
+                        </Field>
+                        <Field label="Provider" error={addForm.errors.provider}>
+                            <Select
+                                value={addForm.data.provider}
+                                onChange={(event) => addForm.setData('provider', event.target.value)}
+                            >
+                                {providerOptions[addForm.data.channel].map((provider) => (
+                                    <option key={provider} value={provider}>
+                                        {provider}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                        <Field label="Label" error={addForm.errors.name}>
+                            <Input
+                                placeholder="e.g. Sales email"
+                                value={addForm.data.name}
+                                onChange={(event) => addForm.setData('name', event.target.value)}
+                            />
+                        </Field>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                        <Field label="Sender" error={addForm.errors.sender}>
+                            <Input
+                                placeholder={
+                                    addForm.data.channel === 'email'
+                                        ? 'sales@company.com'
+                                        : addForm.data.channel === 'sms'
+                                          ? 'SENDERID'
+                                          : 'Phone number ID or handle'
+                                }
+                                value={addForm.data.sender}
+                                onChange={(event) => addForm.setData('sender', event.target.value)}
+                            />
+                        </Field>
+                        {addForm.data.channel === 'email' && (
+                            <Field label="Domain (optional)" error={addForm.errors.domain}>
+                                <Input
+                                    placeholder="company.com"
+                                    value={addForm.data.domain}
+                                    onChange={(event) => addForm.setData('domain', event.target.value)}
+                                />
+                            </Field>
+                        )}
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                        <label className="flex items-center gap-2">
+                            <input
+                                type="checkbox"
+                                checked={addForm.data.is_default}
+                                onChange={(event) => addForm.setData('is_default', event.target.checked)}
+                            />
+                            Default for this channel
+                        </label>
+                        <Button type="submit" tone="primary" size="sm" loading={addForm.processing}>
+                            Save channel
+                        </Button>
+                    </div>
+                </form>
+            )}
+            {connections.length > 0 && (
+                <ul className="mb-5 divide-y divide-rule rounded-md border border-rule text-sm">
+                    {connections.map((item) => (
+                        <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                            <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-medium">{item.name || item.sender}</span>
+                                    <Badge tone="neutral">
+                                        {item.channel} / {item.provider}
+                                    </Badge>
+                                    {item.is_default && <Badge tone="success">Default</Badge>}
+                                    {!item.enabled && <Badge tone="warning">Disabled</Badge>}
+                                </div>
+                                <p className="figure text-xs text-muted-foreground">{item.sender}</p>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                {!item.is_default && (
+                                    <Button
+                                        size="sm"
+                                        tone="ghost"
+                                        onClick={() =>
+                                            router.put(
+                                                `/messaging/connections/${item.id}`,
+                                                {
+                                                    channel: item.channel,
+                                                    provider: item.provider,
+                                                    name: item.name,
+                                                    sender: item.sender,
+                                                    enabled: item.enabled,
+                                                    is_default: true,
+                                                },
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                    >
+                                        Set default
+                                    </Button>
+                                )}
+                                <Button
+                                    size="sm"
+                                    tone="ghost"
+                                    onClick={() =>
+                                        router.delete(`/messaging/connections/${item.id}`, { preserveScroll: true })
+                                    }
+                                >
+                                    Remove
+                                </Button>
+                            </div>
+                        </li>
+                    ))}
+                </ul>
+            )}
             <div className="grid gap-5 lg:grid-cols-2">
                 <NativeMessaging channel="sms" connection={messaging.native.sms} />
                 <NativeMessaging channel="whatsapp" connection={messaging.native.whatsapp} />

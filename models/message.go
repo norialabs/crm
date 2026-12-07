@@ -15,17 +15,26 @@ const (
 	ChannelEmail    Channel = "email"
 	ChannelWhatsApp Channel = "whatsapp"
 	ChannelSMS      Channel = "sms"
+	ChannelTelegram Channel = "telegram"
 )
 
 var Channels = []Channel{ChannelEmail, ChannelWhatsApp, ChannelSMS}
+var ConnectionChannels = []Channel{ChannelEmail, ChannelSMS, ChannelWhatsApp, ChannelTelegram}
 
 type ChannelConnection struct {
 	ID          uuid.UUID                          `json:"id"`
 	WorkspaceID uuid.UUID                          `json:"workspace_id"`
 	Channel     Channel                            `json:"channel"`
+	Provider    string                             `json:"provider" db:",default"`
+	Name        string                             `json:"name" db:",default"`
+	IsDefault   bool                               `json:"is_default" db:",default"`
 	Enabled     bool                               `json:"enabled" db:",default"`
+	Status      string                             `json:"status" db:",default"`
 	Sender      string                             `json:"sender"`
+	Config      db.JSON[JSONObject]                `json:"config,omitzero" db:",default"`
 	Credentials crypt.Encrypted[map[string]string] `json:"-"`
+	VerifiedAt  *time.Time                         `json:"verified_at"`
+	LastError   *string                            `json:"last_error"`
 	CreatedAt   time.Time                          `json:"created_at"`
 	UpdatedAt   time.Time                          `json:"updated_at"`
 }
@@ -64,6 +73,7 @@ type Message struct {
 	DealID              *uuid.UUID          `json:"deal_id"`
 	PartnerID           *uuid.UUID          `json:"partner_id"`
 	MailboxConnectionID *uuid.UUID          `json:"mailbox_connection_id"`
+	ChannelConnectionID *uuid.UUID          `json:"channel_connection_id"`
 	UserID              *uuid.UUID          `json:"user_id"`
 	AIIntent            *string             `json:"ai_intent" db:"ai_intent"`
 	TrackingToken       *string             `json:"-" db:"tracking_token"`

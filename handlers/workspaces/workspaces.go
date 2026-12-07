@@ -356,22 +356,36 @@ func ShowSettings(r *web.Request) *web.Response {
 	}
 
 	nativeChannels := map[string]any{}
+	channelConnections := []map[string]any{}
 	if tenant.Role.CanManageWorkspace() {
+		baseURL := strings.TrimRight(config.From(r).App.URL, "/")
 		for channel, prefix := range map[models.Channel]string{models.ChannelSMS: "/hooks/sms/onfon/", models.ChannelWhatsApp: "/hooks/whatsapp/"} {
 			connection, err := channels.Connection(r, tenant.WorkspaceID, channel)
 			if err != nil && !db.IsNotFound(err) {
 				return web.Fail(err)
 			}
 			nativeChannels[string(channel)] = map[string]any{
-				"hook":      strings.TrimRight(config.From(r).App.URL, "/") + prefix + workspace.ID.String(),
+				"hook":      baseURL + prefix + workspace.ID.String(),
 				"connected": err == nil, "enabled": connection.Enabled, "sender": connection.Sender,
 				"business_account_id": connection.Credentials.Value["business_account_id"],
 			}
 		}
+		rows, err := channels.AllConnections(r, tenant.WorkspaceID)
+		if err != nil {
+			return web.Fail(err)
+		}
+		for _, row := range rows {
+			channelConnections = append(channelConnections, map[string]any{
+				"id": row.ID, "channel": row.Channel, "provider": row.Provider, "name": row.Name,
+				"sender": row.Sender, "is_default": row.IsDefault, "enabled": row.Enabled,
+				"status": row.Status, "config": row.Config.V, "verified_at": row.VerifiedAt, "last_error": row.LastError,
+			})
+		}
 	}
 	return inertia.Render("settings/Workspace", inertia.Props{
-		"rates":      rates,
-		"currencies": money.Codes(),
+		"rates":               rates,
+		"currencies":          money.Codes(),
+		"channel_connections": channelConnections,
 		"privacy": map[string]any{
 			"message_retention_days": workspace.MessageRetentionDays,
 			"outreach_needs_consent": workspace.OutreachNeedsConsent,
