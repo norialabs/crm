@@ -365,7 +365,9 @@ func applyAction(ctx context.Context, tenant tenancy.Tenant, action models.Agent
 			return action, moveErr
 		}
 		if action.EnrollmentID != nil && action.StepPosition != nil {
-			return action, errors.Join(err, automations.Dismissed(ctx, tenant.WorkspaceID, *action.EnrollmentID, *action.StepPosition))
+			resumeErr := automations.ResumeStepDecision(ctx, *action.EnrollmentID, *action.StepPosition,
+				automations.StepDecision{Approved: false, Failure: "This was not sent: " + err.Error() + "."})
+			return action, errors.Join(err, resumeErr)
 		}
 		return action, err
 	}
@@ -405,7 +407,9 @@ func applyAction(ctx context.Context, tenant tenancy.Tenant, action models.Agent
 
 	err = moveScoped(ctx, tenant, action, models.ActionApplying, values)
 	if action.EnrollmentID != nil && action.StepPosition != nil {
-		err = errors.Join(err, automations.Delivered(ctx, tenant.WorkspaceID, *action.EnrollmentID, *action.StepPosition, failure))
+		resumeErr := automations.ResumeStepDecision(ctx, *action.EnrollmentID, *action.StepPosition,
+			automations.StepDecision{Approved: failure == "", Failure: failure})
+		err = errors.Join(err, resumeErr)
 	}
 	if err != nil {
 		return action, err
@@ -428,7 +432,8 @@ func Dismiss(ctx context.Context, tenant tenancy.Tenant, action models.AgentActi
 			return err
 		}
 		if action.EnrollmentID != nil && action.StepPosition != nil {
-			return automations.Dismissed(ctx, tenant.WorkspaceID, *action.EnrollmentID, *action.StepPosition)
+			return automations.ResumeStepDecision(ctx, *action.EnrollmentID, *action.StepPosition,
+				automations.StepDecision{Approved: false})
 		}
 		return nil
 	})
@@ -1552,6 +1557,10 @@ Write as %s would: short, warm and specific to this contact's history, with no p
 		if action, err = apply(acting, tenant, action, tenant.UserID); err != nil {
 			return handed, err
 		}
+		handed.Applied = true
+		if action.Status == models.ActionFailed {
+			handed.Failure = valueOf(action.Error)
+		}
 	}
 
 	proposed, applied := counted([]models.AgentAction{action})
@@ -1684,6 +1693,9 @@ func ReviewReply(ctx context.Context, workspaceID, messageID uuid.UUID) error {
 		err = tenancy.Run(acting, workspaceID, func(ctx context.Context) error {
 			for _, enrollment := range loaded.enrollments {
 				if err := model.Update(ctx, &enrollment, db.Values{"status": "active", "stopped_reason": nil, "next_run_at": date.Now(ctx).AddDate(0, 0, 7)}); err != nil {
+					return err
+				}
+				if err := automations.RestartSequence(ctx, enrollment, enrollment.StepPosition, 7*24*time.Hour); err != nil {
 					return err
 				}
 			}

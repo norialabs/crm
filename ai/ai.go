@@ -38,6 +38,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 	"go.laravel.com/storage"
+	"go.laravel.com/workflow"
 
 	"app/events"
 	"app/jobs"
@@ -1826,7 +1827,9 @@ func ScoreDeal(ctx context.Context, workspaceID, dealID uuid.UUID) (Health, erro
 	})
 }
 
-var Jobs = []any{TriageJob{}, QualifyJob{}, KnowledgeJob{}, RetroJob{}}
+var Jobs = []any{TriageJob{}, QualifyJob{}, RetroJob{}}
+
+var Workflows = []any{KnowledgeJob{}}
 
 type Fit struct {
 	Fit string `json:"fit" jsonschema:"enum=strong,enum=possible,enum=poor"`
@@ -2203,75 +2206,193 @@ type KnowledgeJob struct {
 	Extension   string    `json:"extension,omitempty"`
 }
 
-func (KnowledgeJob) JobName() string { return "ai.knowledge" }
-
-func (KnowledgeJob) JobOptions() queue.Options {
-	return queue.Options{RetryFor: 24 * time.Hour, MaxErrors: 3, Timeout: time.Hour, Backoff: []time.Duration{time.Minute, 10 * time.Minute}}
-}
+func (KnowledgeJob) WorkflowName() string { return "ai.knowledge" }
 
 var knowledgeIngestion = make(chan struct{}, 1)
 
-func (j KnowledgeJob) Handle(ctx context.Context) error {
+func acquireKnowledgeSlot(ctx context.Context) (func(), error) {
 	select {
 	case knowledgeIngestion <- struct{}{}:
-		defer func() { <-knowledgeIngestion }()
-	default:
-		return queue.Release(20 * time.Second)
+		return func() { <-knowledgeIngestion }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
+}
 
-	ctx = tenancy.Without(ctx)
-	text := j.Text
-	source, err := j.source(ctx)
-	if db.IsNotFound(err) {
-		if j.File != "" {
-			return storage.Delete(ctx, j.File)
-		}
-		return nil
-	}
+func (j KnowledgeJob) Handle(run *workflow.Run) error {
+	plan, err := run.Step("read document", j.readDocument,
+		workflow.Tries(4),
+		workflow.Backoff(time.Minute, 5*time.Minute, 15*time.Minute),
+		workflow.Timeout(30*time.Minute),
+	)
 	if err != nil {
 		return err
 	}
+	if plan.Done {
+		return nil
+	}
+
+	var text string
+	switch {
+	case plan.Media != "":
+		image, err := run.Step("read image", func(ctx context.Context) (scanResult, error) {
+			return j.readImage(ctx, plan.CreatorID, plan.File, plan.Media)
+		}, workflow.Tries(4), workflow.Backoff(time.Minute, 5*time.Minute, 15*time.Minute), workflow.Timeout(30*time.Minute))
+		if err != nil {
+			return err
+		}
+		if image.Done {
+			return nil
+		}
+		text = image.Text
+	case plan.Segments != nil:
+		var out strings.Builder
+		for _, segment := range plan.Segments {
+			if segment.Text != "" {
+				if out.Len()+len(segment.Text)+2 > KnowledgeFileBytes {
+					return run.Do("fail size limit", func(ctx context.Context) error {
+						return j.failReadFile(ctx, plan.File, errKnowledgeTextLimit)
+					})
+				}
+				out.WriteString(segment.Text)
+				out.WriteString("\n\n")
+				continue
+			}
+			part, done, err := j.scanRange(run, plan.CreatorID, plan.File, segment.Start, segment.End)
+			if err != nil {
+				return err
+			}
+			if done {
+				return nil
+			}
+			if out.Len()+len(part)+2 > KnowledgeFileBytes {
+				return run.Do("fail size limit", func(ctx context.Context) error {
+					return j.failReadFile(ctx, plan.File, errKnowledgeTextLimit)
+				})
+			}
+			out.WriteString(part)
+			out.WriteString("\n\n")
+		}
+		text = strings.TrimSpace(out.String())
+	default:
+		text = plan.Text
+	}
+
+	return run.Do("ingest", func(ctx context.Context) error {
+		return j.ingest(ctx, plan.File, text)
+	})
+}
+
+func (j KnowledgeJob) readDocument(ctx context.Context) (knowledgePlan, error) {
+	release, err := acquireKnowledgeSlot(ctx)
+	if err != nil {
+		return knowledgePlan{}, err
+	}
+	defer release()
+
+	ctx = tenancy.Without(ctx)
+	source, err := j.source(ctx)
+	if db.IsNotFound(err) {
+		if j.File != "" {
+			return knowledgePlan{Done: true}, storage.Delete(ctx, j.File)
+		}
+		return knowledgePlan{Done: true}, nil
+	}
+	if err != nil {
+		return knowledgePlan{}, err
+	}
+	plan := knowledgePlan{CreatorID: source.CreatorID}
 	switch {
 	case j.File != "":
 		data, err := storage.GetWithLimit(ctx, j.File, KnowledgeFileBytes)
 		if errors.Is(err, fs.ErrNotExist) {
 			if source.Status == "ready" || source.Status == "failed" {
-				return nil
+				return knowledgePlan{Done: true}, nil
 			}
-			return failKnowledge(ctx, source, "The uploaded file is no longer available. Upload it again.")
+			if err := failKnowledge(ctx, source, "The uploaded file is no longer available. Upload it again."); err != nil {
+				return knowledgePlan{}, err
+			}
+			return knowledgePlan{Done: true}, storage.Delete(ctx, j.File)
 		}
 		if err != nil && !errors.Is(err, storage.ErrTooLarge) {
-			return err
+			return knowledgePlan{}, err
 		}
 		if err == nil {
-			text, err = readKnowledge(ctx, Call{WorkspaceID: source.WorkspaceID, UserID: &source.CreatorID, Feature: "read_document"}, j.Extension, data)
+			plan, err = planKnowledge(j.Extension, data)
+			plan.CreatorID = source.CreatorID
+			plan.File = j.File
 		}
 		if err != nil {
-			var provider *APIError
-			var transport *url.Error
-			if (errors.As(err, &provider) && (provider.Status == http.StatusTooManyRequests || provider.Status >= 500)) || errors.As(err, &transport) {
-				return err
+			if err := j.failReadFile(ctx, j.File, err); err != nil {
+				return knowledgePlan{}, err
 			}
-			if err := failKnowledge(ctx, source, err.Error()); err != nil {
-				return err
-			}
-			return storage.Delete(ctx, j.File)
+			return knowledgePlan{Done: true}, nil
 		}
-		if err := Ingest(ctx, source, text); err != nil {
-			return err
-		}
-		return storage.Delete(ctx, j.File)
 	case source.Kind == "url" && source.URL != nil:
 		extension, raw, err := ReadPage(ctx, *source.URL)
+		if err != nil && retryableKnowledgeError(err) {
+			return knowledgePlan{}, err
+		}
 		if err == nil {
-			text, err = readKnowledge(ctx, Call{WorkspaceID: source.WorkspaceID, UserID: &source.CreatorID, Feature: "read_document"}, extension, raw)
+			plan, err = planKnowledge(extension, raw)
+			plan.CreatorID = source.CreatorID
+			if err == nil && (plan.Media != "" || plan.Segments != nil) {
+				tempFile := "knowledge/" + j.WorkspaceID.String() + "/" + j.SourceID.String() + "-url." + extension
+				if putErr := storage.Put(ctx, tempFile, raw); putErr != nil {
+					return knowledgePlan{}, putErr
+				}
+				plan.File = tempFile
+			}
 		}
 		if err != nil {
-			return failKnowledge(ctx, source, err.Error())
+			if err := j.failReadFile(ctx, "", err); err != nil {
+				return knowledgePlan{}, err
+			}
+			return knowledgePlan{Done: true}, nil
 		}
+	default:
+		plan.Text = j.Text
 	}
+	return plan, nil
+}
 
-	return Ingest(ctx, source, text)
+func (j KnowledgeJob) failReadFile(ctx context.Context, file string, failure error) error {
+	ctx = tenancy.Without(ctx)
+	source, err := j.source(ctx)
+	if err != nil {
+		return err
+	}
+	if err := failKnowledge(ctx, source, failure.Error()); err != nil {
+		return err
+	}
+	if file != "" {
+		return storage.Delete(ctx, file)
+	}
+	if j.File != "" {
+		return storage.Delete(ctx, j.File)
+	}
+	return nil
+}
+
+func (j KnowledgeJob) ingest(ctx context.Context, file, text string) error {
+	ctx = tenancy.Without(ctx)
+	if len(text) > KnowledgeFileBytes {
+		return j.failReadFile(ctx, file, errKnowledgeTextLimit)
+	}
+	source, err := j.source(ctx)
+	if err != nil {
+		return err
+	}
+	if err := Ingest(ctx, source, text); err != nil {
+		return err
+	}
+	if file != "" {
+		return storage.Delete(ctx, file)
+	}
+	if j.File != "" {
+		return storage.Delete(ctx, j.File)
+	}
+	return nil
 }
 
 func (j KnowledgeJob) source(ctx context.Context) (models.KnowledgeSource, error) {

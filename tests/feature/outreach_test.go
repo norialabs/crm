@@ -16,6 +16,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/queuetest"
 	"go.laravel.com/webtest"
+	"go.laravel.com/workflow"
 
 	"app/ai"
 	"app/calls"
@@ -472,14 +473,14 @@ func TestOutreachCadenceAndOptOutWordsFollowTheWorkspaceSettings(t *testing.T) {
 		t.Fatal("a workspace opt-out phrase did not stop outreach")
 	}
 	client.Travel(8 * 24 * time.Hour)
-	if err := prospecting.QueueExpiry(client.Context()); err != nil {
+	if _, err := workflow.From(client.Context()).Recover(client.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if load(quiet.ID).FinishedAt != nil {
 		t.Fatal("outreach closed before the workspace's ten days")
 	}
 	client.Travel(3 * 24 * time.Hour)
-	if err := prospecting.QueueExpiry(client.Context()); err != nil {
+	if _, err := workflow.From(client.Context()).Recover(client.Context()); err != nil {
 		t.Fatal(err)
 	}
 	closed := load(quiet.ID)
@@ -491,5 +492,33 @@ func TestOutreachCadenceAndOptOutWordsFollowTheWorkspaceSettings(t *testing.T) {
 	})
 	if deal.Status != models.DealOpen {
 		t.Fatalf("the deal was lost although the workspace keeps it open: %+v", deal)
+	}
+}
+
+func TestOutreachEnsureExpiryRunsBackfillsExistingEntries(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	company := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
+		phone := "+254711000555"
+		c := models.Company{WorkspaceID: workspace.ID, Name: "Predeploy Co", Phone: &phone, OwnerID: &owner.ID}
+		return c, model.Create(ctx, &c)
+	})
+	sentAt := client.Now().AddDate(0, 0, -20)
+	entry := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.OutreachEntry, error) {
+		e := models.OutreachEntry{
+			WorkspaceID: workspace.ID, OwnerID: owner.ID, CompanyID: company.ID,
+			Channel: models.ChannelWhatsApp, Draft: "Hello", DueAt: sentAt, SentAt: &sentAt,
+		}
+		return e, model.Create(ctx, &e)
+	})
+
+	if err := prospecting.EnsureExpiryRuns(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	after := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.OutreachEntry, error) {
+		return model.Query[models.OutreachEntry]().WhereEq("workspace_id", workspace.ID).WhereEq("id", entry.ID).First(ctx)
+	})
+	if after.FinishedAt == nil {
+		t.Fatalf("pre-deploy overdue outreach entry should be expired by EnsureExpiryRuns: %+v", after)
 	}
 }

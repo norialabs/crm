@@ -1166,13 +1166,13 @@ func UpdateBrand(r *web.Request) *web.Response {
 		if form.Color != nil {
 			change["brand_color"] = strings.ToLower(*form.Color)
 		}
-		disk := storage.From(ctx)
+		disk := storage.Use("public")
 		if (form.Logo != nil || form.RemoveLogo) && workspace.LogoPath != nil {
 			_ = disk.Delete(ctx, *workspace.LogoPath)
 			change["logo_path"] = nil
 		}
 		if form.Logo != nil {
-			stored, err := form.Logo.Store(ctx, disk, "brand/"+tenant.WorkspaceID.String())
+			stored, err := form.Logo.Store(ctx, disk, "crm/brand/"+tenant.WorkspaceID.String())
 			if err != nil {
 				return err
 			}
@@ -1199,5 +1199,5 @@ func Logo(r *web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)
 	}
 
-	return web.DiskFile(storage.From(r), *workspace.LogoPath).WithHeader("Cache-Control", "public, max-age=31536000, immutable")
+	return web.DiskFile(storage.Use("public"), *workspace.LogoPath).WithHeader("Cache-Control", "public, max-age=31536000, immutable")
 }

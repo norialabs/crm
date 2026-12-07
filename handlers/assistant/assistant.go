@@ -18,11 +18,11 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
-	"go.laravel.com/queue"
 	"go.laravel.com/storage"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
+	"go.laravel.com/workflow"
 
 	"app/ai"
 	engine "app/automations"
@@ -600,7 +600,7 @@ func StoreKnowledge(r *web.Request) *web.Response {
 		if err := model.Create(ctx, &source); err != nil {
 			return err
 		}
-		_, err := queue.Dispatch(ctx, job)
+		_, err := workflow.PurgeWhenFinished().Start(ctx, job)
 		return err
 	})
 	if err != nil {
@@ -657,7 +657,7 @@ func ScheduleKnowledge(r *web.Request) *web.Response {
 			return err
 		}
 		if form.Now {
-			_, err := queue.Dispatch(ctx, ai.KnowledgeJob{WorkspaceID: tenant.WorkspaceID, SourceID: source.ID})
+			_, err := workflow.PurgeWhenFinished().Start(ctx, ai.KnowledgeJob{WorkspaceID: tenant.WorkspaceID, SourceID: source.ID})
 			return err
 		}
 		return nil

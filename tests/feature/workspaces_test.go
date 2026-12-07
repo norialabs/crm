@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.laravel.com/config"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
@@ -17,6 +18,7 @@ import (
 	"go.laravel.com/webtest"
 
 	"app/actions"
+	"app/bootstrap"
 	"app/commands"
 	"app/mails"
 	"app/models"
@@ -606,5 +608,47 @@ func TestPurgingAFullWorkspaceLeavesNoRowBehind(t *testing.T) {
 
 	if left := rowsLeft(); len(left) > 0 {
 		t.Errorf("rows survived the purge: %v", left)
+	}
+}
+
+func TestConfigureStorageUsesTwoR2BucketsWithLocalFallback(t *testing.T) {
+	env := config.NewEnv(map[string]string{
+		"R2_ENDPOINT":          "https://account.r2.cloudflarestorage.com",
+		"R2_ACCESS_KEY_ID":     "key-id",
+		"R2_SECRET_ACCESS_KEY": "secret-key",
+		"R2_PRIVATE_BUCKET":    "crm-private",
+		"R2_PUBLIC_BUCKET":     "crm-public",
+		"R2_PUBLIC_URL":        "https://media.noria.co.ke",
+	})
+	cfg := config.Config{
+		Filesystems: config.Filesystems{
+			Default: "local",
+			Disks: map[string]config.Disk{
+				"local":  config.LocalDisk{Root: "storage/app/private"},
+				"public": config.LocalDisk{Root: "storage/app/public", Public: true},
+			},
+		},
+	}
+
+	bootstrap.Options().Configure(&cfg, env)
+
+	if cfg.Filesystems.Default != "private" {
+		t.Fatalf("expected default disk private, got %q", cfg.Filesystems.Default)
+	}
+	privateS3, ok := cfg.Filesystems.Disks["r2_private"].(config.S3Disk)
+	if !ok || privateS3.Bucket != "crm-private" || privateS3.Region != "auto" || !privateS3.PathStyle {
+		t.Fatalf("unexpected r2_private disk: %#v", cfg.Filesystems.Disks["r2_private"])
+	}
+	privateRT, ok := cfg.Filesystems.Disks["private"].(config.ReadThroughDisk)
+	if !ok || privateRT.Primary != "r2_private" || privateRT.Fallback != "local" {
+		t.Fatalf("unexpected private disk: %#v", cfg.Filesystems.Disks["private"])
+	}
+	publicS3, ok := cfg.Filesystems.Disks["r2_public"].(config.S3Disk)
+	if !ok || publicS3.Bucket != "crm-public" || publicS3.URL != "https://media.noria.co.ke" || publicS3.Region != "auto" || !publicS3.PathStyle {
+		t.Fatalf("unexpected r2_public disk: %#v", cfg.Filesystems.Disks["r2_public"])
+	}
+	publicRT, ok := cfg.Filesystems.Disks["public"].(config.ReadThroughDisk)
+	if !ok || publicRT.Primary != "r2_public" || publicRT.Fallback != "local" {
+		t.Fatalf("unexpected public disk: %#v", cfg.Filesystems.Disks["public"])
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"go.laravel.com/storage"
 	"go.laravel.com/str"
 	"go.laravel.com/web"
+	"go.laravel.com/workflow"
 
 	"app/models"
 	"app/tenancy"
@@ -230,9 +231,24 @@ func RemoveMember(ctx context.Context, workspaceID uuid.UUID, member models.Memb
 			return err
 		}
 
+		type running struct {
+			WorkflowRunID *uuid.UUID `db:"workflow_run_id"`
+		}
+		runs, err := db.Select[running](ctx, `SELECT workflow_run_id FROM sequence_enrollments
+            WHERE workspace_id = ? AND enroller_id = ? AND status = 'active' AND workflow_run_id IS NOT NULL`, workspaceID, userID)
+		if err != nil {
+			return err
+		}
 		if _, err := db.Exec(ctx, `UPDATE sequence_enrollments SET status = 'stopped', next_run_at = NULL, stopped_reason = ?, updated_at = ?
             WHERE workspace_id = ? AND enroller_id = ? AND status = 'active'`, "The person who enrolled them left the workspace.", now, workspaceID, userID); err != nil {
 			return err
+		}
+		for _, run := range runs {
+			if run.WorkflowRunID != nil {
+				if _, err := workflow.Cancel(ctx, workflow.RunID(run.WorkflowRunID.String()), "The person who enrolled them left the workspace."); err != nil {
+					return err
+				}
+			}
 		}
 
 		return model.Update(ctx, &member, db.Values{"deleted_at": now})
@@ -350,6 +366,12 @@ func PurgeWorkspaces(ctx context.Context) (int, error) {
 		}
 		if err := storage.DeleteDirectory(ctx, "attachments/"+workspaceID.String()); err != nil {
 			return 0, fmt.Errorf("purge workspace %s files: %w", workspaceID, err)
+		}
+		if err := storage.Use("public").DeleteDirectory(ctx, "crm/brand/"+workspaceID.String()); err != nil {
+			return 0, fmt.Errorf("purge workspace %s brand files: %w", workspaceID, err)
+		}
+		if err := storage.Use("public").DeleteDirectory(ctx, "brand/"+workspaceID.String()); err != nil {
+			return 0, fmt.Errorf("purge workspace %s legacy brand files: %w", workspaceID, err)
 		}
 	}
 

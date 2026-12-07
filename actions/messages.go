@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
+	"go.laravel.com/workflow"
 
 	"app/calcom"
 	"app/events"
@@ -384,14 +385,33 @@ func optional(text string) *string {
 }
 
 func stopSequencesOnReply(ctx context.Context, workspaceID, contactID uuid.UUID) error {
-	_, err := db.Exec(ctx, `UPDATE sequence_enrollments e SET status = 'stopped', next_run_at = NULL,
+	type running struct {
+		ID            uuid.UUID  `db:"id"`
+		WorkflowRunID *uuid.UUID `db:"workflow_run_id"`
+	}
+	runs, err := db.Select[running](ctx, `SELECT e.id, e.workflow_run_id
+        FROM sequence_enrollments e JOIN sequences s ON s.workspace_id = e.workspace_id AND s.id = e.sequence_id
+        WHERE e.workspace_id = ? AND e.contact_id = ? AND e.status = 'active' AND s.stop_on_reply`, workspaceID, contactID)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(ctx, `UPDATE sequence_enrollments e SET status = 'stopped', next_run_at = NULL,
             stopped_reason = CASE WHEN e.next_run_at IS NULL THEN 'They replied while a step was held.' ELSE 'They replied.' END, updated_at = ?
         FROM sequences s
         WHERE e.workspace_id = ? AND e.contact_id = ? AND e.status = 'active'
           AND s.workspace_id = e.workspace_id AND s.id = e.sequence_id AND s.stop_on_reply`,
 		date.Now(ctx), workspaceID, contactID)
-
-	return err
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		if run.WorkflowRunID != nil {
+			if _, err := workflow.Cancel(ctx, workflow.RunID(run.WorkflowRunID.String()), "They replied."); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 const BookingSource = "calcom"

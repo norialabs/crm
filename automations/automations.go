@@ -16,7 +16,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/mail"
 	"go.laravel.com/model"
-	"go.laravel.com/queue"
+	"go.laravel.com/workflow"
 
 	"app/actions"
 	"app/events"
@@ -28,8 +28,6 @@ import (
 	"app/telegram"
 	"app/tenancy"
 )
-
-var Jobs = []any{RunAutomation{}, RunAction{}}
 
 func Dispatch(ctx context.Context, e events.Happened) error {
 	if e.Source == events.SourceAutomation || !slices.Contains(models.AutomationTriggers, e.Type) {
@@ -48,7 +46,7 @@ func Dispatch(ctx context.Context, e events.Happened) error {
 
 	for _, id := range ids {
 		job := RunAutomation{WorkspaceID: e.WorkspaceID, AutomationID: id, EventID: e.ID, Entity: e.Entity, RecordID: e.RecordID, Changes: e.Changes}
-		if _, err := queue.Dispatch(ctx, job); err != nil {
+		if _, err := workflow.Start(ctx, job); err != nil {
 			return err
 		}
 	}
@@ -65,13 +63,109 @@ type RunAutomation struct {
 	Changes      []events.Change `json:"changes"`
 }
 
-func (RunAutomation) JobName() string { return "automations.run" }
+func (RunAutomation) WorkflowName() string { return "automations.run" }
 
-func (RunAutomation) JobOptions() queue.Options {
-	return queue.Options{Tries: 3, Backoff: []time.Duration{30 * time.Second, 5 * time.Minute}}
+type automationEval struct {
+	NoOp      bool        `json:"noop"`
+	Skipped   bool        `json:"skipped"`
+	Why       string      `json:"why"`
+	Failed    string      `json:"failed"`
+	ActionIDs []uuid.UUID `json:"action_ids"`
+	Delays    []int32     `json:"delays"`
 }
 
-func (j RunAutomation) Handle(ctx context.Context) error {
+type actionResult struct {
+	Failed string `json:"failed"`
+}
+
+func (j RunAutomation) Handle(run *workflow.Run) error {
+	eval, err := run.Step("evaluate", j.evaluate,
+		workflow.Tries(3),
+		workflow.Backoff(30*time.Second, 5*time.Minute),
+	)
+	if err != nil {
+		return err
+	}
+	if eval.NoOp {
+		return nil
+	}
+	if eval.Skipped {
+		return run.Do("record skipped", func(ctx context.Context) error {
+			return j.recordStatus(ctx, "skipped", eval.Why)
+		})
+	}
+	if eval.Failed != "" {
+		return run.Do("record failed", func(ctx context.Context) error {
+			return j.recordStatus(ctx, "failed", eval.Failed)
+		})
+	}
+
+	type scheduledAction struct {
+		id    uuid.UUID
+		delay int32
+	}
+	var immediate []uuid.UUID
+	var delayed []scheduledAction
+	for i, actionID := range eval.ActionIDs {
+		if eval.Delays[i] > 0 {
+			delayed = append(delayed, scheduledAction{id: actionID, delay: eval.Delays[i]})
+		} else {
+			immediate = append(immediate, actionID)
+		}
+	}
+
+	var failures []string
+	for _, actionID := range immediate {
+		result, err := run.Step(fmt.Sprintf("action %s", actionID), func(ctx context.Context) (actionResult, error) {
+			if err := j.perform(ctx, actionID); err != nil {
+				return actionResult{Failed: err.Error()}, nil
+			}
+			return actionResult{}, nil
+		})
+		if err != nil {
+			return err
+		}
+		if result.Failed != "" {
+			failures = append(failures, result.Failed)
+		}
+	}
+
+	status, detail := "succeeded", ""
+	if len(failures) > 0 {
+		status, detail = "failed", strings.Join(failures, "; ")
+	}
+	if err := run.Do("record", func(ctx context.Context) error {
+		return j.recordStatus(ctx, status, detail)
+	}); err != nil {
+		return err
+	}
+
+	slices.SortStableFunc(delayed, func(a, b scheduledAction) int {
+		if a.delay < b.delay {
+			return -1
+		}
+		if a.delay > b.delay {
+			return 1
+		}
+		return 0
+	})
+	var delayedErr error
+	for _, item := range delayed {
+		target := run.StartedAt().Add(time.Duration(item.delay) * time.Minute)
+		if err := run.SleepUntil(target, workflow.Named(fmt.Sprintf("delay %s", item.id))); err != nil {
+			return err
+		}
+		if err := run.Do(fmt.Sprintf("action %s", item.id), func(ctx context.Context) error {
+			return j.perform(ctx, item.id)
+		}, workflow.Tries(3), workflow.Backoff(time.Minute, 10*time.Minute)); err != nil {
+			delayedErr = errors.Join(delayedErr, err)
+		}
+	}
+
+	return delayedErr
+}
+
+func (j RunAutomation) evaluate(ctx context.Context) (automationEval, error) {
 	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
 
 	automation, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.Automation, error) {
@@ -88,15 +182,15 @@ func (j RunAutomation) Handle(ctx context.Context) error {
 			First(ctx)
 	})
 	if db.IsNotFound(err) {
-		return queue.Delete()
+		return automationEval{NoOp: true}, nil
 	}
 	if err != nil || !automation.Active {
-		return err
+		return automationEval{NoOp: true}, err
 	}
 
 	subject, err := Resolve(ctx, j.WorkspaceID, j.Entity, j.RecordID)
 	if err != nil {
-		return j.record(ctx, automation, "failed", err.Error())
+		return automationEval{Failed: err.Error()}, nil
 	}
 
 	if strings.HasPrefix(automation.Trigger, "call.") {
@@ -107,28 +201,62 @@ func (j RunAutomation) Handle(ctx context.Context) error {
 		}
 	}
 	if passed, why := Matches(subject, j.Changes, automation.Conditions); !passed {
-		return j.record(ctx, automation, "skipped", why)
+		return automationEval{Skipped: true, Why: why}, nil
 	}
 
-	var failures []string
+	eval := automationEval{}
 	for _, action := range automation.Actions {
-		step := RunAction{WorkspaceID: j.WorkspaceID, AutomationID: automation.ID, ActionID: action.ID, Entity: j.Entity, RecordID: j.RecordID}
-		if action.DelayMinutes > 0 {
-			if _, err := queue.Delay(time.Duration(action.DelayMinutes)*time.Minute).Dispatch(ctx, step); err != nil {
-				return err
-			}
-			continue
+		eval.ActionIDs = append(eval.ActionIDs, action.ID)
+		eval.Delays = append(eval.Delays, action.DelayMinutes)
+	}
+	return eval, nil
+}
+
+func (j RunAutomation) perform(ctx context.Context, actionID uuid.UUID) error {
+	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
+
+	var automation models.Automation
+	var action models.AutomationAction
+	err := tenancy.Run(ctx, j.WorkspaceID, func(ctx context.Context) error {
+		var err error
+		automation, err = model.Query[models.Automation]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.AutomationID).Scope(models.LiveAutomations).First(ctx)
+		if err != nil {
+			return err
 		}
-		if err := Perform(ctx, automation, action, subject); err != nil {
-			failures = append(failures, action.Kind+": "+err.Error())
-		}
+		action, err = model.Query[models.AutomationAction]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", actionID).First(ctx)
+
+		return err
+	})
+	if db.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !automation.Active {
+		return nil
 	}
 
-	if len(failures) > 0 {
-		return j.record(ctx, automation, "failed", strings.Join(failures, "; "))
+	subject, err := Resolve(ctx, j.WorkspaceID, j.Entity, j.RecordID)
+	if err != nil {
+		return err
 	}
 
-	return j.record(ctx, automation, "succeeded", "")
+	return Perform(ctx, automation, action, subject)
+}
+
+func (j RunAutomation) recordStatus(ctx context.Context, status, detail string) error {
+	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
+	automation, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.Automation, error) {
+		return model.Query[models.Automation]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.AutomationID).First(ctx)
+	})
+	if db.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return j.record(ctx, automation, status, detail)
 }
 
 func (j RunAutomation) record(ctx context.Context, automation models.Automation, status, detail string) error {
@@ -146,53 +274,6 @@ func (j RunAutomation) record(ctx context.Context, automation models.Automation,
 
 		return model.Update(ctx, &automation, db.Values{"run_count": automation.RunCount + 1, "last_run_at": date.Now(ctx)})
 	})
-}
-
-type RunAction struct {
-	WorkspaceID  uuid.UUID     `json:"workspace_id"`
-	AutomationID uuid.UUID     `json:"automation_id"`
-	ActionID     uuid.UUID     `json:"action_id"`
-	Entity       models.Entity `json:"entity"`
-	RecordID     uuid.UUID     `json:"record_id"`
-}
-
-func (RunAction) JobName() string { return "automations.action" }
-
-func (RunAction) JobOptions() queue.Options {
-	return queue.Options{Tries: 3, Backoff: []time.Duration{time.Minute, 10 * time.Minute}}
-}
-
-func (j RunAction) Handle(ctx context.Context) error {
-	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
-
-	var automation models.Automation
-	var action models.AutomationAction
-	err := tenancy.Run(ctx, j.WorkspaceID, func(ctx context.Context) error {
-		var err error
-		automation, err = model.Query[models.Automation]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.AutomationID).Scope(models.LiveAutomations).First(ctx)
-		if err != nil {
-			return err
-		}
-		action, err = model.Query[models.AutomationAction]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.ActionID).First(ctx)
-
-		return err
-	})
-	if db.IsNotFound(err) {
-		return queue.Delete()
-	}
-	if err != nil {
-		return err
-	}
-	if !automation.Active {
-		return nil
-	}
-
-	subject, err := Resolve(ctx, j.WorkspaceID, j.Entity, j.RecordID)
-	if err != nil {
-		return queue.Fail(err)
-	}
-
-	return Perform(ctx, automation, action, subject)
 }
 
 type Subject struct {
@@ -509,6 +590,8 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 type Written struct {
 	Stop      string
 	HandedOff bool
+	Applied   bool
+	Failure   string
 }
 
 var WriteStep = func(ctx context.Context, enrollment models.SequenceEnrollment, sequence models.Sequence, step models.SequenceStep) (Written, error) {
@@ -568,6 +651,324 @@ func assign(ctx context.Context, subject Subject, action models.AutomationAction
 
 var ErrAlreadyEnrolled = errors.New("the contact is already in this sequence")
 
+var Workflows = []any{SequenceRun{}, RunAutomation{}}
+
+type SequenceRun struct {
+	WorkspaceID   uuid.UUID `json:"workspace_id"`
+	EnrollmentID  uuid.UUID `json:"enrollment_id"`
+	StartPosition int32     `json:"start_position"`
+	Delay         int64     `json:"delay"`
+}
+
+type StepDecision struct {
+	Approved bool   `json:"approved"`
+	Failure  string `json:"failure"`
+}
+
+func StepDecisionFor(enrollmentID uuid.UUID, position int32) workflow.Token[StepDecision] {
+	return workflow.Token[StepDecision](fmt.Sprintf("sequences.%s.%d.decision", enrollmentID, position))
+}
+
+func sequenceRunKey(enrollmentID uuid.UUID) string {
+	return "sequence-enrollment." + enrollmentID.String()
+}
+
+func (SequenceRun) WorkflowName() string { return "automations.sequence" }
+
+func (s SequenceRun) Handle(run *workflow.Run) error {
+	position := s.StartPosition
+	for {
+		waiting, err := run.Step(fmt.Sprintf("await %d", position), func(ctx context.Context) (seqWait, error) {
+			return s.await(ctx, position)
+		})
+		if err != nil {
+			return err
+		}
+		if waiting.Done {
+			return nil
+		}
+		if waiting.WakeAt != nil && waiting.WakeAt.After(waiting.Now) {
+			if err := run.SleepUntil(*waiting.WakeAt, workflow.Named(fmt.Sprintf("sleep %d", position))); err != nil {
+				return err
+			}
+		}
+		outcome, err := run.Step(fmt.Sprintf("send %d", position), func(ctx context.Context) (seqOutcome, error) {
+			return s.send(ctx, position)
+		})
+		if err != nil {
+			return err
+		}
+		if outcome.Done {
+			return nil
+		}
+		if outcome.HandedOff {
+			decision, err := run.WaitFor(StepDecisionFor(s.EnrollmentID, position))
+			if err != nil {
+				return err
+			}
+			if decision.Failure != "" || !decision.Approved {
+				return run.Do("stop", func(ctx context.Context) error {
+					return s.finish(ctx, position, decision)
+				})
+			}
+		}
+		if err := run.Do(fmt.Sprintf("advance %d", position), func(ctx context.Context) error {
+			return s.advance(ctx, position)
+		}); err != nil {
+			return err
+		}
+		position++
+	}
+}
+
+func ResumeStepDecision(ctx context.Context, enrollmentID uuid.UUID, position int32, decision StepDecision) error {
+	token := StepDecisionFor(enrollmentID, position)
+	for _, wait := range []time.Duration{0, 50 * time.Millisecond, 150 * time.Millisecond, 300 * time.Millisecond} {
+		if wait > 0 {
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		resumed, err := workflow.Resume(ctx, token, decision)
+		if err != nil || resumed != workflow.ResumeNotFound {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s SequenceRun) Failed(ctx context.Context, err error) error {
+	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
+	return tenancy.Run(ctx, s.WorkspaceID, func(ctx context.Context) error {
+		_, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", s.WorkspaceID).WhereEq("id", s.EnrollmentID).WhereEq("status", "active").
+			Update(ctx, db.Values{"status": "stopped", "next_run_at": nil, "stopped_reason": clip("A step was interrupted. Check whether its message went out before enrolling them again.", 256)})
+		return err
+	})
+}
+
+type seqWait struct {
+	Done   bool       `json:"done"`
+	Now    time.Time  `json:"now"`
+	WakeAt *time.Time `json:"wake_at,omitempty"`
+}
+
+type seqOutcome struct {
+	Done      bool `json:"done"`
+	HandedOff bool `json:"handed_off"`
+}
+
+func (s SequenceRun) await(ctx context.Context, position int32) (seqWait, error) {
+	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
+	return tenancy.RunValue(ctx, s.WorkspaceID, func(ctx context.Context) (seqWait, error) {
+		enrollment, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", s.WorkspaceID).WhereEq("id", s.EnrollmentID).First(ctx)
+		if db.IsNotFound(err) {
+			return seqWait{Done: true}, nil
+		}
+		if err != nil {
+			return seqWait{}, err
+		}
+		if enrollment.Status != "active" {
+			return seqWait{Done: true}, nil
+		}
+		sequence, err := sequenceOf(ctx, enrollment)
+		if err != nil {
+			return seqWait{}, err
+		}
+		if sequence.DeletedAt != nil || !sequence.Active {
+			if err := stopAny(ctx, enrollment, "The sequence was paused."); err != nil {
+				return seqWait{}, err
+			}
+			return seqWait{Done: true}, nil
+		}
+		if int(position) >= len(sequence.Steps) {
+			if err := complete(ctx, enrollment); err != nil {
+				return seqWait{}, err
+			}
+			return seqWait{Done: true}, nil
+		}
+		now := date.Now(ctx)
+		wakeAt := enrollment.NextRunAt
+		if wakeAt == nil && sequence.Steps[position].WaitDays > 0 {
+			next := now.Add(time.Duration(sequence.Steps[position].WaitDays) * 24 * time.Hour)
+			wakeAt = &next
+		}
+		return seqWait{Now: now, WakeAt: wakeAt}, nil
+	})
+}
+
+func (s SequenceRun) send(ctx context.Context, position int32) (seqOutcome, error) {
+	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
+	return tenancy.RunValue(ctx, s.WorkspaceID, func(ctx context.Context) (seqOutcome, error) {
+		enrollment, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", s.WorkspaceID).WhereEq("id", s.EnrollmentID).First(ctx)
+		if db.IsNotFound(err) {
+			return seqOutcome{Done: true}, nil
+		}
+		if err != nil {
+			return seqOutcome{}, err
+		}
+		if enrollment.Status != "active" {
+			return seqOutcome{Done: true}, nil
+		}
+		sequence, err := sequenceOf(ctx, enrollment)
+		if err != nil {
+			return seqOutcome{}, err
+		}
+		if sequence.DeletedAt != nil || !sequence.Active {
+			if err := stopAny(ctx, enrollment, "The sequence was paused."); err != nil {
+				return seqOutcome{}, err
+			}
+			return seqOutcome{Done: true}, nil
+		}
+		if int(position) >= len(sequence.Steps) {
+			if err := complete(ctx, enrollment); err != nil {
+				return seqOutcome{}, err
+			}
+			return seqOutcome{Done: true}, nil
+		}
+		step := sequence.Steps[position]
+
+		held, err := hold(ctx, enrollment)
+		if err != nil || !held {
+			return seqOutcome{Done: true}, err
+		}
+
+		tenant, user, err := tenancy.Member(ctx, s.WorkspaceID, enrollment.EnrollerID)
+		if err != nil {
+			if endErr := end(ctx, enrollment, "stopped", "The person who enrolled them left the workspace."); endErr != nil {
+				return seqOutcome{}, endErr
+			}
+			return seqOutcome{Done: true}, nil
+		}
+		acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAutomation)
+		if err := tenant.Scope(acting, func(ctx context.Context) error {
+			_, _, err := Awaiting(ctx, s.WorkspaceID, enrollment.ID, position, step.ID)
+			return err
+		}); err != nil {
+			if errors.Is(err, ErrMovedOn) {
+				if endErr := end(ctx, enrollment, "stopped", "The sequence changed before this step ran."); endErr != nil {
+					return seqOutcome{}, endErr
+				}
+				return seqOutcome{Done: true}, nil
+			}
+			return seqOutcome{}, err
+		}
+		subject, err := Resolve(acting, s.WorkspaceID, models.EntityContact, enrollment.ContactID)
+		if err != nil {
+			if endErr := end(ctx, enrollment, "stopped", "The contact is gone."); endErr != nil {
+				return seqOutcome{}, endErr
+			}
+			return seqOutcome{Done: true}, nil
+		}
+		if enrollment.DealID != nil {
+			subject.DealID = enrollment.DealID
+		}
+
+		var stepErr error
+		if step.WrittenByAI && step.Channel != "task" {
+			if !consented(ctx, s.WorkspaceID, enrollment.ContactID, models.Channel(step.Channel)) {
+				if endErr := end(ctx, enrollment, "stopped", "The contact opted out of "+step.Channel+"."); endErr != nil {
+					return seqOutcome{}, endErr
+				}
+				return seqOutcome{Done: true}, nil
+			}
+			written, err := WriteStep(ctx, enrollment, sequence, step)
+			switch {
+			case written.HandedOff && !written.Applied:
+				return seqOutcome{HandedOff: true}, err
+			case err != nil:
+				return seqOutcome{}, errors.Join(err, release(ctx, enrollment, dueOf(enrollment)))
+			case written.Failure != "":
+				if endErr := end(ctx, enrollment, "stopped", written.Failure); endErr != nil {
+					return seqOutcome{}, endErr
+				}
+				return seqOutcome{Done: true}, nil
+			case written.Stop != "":
+				if endErr := end(ctx, enrollment, "stopped", written.Stop); endErr != nil {
+					return seqOutcome{}, endErr
+				}
+				return seqOutcome{Done: true}, nil
+			}
+		} else if step.Channel == "task" {
+			stepErr = tenant.Scope(acting, func(ctx context.Context) error {
+				if err := tenancy.LockMember(ctx, s.WorkspaceID, enrollment.EnrollerID); err != nil {
+					return err
+				}
+				if _, _, err := Awaiting(ctx, s.WorkspaceID, enrollment.ID, position, step.ID); err != nil {
+					return err
+				}
+				due := date.Now(ctx)
+				task := models.Activity{
+					WorkspaceID: s.WorkspaceID, Kind: models.ActivityTask, Subject: clipped(Fill(valueOr(step.Subject, "Sequence step"), subject), 256),
+					Body: optional(Fill(step.Body, subject)), DueAt: &due, AssigneeID: &enrollment.EnrollerID, CreatorID: enrollment.EnrollerID,
+					ContactID: &enrollment.ContactID, DealID: enrollment.DealID, CompanyID: subject.CompanyID,
+				}
+				return model.Create(ctx, &task)
+			})
+		} else {
+			channel := models.Channel(step.Channel)
+			if !consented(ctx, s.WorkspaceID, enrollment.ContactID, channel) {
+				if endErr := end(ctx, enrollment, "stopped", "The contact opted out of "+step.Channel+"."); endErr != nil {
+					return seqOutcome{}, endErr
+				}
+				return seqOutcome{Done: true}, nil
+			}
+			form := messages.Outgoing{Channel: channel, Body: Fill(step.Body, subject)}
+			if channel == models.ChannelEmail {
+				form.Subject = optional(Fill(valueOr(step.Subject, sequence.Name), subject))
+			}
+			delivery := Delivery(acting, enrollment, step.ID)
+			_, stepErr = messages.Send(delivery, tenant, models.EntityContact, enrollment.ContactID, form)
+		}
+		if stepErr != nil {
+			if endErr := end(ctx, enrollment, "stopped", clipped(stepErr.Error(), 256)); endErr != nil {
+				return seqOutcome{}, endErr
+			}
+			return seqOutcome{Done: true}, nil
+		}
+
+		return seqOutcome{}, nil
+	})
+}
+
+func (s SequenceRun) finish(ctx context.Context, position int32, decision StepDecision) error {
+	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
+	return tenancy.Run(ctx, s.WorkspaceID, func(ctx context.Context) error {
+		enrollment, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", s.WorkspaceID).WhereEq("id", s.EnrollmentID).First(ctx)
+		if err != nil {
+			return err
+		}
+		reason := decision.Failure
+		if reason == "" {
+			reason = fmt.Sprintf("The message drafted for step %d was dismissed.", position+1)
+		}
+		return end(ctx, enrollment, "stopped", reason)
+	})
+}
+
+func (s SequenceRun) advance(ctx context.Context, position int32) error {
+	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
+	return tenancy.Run(ctx, s.WorkspaceID, func(ctx context.Context) error {
+		enrollment, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", s.WorkspaceID).WhereEq("id", s.EnrollmentID).First(ctx)
+		if err != nil {
+			return err
+		}
+		if enrollment.Status != "active" {
+			return nil
+		}
+		sequence, err := sequenceOf(ctx, enrollment)
+		if err != nil {
+			return err
+		}
+		return moveOn(ctx, enrollment, sequence)
+	})
+}
+
+func dueOf(enrollment models.SequenceEnrollment) *time.Time {
+	return enrollment.NextRunAt
+}
+
 func Enroll(ctx context.Context, workspaceID, sequenceID, contactID uuid.UUID, dealID *uuid.UUID, enrollerID uuid.UUID) (models.SequenceEnrollment, error) {
 	return tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.SequenceEnrollment, error) {
 		sequence, err := model.Query[models.Sequence]().
@@ -596,139 +997,55 @@ func Enroll(ctx context.Context, workspaceID, sequenceID, contactID uuid.UUID, d
 			WorkspaceID: workspaceID, SequenceID: sequenceID, ContactID: contactID, DealID: dealID,
 			EnrollerID: enrollerID, NextRunAt: &next,
 		}
+		if err := model.Create(ctx, &enrollment); err != nil {
+			return enrollment, err
+		}
 
-		return enrollment, model.Create(ctx, &enrollment)
+		return enrollment, startSequenceRun(ctx, enrollment, 0, 0)
+	})
+}
+
+func startSequenceRun(ctx context.Context, enrollment models.SequenceEnrollment, position int32, delay time.Duration) error {
+	started, err := workflow.StartOnce(ctx, sequenceRunKey(enrollment.ID), SequenceRun{
+		WorkspaceID: enrollment.WorkspaceID, EnrollmentID: enrollment.ID, StartPosition: position, Delay: int64(delay),
+	})
+	if err != nil {
+		return err
+	}
+	runID, err := uuid.Parse(string(started.ID))
+	if err != nil {
+		return err
+	}
+	_, err = model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", enrollment.WorkspaceID).WhereEq("id", enrollment.ID).
+		Update(ctx, db.Values{"workflow_run_id": runID})
+	return err
+}
+
+func RestartSequence(ctx context.Context, enrollment models.SequenceEnrollment, position int32, delay time.Duration) error {
+	return startSequenceRun(ctx, enrollment, position, delay)
+}
+
+func CancelSequence(ctx context.Context, workspaceID, enrollmentID uuid.UUID, reason string) error {
+	enrollment, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", workspaceID).WhereEq("id", enrollmentID).First(ctx)
+	if err != nil || enrollment.WorkflowRunID == nil {
+		return err
+	}
+	_, err = workflow.Cancel(ctx, workflow.RunID(enrollment.WorkflowRunID.String()), reason)
+	return err
+}
+
+func complete(ctx context.Context, enrollment models.SequenceEnrollment) error {
+	return tenancy.Run(ctx, enrollment.WorkspaceID, func(ctx context.Context) error {
+		_, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", enrollment.WorkspaceID).
+			WhereEq("id", enrollment.ID).WhereEq("status", "active").
+			Update(ctx, db.Values{"status": "completed", "next_run_at": nil})
+		return err
 	})
 }
 
 func AdvanceSequences(ctx context.Context) error {
-	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
-
-	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL AND suspended_at IS NULL ORDER BY id")
-	if err != nil {
-		return err
-	}
-
-	for _, workspaceID := range workspaces {
-		if err := stopInterrupted(ctx, workspaceID); err != nil {
-			return err
-		}
-		due, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) ([]models.SequenceEnrollment, error) {
-			return model.Query[models.SequenceEnrollment]().
-				WhereEq("workspace_id", workspaceID).
-				WhereEq("status", "active").
-				WhereLe("next_run_at", date.Now(ctx)).
-				OrderBy("next_run_at").
-				Limit(200).
-				Get(ctx)
-		})
-		if err != nil {
-			return err
-		}
-		for _, enrollment := range due {
-			if err := advance(ctx, enrollment); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
-func advance(ctx context.Context, enrollment models.SequenceEnrollment) error {
-	workspaceID := enrollment.WorkspaceID
-
-	sequence, err := sequenceOf(ctx, enrollment)
-	if err != nil {
-		return err
-	}
-
-	due := enrollment.NextRunAt
-	held, err := hold(ctx, enrollment)
-	if err != nil || !held {
-		return err
-	}
-	finish := func(status, reason string) error {
-		return end(ctx, enrollment, status, reason)
-	}
-
-	if sequence.DeletedAt != nil || !sequence.Active {
-		return finish("stopped", "The sequence was paused.")
-	}
-	if int(enrollment.StepPosition) >= len(sequence.Steps) {
-		return finish("completed", "")
-	}
-
-	step := sequence.Steps[enrollment.StepPosition]
-	tenant, user, err := tenancy.Member(ctx, workspaceID, enrollment.EnrollerID)
-	if err != nil {
-		return finish("stopped", "The person who enrolled them left the workspace.")
-	}
-	acting := tenancy.ActAs(ctx, tenant, &user, events.SourceAutomation)
-	if err := tenant.Scope(acting, func(ctx context.Context) error {
-		_, _, err := Awaiting(ctx, workspaceID, enrollment.ID, enrollment.StepPosition, step.ID)
-		return err
-	}); err != nil {
-		if errors.Is(err, ErrMovedOn) {
-			return finish("stopped", "The sequence changed before this step ran.")
-		}
-		return err
-	}
-	subject, err := Resolve(acting, workspaceID, models.EntityContact, enrollment.ContactID)
-	if err != nil {
-		return finish("stopped", "The contact is gone.")
-	}
-	if enrollment.DealID != nil {
-		subject.DealID = enrollment.DealID
-	}
-
-	var stepErr error
-	if step.WrittenByAI && step.Channel != "task" {
-		if !consented(ctx, workspaceID, enrollment.ContactID, models.Channel(step.Channel)) {
-			return finish("stopped", "The contact opted out of "+step.Channel+".")
-		}
-		written, err := WriteStep(ctx, enrollment, sequence, step)
-		switch {
-		case written.HandedOff:
-			return err
-		case err != nil:
-			return errors.Join(err, release(ctx, enrollment, due))
-		case written.Stop != "":
-			return finish("stopped", written.Stop)
-		}
-	} else if step.Channel == "task" {
-		stepErr = tenant.Scope(acting, func(ctx context.Context) error {
-			if err := tenancy.LockMember(ctx, workspaceID, enrollment.EnrollerID); err != nil {
-				return err
-			}
-			if _, _, err := Awaiting(ctx, workspaceID, enrollment.ID, enrollment.StepPosition, step.ID); err != nil {
-				return err
-			}
-			due := date.Now(ctx)
-			task := models.Activity{
-				WorkspaceID: workspaceID, Kind: models.ActivityTask, Subject: clipped(Fill(valueOr(step.Subject, "Sequence step"), subject), 256),
-				Body: optional(Fill(step.Body, subject)), DueAt: &due, AssigneeID: &enrollment.EnrollerID, CreatorID: enrollment.EnrollerID,
-				ContactID: &enrollment.ContactID, DealID: enrollment.DealID, CompanyID: subject.CompanyID,
-			}
-			return model.Create(ctx, &task)
-		})
-	} else {
-		channel := models.Channel(step.Channel)
-		if !consented(ctx, workspaceID, enrollment.ContactID, channel) {
-			return finish("stopped", "The contact opted out of "+step.Channel+".")
-		}
-		form := messages.Outgoing{Channel: channel, Body: Fill(step.Body, subject)}
-		if channel == models.ChannelEmail {
-			form.Subject = optional(Fill(valueOr(step.Subject, sequence.Name), subject))
-		}
-		delivery := Delivery(acting, enrollment, step.ID)
-		_, stepErr = messages.Send(delivery, tenant, models.EntityContact, enrollment.ContactID, form)
-	}
-	if stepErr != nil {
-		return finish("stopped", clipped(stepErr.Error(), 256))
-	}
-
-	return moveOn(ctx, enrollment, sequence)
+	_, err := workflow.From(ctx).Recover(ctx)
+	return err
 }
 
 func sequenceOf(ctx context.Context, enrollment models.SequenceEnrollment) (models.Sequence, error) {
@@ -746,9 +1063,18 @@ func hold(ctx context.Context, enrollment models.SequenceEnrollment) (bool, erro
 		held, err := model.Query[models.SequenceEnrollment]().
 			WhereEq("workspace_id", enrollment.WorkspaceID).WhereEq("id", enrollment.ID).
 			WhereEq("status", "active").WhereEq("step_position", enrollment.StepPosition).
-			WhereNotNull("next_run_at").WhereLe("next_run_at", date.Now(ctx)).
+			WhereNotNull("next_run_at").
 			Update(ctx, db.Values{"next_run_at": nil})
 		return held == 1, err
+	})
+}
+
+func stopAny(ctx context.Context, enrollment models.SequenceEnrollment, reason string) error {
+	return tenancy.Run(ctx, enrollment.WorkspaceID, func(ctx context.Context) error {
+		_, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", enrollment.WorkspaceID).
+			WhereEq("id", enrollment.ID).WhereEq("status", "active").
+			Update(ctx, db.Values{"status": "stopped", "next_run_at": nil, "stopped_reason": optional(reason)})
+		return err
 	})
 }
 
@@ -844,58 +1170,30 @@ func Awaiting(ctx context.Context, workspaceID, enrollmentID uuid.UUID, position
 
 const interruptedAfter = time.Hour
 
-// A held step may already have gone out, so an interrupted one is stopped for a person to check, never run again.
-func stopInterrupted(ctx context.Context, workspaceID uuid.UUID) error {
+func reapInterruptedAgentActions(ctx context.Context, workspaceID uuid.UUID) error {
 	return tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
 		now := date.Now(ctx)
-		_, err := db.Exec(ctx, `UPDATE sequence_enrollments e SET status = 'stopped', stopped_reason = ?, updated_at = ?
-            WHERE e.workspace_id = ? AND e.status = 'active' AND e.next_run_at IS NULL AND e.updated_at < ?
-              AND NOT EXISTS (SELECT 1 FROM agent_actions a WHERE a.workspace_id = e.workspace_id AND a.enrollment_id = e.id
-                  AND a.step_id IS NOT NULL AND a.status = ?)`,
-			"A step was interrupted. Check whether its message went out before enrolling them again.", now, workspaceID, now.Add(-interruptedAfter), models.ActionProposed)
-		if err != nil {
-			return err
-		}
-		_, err = db.Exec(ctx, `UPDATE agent_actions SET status = ?, error = ?, updated_at = ?
+		_, err := db.Exec(ctx, `UPDATE agent_actions SET status = ?, error = ?, updated_at = ?
             WHERE workspace_id = ? AND status IN (?, ?) AND updated_at < ?`,
 			models.ActionFailed, "The action was interrupted. Check its outcome before trying again.", now, workspaceID, models.ActionApplying, models.ActionUndoing, now.Add(-interruptedAfter))
 		return err
 	})
 }
 
-func Dismissed(ctx context.Context, workspaceID, enrollmentID uuid.UUID, position int32) error {
+func startOrphanedSequences(ctx context.Context, workspaceID uuid.UUID) error {
 	return tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
-		_, err := model.Query[models.SequenceEnrollment]().
-			WhereEq("workspace_id", workspaceID).WhereEq("id", enrollmentID).
-			WhereEq("status", "active").WhereEq("step_position", position).WhereNull("next_run_at").
-			Update(ctx, db.Values{"status": "stopped", "stopped_reason": fmt.Sprintf("The message drafted for step %d was dismissed.", position+1)})
-		return err
-	})
-}
-
-func Delivered(ctx context.Context, workspaceID, enrollmentID uuid.UUID, position int32, failure string) error {
-	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
-	enrollment, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.SequenceEnrollment, error) {
-		return model.Query[models.SequenceEnrollment]().
-			WhereEq("workspace_id", workspaceID).WhereEq("id", enrollmentID).
-			WhereEq("status", "active").WhereEq("step_position", position).WhereNull("next_run_at").
-			First(ctx)
-	})
-	if db.IsNotFound(err) {
+		enrollments, err := model.Query[models.SequenceEnrollment]().
+			WhereEq("workspace_id", workspaceID).WhereEq("status", "active").WhereNull("workflow_run_id").Limit(200).Get(ctx)
+		if err != nil {
+			return err
+		}
+		for _, enrollment := range enrollments {
+			if err := startSequenceRun(ctx, enrollment, enrollment.StepPosition, 0); err != nil {
+				return err
+			}
+		}
 		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if failure != "" {
-		return end(ctx, enrollment, "stopped", clipped(failure, 256))
-	}
-	sequence, err := sequenceOf(ctx, enrollment)
-	if err != nil {
-		return err
-	}
-
-	return moveOn(ctx, enrollment, sequence)
+	})
 }
 
 func DetectStalled(ctx context.Context) error {
@@ -944,6 +1242,12 @@ func DetectStalled(ctx context.Context) error {
 			return nil
 		})
 		if err != nil {
+			return err
+		}
+		if err := reapInterruptedAgentActions(ctx, workspaceID); err != nil {
+			return err
+		}
+		if err := startOrphanedSequences(ctx, workspaceID); err != nil {
 			return err
 		}
 	}
