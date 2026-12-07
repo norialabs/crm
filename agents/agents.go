@@ -24,6 +24,7 @@ import (
 	"app/actions"
 	"app/ai"
 	"app/automations"
+	"app/channels"
 	"app/events"
 	"app/handlers/accounts"
 	"app/handlers/activities"
@@ -32,7 +33,6 @@ import (
 	"app/handlers/records"
 	"app/models"
 	"app/notifications"
-	"app/reach"
 	"app/telegram"
 	"app/tenancy"
 	"app/tools"
@@ -1962,24 +1962,55 @@ func NewLinkCode(ctx context.Context, userID uuid.UUID, channel string) (string,
 	return string(code), nil
 }
 
-func RedeemLinkCode(ctx context.Context, code, channel string) (uuid.UUID, bool) {
+func LinkAddress(ctx context.Context, code, channel, address string) (bool, error) {
+	column := linkColumns[channel]
 	code = strings.ToUpper(strings.TrimSpace(code))
-	link, found, err := cache.Get[Link](ctx, "assistant:link:"+code)
-	if err != nil || !found || link.Channel != channel {
-		return uuid.UUID{}, false
+	if column == "" || address == "" || len(code) != 6 {
+		return false, nil
 	}
-	_ = cache.Forget(ctx, "assistant:link:"+code)
-
-	return link.UserID, true
+	key := "assistant:link:" + code
+	lock := cache.Lock(key+":redeeming", time.Minute)
+	acquired, err := lock.Acquire(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !acquired {
+		return false, errors.New("the assistant link is already being redeemed")
+	}
+	defer lock.Release(ctx)
+	link, found, err := cache.Get[Link](ctx, key)
+	if err != nil || !found || link.Channel != channel {
+		return false, err
+	}
+	linked, err := db.TransactionValue(ctx, func(ctx context.Context) (bool, error) {
+		userID, err := db.SelectOne[uuid.UUID](ctx, "SELECT id FROM users WHERE id = ? AND retired_at IS NULL FOR UPDATE", link.UserID)
+		if db.IsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		now := date.Now(ctx)
+		if _, err := db.Exec(ctx, "UPDATE users SET "+column+" = NULL, updated_at = ? WHERE "+column+" = ? AND id <> ?", now, address, userID); err != nil {
+			return false, err
+		}
+		_, err = db.Exec(ctx, "UPDATE users SET "+column+" = ?, updated_at = ? WHERE id = ?", address, now, userID)
+		return err == nil, err
+	})
+	if err != nil || !linked {
+		return linked, err
+	}
+	return true, cache.Forget(ctx, key)
 }
 
 type ChatJob struct {
-	MediaID  string    `json:"media_id"`
-	SenderID string    `json:"sender_id"`
-	UserID   uuid.UUID `json:"user_id"`
-	Channel  string    `json:"channel"`
-	To       string    `json:"to"`
-	Text     string    `json:"text"`
+	MediaProvider string    `json:"media_provider"`
+	MediaID       string    `json:"media_id"`
+	SenderID      string    `json:"sender_id"`
+	UserID        uuid.UUID `json:"user_id"`
+	Channel       string    `json:"channel"`
+	To            string    `json:"to"`
+	Text          string    `json:"text"`
 }
 
 func (ChatJob) JobName() string { return "agents.chat" }
@@ -2007,7 +2038,14 @@ func (j ChatJob) Handle(ctx context.Context) error {
 		if err := ai.Ready(ctx, *chosen); err != nil {
 			return Respond(ctx, j.Channel, j.To, "Turn on the assistant in this workspace to use voice notes.")
 		}
-		audio, format, downloadErr := reach.DownloadWhatsAppAudio(ctx, j.SenderID, j.MediaID)
+		var audio []byte
+		var format string
+		var downloadErr error
+		if j.Channel == "telegram" {
+			audio, format, downloadErr = telegram.DownloadVoice(ctx, j.MediaID)
+		} else {
+			audio, format, downloadErr = channels.DownloadWhatsAppAudio(ctx, j.MediaProvider, j.SenderID, j.MediaID)
+		}
 		if downloadErr != nil {
 			return fmt.Errorf("download voice note: %w", downloadErr)
 		}
@@ -2046,10 +2084,10 @@ func StillLinked(ctx context.Context, userID uuid.UUID, channel, address string)
 func Respond(ctx context.Context, channel, to, text string) error {
 	key := "assistant:" + uuid.NewV7().String()
 	if channel == string(models.ChannelWhatsApp) {
-		return reach.Queue(ctx, reach.WhatsAppText(ctx, to, clip(text, 4000), key))
+		return channels.Queue(ctx, channels.Message{Channel: channel, To: to, Text: clip(text, 4000), Key: key})
 	}
 
-	return reach.Queue(ctx, reach.Telegram(ctx, to, key, telegram.Escape(clip(text, 4000)), nil, 0))
+	return telegram.Queue(ctx, to, telegram.Message{Key: key}.Line(clip(text, 4000)))
 }
 
 var (

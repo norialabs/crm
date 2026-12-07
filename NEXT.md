@@ -9,14 +9,13 @@ Last updated 2026-12-06.
 ## Current build
 
 The six feature workstreams are implemented; inbound calls wait for a phone provider (item 14). The
-remaining rollout checks are real Google Places and OpenRouter requests, live Reach messaging and linking, and
+remaining rollout checks are real Google Places and OpenRouter requests, live native messaging and linking, and
 real Claude and ChatGPT connector sign-in. Queue Noria's imported opener tasks in production
 before retiring the existing script. Live integration checks (item 1) run as access becomes
 available.
 
 Next independent build is the remaining phone and tablet layouts and dashboard work (item 16).
-Quote payments depend on access to Noria Pay (item 12). Merchant SMS and WhatsApp rollout depends on
-workspace-specific Reach senders.
+Quote payments depend on access to Noria Pay (item 12). Merchant SMS and WhatsApp rollout depends on verified workspace senders and live provider checks.
 
 ## Direction: AI-native
 
@@ -51,7 +50,8 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   PDF comes from the dependency-free writer in `pdf/`, which embeds Noto Sans (SIL Open Font
   License, `pdf/fonts/OFL.txt`) subset to the glyphs used, so Latin, Greek and Cyrillic text prints
   and copies correctly. Scripts outside those, such as Chinese or Arabic, print as question marks.
-- Messages: Gmail sync and sending, two-way WhatsApp and SMS through Reach, inbox.
+- Messages: Gmail sync and sending, direct Onfon SMS with delivery receipts, direct two-way
+  Meta WhatsApp, and the inbox. Legacy Reach sender and reply support is available.
 - Cal.com: each person connects with an API key on Your account; the CRM registers a signed webhook
   for them. Bookings, reschedules and cancellations become meetings on the right contact (created if
   new, linked to their open deal), with a notification, and Booking link in the message composer
@@ -113,8 +113,8 @@ and OpenRouter set. Locally only `REACH_KEY` is set.
 | Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The Google button signs in | Joseph makes a `noria-crm-local` client for `http://localhost:8600` |
 | Gmail and Calendar | The same client, scopes declared | Connect Gmail on Your account, sync, meetings with known contacts land on timelines, a CRM meeting appears in Calendar | Joseph submits Google's verification (a reason per scope and a demo video); until then the unverified-app warning and the 100-user cap apply |
 | Cal.com | A Cal.com API key, a public https `APP_URL` | Book a slot as a guest; the meeting lands on the contact | On production: Cal.com refuses localhost webhooks |
-| Reach SMS and WhatsApp | `REACH_SMS_SENDER`, `REACH_WHATSAPP_SENDER`, a Reach webhook at the address in Settings | Send from a contact, reply from the phone, the reply lands in the inbox | Joseph, on production |
-| WhatsApp alerts | A Reach template with three body parameters (workspace and title, details, link), `REACH_WHATSAPP_ALERT_TEMPLATE` | `reach:send --user <email> --template <name>` | Joseph gets the template approved |
+| Onfon SMS and Meta WhatsApp | Verified senders and callbacks in `CHANNELS.md` | Send from a contact, confirm delivery receipts, and confirm a WhatsApp reply arrives in the inbox | Test provider accounts |
+| WhatsApp alerts | A Meta template with three body parameters (workspace and title, details, link), `WHATSAPP_ALERT_TEMPLATE` | Enable test text alerts and trigger a notification | Approved Meta test template |
 | Passkeys | A real device in Chrome | Add one on Your account, sign out, sign in with it | Joseph |
 
 Done when every row has worked once against the real service.
@@ -177,13 +177,9 @@ day per workspace and channel (an erasure forgets them). Each list of proposals 
 Reply with `YES <code>` to confirm that list or `NO <code>` to dismiss it. Telegram joins SMS and
 WhatsApp as a notification channel, so the morning brief and alerts can go there.
 
-To turn on in production: set `REACH_ASSISTANT_SECRET`, `REACH_WHATSAPP_NUMBER` (shown to people)
-and `REACH_TELEGRAM_BOT` (the bot's @username); in Reach, turn on `receive_updates` for the CRM's
-Telegram sender and add a webhook to `https://crm.noria.co.ke/hooks/assistant` for
-`message.received` and `telegram.chat_linked`, with its secret as `REACH_ASSISTANT_SECRET`. The
-payloads match Reach's event implementation. The assistant downloads WhatsApp audio via Reach's
-media endpoint and transcribes it in the linked person's workspace. The live webhook and voice-note
-round trip remain to be checked.
+Configure the direct Meta and Telegram assistant callbacks as described in `CHANNELS.md`. The
+assistant downloads audio from the selected provider and transcribes it in the linked person's
+workspace. The live webhook and voice-note round trip remain to be checked.
 
 ### 6. Custom objects
 
@@ -264,9 +260,9 @@ Validate a real Anthropic and OpenAI key once available, including a scanned PDF
   value. A member asks for approval and managers are told; a manager approves, sends back, or
   approves by sending. Raising the discount after approval asks again. The accept page shows the
   typed name as the signature and asks the buyer to agree to the terms.
-- Pay on the quote (needs Noria Pay's API and keys, so it waits with item 1): an accepted quote
-  offers M-Pesa or card through Noria Pay, payment marks the deal won, and the invoice goes to
-  NoriaBooks or BillGrid for eTIMS. Integration, not billing in the CRM.
+- Pay on the quote and post-win billing handoff (needs Noria Pay's API and keys, so it waits with item 1):
+  - An accepted quote offers M-Pesa or card through Noria Pay; webhook confirmation records the payment reference and receipt in `quotes.metadata` and `deals.metadata`, automatically marks the deal won (firing `deal.won` automations such as `create_object` for a linked Contract/Lease/Project), and pushes the invoice to NoriaBooks or BillGrid for eTIMS (storing the external invoice ID and eTIMS receipt in `deals.metadata` / `quotes.metadata`). Integration, not billing in the CRM.
+- Done, post-win handoff and document labels: `deal.won` (or any trigger) can run a `create_object` automation action to spawn a linked Custom Object carrying the deal, contact, company and owner; deals also offer a one-click "New record" / "Create linked record" dialog; and `attachments` accept an optional `label` (such as Contract or Payment receipt) cleared on contact erasure.
 - Done, win and loss: each workspace keeps its own win and loss reasons (Settings, Pipelines), offered
   when a deal closes on its page or the board; the assistant reviews a closed deal's history into a
   "Why it was won/lost" panel; reports group deals by reason.
@@ -358,21 +354,21 @@ stored, as Google's terms require; stored prospects come from OpenStreetMap.
 Real features come before cosmetics: work that changes what the CRM can do, or proves that it
 works, goes ahead of reshaping screens.
 
-## Waiting on the Reach work
+## Waiting on messaging rollout
 
 See `MARKETING.md` for the full marketing automation plan, phased rollout, and adaptable ICP
 playbook (starting with a Nairobi property management and marketing company).
 
 These can be built, but no merchant goes live on them until each workspace sends from its own
-number and senders (see Later: the CRM and Reach).
+number and senders (see Messaging channels).
 
-- An inbound WhatsApp and SMS agent: answers from workspace knowledge, qualifies, books a meeting
+- An inbound WhatsApp agent: answers from workspace knowledge, qualifies, books a meeting
   through Cal.com, and hands over to a person with a summary. Business hours, a handover keyword,
-  a full transcript on the contact. Built on the agent runtime in the CRM, not Reach's AI replies;
-  Reach only carries the messages.
+  a full transcript on the contact. Built on the agent runtime in the CRM.
+- WhatsApp Flows: add structured exchanges to two-way WhatsApp conversations.
 - Broadcasts and newsletters: one feature for email newsletters, WhatsApp templates and SMS blasts,
   built on durable workflows (`go.laravel.com/workflow`) once workspaces send from their own verified
-  SES domains and Reach senders.
+  SES domains and verified SMS and WhatsApp senders.
   - Audiences: target a saved view, tags, or all consented contacts, with a pre-send breakdown of
     reachable vs. skipped (unsubscribed, bounced, missing address, or missing consent). Existing
     `/f/<token>` lead forms double as signup forms (with optional double opt-in and auto-tagging).
@@ -404,16 +400,19 @@ On the roadmap, out of the current build.
 - A notetaker bot that joins video calls: third-party bot services charge per hour. Uploaded
   recordings and voice notes (item 3) cover most of it.
 
-## Later: the CRM and Reach
+## Messaging channels
 
-See `CHANNELS.md` for the plan to add direct Amazon SES, SMS (Africa's Talking, Twilio), Meta
-WhatsApp Cloud API, and Telegram Bot API integrations as alternatives to Reach, and eventually make
-direct integrations the primary path with Reach as a secondary/fallback option.
+See `CHANNELS.md` for provider setup, callback URLs and migration checks.
 
-Decided 2026-12-04: keep one Reach account for now and build the roadmap above first. Every
-workspace's SMS and WhatsApp leave from Noria's senders until per-workspace senders (direct or
-through Reach) are in place, so no merchant goes live on SMS or WhatsApp before it. Email to
-contacts goes through each person's Gmail.
+Direct transport is the code default. BillGrid's Onfon SMS and Meta WhatsApp transport contracts
+are implemented in Go alongside SES application mail and Telegram Bot API. Workspace owners can
+configure native SMS and WhatsApp senders. Onfon delivery receipts and Meta messages, templates,
+receipts, and attachments are covered by feature tests. Live delivery and callbacks still need
+provider credentials and a test environment. The rollout covers one-way SMS with delivery receipts
+and two-way WhatsApp. Reach is available for legacy senders and optional fallback.
+
+Verify each workspace's sender before merchant rollout. Connected Gmail still handles contact mail.
+The following Reach-managed options remain follow-up work for customers using Reach:
 
 - The CRM talks to Reach on the merchant's behalf: it creates a Reach account per workspace,
   proxies sender ID requests (documents, payment, approval) from a Channels page in Settings, and
@@ -421,7 +420,6 @@ contacts goes through each person's Gmail.
 - Reach lets a customer bring their own AWS credentials and their verified identities to send
   through their own SES account, or verify a domain through Noria's SES account and send there.
 - WhatsApp connects through Meta Embedded Signup, which needs Noria approved as a Tech Provider.
-- A direct SES fallback for sign-in codes, so emailed sign-in survives a Reach outage.
 - Pricing for all of it is open.
 
 ## Sign-in

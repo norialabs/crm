@@ -1,0 +1,20 @@
+$kind: http-request
+name: Acknowledge an authenticated Onfon delivery callback
+method: GET
+url: '{{baseUrl}}/hooks/sms/onfon/{{workspaceId}}?messageId=onfon-probe&status=SUBMITTED'
+queryParams:
+    - key: messageId
+      value: onfon-probe
+    - key: status
+      value: SUBMITTED
+headers:
+    X-Webhook-Token: '{{onfonWebhookSecret}}'
+order: 3000
+scripts:
+    - type: afterResponse
+      language: text/javascript
+      code: |
+          pm.test('Acknowledges an authenticated delivery callback', () => {
+            pm.response.to.have.status(200);
+            pm.expect(pm.response.json().ok).to.equal(true);
+          });

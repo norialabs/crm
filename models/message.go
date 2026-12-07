@@ -19,6 +19,17 @@ const (
 
 var Channels = []Channel{ChannelEmail, ChannelWhatsApp, ChannelSMS}
 
+type ChannelConnection struct {
+	ID          uuid.UUID                          `json:"id"`
+	WorkspaceID uuid.UUID                          `json:"workspace_id"`
+	Channel     Channel                            `json:"channel"`
+	Enabled     bool                               `json:"enabled" db:",default"`
+	Sender      string                             `json:"sender"`
+	Credentials crypt.Encrypted[map[string]string] `json:"-"`
+	CreatedAt   time.Time                          `json:"created_at"`
+	UpdatedAt   time.Time                          `json:"updated_at"`
+}
+
 type MessageStatus string
 
 const (

@@ -3,12 +3,14 @@ package agents
 import (
 	"cmp"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"uuid"
@@ -27,6 +29,7 @@ import (
 	agent "app/agents"
 	"app/ai"
 	"app/automations"
+	"app/channels"
 	"app/handlers/assistant"
 	"app/handlers/lookups"
 	"app/handlers/messages"
@@ -486,8 +489,145 @@ func AssistantHook(r *web.Request) *web.Response {
 	return response
 }
 
+type telegramUpdate struct {
+	ID      *int64 `json:"update_id"`
+	Message struct {
+		From struct {
+			Bot bool `json:"is_bot"`
+		} `json:"from"`
+		Chat struct {
+			ID   int64  `json:"id"`
+			Type string `json:"type"`
+		} `json:"chat"`
+		Text  string `json:"text"`
+		Voice struct {
+			FileID string `json:"file_id"`
+		} `json:"voice"`
+	} `json:"message"`
+}
+
+func TelegramHook(r *web.Request) *web.Response {
+	settings := services.From(r)
+	if !settings.DirectTelegramAssistant() {
+		return web.Abort(http.StatusNotFound)
+	}
+	if subtle.ConstantTimeCompare([]byte(settings.Telegram.WebhookSecret), []byte(r.Header.Get("X-Telegram-Bot-Api-Secret-Token"))) != 1 {
+		return web.Abort(http.StatusUnauthorized)
+	}
+	update, err := r.JSON[telegramUpdate]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	if update.ID == nil || *update.ID < 0 {
+		return web.Abort(http.StatusBadRequest)
+	}
+	message := update.Message
+	if message.Chat.Type != "private" || message.Chat.ID <= 0 || message.From.Bot {
+		return web.NoContent()
+	}
+	text := strings.TrimSpace(message.Text)
+	chat := strconv.FormatInt(message.Chat.ID, 10)
+	key := "assistant:telegram:" + strings.ToLower(settings.AssistantTelegramBot()) + ":" + strconv.FormatInt(*update.ID, 10)
+	return processAssistantUpdate(r, key, func(ctx context.Context) *web.Response {
+		if code, found := strings.CutPrefix(text, "/start LINK-"); found {
+			return linked(ctx, models.Channel("telegram"), chat, code)
+		}
+		if text == "/start" {
+			return web.NoContent()
+		}
+		return receiveAssistantMessage(ctx, "telegram", chat, text, message.Voice.FileID, "", "")
+	})
+}
+
+func processAssistantUpdate(r *web.Request, key string, receive func(context.Context) *web.Response) *web.Response {
+	lock := cache.Lock(key+":processing", time.Minute)
+	acquired, err := lock.Acquire(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !acquired {
+		return web.Abort(http.StatusServiceUnavailable)
+	}
+	defer lock.Release(r)
+	done, err := cache.Has(r, key)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if done {
+		return web.NoContent()
+	}
+	response := receive(tenancy.Without(r))
+	if response.Status >= 500 {
+		return response
+	}
+	if err := cache.Put(r, key, true, 24*time.Hour); err != nil {
+		return web.Fail(err)
+	}
+	return response
+}
+
+func WhatsAppAssistantVerify(r *web.Request) *web.Response {
+	route := channels.Platform(r, models.ChannelWhatsApp)
+	if route.Provider != channels.WhatsAppCloud {
+		return web.Abort(http.StatusNotFound)
+	}
+	return messages.WhatsAppChallenge(r, route.WhatsApp.VerifyToken)
+}
+
+func WhatsAppAssistantHook(r *web.Request) *web.Response {
+	route := channels.Platform(r, models.ChannelWhatsApp)
+	if route.Provider != channels.WhatsAppCloud {
+		return web.Abort(http.StatusNotFound)
+	}
+	event, response := messages.ReadWhatsAppUpdate(r, route.WhatsApp.AppSecret)
+	if response != nil {
+		return response
+	}
+	for _, entry := range event.Entries {
+		if route.WhatsApp.BusinessAccountID != "" && entry.ID != route.WhatsApp.BusinessAccountID {
+			continue
+		}
+		for _, change := range entry.Changes {
+			if change.Field != "messages" || change.Value.Metadata.PhoneNumberID != route.WhatsApp.PhoneNumberID {
+				continue
+			}
+			for _, inbound := range change.Value.Messages {
+				phone, ok := models.NormalizePhone("+" + strings.TrimPrefix(inbound.From, "+"))
+				if !ok || inbound.ID == "" || len(inbound.ID) > 512 {
+					continue
+				}
+				text, media := inbound.Content()
+				text = strings.TrimSpace(text)
+				if text == "" && (inbound.Type != "audio" || !channels.ValidWhatsAppID(media.ID)) {
+					continue
+				}
+				response := processAssistantUpdate(r, "assistant:whatsapp:"+route.WhatsApp.PhoneNumberID+":"+inbound.ID, func(ctx context.Context) *web.Response {
+					if strings.HasPrefix(strings.ToUpper(text), "LINK ") {
+						return linked(ctx, models.ChannelWhatsApp, phone, strings.TrimSpace(text[5:]))
+					}
+					mediaID := ""
+					if inbound.Type == "audio" && channels.ValidWhatsAppID(media.ID) {
+						mediaID = media.ID
+					}
+					return receiveAssistantMessage(ctx, "whatsapp", phone, text, mediaID, route.WhatsApp.PhoneNumberID, channels.WhatsAppCloud)
+				})
+				if response.Status >= 500 {
+					return response
+				}
+			}
+		}
+	}
+	return web.JSON(map[string]bool{"ok": true})
+}
+
 func receiveAssistantEvent(ctx context.Context, event assistantEvent) *web.Response {
 	data := event.Data
+	if (data.Channel == "telegram" || event.Type == "telegram.chat_linked") && services.From(ctx).DirectTelegramAssistant() {
+		return web.NoContent()
+	}
+	if data.Channel == "whatsapp" && channels.Platform(ctx, models.ChannelWhatsApp).Provider == channels.WhatsAppCloud {
+		return web.NoContent()
+	}
 	switch {
 	case event.Type == "telegram.chat_linked":
 		return linked(ctx, models.Channel("telegram"), cmp.Or(data.ChatID, data.From), strings.TrimPrefix(data.StartParam, "LINK-"))
@@ -499,14 +639,6 @@ func receiveAssistantEvent(ctx context.Context, event assistantEvent) *web.Respo
 		return linked(ctx, models.ChannelWhatsApp, data.From, strings.TrimSpace(strings.TrimSpace(data.Text)[5:]))
 	}
 
-	column := "whatsapp_phone"
-	if data.Channel == "telegram" {
-		column = "telegram_chat"
-	} else if data.Channel != string(models.ChannelWhatsApp) {
-		return web.NoContent()
-	}
-	sender := cmp.Or(data.ChatID, data.From)
-	user, err := model.Query[models.User]().WhereEq(column, sender).WhereNull("retired_at").First(ctx)
 	mediaID := ""
 	if data.Channel == "whatsapp" && data.Kind == "audio" {
 		mediaID = data.Content.Audio.ID
@@ -514,13 +646,22 @@ func receiveAssistantEvent(ctx context.Context, event assistantEvent) *web.Respo
 			return web.NoContent()
 		}
 	}
-	if db.IsNotFound(err) || (mediaID == "" && strings.TrimSpace(data.Text) == "") {
+	return receiveAssistantMessage(ctx, data.Channel, cmp.Or(data.ChatID, data.From), data.Text, mediaID, data.SenderID, channels.Reach)
+}
+
+func receiveAssistantMessage(ctx context.Context, channel, sender, text, mediaID, senderID, mediaProvider string) *web.Response {
+	column := map[string]string{"telegram": "telegram_chat", "whatsapp": "whatsapp_phone"}[channel]
+	if column == "" || sender == "" || (mediaID == "" && strings.TrimSpace(text) == "") {
+		return web.NoContent()
+	}
+	user, err := model.Query[models.User]().WhereEq(column, sender).WhereNull("retired_at").First(ctx)
+	if db.IsNotFound(err) {
 		return web.NoContent()
 	}
 	if err != nil {
 		return web.Fail(err)
 	}
-	if _, err := queue.Dispatch(ctx, agent.ChatJob{UserID: user.ID, Channel: data.Channel, To: sender, Text: data.Text, MediaID: mediaID, SenderID: data.SenderID}); err != nil {
+	if _, err := queue.Dispatch(ctx, agent.ChatJob{UserID: user.ID, Channel: channel, To: sender, Text: text, MediaID: mediaID, SenderID: senderID, MediaProvider: mediaProvider}); err != nil {
 		return web.Fail(err)
 	}
 
@@ -528,21 +669,16 @@ func receiveAssistantEvent(ctx context.Context, event assistantEvent) *web.Respo
 }
 
 func linked(ctx context.Context, channel models.Channel, address, code string) *web.Response {
-	userID, ok := agent.RedeemLinkCode(ctx, code, string(channel))
-	if !ok || address == "" {
-		_ = agent.Respond(ctx, string(channel), address, "That link code has expired. Make a new one under Your account in the CRM.")
+	if address == "" {
 		return web.NoContent()
 	}
-
-	column := "whatsapp_phone"
-	if channel == "telegram" {
-		column = "telegram_chat"
-	}
-	if _, err := db.Exec(ctx, "UPDATE users SET "+column+" = NULL, updated_at = ? WHERE "+column+" = ?", date.Now(ctx), address); err != nil {
+	ok, err := agent.LinkAddress(ctx, code, string(channel), address)
+	if err != nil {
 		return web.Fail(err)
 	}
-	if _, err := db.Exec(ctx, "UPDATE users SET "+column+" = ?, updated_at = ? WHERE id = ?", address, date.Now(ctx), userID); err != nil {
-		return web.Fail(err)
+	if !ok {
+		_ = agent.Respond(ctx, string(channel), address, "That link code has expired. Make a new one under Your account in the CRM.")
+		return web.NoContent()
 	}
 	if err := agent.Respond(ctx, string(channel), address, "Linked. Ask me about your pipeline, or tell me what to change, such as: met Wanjiku at Acme, they want 40 units, call back Friday."); err != nil {
 		return web.Fail(err)
@@ -565,8 +701,9 @@ func StoreLink(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	settings := services.From(r).Reach
-	if form.Channel == "telegram" && settings.TelegramBot == "" || form.Channel == "whatsapp" && settings.WhatsAppNumber == "" {
+	settings := services.From(r)
+	bot, number := settings.AssistantTelegramBot(), channels.AssistantWhatsAppNumber(r)
+	if form.Channel == "telegram" && bot == "" || form.Channel == "whatsapp" && number == "" {
 		return web.Fail(lookups.Invalid("channel", "This server has no assistant number for that app yet."))
 	}
 
@@ -575,11 +712,10 @@ func StoreLink(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if form.Channel == "telegram" {
-		return web.JSON(map[string]string{"code": code, "url": "https://t.me/" + strings.TrimPrefix(settings.TelegramBot, "@") + "?start=LINK-" + code})
+		return web.JSON(map[string]string{"code": code, "url": "https://t.me/" + strings.TrimPrefix(bot, "@") + "?start=LINK-" + code})
 	}
-	number := strings.TrimPrefix(settings.WhatsAppNumber, "+")
 
-	return web.JSON(map[string]string{"code": code, "url": "https://wa.me/" + number + "?text=" + url.QueryEscape("LINK "+code), "number": settings.WhatsAppNumber})
+	return web.JSON(map[string]string{"code": code, "url": "https://wa.me/" + strings.TrimPrefix(number, "+") + "?text=" + url.QueryEscape("LINK "+code), "number": number})
 }
 
 func DestroyLink(r *web.Request) *web.Response {

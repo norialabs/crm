@@ -279,7 +279,7 @@ func EraseContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UU
 		if paths, err = db.Select[string](ctx, "SELECT path FROM attachments WHERE workspace_id = ? AND contact_id = ?", workspaceID, contactID); err != nil {
 			return err
 		}
-		if _, err := db.Exec(ctx, "UPDATE attachments SET deleted_at = coalesce(deleted_at, ?), file_name = 'erased', updated_at = ? WHERE workspace_id = ? AND contact_id = ?",
+		if _, err := db.Exec(ctx, "UPDATE attachments SET deleted_at = coalesce(deleted_at, ?), file_name = 'erased', label = NULL, updated_at = ? WHERE workspace_id = ? AND contact_id = ?",
 			now, now, workspaceID, contactID); err != nil {
 			return err
 		}

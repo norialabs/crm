@@ -31,6 +31,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/channels"
 	"app/factors"
 	"app/handlers/lookups"
 	"app/handlers/messages"
@@ -704,8 +705,8 @@ func ShowAccount(r *web.Request) *web.Response {
 		"assistant": map[string]bool{
 			"telegram_linked":    current.TelegramChat != nil,
 			"whatsapp_linked":    current.WhatsAppPhone != nil,
-			"telegram_available": services.From(r).Reach.TelegramBot != "",
-			"whatsapp_available": services.From(r).Reach.WhatsAppNumber != "",
+			"telegram_available": services.From(r).AssistantTelegramBot() != "",
+			"whatsapp_available": channels.AssistantWhatsAppNumber(r) != "",
 		},
 	})
 }

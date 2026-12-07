@@ -200,7 +200,7 @@ func TestFilesAttachDownloadAndRemove(t *testing.T) {
 	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
 	page := tests.Path(workspace, "/deals/"+deal.ID.String())
 
-	client.ActingAs(&owner).From(page).Upload(tests.Path(workspace, "/records/deal/"+deal.ID.String()+"/attachments"), nil, webtest.File{
+	client.ActingAs(&owner).From(page).Upload(tests.Path(workspace, "/records/deal/"+deal.ID.String()+"/attachments"), map[string][]string{"label": {"  Contract  "}}, webtest.File{
 		Field:   "file",
 		Name:    "proposal.pdf",
 		Content: []byte("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"),
@@ -209,7 +209,7 @@ func TestFilesAttachDownloadAndRemove(t *testing.T) {
 	attachment := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Attachment, error) {
 		return model.Query[models.Attachment]().WhereEq("workspace_id", workspace.ID).First(ctx)
 	})
-	if attachment.FileName != "proposal.pdf" || attachment.ContentType != "application/pdf" {
+	if attachment.FileName != "proposal.pdf" || attachment.ContentType != "application/pdf" || attachment.Label == nil || *attachment.Label != "Contract" {
 		t.Fatalf("attachment = %+v", attachment)
 	}
 

@@ -34,6 +34,7 @@ type Action = {
     stage_id: string | null;
     tag_id: string | null;
     sequence_id: string | null;
+    object_type_id: string | null;
     field: string | null;
     value: string | null;
     due_in_days: number | null;
@@ -121,6 +122,7 @@ const operatorLabels: Record<string, string> = {
 
 const kindLabels: Record<string, string> = {
     create_task: 'Create a task',
+    create_object: 'Create a linked custom record',
     send_email: 'Send an email to the contact',
     send_whatsapp: 'Send a WhatsApp to the contact',
     send_sms: 'Send an SMS to the contact',
@@ -157,6 +159,7 @@ const blankAction = (kind = 'create_task'): Action => ({
     stage_id: null,
     tag_id: null,
     sequence_id: null,
+    object_type_id: null,
     field: null,
     value: null,
     due_in_days: kind === 'create_task' ? 1 : null,
@@ -718,6 +721,9 @@ function ActionFields({
         </Select>
     );
 
+    const { object_types } = useShared();
+    const recordTypes = object_types ?? [];
+
     switch (action.kind) {
         case 'create_task':
             return (
@@ -742,6 +748,25 @@ function ActionFields({
                         </div>
                         days
                     </label>
+                    <div className="sm:col-span-3">{body('Notes')}</div>
+                </div>
+            );
+        case 'create_object':
+            return (
+                <div className="grid gap-2 sm:grid-cols-[12rem_1fr_12rem]">
+                    <Select
+                        value={action.object_type_id ?? ''}
+                        onChange={(event) => onChange({ object_type_id: event.target.value || null })}
+                    >
+                        <option value="">Pick a record type</option>
+                        {recordTypes.map((type) => (
+                            <option key={type.id} value={type.id}>
+                                {type.singular}
+                            </option>
+                        ))}
+                    </Select>
+                    {subject('Record name (defaults to deal/record)')}
+                    {member('The record owner')}
                     <div className="sm:col-span-3">{body('Notes')}</div>
                 </div>
             );

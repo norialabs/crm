@@ -371,6 +371,7 @@ export interface Tag {
 export interface Attachment {
     id: Uuid;
     file_name: string;
+    label: string | null;
     content_type: string;
     size_bytes: number;
     created_at: Instant;
@@ -532,6 +533,7 @@ export interface Message {
     subject: string | null;
     body_text: string | null;
     snippet: string | null;
+    metadata?: { whatsapp_media_id?: string };
     status: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'received';
     opens?: number;
     clicks?: number;

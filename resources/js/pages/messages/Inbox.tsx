@@ -253,6 +253,11 @@ function MessageDetail({ message, timezone, compact }: { message: Message; timez
                 )}
             >
                 {message.body_text || message.snippet || 'No text.'}
+                {message.metadata?.whatsapp_media_id && (
+                    <a className="mt-2 block text-primary hover:underline" href={`/messages/${message.id}/attachment`}>
+                        Download WhatsApp attachment
+                    </a>
+                )}
                 {message.error && (
                     <p className="mt-4 rounded-md border border-destructive/30 bg-destructive/8 px-3 py-2 text-xs text-destructive">
                         {message.error}

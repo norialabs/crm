@@ -77,11 +77,10 @@ are off at two levels: an owner or admin turns a channel on for the workspace un
 alerts, and each person then ticks it per kind under Your account, Notifications, where the columns
 only appear once the channel is on and they have a phone. The morning task digest stays email only.
 
-SMS goes through Reach as plain text: the workspace, what happened and a link. WhatsApp needs an
-approved template, because Meta only lets a business write first with one: set its name in
-`REACH_WHATSAPP_ALERT_TEMPLATE` (and `REACH_WHATSAPP_ALERT_LANGUAGE`, `en` by default), with three body
-parameters in this order: the workspace and title, the details, and the link. Until it is set, the
-WhatsApp switch stays off.
+SMS alerts go through Onfon as plain text and include the workspace, what happened and a link.
+WhatsApp alerts use a Meta-approved template. Set `WHATSAPP_ALERT_TEMPLATE` and, if needed,
+`WHATSAPP_ALERT_LANGUAGE`. Give the template three body parameters for the workspace and title,
+the details, and the link. See [Channels](CHANNELS.md) for provider setup and Reach fallback.
 
 ## AI providers
 

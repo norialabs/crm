@@ -16,7 +16,7 @@ var AutomationTriggers = []string{
 var ConditionOperators = []string{"equals", "not_equals", "contains", "greater_than", "less_than", "is_set", "is_not_set", "changed", "changed_to"}
 
 var ActionKinds = []string{
-	"create_task", "send_email", "send_whatsapp", "send_sms", "notify_owner", "notify_team",
+	"create_task", "create_object", "send_email", "send_whatsapp", "send_sms", "notify_owner", "notify_team",
 	"assign_owner", "add_tag", "set_stage", "set_field", "enroll_sequence", "ai_summary", "ai_draft",
 }
 
@@ -66,6 +66,7 @@ type AutomationAction struct {
 	StageID      *uuid.UUID `json:"stage_id"`
 	TagID        *uuid.UUID `json:"tag_id"`
 	SequenceID   *uuid.UUID `json:"sequence_id"`
+	ObjectTypeID *uuid.UUID `json:"object_type_id"`
 	Field        *string    `json:"field"`
 	Value        *string    `json:"value"`
 	DueInDays    *int32     `json:"due_in_days"`

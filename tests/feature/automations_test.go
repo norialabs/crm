@@ -92,6 +92,41 @@ func TestAStageAutomationCreatesATaskAndTagsTheDeal(t *testing.T) {
 	}
 }
 
+func TestADealWonAutomationCreatesALinkedCustomRecord(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	kind := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.ObjectType, error) {
+		kind := models.ObjectType{WorkspaceID: workspace.ID, Key: "contracts", Singular: "Contract", Plural: "Contracts"}
+		return kind, model.Create(ctx, &kind)
+	})
+
+	createAutomation(t, client, owner, workspace, map[string]any{
+		"name": "Won deal to contract", "trigger": "deal.won", "active": true,
+		"actions": []map[string]any{
+			{"kind": "create_object", "object_type_id": kind.ID.String(), "subject": "Contract - {{deal.title}}", "body": "Created on win"},
+		},
+	})
+
+	deal := tests.Deal(t, client, workspace, owner, "Payroll", 5_000, nil)
+	page := tests.Path(workspace, "/deals/"+deal.ID.String())
+	client.ActingAs(&owner).From(page).Post(page+"/outcome", map[string][]string{"outcome": {"won"}}).AssertRedirectBack()
+
+	created := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Object, error) {
+		return model.Query[models.Object]().WhereEq("workspace_id", workspace.ID).WhereEq("object_type_id", kind.ID).First(ctx)
+	})
+	if created.Name != "Contract - Payroll" || created.DealID == nil || *created.DealID != deal.ID || created.OwnerID == nil || *created.OwnerID != owner.ID {
+		t.Fatalf("created object = %+v", created)
+	}
+	if created.Notes == nil || *created.Notes != "Created on win" {
+		t.Fatalf("created notes = %v", created.Notes)
+	}
+
+	history := tests.Events(t, client, workspace, created.ID)
+	if len(history) == 0 || history[0].Type != "object.created" || history[0].Source != "automation" {
+		t.Errorf("object history = %+v", history)
+	}
+}
+
 func TestOnlyManagersBuildAutomations(t *testing.T) {
 	client := tests.New(t)
 	_, workspace := tests.OwnerWithWorkspace(t, client, "Acme")

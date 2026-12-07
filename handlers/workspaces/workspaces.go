@@ -24,6 +24,7 @@ import (
 
 	"app/actions"
 	"app/ai"
+	"app/channels"
 	"app/handlers/assistant"
 	"app/handlers/lookups"
 	"app/handlers/privacy"
@@ -354,6 +355,20 @@ func ShowSettings(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	nativeChannels := map[string]any{}
+	if tenant.Role.CanManageWorkspace() {
+		for channel, prefix := range map[models.Channel]string{models.ChannelSMS: "/hooks/sms/onfon/", models.ChannelWhatsApp: "/hooks/whatsapp/"} {
+			connection, err := channels.Connection(r, tenant.WorkspaceID, channel)
+			if err != nil && !db.IsNotFound(err) {
+				return web.Fail(err)
+			}
+			nativeChannels[string(channel)] = map[string]any{
+				"hook":      strings.TrimRight(config.From(r).App.URL, "/") + prefix + workspace.ID.String(),
+				"connected": err == nil, "enabled": connection.Enabled, "sender": connection.Sender,
+				"business_account_id": connection.Credentials.Value["business_account_id"],
+			}
+		}
+	}
 	return inertia.Render("settings/Workspace", inertia.Props{
 		"rates":      rates,
 		"currencies": money.Codes(),
@@ -376,6 +391,7 @@ func ShowSettings(r *web.Request) *web.Response {
 			"usage":           usage,
 		},
 		"messaging": map[string]any{
+			"native":           nativeChannels,
 			"reach_hook":       config.From(r).App.URL + "/hooks/reach/" + workspace.ID.String(),
 			"has_reach_secret": workspace.ReachSigningSecret != nil,
 			"whatsapp_ready":   notifications.WhatsAppReady(r),

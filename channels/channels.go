@@ -1,0 +1,293 @@
+package channels
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"time"
+	"uuid"
+
+	"go.laravel.com/cache"
+	"go.laravel.com/crypt"
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+	"go.laravel.com/queue"
+
+	"app/models"
+	"app/reach"
+	"app/services"
+	"app/tenancy"
+)
+
+const (
+	Onfon         = "onfon"
+	WhatsAppCloud = "whatsapp_cloud"
+	Reach         = "reach"
+)
+
+type Message struct {
+	Channel   string
+	To        string
+	Key       string
+	Text      string
+	Reference string
+	Template  *Template
+}
+
+type Template struct {
+	Name       string
+	Language   string
+	Parameters []string
+}
+
+type Route struct {
+	Provider string
+	SMS      services.Onfon
+	WhatsApp services.WhatsApp
+}
+
+func Connection(ctx context.Context, workspaceID uuid.UUID, channel models.Channel) (models.ChannelConnection, error) {
+	return tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.ChannelConnection, error) {
+		return model.Query[models.ChannelConnection]().WhereEq("workspace_id", workspaceID).WhereEq("channel", channel).First(ctx)
+	})
+}
+
+func Workspace(ctx context.Context, workspaceID uuid.UUID, channel models.Channel) (Route, error) {
+	route, err := NativeWorkspace(ctx, workspaceID, channel)
+	if err != nil {
+		return Route{}, err
+	}
+	selected := selectRoute(ctx, route)
+	if selected.Provider == Reach && services.From(ctx).Messaging.Primary != Reach {
+		workspace, err := model.Find[models.Workspace](ctx, workspaceID)
+		if err != nil {
+			return Route{}, err
+		}
+		if workspace.ReachSigningSecret == nil {
+			return Route{}, nil
+		}
+	}
+	return selected, nil
+}
+
+func NativeWorkspace(ctx context.Context, workspaceID uuid.UUID, channel models.Channel) (Route, error) {
+	settings := services.From(ctx).Messaging
+	connection, err := Connection(ctx, workspaceID, channel)
+	if db.IsNotFound(err) {
+		if settings.WorkspaceID == workspaceID.String() && (channel != models.ChannelWhatsApp || settings.WhatsApp.Number == "") {
+			return nativeRoute(settings, channel), nil
+		}
+		return Route{}, nil
+	}
+	if err != nil {
+		return Route{}, err
+	}
+	if !connection.Enabled {
+		return Route{Provider: "disabled"}, nil
+	}
+	secrets := connection.Credentials.Value
+	switch channel {
+	case models.ChannelSMS:
+		settings.Onfon = services.Onfon{
+			BaseURL: settings.Onfon.BaseURL, AllowedHosts: settings.Onfon.AllowedHosts, SenderID: connection.Sender,
+			APIKey: secrets["api_key"], ClientID: secrets["client_id"], AccessKey: secrets["access_key"], WebhookSecret: secrets["webhook_secret"],
+		}
+	case models.ChannelWhatsApp:
+		settings.WhatsApp = services.WhatsApp{
+			Version: settings.WhatsApp.Version, PhoneNumberID: connection.Sender, Token: secrets["token"],
+			AppSecret: secrets["app_secret"], VerifyToken: secrets["verify_token"], BusinessAccountID: secrets["business_account_id"],
+		}
+	}
+	return nativeRoute(settings, channel), nil
+}
+
+func destinationPhone(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && raw[0] >= '1' && raw[0] <= '9' {
+		raw = "+" + raw
+	}
+	return models.NormalizePhone(raw)
+}
+
+func Platform(ctx context.Context, channel models.Channel) Route {
+	return selectRoute(ctx, nativeRoute(services.From(ctx).Messaging, channel))
+}
+
+func AssistantWhatsAppNumber(ctx context.Context) string {
+	settings := services.From(ctx)
+	if Platform(ctx, models.ChannelWhatsApp).Provider == WhatsAppCloud {
+		whatsapp := settings.Messaging.WhatsApp
+		if whatsapp.AppSecret != "" && whatsapp.VerifyToken != "" {
+			return whatsapp.Number
+		}
+		return ""
+	}
+	if settings.Messaging.Primary == Reach || settings.Messaging.ReachFallback {
+		return settings.Reach.WhatsAppNumber
+	}
+	return ""
+}
+
+func WhatsAppAlert(ctx context.Context) Template {
+	settings := services.From(ctx)
+	switch Platform(ctx, models.ChannelWhatsApp).Provider {
+	case WhatsAppCloud:
+		return Template{Name: settings.Messaging.WhatsApp.AlertTemplate, Language: settings.Messaging.WhatsApp.AlertLanguage}
+	case Reach:
+		return Template{Name: settings.Reach.AlertTemplate, Language: settings.Reach.AlertLanguage}
+	}
+	return Template{}
+}
+
+func nativeRoute(settings services.Messaging, channel models.Channel) Route {
+	switch channel {
+	case models.ChannelSMS:
+		if settings.Onfon.SenderID != "" && settings.Onfon.APIKey != "" && settings.Onfon.ClientID != "" {
+			return Route{Provider: Onfon, SMS: settings.Onfon}
+		}
+	case models.ChannelWhatsApp:
+		if settings.WhatsApp.PhoneNumberID != "" && settings.WhatsApp.Token != "" {
+			return Route{Provider: WhatsAppCloud, WhatsApp: settings.WhatsApp}
+		}
+	}
+	return Route{}
+}
+
+func selectRoute(ctx context.Context, direct Route) Route {
+	config := services.From(ctx).Messaging
+	if direct.Provider == "disabled" {
+		return Route{}
+	}
+	if config.Primary == Reach {
+		return Route{Provider: Reach}
+	}
+	if direct.Provider != "" {
+		return direct
+	}
+	if reach.Configured(ctx) && config.ReachFallback {
+		return Route{Provider: Reach}
+	}
+	return direct
+}
+
+func (r Route) Send(ctx context.Context, message Message) (string, error) {
+	switch r.Provider {
+	case Onfon, WhatsAppCloud:
+		return r.sendNative(ctx, message)
+	case Reach:
+		outgoing, err := reachMessage(ctx, message)
+		if err != nil {
+			return "", err
+		}
+		accepted, err := reach.Send(ctx, outgoing)
+		return accepted.ID, err
+	default:
+		return "", errors.New("No delivery provider is configured for this channel.")
+	}
+}
+
+func (r Route) sendNative(ctx context.Context, message Message) (string, error) {
+	if message.Key == "" {
+		return "", errors.New("a send key is required for native messaging")
+	}
+	// Neither provider deduplicates retries. Reserve the key before contacting it.
+	sum := sha256.Sum256([]byte(message.Key))
+	key := "channels:send:" + hex.EncodeToString(sum[:])
+	const lifetime = 7 * 24 * time.Hour
+	type delivery struct {
+		Provider string `json:"provider"`
+		ID       string `json:"id"`
+	}
+	fresh, err := cache.Add(ctx, key, delivery{Provider: r.Provider}, lifetime)
+	if err != nil {
+		return "", err
+	}
+	if !fresh {
+		result, _, err := cache.Get[delivery](ctx, key)
+		if err != nil {
+			return "", err
+		}
+		if result.Provider == r.Provider && result.ID != "" {
+			return result.ID, nil
+		}
+		return "", errors.New("This send was already attempted and delivery could not be confirmed.")
+	}
+	var id string
+	if r.Provider == Onfon {
+		id, err = sendOnfon(ctx, r.SMS, message)
+	} else {
+		id, err = sendWhatsApp(ctx, r.WhatsApp, message)
+	}
+	if err == nil {
+		_ = cache.Put(ctx, key, delivery{Provider: r.Provider, ID: id}, lifetime)
+	}
+	return id, err
+}
+
+func Queue(ctx context.Context, message Message) error {
+	return Platform(ctx, models.Channel(message.Channel)).Queue(ctx, message)
+}
+
+func (r Route) Queue(ctx context.Context, message Message) error {
+	switch r.Provider {
+	case Reach:
+		outgoing, err := reachMessage(ctx, message)
+		if err != nil {
+			return err
+		}
+		return reach.Queue(ctx, outgoing)
+	case Onfon, WhatsAppCloud:
+		sealed, err := crypt.Encrypt(ctx, message)
+		if err != nil {
+			return err
+		}
+		_, err = queue.Dispatch(ctx, Outbox{Provider: r.Provider, Sealed: sealed})
+		return err
+	default:
+		return errors.New("No delivery provider is configured for this channel.")
+	}
+}
+
+type Outbox struct {
+	Provider string `json:"provider"`
+	Sealed   string `json:"sealed"`
+}
+
+func (Outbox) JobName() string { return "channels.outbox" }
+
+func (j Outbox) Handle(ctx context.Context) error {
+	message, err := crypt.Decrypt[Message](ctx, j.Sealed)
+	if err != nil {
+		return queue.Fail(err)
+	}
+	route := nativeRoute(services.From(ctx).Messaging, models.Channel(message.Channel))
+	if route.Provider != j.Provider {
+		return queue.Fail(errors.New("the queued message's provider is unavailable"))
+	}
+	if _, err := route.Send(ctx, message); err != nil {
+		return queue.Fail(err)
+	}
+	return nil
+}
+
+func reachMessage(ctx context.Context, message Message) (reach.Outgoing, error) {
+	var outgoing reach.Outgoing
+	switch {
+	case message.Channel == "sms":
+		outgoing = reach.SMS(ctx, message.To, message.Text, message.Key)
+	case message.Channel == "whatsapp" && message.Template != nil:
+		template := message.Template
+		outgoing = reach.WhatsAppTemplate(ctx, message.To, template.Name, cmp.Or(template.Language, "en"), template.Parameters, message.Key)
+	case message.Channel == "whatsapp":
+		outgoing = reach.WhatsAppText(ctx, message.To, message.Text, message.Key)
+	default:
+		return reach.Outgoing{}, errors.New("unsupported messaging channel")
+	}
+	if message.Reference != "" {
+		outgoing = outgoing.Reference(message.Reference)
+	}
+	return outgoing, nil
+}

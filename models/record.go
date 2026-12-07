@@ -289,6 +289,7 @@ type Attachment struct {
 	PartnerID   *uuid.UUID `json:"partner_id"`
 	ObjectID    *uuid.UUID `json:"object_id"`
 	FileName    string     `json:"file_name"`
+	Label       *string    `json:"label"`
 	ContentType string     `json:"content_type"`
 	SizeBytes   int64      `json:"size_bytes"`
 	Path        string     `json:"-"`

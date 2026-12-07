@@ -34,6 +34,7 @@ import (
 
 	"app/actions"
 	"app/calcom"
+	"app/channels"
 	"app/events"
 	"app/handlers/activities"
 	"app/handlers/deals"
@@ -43,7 +44,6 @@ import (
 	"app/mails"
 	"app/models"
 	"app/notifications"
-	"app/reach"
 	"app/tenancy"
 )
 
@@ -153,10 +153,13 @@ func ForRecord(ctx context.Context, tenant tenancy.Tenant, entity models.Entity,
 }
 
 type Outgoing struct {
-	Channel models.Channel `json:"channel"`
-	To      *string        `json:"to"`
-	Subject *string        `json:"subject"`
-	Body    string         `json:"body"`
+	Channel            models.Channel `json:"channel"`
+	To                 *string        `json:"to"`
+	Subject            *string        `json:"subject"`
+	Body               string         `json:"body"`
+	Template           string         `json:"template"`
+	TemplateLanguage   string         `json:"template_language"`
+	TemplateParameters []string       `json:"template_parameters"`
 }
 
 func (f *Outgoing) Rules() validation.Rules {
@@ -164,7 +167,10 @@ func (f *Outgoing) Rules() validation.Rules {
 		rule.Field(&f.Channel, rule.Required, rule.In(models.Channels...)),
 		rule.Field(&f.To, rule.Max(256)),
 		rule.Field(&f.Subject, rule.When(f.Channel == models.ChannelEmail, rule.Required), rule.Max(998)),
-		rule.Field(&f.Body, rule.Required, rule.Max(50000)),
+		rule.Field(&f.Body, rule.When(f.Template == "", rule.Required), rule.Max(50000)),
+		rule.Field(&f.Template, rule.Max(128), rule.Regex(`^[a-z0-9_]+$`)),
+		rule.Field(&f.TemplateLanguage, rule.Max(16), rule.Regex(`^[a-zA-Z_]+$`)),
+		rule.Field(&f.TemplateParameters, rule.Max(32)),
 	)
 }
 
@@ -382,12 +388,29 @@ func keyFor(ctx context.Context, message models.Message) string {
 }
 
 func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, form Outgoing) (models.Message, error) {
+	if form.Template != "" && form.Channel != models.ChannelWhatsApp {
+		return models.Message{}, lookups.Invalid("template", "Approved templates can only be sent through WhatsApp.")
+	}
+	for _, parameter := range form.TemplateParameters {
+		if strings.TrimSpace(parameter) == "" || len([]rune(parameter)) > 1024 {
+			return models.Message{}, lookups.Invalid("template_parameters", "Enter a value of up to 1,024 characters for each parameter.")
+		}
+	}
 	ctx = tenancy.With(ctx, tenant)
 	sender, err := model.Find[models.User](ctx, tenant.UserID)
 	if err != nil {
 		return models.Message{}, err
 	}
 
+	var route channels.Route
+	if form.Channel == models.ChannelWhatsApp || form.Channel == models.ChannelSMS {
+		route, err = channels.Workspace(ctx, tenant.WorkspaceID, form.Channel)
+		if err != nil {
+			return models.Message{}, err
+		}
+	}
+	attempt, tracked := ctx.Value(deliveryKey{}).(deliveryAttempt)
+	var replayed bool
 	message, err := tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (models.Message, error) {
 		target, err := resolve(ctx, tenant, entity, id)
 		if err != nil {
@@ -419,6 +442,9 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		now := date.Now(ctx)
 		target.values["my_name"], target.values["workspace"] = sender.Name, tenant.Name
 		form.Body = fill(form.Body, target.values)
+		if form.Template != "" && form.Body == "" {
+			form.Body = "WhatsApp template: " + form.Template
+		}
 		if form.Subject != nil {
 			filled := fill(*form.Subject, target.values)
 			form.Subject = &filled
@@ -427,7 +453,7 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 			WorkspaceID: tenant.WorkspaceID,
 			Channel:     form.Channel,
 			Direction:   "outbound",
-			Provider:    "reach",
+			Provider:    cmp.Or(route.Provider, "unconfigured"),
 			ToAddresses: &to,
 			Subject:     form.Subject,
 			BodyText:    &form.Body,
@@ -465,18 +491,45 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 			}
 		}
 
-		if attempt, ok := ctx.Value(deliveryKey{}).(deliveryAttempt); ok && attempt.check != nil {
+		if tracked && attempt.check != nil {
 			if err := attempt.check(ctx); err != nil {
 				return message, err
 			}
+		}
+		if tracked && (route.Provider == channels.Onfon || route.Provider == channels.WhatsAppCloud) {
+			if _, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", tenant.WorkspaceID.String()+":"+attempt.key); err != nil {
+				return message, err
+			}
+			prior, err := model.Query[models.Message]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("direction", "outbound").WhereEq("thread_key", attempt.key).First(ctx)
+			if err == nil {
+				replayed = true
+				return prior, nil
+			}
+			if !db.IsNotFound(err) {
+				return message, err
+			}
+			message.ThreadKey = &attempt.key
 		}
 		return message, actions.RecordOutbound(ctx, &message)
 	})
 	if err != nil {
 		return message, err
 	}
+	if replayed {
+		if !tenant.Partners {
+			message.PartnerID = nil
+		}
+		if message.Status == models.MessageQueued || message.Status == models.MessageFailed {
+			return message, &Undelivered{Reason: cmp.Or(valueOr(message.Error), "This send was already attempted and delivery could not be confirmed.")}
+		}
+		return message, nil
+	}
 
-	externalID, sendErr := deliver(ctx, tenant, sender, message)
+	var template *channels.Template
+	if form.Template != "" {
+		template = &channels.Template{Name: form.Template, Language: form.TemplateLanguage, Parameters: form.TemplateParameters}
+	}
+	externalID, sendErr := deliver(ctx, tenant, sender, message, route, template)
 	status, failure := models.MessageSent, (*string)(nil)
 	if sendErr != nil {
 		status = models.MessageFailed
@@ -488,14 +541,9 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 	}
 
 	err = tenancy.Run(ctx, tenant.WorkspaceID, func(ctx context.Context) error {
-		change := db.Values{"status": status, "error": failure}
-		if externalID != "" {
-			change["external_id"] = externalID
-		}
-
-		return model.Update(ctx, &message, change)
+		return actions.RecordSendResult(ctx, &message, externalID, status, failure)
 	})
-	if err == nil && failure != nil {
+	if err == nil && failure != nil && message.Status == models.MessageFailed {
 		err = &Undelivered{Reason: *failure}
 	}
 	if !tenant.Partners {
@@ -505,16 +553,15 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 	return message, err
 }
 
-func deliver(ctx context.Context, tenant tenancy.Tenant, sender models.User, message models.Message) (string, error) {
+func deliver(ctx context.Context, tenant tenancy.Tenant, sender models.User, message models.Message, route channels.Route, template *channels.Template) (string, error) {
 	to := valueOr(message.ToAddresses)
 
 	switch message.Channel {
-	case models.ChannelWhatsApp:
-		accepted, err := reach.Send(ctx, reach.WhatsAppText(ctx, to, valueOr(message.BodyText), keyFor(ctx, message)).Reference(message.ID.String()))
-		return accepted.ID, err
-	case models.ChannelSMS:
-		accepted, err := reach.Send(ctx, reach.SMS(ctx, to, valueOr(message.BodyText), keyFor(ctx, message)).Reference(message.ID.String()))
-		return accepted.ID, err
+	case models.ChannelWhatsApp, models.ChannelSMS:
+		return route.Send(ctx, channels.Message{
+			Channel: string(message.Channel), To: to, Text: valueOr(message.BodyText),
+			Key: keyFor(ctx, message), Reference: message.ID.String(), Template: template,
+		})
 	}
 
 	if message.MailboxConnectionID != nil {
@@ -952,7 +999,8 @@ func ReachHook(r *web.Request) *web.Response {
 			if event.Data.ErrorMessage != "" {
 				failure = &event.Data.ErrorMessage
 			}
-			return actions.UpdateDelivery(ctx, workspace.ID, reference, status, failure)
+			_, err := actions.UpdateDelivery(ctx, workspace.ID, channels.Reach, event.Data.ID, reference, status, failure)
+			return err
 		}
 
 		return nil

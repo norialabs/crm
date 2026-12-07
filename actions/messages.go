@@ -1,7 +1,9 @@
 package actions
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"regexp"
 	"strings"
 	"time"
@@ -217,16 +219,26 @@ func RecordMeeting(ctx context.Context, connection models.MailboxConnection, eve
 
 type Inbound struct {
 	Channel    models.Channel
+	Provider   string
 	From       string
 	FromName   string
 	Text       string
 	ExternalID string
 	ThreadKey  string
 	SentAt     time.Time
+	Metadata   models.JSONObject
 }
 
 func RecordInbound(ctx context.Context, workspaceID uuid.UUID, inbound Inbound) (models.Message, error) {
 	ctx = events.As(ctx, nil, events.SourceSync)
+	provider := cmp.Or(inbound.Provider, "reach")
+	if inbound.ExternalID != "" {
+		found, err := model.Query[models.Message]().WhereEq("workspace_id", workspaceID).
+			WhereEq("provider", provider).WhereEq("external_id", inbound.ExternalID).First(ctx)
+		if !db.IsNotFound(err) {
+			return found, err
+		}
+	}
 
 	key := PhoneKey(inbound.From)
 	contact, err := model.Query[models.Contact]().
@@ -257,7 +269,7 @@ func RecordInbound(ctx context.Context, workspaceID uuid.UUID, inbound Inbound) 
 		WorkspaceID: workspaceID,
 		Channel:     inbound.Channel,
 		Direction:   "inbound",
-		Provider:    "reach",
+		Provider:    provider,
 		ExternalID:  optional(inbound.ExternalID),
 		ThreadKey:   optional(inbound.ThreadKey),
 		FromAddress: optional(inbound.From),
@@ -270,6 +282,9 @@ func RecordInbound(ctx context.Context, workspaceID uuid.UUID, inbound Inbound) 
 		CompanyID:   linked.companyID,
 		DealID:      linked.dealID,
 		PartnerID:   linked.partnerID,
+	}
+	if inbound.Metadata != nil {
+		message.Metadata = db.NewJSON(inbound.Metadata)
 	}
 	inserted, err := insertMessage(ctx, message)
 	if err != nil || !inserted {
@@ -287,28 +302,61 @@ func RecordOutbound(ctx context.Context, message *models.Message) error {
 	return events.Record(ctx, message.WorkspaceID, models.EntityMessage, message.ID, "sent")
 }
 
-func UpdateDelivery(ctx context.Context, workspaceID uuid.UUID, reference string, status models.MessageStatus, failure *string) error {
-	query := model.Query[models.Message]().WhereEq("workspace_id", workspaceID)
-	if id, err := uuid.Parse(reference); err == nil {
-		query = query.WhereEq("id", id)
-	} else {
-		query = query.WhereEq("provider", "reach").WhereEq("external_id", reference)
-	}
-
-	message, err := query.First(ctx)
-	if db.IsNotFound(err) {
-		return nil
-	}
+func RecordSendResult(ctx context.Context, message *models.Message, externalID string, status models.MessageStatus, failure *string) error {
+	current, err := model.Query[models.Message]().WhereEq("workspace_id", message.WorkspaceID).WhereEq("id", message.ID).LockForUpdate().First(ctx)
 	if err != nil {
 		return err
 	}
+	change := db.Values{}
+	if current.Status == models.MessageQueued {
+		change["status"], change["error"] = status, failure
+	}
+	if current.ExternalID == nil && externalID != "" {
+		change["external_id"] = externalID
+	}
+	if len(change) > 0 {
+		if err := model.Update(ctx, &current, change); err != nil {
+			return err
+		}
+	}
+	*message = current
+	return nil
+}
 
-	rank := map[models.MessageStatus]int{models.MessageQueued: 0, models.MessageSent: 1, models.MessageDelivered: 2, models.MessageRead: 3, models.MessageFailed: 4}
-	if rank[status] <= rank[message.Status] && status != models.MessageFailed {
-		return nil
+func UpdateDelivery(ctx context.Context, workspaceID uuid.UUID, provider, externalID, reference string, status models.MessageStatus, failure *string) (bool, error) {
+	if reference == "" && externalID == "" {
+		return false, nil
+	}
+	query := model.Query[models.Message]().WhereEq("workspace_id", workspaceID).WhereEq("provider", provider).WhereEq("direction", "outbound").LockForUpdate()
+	var message models.Message
+	var err error
+	if id, parseErr := uuid.Parse(reference); parseErr == nil {
+		message, err = query.WhereEq("id", id).First(ctx)
+	} else {
+		err = sql.ErrNoRows
+	}
+	if db.IsNotFound(err) && externalID != "" {
+		message, err = query.WhereEq("external_id", externalID).First(ctx)
+	}
+	if db.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil || (message.ExternalID != nil && externalID != "" && externalID != *message.ExternalID) {
+		return false, err
 	}
 
-	return model.Update(ctx, &message, db.Values{"status": status, "error": failure})
+	change := db.Values{}
+	if message.ExternalID == nil && externalID != "" {
+		change["external_id"] = externalID
+	}
+	rank := map[models.MessageStatus]int{models.MessageQueued: 0, models.MessageSent: 1, models.MessageFailed: 2, models.MessageDelivered: 3, models.MessageRead: 4}
+	if rank[status] > rank[message.Status] {
+		change["status"], change["error"] = status, failure
+	}
+	if len(change) == 0 {
+		return true, nil
+	}
+	return true, model.Update(ctx, &message, change)
 }
 
 func insertMessage(ctx context.Context, message models.Message) (bool, error) {

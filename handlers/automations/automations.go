@@ -139,6 +139,7 @@ type ActionInput struct {
 	StageID      *uuid.UUID `json:"stage_id"`
 	TagID        *uuid.UUID `json:"tag_id"`
 	SequenceID   *uuid.UUID `json:"sequence_id"`
+	ObjectTypeID *uuid.UUID `json:"object_type_id"`
 	Field        *string    `json:"field"`
 	Value        *string    `json:"value"`
 	DueInDays    *int32     `json:"due_in_days"`
@@ -529,13 +530,16 @@ func replaceSteps(ctx context.Context, tenant tenancy.Tenant, automation models.
 				return err
 			}
 		}
+		if input.Kind == "create_object" && input.ObjectTypeID == nil {
+			return lookups.Invalid("actions."+itoa(position)+".object_type_id", "Pick a record type to create.")
+		}
 		action := models.AutomationAction{
 			WorkspaceID: tenant.WorkspaceID, AutomationID: automation.ID, Kind: input.Kind, Position: int32(position),
 			DelayMinutes: input.DelayMinutes, Subject: input.Subject, Body: input.Body, AssigneeID: input.AssigneeID,
-			StageID: input.StageID, TagID: input.TagID, SequenceID: input.SequenceID, Field: input.Field,
-			Value: input.Value, DueInDays: input.DueInDays,
+			StageID: input.StageID, TagID: input.TagID, SequenceID: input.SequenceID, ObjectTypeID: input.ObjectTypeID,
+			Field: input.Field, Value: input.Value, DueInDays: input.DueInDays,
 		}
-		for table, ref := range map[string]*uuid.UUID{"pipeline_stages": input.StageID, "tags": input.TagID, "sequences": input.SequenceID} {
+		for table, ref := range map[string]*uuid.UUID{"pipeline_stages": input.StageID, "tags": input.TagID, "sequences": input.SequenceID, "object_types": input.ObjectTypeID} {
 			if ref == nil {
 				continue
 			}
@@ -544,7 +548,7 @@ func replaceSteps(ctx context.Context, tenant tenancy.Tenant, automation models.
 				return err
 			}
 			if !found {
-				return lookups.Invalid("actions."+itoa(position), "Pick a stage, tag or sequence in this workspace.")
+				return lookups.Invalid("actions."+itoa(position), "Pick a stage, tag, sequence or record type in this workspace.")
 			}
 		}
 		if err := model.Create(ctx, &action); err != nil {

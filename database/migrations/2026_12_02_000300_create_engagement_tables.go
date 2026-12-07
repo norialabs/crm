@@ -21,7 +21,7 @@ func createEngagementTables(ctx context.Context) error {
 
 	return protectWorkspaceTables(ctx,
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
-		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
+		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages", "channel_connections",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
 		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "knowledge_sources", "knowledge_chunks", "message_templates", "forms", "form_fields", "form_submissions", "reports", "agent_actions", "ai_reservations", "notifications", "notification_preferences", "embeddings", "booking_connections", "call_settings",
 	)
@@ -174,6 +174,7 @@ func createEventAndRecordToolTables(ctx context.Context) error {
 		workspaceID(table, "attachments")
 		recordParents(table, "attachments", false)
 		table.String("file_name").Length(256)
+		table.String("label").Length(64).Nullable()
 		table.String("content_type").Length(128)
 		table.BigInteger("size_bytes")
 		table.String("path").Length(512)
@@ -194,6 +195,23 @@ func createEventAndRecordToolTables(ctx context.Context) error {
 }
 
 func createMessagingAndSequenceTables(ctx context.Context) error {
+	if err := createTable(ctx, "channel_connections", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "channel_connections")
+		table.String("channel").Length(16)
+		table.Boolean("enabled").Default(true)
+		table.String("sender").Length(64)
+		table.Text("credentials")
+		requiredTimestamps(table)
+		workspaceKey(table)
+		table.Unique("workspace_id", "channel")
+	}); err != nil {
+		return err
+	}
+	if err := execStatements(ctx, `CREATE UNIQUE INDEX channel_connections_whatsapp_sender_unique ON channel_connections (sender) WHERE channel = 'whatsapp' AND enabled`); err != nil {
+		return err
+	}
+
 	if err := createTable(ctx, "webhook_deliveries", func(table *schema.Blueprint) {
 		uuidID(table)
 		workspaceID(table, "webhook_deliveries")
@@ -288,6 +306,7 @@ func createMessagingAndSequenceTables(ctx context.Context) error {
 		table.Index("workspace_id", "deal_id", "sent_at").Name("messages_workspace_id_deal_id_index")
 		table.Index("workspace_id", "partner_id")
 		table.Index("workspace_id", "mailbox_connection_id")
+		table.Index("workspace_id", "thread_key")
 		table.Index("workspace_id", "user_id")
 		table.Index("workspace_id", "sent_at")
 	},
@@ -418,6 +437,7 @@ func createAutomationAndAITables(ctx context.Context) error {
 		table.UUID("stage_id").Nullable()
 		table.UUID("tag_id").Nullable()
 		table.UUID("sequence_id").Nullable()
+		table.UUID("object_type_id").Nullable()
 		table.String("field").Length(64).Nullable()
 		table.String("value").Length(1024).Nullable()
 		table.Integer("due_in_days").Nullable()
@@ -431,10 +451,12 @@ func createAutomationAndAITables(ctx context.Context) error {
 		table.Index("workspace_id", "stage_id")
 		table.Index("workspace_id", "tag_id")
 		table.Index("workspace_id", "sequence_id")
+		table.Index("workspace_id", "object_type_id")
 	},
 		workspaceForeignNullOnDelete("automation_actions", "assignee_id", "memberships", "user_id"),
 		workspaceForeignNullOnDelete("automation_actions", "tag_id", "tags", "id"),
 		workspaceForeignNullOnDelete("automation_actions", "sequence_id", "sequences", "id"),
+		workspaceForeignNullOnDelete("automation_actions", "object_type_id", "object_types", "id"),
 	); err != nil {
 		return err
 	}

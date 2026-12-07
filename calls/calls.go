@@ -18,10 +18,9 @@ import (
 
 	"app/actions"
 	"app/ai"
+	"app/channels"
 	"app/events"
 	"app/models"
-	"app/reach"
-	"app/services"
 	"app/tenancy"
 )
 
@@ -203,9 +202,6 @@ func (j FollowUpCall) Handle(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if services.From(ctx).Reach.WhatsAppSender == "" {
-		return nil
-	}
 	recipes, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.CallSettings, error) {
 		return Settings(ctx, j.WorkspaceID)
 	})
@@ -233,49 +229,64 @@ func (j FollowUpCall) Handle(ctx context.Context) error {
 		_, err := queue.Delay(start.Sub(now)).Dispatch(ctx, j)
 		return err
 	}
-	return tenancy.Run(ctx, j.WorkspaceID, func(ctx context.Context) error {
+	route, err := channels.Workspace(ctx, j.WorkspaceID, models.ChannelWhatsApp)
+	if err != nil || route.Provider == "" {
+		return err
+	}
+	message, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.Message, error) {
 		activity, err := model.Query[models.Activity]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.ActivityID).
 			Scope(models.LiveActivities).LockForUpdate().First(ctx)
 		if db.IsNotFound(err) || (err == nil && activity.ContactID == nil) {
-			return nil
+			return models.Message{}, nil
 		}
 		if err != nil {
-			return err
+			return models.Message{}, err
 		}
 		if activity.CompletedAt == nil || activity.CompletedAt.Before(now.Add(-24*time.Hour)) {
-			return nil
+			return models.Message{}, nil
 		}
 		key := "call:" + activity.ID.String()
 		sent, err := model.Query[models.Message]().WhereEq("workspace_id", j.WorkspaceID).
-			WhereEq("provider", "reach").WhereEq("thread_key", key).Exists(ctx)
+			WhereEq("direction", "outbound").WhereEq("channel", models.ChannelWhatsApp).WhereEq("thread_key", key).Exists(ctx)
 		if err != nil || sent {
-			return err
+			return models.Message{}, err
 		}
 		contact, err := model.Query[models.Contact]().WhereEq("workspace_id", j.WorkspaceID).
 			WhereEq("id", *activity.ContactID).Scope(models.LiveContacts).First(ctx)
 		if db.IsNotFound(err) || (err == nil && contact.Phone == nil) {
-			return nil
+			return models.Message{}, nil
 		}
 		if err != nil {
-			return err
+			return models.Message{}, err
 		}
 		allowed, _, err := actions.Reachable(ctx, j.WorkspaceID, contact.ID, models.ChannelWhatsApp, true)
 		if err != nil || !allowed {
-			return err
+			return models.Message{}, err
 		}
 		phone, ok := models.NormalizePhone(*contact.Phone)
 		if !ok {
-			return nil
-		}
-		accepted, err := reach.Send(ctx, reach.WhatsAppTemplate(ctx, phone, *template, recipes.TemplateLanguage, nil, key))
-		if err != nil {
-			return err
+			return models.Message{}, nil
 		}
 		text := "WhatsApp template: " + *template
-		return actions.RecordOutbound(ctx, &models.Message{WorkspaceID: j.WorkspaceID, ContactID: &contact.ID,
-			CompanyID: contact.CompanyID, Channel: models.ChannelWhatsApp, Direction: "outbound", Provider: "reach",
-			Status: models.MessageQueued, ExternalID: &accepted.ID, ThreadKey: &key, ToAddresses: &phone,
-			BodyText: &text, Snippet: &text, SentAt: now})
+		message := models.Message{WorkspaceID: j.WorkspaceID, ContactID: &contact.ID,
+			CompanyID: contact.CompanyID, Channel: models.ChannelWhatsApp, Direction: "outbound", Provider: route.Provider,
+			Status: models.MessageQueued, ThreadKey: &key, ToAddresses: &phone,
+			BodyText: &text, Snippet: &text, SentAt: now}
+		err = actions.RecordOutbound(ctx, &message)
+		return message, err
+	})
+	if err != nil || message.ID == (uuid.UUID{}) {
+		return err
+	}
+	externalID, sendErr := route.Send(ctx, channels.Message{Channel: "whatsapp", To: *message.ToAddresses, Key: *message.ThreadKey,
+		Reference: message.ID.String(), Template: &channels.Template{Name: *template, Language: recipes.TemplateLanguage}})
+	status := models.MessageSent
+	var failure *string
+	if sendErr != nil {
+		status, failure = models.MessageFailed, new(sendErr.Error())
+	}
+	return tenancy.Run(ctx, j.WorkspaceID, func(ctx context.Context) error {
+		return actions.RecordSendResult(ctx, &message, externalID, status, failure)
 	})
 }
 

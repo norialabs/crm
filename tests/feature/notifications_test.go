@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
@@ -331,7 +333,7 @@ func TestTelegramMessagesAreSentAsHTMLWithLinkButtons(t *testing.T) {
 		body := req.Data()
 		text, _ := body["text"].(string)
 
-		return req.URL == "https://api.telegram.org/bot123:secret-token/sendMessage" &&
+		return req.URL == "https://api.telegram.org/bot-redacted/sendMessage" &&
 			body["chat_id"] == "-1001234567890" &&
 			body["parse_mode"] == "HTML" &&
 			strings.Contains(text, "<b>Tills &amp; printers</b>") &&
@@ -665,6 +667,32 @@ func TestWithoutReachWorkspaceAlertsAreLoggedNotLost(t *testing.T) {
 	http.AssertSentCount(0)
 }
 
+func TestDirectTelegramWorkspaceAlertsUseTheirConfiguredBot(t *testing.T) {
+	requests := make(chan string, 2)
+	bot := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.URL.Path
+		fmt.Fprint(w, `{"ok":true}`)
+	}))
+	defer bot.Close()
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"TELEGRAM_API_URL": bot.URL, "TELEGRAM_WORKSPACE_BOT_TOKEN": "321:workspace-token",
+		"TELEGRAM_ASSISTANT_BOT_TOKEN": "123:assistant-token", "REACH_KEY": "reach-test-key", "REACH_URL": bot.URL,
+	}))
+	_, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	workspace = connectTelegram(t, client, workspace)
+	if err := notifications.Alert(client.Context(), workspace, models.AlertDeals, telegram.Titled("🏆", "Deal won")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case path := <-requests:
+		if path != "/bot321:workspace-token/sendMessage" {
+			t.Fatalf("request used unexpected path %q", path)
+		}
+	default:
+		t.Fatal("workspace alert did not reach the direct bot")
+	}
+}
+
 func TestASignInCodeFallsBackWhenReachIsUnreachable(t *testing.T) {
 	client := withReachAndAFallback(t)
 	http := httpclienttest.New(client).Respond("reach.test/*", httpclienttest.FailedConnection())
@@ -673,6 +701,28 @@ func TestASignInCodeFallsBackWhenReachIsUnreachable(t *testing.T) {
 	client.Post("/login/code", url.Values{"email": {"amina@example.com"}}).AssertRedirectContains("/")
 
 	http.AssertSentCount(1)
+	queued.AssertNothingPushed()
+}
+
+func TestSESSignInFallsBackToSensitiveReachMail(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"MAIL_MAILER": "", "MAIL_SIGNIN_FALLBACK": "reach_signin",
+		"AWS_DEFAULT_REGION": "us-east-1", "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test",
+		"AWS_ENDPOINT_URL_SESV2": "https://ses.test", "REACH_URL": "https://reach.test", "REACH_KEY": "test",
+	}))
+	http := httpclienttest.New(client).
+		Respond("ses.test/*", httpclienttest.NewSequence(httpclienttest.JSON(map[string]string{"MessageId": "accepted"}), httpclienttest.Status(503))).
+		Respond("reach.test/*", accepted())
+	queued := queuetest.New(client, queuetest.Only(reach.Outbox{}))
+
+	client.NewBrowser().Post("/login/code", url.Values{"email": {"amina@example.com"}}).AssertRedirectContains("/")
+	http.AssertSentCount(1)
+	client.NewBrowser().Post("/login/code", url.Values{"email": {"kamau@example.com"}}).AssertRedirectContains("/")
+	http.AssertSentCount(3)
+	http.AssertSent(func(req *httpclienttest.Request) bool {
+		body := req.Data()
+		return strings.HasPrefix(req.URL, "https://reach.test/") && body["to"] == "kamau@example.com" && body["sensitive"] == true
+	})
 	queued.AssertNothingPushed()
 }
 
@@ -715,7 +765,7 @@ func TestTheTelegramTestPostsToTheSavedChat(t *testing.T) {
 		var body map[string]any
 		_ = json.Unmarshal(req.Body, &body)
 
-		return req.URL == "https://api.telegram.org/bot123:secret-token/sendMessage" && body["chat_id"] == "-1001234567890"
+		return req.URL == "https://api.telegram.org/bot-redacted/sendMessage" && body["chat_id"] == "-1001234567890"
 	})
 
 	client.ActingAs(&owner).From("/settings/workspace").Post("/telegram-test", nil).AssertInvalid("telegram_chat")

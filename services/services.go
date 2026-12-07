@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -11,9 +12,27 @@ import (
 type Services struct {
 	Reach     Reach
 	Telegram  Telegram
+	Messaging Messaging
 	Mailboxes Mailboxes
 	AI        AI
 	Places    Places
+}
+
+type Messaging struct {
+	Primary       string
+	ReachFallback bool
+	WorkspaceID   string
+	Onfon         Onfon
+	WhatsApp      WhatsApp
+}
+
+type Onfon struct {
+	BaseURL, AllowedHosts, SenderID, APIKey, ClientID, AccessKey, WebhookSecret string
+}
+
+type WhatsApp struct {
+	Version, PhoneNumberID, BusinessAccountID, Token, AppSecret, VerifyToken string
+	Number, AlertTemplate, AlertLanguage                                     string
 }
 
 type Places struct {
@@ -54,14 +73,54 @@ type Reach struct {
 }
 
 type Telegram struct {
-	BotToken string
-	OpsChat  string
-	OpsTopic int64
-	APIURL   string
+	BotToken       string
+	OpsChat        string
+	OpsTopic       int64
+	APIURL         string
+	Provider       string
+	AssistantToken string
+	AssistantBot   string
+	WebhookSecret  string
+	WorkspaceToken string
+}
+
+func (s Services) AssistantTelegramBot() string {
+	if s.DirectTelegramAssistant() {
+		return s.Telegram.AssistantBot
+	}
+	if s.Telegram.Provider == "reach" || s.Messaging.ReachFallback {
+		return s.Reach.TelegramBot
+	}
+	return ""
+}
+
+func (s Services) DirectTelegramAssistant() bool {
+	return s.Telegram.Provider == "direct" && s.Telegram.AssistantToken != "" && s.Telegram.WebhookSecret != "" && s.Telegram.AssistantBot != ""
 }
 
 func New(env *config.Env, app *laravel.App) Services {
+	primary := cmp.Or(env.String("MESSAGING_PRIMARY", ""), "direct")
 	return Services{
+		Messaging: Messaging{
+			Primary:       primary,
+			ReachFallback: env.Bool("MESSAGING_REACH_FALLBACK", true),
+			WorkspaceID:   env.String("NATIVE_MESSAGING_WORKSPACE_ID", ""),
+			Onfon: Onfon{
+				BaseURL:      env.String("ONFON_BASE_URL", "https://api.onfonmedia.co.ke/v1/sms"),
+				AllowedHosts: env.String("ONFON_ALLOWED_HOSTS", "api.onfonmedia.co.ke"),
+				SenderID:     env.String("ONFON_SENDER_ID", ""), APIKey: env.String("ONFON_API_KEY", ""),
+				ClientID: env.String("ONFON_CLIENT_ID", ""), AccessKey: env.String("ONFON_ACCESS_KEY", ""),
+				WebhookSecret: env.String("ONFON_WEBHOOK_SECRET", ""),
+			},
+			WhatsApp: WhatsApp{
+				Version:           env.String("WHATSAPP_GRAPH_VERSION", "v25.0"),
+				PhoneNumberID:     env.String("WHATSAPP_PHONE_NUMBER_ID", ""),
+				BusinessAccountID: env.String("WHATSAPP_BUSINESS_ACCOUNT_ID", ""),
+				Token:             env.String("WHATSAPP_TOKEN", ""), AppSecret: env.String("WHATSAPP_APP_SECRET", ""),
+				VerifyToken: env.String("WHATSAPP_VERIFY_TOKEN", ""), Number: env.String("WHATSAPP_NUMBER", ""),
+				AlertTemplate: env.String("WHATSAPP_ALERT_TEMPLATE", ""), AlertLanguage: env.String("WHATSAPP_ALERT_LANGUAGE", "en"),
+			},
+		},
 		Reach: Reach{
 			URL:            env.String("REACH_URL", "https://reach.noria.co.ke"),
 			Key:            env.String("REACH_KEY", ""),
@@ -94,10 +153,15 @@ func New(env *config.Env, app *laravel.App) Services {
 			OpenAIBaseURL:    env.String("OPENAI_BASE_URL", "https://api.openai.com/v1"),
 		},
 		Telegram: Telegram{
-			BotToken: env.String("TELEGRAM_BOT_TOKEN", ""),
-			OpsChat:  env.String("TELEGRAM_OPS_CHAT", ""),
-			OpsTopic: int64(env.Int("TELEGRAM_OPS_TOPIC", 0)),
-			APIURL:   env.String("TELEGRAM_API_URL", "https://api.telegram.org"),
+			BotToken:       env.String("TELEGRAM_BOT_TOKEN", ""),
+			OpsChat:        env.String("TELEGRAM_OPS_CHAT", ""),
+			OpsTopic:       int64(env.Int("TELEGRAM_OPS_TOPIC", 0)),
+			APIURL:         env.String("TELEGRAM_API_URL", "https://api.telegram.org"),
+			Provider:       cmp.Or(env.String("TELEGRAM_PROVIDER", ""), primary),
+			AssistantToken: env.String("TELEGRAM_ASSISTANT_BOT_TOKEN", ""),
+			AssistantBot:   env.String("TELEGRAM_ASSISTANT_BOT", ""),
+			WebhookSecret:  env.String("TELEGRAM_WEBHOOK_SECRET", ""),
+			WorkspaceToken: env.String("TELEGRAM_WORKSPACE_BOT_TOKEN", ""),
 		},
 	}
 }

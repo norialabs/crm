@@ -2,10 +2,15 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,9 +19,11 @@ import (
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
+	"go.laravel.com/crypt"
 	"go.laravel.com/date"
 	"go.laravel.com/httpclient"
 	"go.laravel.com/notification"
+	"go.laravel.com/queue"
 	"go.laravel.com/web"
 
 	"app/reach"
@@ -30,6 +37,12 @@ type Notifiable interface {
 var Channel = notification.NewChannel("telegram", Notifiable.TelegramRoute, send)
 
 func send(ctx context.Context, chat string, message Message) error {
+	if token := services.From(ctx).Telegram.WorkspaceToken; token != "" {
+		return deliverBot(ctx, token, chat, message)
+	}
+	if settings := services.From(ctx); settings.Telegram.Provider != "reach" && (!reach.Configured(ctx) || !settings.Messaging.ReachFallback) {
+		return DeliverDirect(ctx, chat, message)
+	}
 	return reach.Deliver(ctx, outgoing(ctx, chat, message))
 }
 
@@ -42,7 +55,10 @@ func (m Message) Validate() error {
 }
 
 func SendNow(ctx context.Context, chat string, message Message) error {
-	if !reach.Configured(ctx) {
+	if token := services.From(ctx).Telegram.WorkspaceToken; token != "" {
+		return deliverBot(ctx, token, chat, message)
+	}
+	if settings := services.From(ctx); !reach.Configured(ctx) || (settings.Telegram.Provider != "reach" && !settings.Messaging.ReachFallback) {
 		return DeliverDirect(ctx, chat, message)
 	}
 
@@ -61,7 +77,10 @@ func DeliverDirect(ctx context.Context, chat string, message Message) error {
 
 		return nil
 	}
+	return deliverBot(ctx, settings.BotToken, chat, message)
+}
 
+func deliverBot(ctx context.Context, token, chat string, message Message) error {
 	payload := map[string]any{
 		"chat_id":              chat,
 		"text":                 message.HTML(),
@@ -75,25 +94,179 @@ func DeliverDirect(ctx context.Context, chat string, message Message) error {
 		payload["message_thread_id"] = message.Thread
 	}
 
-	url := strings.TrimRight(settings.APIURL, "/") + "/bot" + settings.BotToken + "/sendMessage"
+	_, err := botRequest(ctx, token, "sendMessage", payload)
+	return err
+}
 
-	response, err := httpclient.JSON(payload).Timeout(10*time.Second).Post(ctx, url)
+func botRequest(ctx context.Context, token, method string, payload any) (json.RawMessage, error) {
+	base := strings.TrimRight(services.From(ctx).Telegram.APIURL, "/")
+	response, err := botClient(token, 10*time.Second).JSON(payload).Post(ctx, base+"/bot-redacted/"+method)
 	if err != nil {
-		return badGateway("Telegram could not be reached")
+		return nil, badGateway("Telegram could not be reached")
 	}
 
-	if response.Successful() {
-		return nil
+	var body struct {
+		OK          bool            `json:"ok"`
+		Description string          `json:"description"`
+		Result      json.RawMessage `json:"result"`
 	}
-
+	decoded := json.Unmarshal([]byte(response.Text()), &body)
+	if response.Successful() && decoded == nil && body.OK {
+		return body.Result, nil
+	}
 	reason := fmt.Sprintf("status %d %s", response.Status, http.StatusText(response.Status))
-	if body, err := response.JSON[map[string]any](); err == nil {
-		if description, ok := body["description"].(string); ok {
-			reason = description
+	if body.Description != "" {
+		reason = strings.ReplaceAll(body.Description, token, "[redacted]")
+	}
+	return nil, badGateway("Telegram refused the message: " + reason)
+}
+
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+func botClient(token string, timeout time.Duration) *httpclient.Client {
+	return httpclient.Timeout(timeout).CheckRedirect(refuseRedirect).Transport(botTransport{token: token})
+}
+
+type botTransport struct{ token string }
+
+func (transport botTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	// The framework logs and traces the URL. Add the credential only at the transport boundary.
+	sent := request.Clone(request.Context())
+	sent.URL.Path = strings.Replace(sent.URL.Path, "/bot-redacted/", "/bot"+transport.token+"/", 1)
+	sent.URL.RawPath = ""
+	response, err := http.DefaultTransport.RoundTrip(sent)
+	if response != nil {
+		response.Request = request
+	}
+	return response, err
+}
+
+func Queue(ctx context.Context, chat string, message Message) error {
+	config := services.From(ctx)
+	settings := config.Telegram
+	if !config.DirectTelegramAssistant() && (settings.Provider == "reach" || config.Messaging.ReachFallback) {
+		return reach.Queue(ctx, outgoing(ctx, chat, message))
+	}
+	botID, _, _ := strings.Cut(settings.AssistantToken, ":")
+	if botID == "" {
+		return errors.New("the direct Telegram assistant bot is not configured")
+	}
+	sealed, err := crypt.Encrypt(ctx, queuedMessage{BotID: botID, Chat: chat, Message: message})
+	if err != nil {
+		return err
+	}
+	_, err = queue.Dispatch(ctx, Outbox{Sealed: sealed})
+	return err
+}
+
+type queuedMessage struct {
+	BotID   string  `json:"bot_id"`
+	Chat    string  `json:"chat"`
+	Message Message `json:"message"`
+}
+
+type Outbox struct {
+	Sealed string `json:"sealed"`
+}
+
+func (Outbox) JobName() string { return "telegram.outbox" }
+
+func (j Outbox) Handle(ctx context.Context) error {
+	message, err := crypt.Decrypt[queuedMessage](ctx, j.Sealed)
+	if err != nil {
+		return queue.Fail(err)
+	}
+	token := services.From(ctx).Telegram.AssistantToken
+	botID, _, _ := strings.Cut(token, ":")
+	if botID != message.BotID {
+		return queue.Fail(errors.New("the queued Telegram message belongs to another bot"))
+	}
+	if err := deliverBot(ctx, token, message.Chat, message.Message); err != nil {
+		// Telegram has no send idempotency key. A failed request can have delivered the message.
+		return queue.Fail(err)
+	}
+	return nil
+}
+
+var telegramFilePath = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/[A-Za-z0-9_.-]+$`)
+
+func DownloadVoice(ctx context.Context, fileID string) ([]byte, string, error) {
+	settings := services.From(ctx).Telegram
+	if settings.AssistantToken == "" {
+		return nil, "", errors.New("the direct Telegram assistant bot is not configured")
+	}
+	result, err := botRequest(ctx, settings.AssistantToken, "getFile", map[string]string{"file_id": fileID})
+	if err != nil {
+		return nil, "", err
+	}
+	var file struct {
+		Path string `json:"file_path"`
+		Size int64  `json:"file_size"`
+	}
+	const limit = 20 << 20
+	if err := json.Unmarshal(result, &file); err != nil || !telegramFilePath.MatchString(file.Path) || path.Clean(file.Path) != file.Path || file.Size > limit {
+		return nil, "", errors.New("Telegram returned an invalid voice file or one larger than 20 MB")
+	}
+	format := map[string]string{".oga": "ogg", ".ogg": "ogg", ".mp3": "mp3", ".m4a": "m4a", ".wav": "wav", ".webm": "webm"}[strings.ToLower(path.Ext(file.Path))]
+	if format == "" {
+		return nil, "", errors.New("Telegram returned an unsupported voice file format")
+	}
+	address := strings.TrimRight(settings.APIURL, "/") + "/file/bot-redacted/" + file.Path
+	response, err := botClient(settings.AssistantToken, 30*time.Second).Stream(ctx, http.MethodGet, address)
+	if err != nil {
+		return nil, "", errors.New("Telegram voice file could not be downloaded")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("Telegram returned %d for the voice file", response.StatusCode)
+	}
+	audio, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil || len(audio) == 0 || len(audio) > limit {
+		return nil, "", errors.New("Telegram voice file was unreadable, empty or larger than 20 MB")
+	}
+	return audio, format, nil
+}
+
+const AssistantWebhookPath = "/hooks/telegram/assistant"
+
+var webhookSecret = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+
+func ConfigureWebhook(ctx context.Context, set bool) (string, error) {
+	settings := services.From(ctx).Telegram
+	if settings.AssistantToken == "" {
+		return "", errors.New("TELEGRAM_ASSISTANT_BOT_TOKEN is required")
+	}
+	expectedURL := ""
+	if set {
+		if settings.Provider != "direct" || !webhookSecret.MatchString(settings.WebhookSecret) {
+			return "", errors.New("configure TELEGRAM_PROVIDER=direct and a valid TELEGRAM_WEBHOOK_SECRET first")
+		}
+		base, err := url.Parse(config.From(ctx).App.URL)
+		if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+			return "", errors.New("APP_URL must be HTTPS to register a Telegram webhook")
+		}
+		expectedURL = strings.TrimRight(base.String(), "/") + AssistantWebhookPath
+		_, err = botRequest(ctx, settings.AssistantToken, "setWebhook", map[string]any{
+			"url": expectedURL, "secret_token": settings.WebhookSecret, "allowed_updates": []string{"message"},
+		})
+		if err != nil {
+			return "", err
 		}
 	}
-
-	return badGateway("Telegram refused the message: " + reason)
+	result, err := botRequest(ctx, settings.AssistantToken, "getWebhookInfo", map[string]any{})
+	if err != nil {
+		return "", err
+	}
+	var info struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(result, &info); err != nil {
+		return "", errors.New("Telegram returned invalid webhook information")
+	}
+	if set && info.URL != expectedURL {
+		return "", errors.New("Telegram reported a different webhook URL after registration")
+	}
+	return info.URL, nil
 }
 
 func ReportFailure(ctx context.Context, err error) {

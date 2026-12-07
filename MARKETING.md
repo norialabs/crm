@@ -137,14 +137,14 @@ stack (expanding the summary in `NEXT.md`):
   sleeps until scheduled time / quiet hours, fans out in throttled chunks (`queue.NewBatch` +
   `run.WaitFor`), enforces per-recipient idempotency, supports mid-send cancel, and auto-pauses if
   bounce or complaint rates spike.
-- **Compliance:** RFC 8058 one-click unsubscribe (`List-Unsubscribe` + branded unsubscribe page) and
-  WhatsApp/SMS `STOP` handling writing directly to `contact_consents`, respected across broadcasts,
-  sequences and outreach.
+- **Compliance:** RFC 8058 one-click unsubscribe (`List-Unsubscribe` + branded unsubscribe page),
+  WhatsApp `STOP` replies, and a web opt-out link in one-way SMS all write to `contact_consents`.
+  Broadcasts, sequences and outreach respect that record.
 - **Revenue attribution & CRM tie-in:** Track sent, delivered, read (WhatsApp), bounced, clicked
   (per link), replied (routed to Inbox), unsubscribed, plus **deals created and won** from
   recipients. Compact timeline entry on contacts (only replies enter the Inbox).
 
-### 6. Inbound WhatsApp & SMS AI qualification agent (Phase 3 -- highest-ROI SME feature)
+### 6. Inbound WhatsApp AI qualification agent (Phase 3 -- highest-ROI SME feature)
 
 Turn a company's WhatsApp Business number into a 24/7 front desk tied directly to the CRM:
 

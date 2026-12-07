@@ -856,6 +856,7 @@ export function FilesPanel({
     attachments: Extras['attachments'];
 }) {
     const input = useRef<HTMLInputElement>(null);
+    const [label, setLabel] = useState('');
     const [uploading, setUploading] = useState(false);
     const { errors } = useShared();
 
@@ -864,7 +865,14 @@ export function FilesPanel({
             title="Files"
             flush
             actions={
-                <>
+                <div className="flex items-center gap-1.5">
+                    <Input
+                        value={label}
+                        onChange={(event) => setLabel(event.target.value)}
+                        placeholder="Label (e.g. Contract)"
+                        aria-label="File label"
+                        className="h-7 w-36 text-xs"
+                    />
                     <input
                         ref={input}
                         type="file"
@@ -874,11 +882,12 @@ export function FilesPanel({
                             if (!file) return;
                             router.post(
                                 recordPath(entity, id, '/attachments'),
-                                { file },
+                                { file, label: label.trim() || null },
                                 {
                                     forceFormData: true,
                                     preserveScroll: true,
                                     onStart: () => setUploading(true),
+                                    onSuccess: () => setLabel(''),
                                     onFinish: () => {
                                         setUploading(false);
                                         if (input.current) input.current.value = '';
@@ -896,13 +905,15 @@ export function FilesPanel({
                     >
                         Attach
                     </Button>
-                </>
+                </div>
             }
         >
-            {errors.file && <p className="px-4 pt-3 text-xs text-destructive">{errors.file}</p>}
+            {(errors.file || errors.label) && (
+                <p className="px-4 pt-3 text-xs text-destructive">{errors.file ?? errors.label}</p>
+            )}
             {attachments.length === 0 ? (
                 <p className="px-4 py-3 text-sm text-muted-foreground">
-                    Proposals, contracts and anything else worth keeping.
+                    Proposals, contracts, receipts and anything else worth keeping.
                 </p>
             ) : (
                 <ul>
@@ -913,12 +924,15 @@ export function FilesPanel({
                         >
                             <FileText className="size-4 shrink-0 text-muted-foreground" />
                             <div className="min-w-0 flex-1">
-                                <a
-                                    href={`/attachments/${attachment.id}`}
-                                    className="block truncate text-sm hover:text-primary"
-                                >
-                                    {attachment.file_name}
-                                </a>
+                                <div className="flex items-center gap-2">
+                                    <a
+                                        href={`/attachments/${attachment.id}`}
+                                        className="min-w-0 truncate text-sm hover:text-primary"
+                                    >
+                                        {attachment.file_name}
+                                    </a>
+                                    {attachment.label && <Badge tone="neutral">{attachment.label}</Badge>}
+                                </div>
                                 <span className="figure text-[11px] text-muted-foreground">
                                     {fileSize(attachment.size_bytes)} - {attachment.uploader?.name} -{' '}
                                     {ago(attachment.created_at)}
