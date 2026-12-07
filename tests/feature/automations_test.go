@@ -205,7 +205,7 @@ func TestARemovedMemberNoLongerSendsOrActsThroughSequencesAndAutomations(t *test
 
 	client.ActingAs(&owner).From(tests.Path(workspace, "/automations")).PostJSON(tests.Path(workspace, "/sequences"), map[string]any{
 		"name": "Onboarding", "active": true,
-		"steps": []map[string]any{{"wait_days": 0, "channel": "email", "subject": "Welcome", "body": "Glad to have you."}},
+		"steps": []map[string]any{{"wait_days": 1, "channel": "email", "subject": "Welcome", "body": "Glad to have you."}},
 	}).AssertRedirectBack()
 	sequence := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Sequence, error) {
 		return model.Query[models.Sequence]().WhereEq("workspace_id", workspace.ID).First(ctx)
@@ -234,6 +234,7 @@ func TestARemovedMemberNoLongerSendsOrActsThroughSequencesAndAutomations(t *test
 	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
 		return db.Exec(ctx, "UPDATE memberships SET deleted_at = now() WHERE workspace_id = ? AND user_id = ?", workspace.ID, lapsed.ID)
 	})
+	client.Travel(2 * 24 * time.Hour)
 	if err := automations.AdvanceSequences(client.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -297,5 +298,65 @@ func TestASequenceStepThatFailsToSendNeverAdvances(t *testing.T) {
 	})
 	if tasks != 0 {
 		t.Errorf("the step after a failed send ran anyway: %d tasks", tasks)
+	}
+}
+
+func TestDelayedAutomationActionsRunRelativeToTrigger(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	stages := tests.Stages(t, client, workspace)
+	tagNow := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Tag, error) {
+		tag := models.Tag{WorkspaceID: workspace.ID, Name: "Now"}
+		return tag, model.Create(ctx, &tag)
+	})
+	tagTen := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Tag, error) {
+		tag := models.Tag{WorkspaceID: workspace.ID, Name: "Ten"}
+		return tag, model.Create(ctx, &tag)
+	})
+	tagTwenty := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Tag, error) {
+		tag := models.Tag{WorkspaceID: workspace.ID, Name: "Twenty"}
+		return tag, model.Create(ctx, &tag)
+	})
+
+	createAutomation(t, client, owner, workspace, map[string]any{
+		"name": "Staggered tags", "trigger": "deal.stage_changed", "active": true,
+		"actions": []map[string]any{
+			{"kind": "add_tag", "tag_id": tagTen.ID.String(), "delay_minutes": 10},
+			{"kind": "add_tag", "tag_id": tagNow.ID.String(), "delay_minutes": 0},
+			{"kind": "add_tag", "tag_id": tagTwenty.ID.String(), "delay_minutes": 20},
+		},
+	})
+
+	deal := tests.Deal(t, client, workspace, owner, "Fleet", 10_000, nil)
+	page := tests.Path(workspace, "/deals/"+deal.ID.String())
+	client.ActingAs(&owner).From(page).Put(page+"/stage", map[string][]string{"pipeline_stage_id": {stages[1].ID.String()}}).AssertRedirectBack()
+
+	hasTag := func(tagID uuid.UUID) bool {
+		return tests.Scoped(t, client, workspace, func(ctx context.Context) (bool, error) {
+			return db.SelectOne[bool](ctx, "SELECT EXISTS (SELECT 1 FROM taggings WHERE workspace_id = ? AND deal_id = ? AND tag_id = ?)", workspace.ID, deal.ID, tagID)
+		})
+	}
+
+	if !hasTag(tagNow.ID) || hasTag(tagTen.ID) || hasTag(tagTwenty.ID) {
+		t.Fatalf("immediate action should run first without waiting behind delayed actions: now=%v ten=%v twenty=%v", hasTag(tagNow.ID), hasTag(tagTen.ID), hasTag(tagTwenty.ID))
+	}
+	if runs := runsOf(t, client, workspace); len(runs) != 1 || runs[0].Status != "succeeded" {
+		t.Fatalf("automation run should be recorded immediately: %+v", runs)
+	}
+
+	client.Travel(11 * time.Minute)
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTag(tagTen.ID) || hasTag(tagTwenty.ID) {
+		t.Fatalf("only 10m action should have run at +11m: ten=%v twenty=%v", hasTag(tagTen.ID), hasTag(tagTwenty.ID))
+	}
+
+	client.Travel(10 * time.Minute)
+	if err := automations.AdvanceSequences(client.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTag(tagTwenty.ID) {
+		t.Fatal("20m action should run at +21m relative to trigger, not cumulatively at +30m")
 	}
 }

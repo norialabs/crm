@@ -333,14 +333,24 @@ func UpdateSequence(r *web.Request) *web.Response {
 		if err := model.Update(ctx, &sequence, db.Values{"name": strings.TrimSpace(form.Name), "active": form.Active, "stop_on_reply": form.StopOnReply}); err != nil {
 			return err
 		}
-		enrollments := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", tenant.WorkspaceID).
-			WhereEq("sequence_id", sequence.ID).WhereEq("status", "active").WhereNull("next_run_at")
+		held, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("sequence_id", sequence.ID).WhereEq("status", "active").WhereNull("next_run_at").Get(ctx)
+		if err != nil {
+			return err
+		}
 		reason := "The sequence was paused."
 		if form.Active {
 			reason = "The sequence changed while this step was held."
 		}
-		if _, err := enrollments.Update(ctx, db.Values{"status": "stopped", "next_run_at": nil, "stopped_reason": reason}); err != nil {
-			return err
+		for _, enrollment := range held {
+			if err := engine.CancelSequence(ctx, tenant.WorkspaceID, enrollment.ID, reason); err != nil {
+				return err
+			}
+			if _, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", enrollment.ID).
+				WhereEq("status", "active").WhereNull("next_run_at").
+				Update(ctx, db.Values{"status": "stopped", "next_run_at": nil, "stopped_reason": reason}); err != nil {
+				return err
+			}
 		}
 		return replaceSequenceSteps(ctx, tenant, sequence, form.Steps)
 	})
@@ -367,6 +377,16 @@ func DestroySequence(r *web.Request) *web.Response {
 		sequence, err := findSequence(ctx, tenant, id)
 		if err != nil {
 			return err
+		}
+		active, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("sequence_id", sequence.ID).WhereEq("status", "active").Get(ctx)
+		if err != nil {
+			return err
+		}
+		for _, enrollment := range active {
+			if err := engine.CancelSequence(ctx, tenant.WorkspaceID, enrollment.ID, actions.StoppedByDeletion); err != nil {
+				return err
+			}
 		}
 		if _, err := db.Exec(ctx, `UPDATE sequence_enrollments SET status = 'stopped', next_run_at = NULL,
             stopped_reason = ?, updated_at = ? WHERE workspace_id = ? AND sequence_id = ? AND status = 'active'`,
@@ -447,6 +467,9 @@ func DestroyEnrollment(r *web.Request) *web.Response {
 	err = tenant.Scope(r, func(ctx context.Context) error {
 		enrollment, err := model.Query[models.SequenceEnrollment]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).First(ctx)
 		if err != nil {
+			return err
+		}
+		if err := engine.CancelSequence(ctx, tenant.WorkspaceID, enrollment.ID, "Stopped by hand."); err != nil {
 			return err
 		}
 

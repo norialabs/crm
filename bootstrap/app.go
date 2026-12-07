@@ -52,6 +52,7 @@ func Options() laravel.Options {
 			proxies = env.List("TRUSTED_PROXIES")
 			cfg.Cache.RedisConnection = "default"
 			configureMail(cfg, env)
+			configureStorage(cfg, env)
 		},
 		Routes: laravel.Routes{
 			Web:      routes.Web,
@@ -86,7 +87,8 @@ func Options() laravel.Options {
 		Commands:  commands.All,
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
-		Jobs:      slices.Concat(jobs.All, automations.Jobs, ai.Jobs, agents.Jobs, []any{calls.FollowUpCall{}, calls.TranscribeCall{}, prospecting.ExpireJob{}, prospecting.DiscoveryJob{}, prospecting.DiscoveryOutreachJob{}}),
+		Jobs:      slices.Concat(jobs.All, ai.Jobs, agents.Jobs, []any{calls.FollowUpCall{}, prospecting.DiscoveryJob{}, prospecting.DiscoveryOutreachJob{}}),
+		Workflows: slices.Concat(calls.Workflows, ai.Workflows, automations.Workflows, prospecting.Workflows),
 
 		Services: laravel.BuildServices(services.New),
 	}

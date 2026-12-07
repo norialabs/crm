@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -25,7 +27,8 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
-	"go.laravel.com/queue"
+	"go.laravel.com/storage"
+	"go.laravel.com/workflow"
 
 	"app/mailboxes"
 	"app/models"
@@ -548,101 +551,201 @@ const (
 	blankScan = "[NO TEXT]"
 )
 
-func readKnowledge(ctx context.Context, call Call, extension string, data []byte) (string, error) {
-	media := "application/pdf"
-	var pages []documentPage
+type knowledgeSegment struct {
+	Text  string `json:"text"`
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+}
+
+type knowledgePlan struct {
+	Done      bool               `json:"done"`
+	Text      string             `json:"text"`
+	Media     string             `json:"media"`
+	File      string             `json:"file,omitempty"`
+	Segments  []knowledgeSegment `json:"segments,omitempty"`
+	CreatorID uuid.UUID          `json:"creator_id"`
+}
+
+type scanResult struct {
+	Text  string `json:"text"`
+	Split bool   `json:"split"`
+	Done  bool   `json:"done"`
+}
+
+func planKnowledge(extension string, data []byte) (knowledgePlan, error) {
 	if extension == "pdf" {
-		var err error
-		pages, err = pdfPages(bytes.NewReader(data), int64(len(data)))
+		pages, err := pdfPages(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
-			return "", err
+			return knowledgePlan{}, err
 		}
 		if len(pages) == 0 {
-			return "", ErrNoText
+			return knowledgePlan{}, ErrNoText
 		}
 		if !slices.ContainsFunc(pages, func(page documentPage) bool { return page.scan }) {
-			return extractedPDFText(pages), nil
+			return knowledgePlan{Text: extractedPDFText(pages)}, nil
 		}
-	} else if Readable(extension) {
-		media = "image/" + strings.ReplaceAll(extension, "jpg", "jpeg")
-	} else {
-		return KnowledgeText(extension, data)
-	}
 
-	workspace, err := ready(ctx, call.WorkspaceID)
+		var segments []knowledgeSegment
+		for start := 0; start < len(pages); {
+			if !pages[start].scan {
+				if pages[start].text != "" {
+					segments = append(segments, knowledgeSegment{Text: pages[start].text})
+				}
+				start++
+				continue
+			}
+			end := start + 1
+			for end < min(len(pages), start+scanPages) && pages[end].scan {
+				end++
+			}
+			segments = append(segments, knowledgeSegment{Start: start, End: end})
+			start = end
+		}
+		return knowledgePlan{Segments: segments}, nil
+	}
+	if Readable(extension) {
+		return knowledgePlan{Media: "image/" + strings.ReplaceAll(extension, "jpg", "jpeg")}, nil
+	}
+	text, err := KnowledgeText(extension, data)
 	if err != nil {
-		return "", err
+		return knowledgePlan{}, err
+	}
+	return knowledgePlan{Text: text}, nil
+}
+
+func (j KnowledgeJob) readImage(ctx context.Context, creatorID uuid.UUID, file, media string) (scanResult, error) {
+	release, err := acquireKnowledgeSlot(ctx)
+	if err != nil {
+		return scanResult{}, err
+	}
+	defer release()
+
+	ctx = tenancy.Without(ctx)
+	workspace, err := ready(ctx, j.WorkspaceID)
+	if err != nil {
+		if err := j.failReadFile(ctx, file, err); err != nil {
+			return scanResult{}, err
+		}
+		return scanResult{Done: true}, nil
 	}
 	conn, route := mediaRoute(ctx, workspace, func(m Model) bool { return m.Vision })
 	if len(route) == 0 {
-		return "", errors.New("No model that reads scanned pages is available.")
+		if err := j.failReadFile(ctx, file, errors.New("No model that reads scanned pages is available.")); err != nil {
+			return scanResult{}, err
+		}
+		return scanResult{Done: true}, nil
 	}
-	if extension != "pdf" {
-		return transcribeScan(ctx, call, conn, route, media, data, 1)
+	data, err := storage.Get(ctx, file)
+	if err != nil {
+		return scanResult{}, err
 	}
+	call := Call{WorkspaceID: j.WorkspaceID, UserID: &creatorID, Feature: "read_document"}
+	read, err := transcribeScan(ctx, call, conn, route, media, data, 1)
+	if err != nil {
+		if retryableKnowledgeError(err) {
+			return scanResult{}, err
+		}
+		if err := j.failReadFile(ctx, file, err); err != nil {
+			return scanResult{}, err
+		}
+		return scanResult{Done: true}, nil
+	}
+	return scanResult{Text: read}, nil
+}
 
+func (j KnowledgeJob) scanRange(run *workflow.Run, creatorID uuid.UUID, file string, start, end int) (string, bool, error) {
+	result, err := run.Step(fmt.Sprintf("scan %d-%d", start+1, end), func(ctx context.Context) (scanResult, error) {
+		return j.readRange(ctx, creatorID, file, start, end)
+	}, workflow.Tries(4), workflow.Backoff(time.Minute, 5*time.Minute, 15*time.Minute), workflow.Timeout(30*time.Minute))
+	if err != nil {
+		return "", false, err
+	}
+	if result.Done {
+		return "", true, nil
+	}
+	if result.Split && end-start > 1 {
+		middle := start + (end-start)/2
+		left, done, err := j.scanRange(run, creatorID, file, start, middle)
+		if err != nil || done {
+			return left, done, err
+		}
+		right, done, err := j.scanRange(run, creatorID, file, middle, end)
+		if err != nil || done {
+			return right, done, err
+		}
+		return left + "\n\n" + right, false, nil
+	}
+	return result.Text, false, nil
+}
+
+func (j KnowledgeJob) readRange(ctx context.Context, creatorID uuid.UUID, filePath string, start, end int) (scanResult, error) {
+	release, err := acquireKnowledgeSlot(ctx)
+	if err != nil {
+		return scanResult{}, err
+	}
+	defer release()
+
+	ctx = tenancy.Without(ctx)
+	workspace, err := ready(ctx, j.WorkspaceID)
+	if err != nil {
+		if err := j.failReadFile(ctx, filePath, err); err != nil {
+			return scanResult{}, err
+		}
+		return scanResult{Done: true}, nil
+	}
+	conn, route := mediaRoute(ctx, workspace, func(m Model) bool { return m.Vision })
+	if len(route) == 0 {
+		if err := j.failReadFile(ctx, filePath, errors.New("No model that reads scanned pages is available.")); err != nil {
+			return scanResult{}, err
+		}
+		return scanResult{Done: true}, nil
+	}
+	data, err := storage.Get(ctx, filePath)
+	if err != nil {
+		return scanResult{}, err
+	}
 	conf := pdfmodel.NewStatelessConfiguration()
 	conf.Optimize = false
 	doc, err := api.ReadValidateAndOptimize(ctx, bytes.NewReader(data), conf, nil)
 	if err != nil {
-		return "", errors.New("This PDF's scanned pages could not be extracted.")
+		if err := j.failReadFile(ctx, filePath, errors.New("This PDF's scanned pages could not be extracted.")); err != nil {
+			return scanResult{}, err
+		}
+		return scanResult{Done: true}, nil
 	}
-	var text strings.Builder
-	for start := 0; start < len(pages); {
-		if !pages[start].scan {
-			plain := pages[start].text
-			if text.Len()+len(plain)+2 > KnowledgeFileBytes {
-				return "", errKnowledgeTextLimit
-			}
-			if plain != "" {
-				text.WriteString(plain)
-				text.WriteString("\n\n")
-			}
-			start++
-			continue
-		}
-		end := start + 1
-		for end < min(len(pages), start+scanPages) && pages[end].scan {
-			end++
-		}
-		if err := readScannedPages(ctx, call, conn, route, doc, start, end, &text); err != nil {
-			return "", err
-		}
-		start = end
-	}
-	return strings.TrimSpace(text.String()), nil
-}
-
-func readScannedPages(ctx context.Context, call Call, conn connection, route []string, doc *pdfmodel.Context, start, end int, text *strings.Builder) error {
 	pageNumbers := make([]int, end-start)
 	for i := range pageNumbers {
 		pageNumbers[i] = start + i + 1
 	}
 	batch, err := pdfcpu.ExtractPages(ctx, doc, pageNumbers, false)
 	if err != nil {
-		return fmt.Errorf("extract scanned pages %d-%d: %w", start+1, end, err)
+		return scanResult{}, fmt.Errorf("extract scanned pages %d-%d: %w", start+1, end, err)
 	}
 	var file bytes.Buffer
 	if err := api.WriteContext(ctx, batch, &file); err != nil {
-		return fmt.Errorf("write scanned pages %d-%d: %w", start+1, end, err)
+		return scanResult{}, fmt.Errorf("write scanned pages %d-%d: %w", start+1, end, err)
 	}
+	call := Call{WorkspaceID: j.WorkspaceID, UserID: &creatorID, Feature: "read_document"}
 	read, err := transcribeScan(ctx, call, conn, route, "application/pdf", file.Bytes(), end-start)
 	if (errors.Is(err, errScanSize) || errors.Is(err, errScanLength)) && end-start > 1 {
-		middle := start + (end-start)/2
-		if err := readScannedPages(ctx, call, conn, route, doc, start, middle, text); err != nil {
-			return err
-		}
-		return readScannedPages(ctx, call, conn, route, doc, middle, end, text)
+		return scanResult{Split: true}, nil
 	}
 	if err != nil {
-		return fmt.Errorf("read scanned pages %d-%d: %w", start+1, end, err)
+		if retryableKnowledgeError(err) {
+			return scanResult{}, err
+		}
+		if err := j.failReadFile(ctx, filePath, err); err != nil {
+			return scanResult{}, err
+		}
+		return scanResult{Done: true}, nil
 	}
-	if text.Len()+len(read)+2 > KnowledgeFileBytes {
-		return errKnowledgeTextLimit
-	}
-	text.WriteString(read)
-	text.WriteString("\n\n")
-	return nil
+	return scanResult{Text: read}, nil
+}
+
+func retryableKnowledgeError(err error) bool {
+	var provider *APIError
+	var transport *url.Error
+	return (errors.As(err, &provider) && (provider.Status == http.StatusTooManyRequests || provider.Status >= 500)) || errors.As(err, &transport)
 }
 
 var errScanSize = errors.New("The scanned page or image exceeds the 16 MiB request limit.")
@@ -686,7 +789,7 @@ func RefreshKnowledge(ctx context.Context) error {
 				if err := model.Update(ctx, &source, db.Values{"next_refresh_at": now.AddDate(0, 0, int(source.RefreshDays))}); err != nil {
 					return err
 				}
-				if _, err := queue.Dispatch(ctx, KnowledgeJob{WorkspaceID: workspaceID, SourceID: source.ID}); err != nil {
+				if _, err := workflow.PurgeWhenFinished().Start(ctx, KnowledgeJob{WorkspaceID: workspaceID, SourceID: source.ID}); err != nil {
 					return err
 				}
 			}

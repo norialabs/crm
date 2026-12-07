@@ -1266,8 +1266,8 @@ func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
 		"kind": "followup", "name": "Follow-up writer", "cadence": "daily", "enabled": true,
 	}).AssertRedirect(page)
 	baraka := sequenceContact(t, client, workspace, "Baraka", "+254711000302")
-	enrollIn(t, client, owner, workspace, sequence, baraka)
 	fake.replies = []any{fake.text(map[string]any{"subject": "Thanks for today, Baraka", "body": "Hi Baraka, thanks for the call. Would Tuesday or Thursday suit you for the demo?"})}
+	enrollIn(t, client, owner, workspace, sequence, baraka)
 	if err := automations.AdvanceSequences(client.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -1311,8 +1311,8 @@ func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
 	}
 
 	dalia := sequenceContact(t, client, workspace, "Dalia", "+254711000304")
-	stopped := enrollIn(t, client, owner, workspace, sequence, dalia)
 	fake.replies = []any{fake.text(map[string]any{"subject": "Thanks, Dalia", "body": "Hi Dalia, which day suits you for the demo?"})}
+	stopped := enrollIn(t, client, owner, workspace, sequence, dalia)
 	if err := automations.AdvanceSequences(client.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -1331,8 +1331,8 @@ func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
 	}).AssertRedirect(page)
 	client.ActingAs(&owner).From(tests.Path(workspace, "/settings/workspace")).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"sends_messages": true}).AssertRedirectBack()
 	chiku := sequenceContact(t, client, workspace, "Chiku", "+254711000303")
-	enrollIn(t, client, owner, workspace, sequence, chiku)
 	fake.replies = []any{fake.text(map[string]any{"subject": "Thanks, Chiku", "body": "Hi Chiku, which day suits you for the demo?"})}
+	enrollIn(t, client, owner, workspace, sequence, chiku)
 	if err := automations.AdvanceSequences(client.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -1354,8 +1354,8 @@ func TestTheFollowUpWriterWritesEachContactsStep(t *testing.T) {
 		{contact: "Fara", phone: "+254711000306", active: false},
 	} {
 		contact := sequenceContact(t, client, workspace, changed.contact, changed.phone)
-		enrollIn(t, client, owner, workspace, sequence, contact)
 		fake.replies = []any{fake.text(map[string]any{"subject": "Thanks, " + changed.contact, "body": "Which day suits you for the demo?"})}
+		enrollIn(t, client, owner, workspace, sequence, contact)
 		if err := automations.AdvanceSequences(client.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -1397,8 +1397,8 @@ func TestADismissedOrInterruptedFollowUpStopsItsEnrollment(t *testing.T) {
 	})
 
 	amani := sequenceContact(t, client, workspace, "Amani", "+254711000301")
-	enrollIn(t, client, owner, workspace, sequence, amani)
 	fake.replies = []any{fake.text(map[string]any{"subject": "Thanks, Amani", "body": "Hi Amani, which day suits you?"})}
+	enrollIn(t, client, owner, workspace, sequence, amani)
 	if err := automations.AdvanceSequences(client.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -1418,24 +1418,15 @@ func TestADismissedOrInterruptedFollowUpStopsItsEnrollment(t *testing.T) {
 	}
 
 	baraka := sequenceContact(t, client, workspace, "Baraka", "+254711000302")
+	fake.replies = []any{fake.text(map[string]any{"subject": "Thanks, Baraka", "body": "Hi Baraka, which day suits you?"})}
 	held := enrollIn(t, client, owner, workspace, sequence, baraka)
-	tests.Scoped(t, client, workspace, func(ctx context.Context) (sql.Result, error) {
-		return db.Exec(ctx, "UPDATE sequence_enrollments SET next_run_at = NULL, updated_at = ? WHERE workspace_id = ? AND id = ?", client.Now(), workspace.ID, held.ID)
-	})
-	client.Travel(30 * time.Minute)
-	if err := automations.AdvanceSequences(client.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if running := enrollmentOf(t, client, workspace, baraka); running.Status != "active" {
-		t.Fatalf("a step still within its hour is left alone: %s", running.Status)
-	}
-	client.Travel(time.Hour)
-	if err := automations.AdvanceSequences(client.Context()); err != nil {
+	if err := (automations.SequenceRun{WorkspaceID: workspace.ID, EnrollmentID: held.ID}).Failed(client.Context(), errors.New("worker crashed")); err != nil {
 		t.Fatal(err)
 	}
 	if stopped := enrollmentOf(t, client, workspace, baraka); stopped.Status != "stopped" || stopped.StoppedReason == nil || !strings.Contains(*stopped.StoppedReason, "interrupted") {
-		t.Errorf("an interrupted step is stopped for a person to check: %s %v", stopped.Status, stopped.StoppedReason)
+		t.Errorf("a failed sequence workflow stops the enrollment for a person to check: %s %v", stopped.Status, stopped.StoppedReason)
 	}
+
 	emails.AssertSentTimes[mails.MessageEmail](0)
 }
 
@@ -1461,8 +1452,8 @@ func TestAFollowUpThatFailsToSendStopsTheSequenceAtThatStep(t *testing.T) {
 	})
 
 	amani := sequenceContact(t, client, workspace, "Amani", "+254711000301")
-	enrollIn(t, client, owner, workspace, sequence, amani)
 	fake.replies = []any{fake.text(map[string]any{"subject": "", "body": "Hi Amani, which day suits you for the demo?"})}
+	enrollIn(t, client, owner, workspace, sequence, amani)
 	if err := automations.AdvanceSequences(client.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -2038,7 +2029,6 @@ func TestAssistantChatsStaySeparatePerWorkspaceAndChannel(t *testing.T) {
 
 func TestWorkspaceKnowledgeIsReadSearchedAndCited(t *testing.T) {
 	client, fake := withRouter(t)
-	queued := queuetest.New(client, queuetest.Only(ai.KnowledgeJob{}))
 	var embedded [][]string
 	fakeEmbeddings(fake, &embedded)
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
@@ -2057,11 +2047,6 @@ func TestWorkspaceKnowledgeIsReadSearchedAndCited(t *testing.T) {
 	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/knowledge"), map[string]any{
 		"title": "Fleet page", "kind": "url", "url": "https://docs.example.test/fleet",
 	}).AssertRedirect(settings)
-	for _, job := range queued.Pushed[ai.KnowledgeJob]() {
-		if err := job.Job.Handle(client.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	client.ActingAs(&owner).Get(settings).AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("sources.0.title", "Fleet page").Equals("sources.0.status", "ready").Equals("sources.1.status", "ready").Equals("sources.1.chunks", float64(1))
@@ -2475,4 +2460,29 @@ func TestAWorkspaceCanBringItsOwnOpenRouterKey(t *testing.T) {
 	}
 	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"openrouter_key": nil}).AssertRedirect(page)
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Hello?"}).AssertInvalid("ai")
+}
+
+func TestURLImageKnowledgeSourceIsTranscribedAndCleanedUp(t *testing.T) {
+	client, fake := withRouter(t)
+	var embedded [][]string
+	fakeEmbeddings(fake, &embedded)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	enableAI(t, client, workspace)
+	settings := tests.Path(workspace, "/settings/knowledge")
+
+	fake.http.Respond("docs.example.test/brochure.png", httpclienttest.Text("\x89PNG\r\n\x1a\nfake-png-bytes").WithHeader("Content-Type", "image/png"))
+	fake.replies = []any{fake.text("Brochure pricing: KES 4,500 per month.")}
+	client.ActingAs(&owner).From(settings).PostJSON(tests.Path(workspace, "/knowledge"), map[string]any{
+		"title": "URL brochure", "kind": "url", "url": "https://docs.example.test/brochure.png",
+	}).AssertRedirect(settings)
+
+	brochure := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.KnowledgeSource, error) {
+		return model.Query[models.KnowledgeSource]().WhereEq("workspace_id", workspace.ID).WhereEq("title", "URL brochure").First(ctx)
+	})
+	if brochure.Status != "ready" || brochure.Chunks < 1 {
+		t.Fatalf("URL image knowledge source should be transcribed and ready: %+v", brochure)
+	}
+	if len(embedded) != 1 || !strings.Contains(embedded[0][0], "Brochure pricing: KES 4,500 per month.") {
+		t.Fatalf("expected transcribed text to be embedded, got %v", embedded)
+	}
 }

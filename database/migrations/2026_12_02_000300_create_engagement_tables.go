@@ -349,6 +349,7 @@ func createMessagingAndSequenceTables(ctx context.Context) error {
 		table.Timestamp("next_run_at").Nullable()
 		table.String("status").Length(16).Default("active")
 		table.String("stopped_reason").Length(256).Nullable()
+		table.UUID("workflow_run_id").Nullable()
 		requiredTimestamps(table)
 
 		workspaceKey(table)

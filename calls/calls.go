@@ -3,6 +3,7 @@ package calls
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 	"go.laravel.com/storage"
+	"go.laravel.com/workflow"
 
 	"app/actions"
 	"app/ai"
@@ -285,9 +287,11 @@ func SaveRecording(ctx context.Context, workspaceID uuid.UUID, source, externalI
 	if err := storage.Put(ctx, file, audio); err != nil {
 		return err
 	}
-	_, err := queue.Dispatch(ctx, TranscribeCall{WorkspaceID: workspaceID, Source: source, ExternalID: externalID, File: file, Format: format})
+	_, err := workflow.PurgeWhenFinished().Start(ctx, TranscribeCall{WorkspaceID: workspaceID, Source: source, ExternalID: externalID, File: file, Format: format})
 	return err
 }
+
+var Workflows = []any{TranscribeCall{}}
 
 type TranscribeCall struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
@@ -297,46 +301,96 @@ type TranscribeCall struct {
 	Format      string    `json:"format"`
 }
 
-func (TranscribeCall) JobName() string { return "calls.transcribe" }
-
-func (TranscribeCall) JobOptions() queue.Options {
-	return queue.Options{Tries: 3, Timeout: 30 * time.Minute, Backoff: []time.Duration{time.Minute, 5 * time.Minute}}
+type transcribePrep struct {
+	Ready      bool      `json:"ready"`
+	Pieces     int       `json:"pieces"`
+	ActivityID uuid.UUID `json:"activity_id"`
+	CreatorID  uuid.UUID `json:"creator_id"`
 }
 
-func (j TranscribeCall) Handle(ctx context.Context) error {
+func (TranscribeCall) WorkflowName() string { return "calls.transcribe" }
+
+func (j TranscribeCall) Handle(run *workflow.Run) error {
+	prep, err := run.Step("prepare", j.prepare)
+	if err != nil {
+		return err
+	}
+	if !prep.Ready {
+		return nil
+	}
+	var parts []string
+	for n := 0; n < prep.Pieces; n++ {
+		text, err := run.Step(fmt.Sprintf("transcribe chunk %d", n), func(ctx context.Context) (string, error) {
+			return j.transcribe(ctx, prep.CreatorID, n)
+		}, workflow.Tries(3), workflow.Backoff(time.Minute, 5*time.Minute), workflow.Timeout(30*time.Minute))
+		if err != nil {
+			return err
+		}
+		parts = append(parts, strings.TrimSpace(text))
+	}
+	return run.Do("save transcript", func(ctx context.Context) error {
+		return j.save(ctx, prep.ActivityID, strings.Join(parts, "\n\n"))
+	})
+}
+
+func (j TranscribeCall) Failed(ctx context.Context, _ error) error {
+	if j.File == "" {
+		return nil
+	}
+	return storage.Delete(tenancy.Without(ctx), j.File)
+}
+
+func (j TranscribeCall) prepare(ctx context.Context) (transcribePrep, error) {
 	ctx = tenancy.Without(ctx)
+	prep := transcribePrep{}
 	if ai.Ready(ctx, j.WorkspaceID) != nil {
-		return storage.Delete(ctx, j.File)
+		return prep, storage.Delete(ctx, j.File)
 	}
 	activity, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.Activity, error) {
 		return model.Query[models.Activity]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("source", j.Source).
 			WhereEq("external_id", j.ExternalID).Scope(models.LiveActivities).First(ctx)
 	})
 	if db.IsNotFound(err) || (err == nil && activity.Body != nil && strings.Contains(*activity.Body, "Transcript\n")) {
-		return storage.Delete(ctx, j.File)
+		return prep, storage.Delete(ctx, j.File)
 	}
 	if err != nil {
-		return err
+		return prep, err
 	}
 	audio, err := storage.Get(ctx, j.File)
 	if err != nil {
-		return err
+		return prep, err
 	}
 	pieces := [][]byte{audio}
 	if j.Format == "mp3" {
 		pieces = ai.SplitMP3(audio, ai.AudioPartBytes)
 	}
-	var parts []string
-	for _, piece := range pieces {
-		text, err := ai.Transcribe(ctx, j.WorkspaceID, &activity.CreatorID, piece, j.Format)
-		if err != nil {
-			return err
-		}
-		parts = append(parts, strings.TrimSpace(text))
+	prep.Ready = true
+	prep.Pieces = len(pieces)
+	prep.ActivityID = activity.ID
+	prep.CreatorID = activity.CreatorID
+	return prep, nil
+}
+
+func (j TranscribeCall) transcribe(ctx context.Context, creatorID uuid.UUID, n int) (string, error) {
+	ctx = tenancy.Without(ctx)
+	audio, err := storage.Get(ctx, j.File)
+	if err != nil {
+		return "", err
 	}
-	transcript := strings.Join(parts, "\n\n")
-	err = tenancy.Run(ctx, j.WorkspaceID, func(ctx context.Context) error {
-		current, err := model.Query[models.Activity]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", activity.ID).
+	pieces := [][]byte{audio}
+	if j.Format == "mp3" {
+		pieces = ai.SplitMP3(audio, ai.AudioPartBytes)
+	}
+	if n < 0 || n >= len(pieces) {
+		return "", nil
+	}
+	return ai.Transcribe(ctx, j.WorkspaceID, &creatorID, pieces[n], j.Format)
+}
+
+func (j TranscribeCall) save(ctx context.Context, activityID uuid.UUID, transcript string) error {
+	ctx = tenancy.Without(ctx)
+	err := tenancy.Run(ctx, j.WorkspaceID, func(ctx context.Context) error {
+		current, err := model.Query[models.Activity]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", activityID).
 			Scope(models.LiveActivities).LockForUpdate().First(ctx)
 		if db.IsNotFound(err) || (err == nil && current.Body != nil && strings.Contains(*current.Body, "Transcript\n")) {
 			return nil

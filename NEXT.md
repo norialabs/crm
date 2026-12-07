@@ -367,8 +367,29 @@ number and senders (see Later: the CRM and Reach).
   through Cal.com, and hands over to a person with a summary. Business hours, a handover keyword,
   a full transcript on the contact. Built on the agent runtime in the CRM, not Reach's AI replies;
   Reach only carries the messages.
-- Broadcasts: one message to a list (saved view or tag) by email, WhatsApp template or SMS,
-  honoring consent and quiet hours, with delivery, reply and unsubscribe counts.
+- Broadcasts and newsletters: one feature for email newsletters, WhatsApp templates and SMS blasts,
+  built on durable workflows (`go.laravel.com/workflow`) once workspaces send from their own verified
+  SES domains and Reach senders.
+  - Audiences: target a saved view, tags, or all consented contacts, with a pre-send breakdown of
+    reachable vs. skipped (unsubscribed, bounced, missing address, or missing consent). Existing
+    `/f/<token>` lead forms double as signup forms (with optional double opt-in and auto-tagging).
+  - Authoring: clean block/Markdown editor (headings, text, images, CTA button, divider) rendered
+    into a responsive HTML email wearing the workspace's brand color and logo, with automatic
+    plain-text fallback and a toggleable "View in browser" link; no drag-and-drop HTML builder.
+    Reuses templates and merge fields (with fallbacks), supports test sends to team members, and
+    lets the assistant draft from a brief or workspace knowledge (always human-confirmed).
+  - Delivery: snapshots recipients at launch and fans out in throttled chunks via a durable workflow
+    (`run.SleepUntil` for scheduling and workspace quiet hours, `queue.NewBatch` + `run.WaitFor`
+    for chunked sending, idempotent per recipient, cancellable mid-send, and auto-paused if bounce
+    or complaint rates spike).
+  - Compliance and deliverability: RFC 8058 one-click unsubscribe (`List-Unsubscribe` headers plus
+    a branded unsubscribe page) writing directly to `consents` so sequences and outreach honor it
+    too; workspace footer address; automatic hard-bounce and complaint suppression from Reach
+    webhooks.
+  - Reporting and CRM tie-in: sent, delivered, bounced, clicked (per link), replied (matched in the
+    inbox), unsubscribed, and weak-signal opens; filter or tag clickers, enroll them in a sequence,
+    and attribute deals created or won from recipients. Compact timeline entries on contacts (only
+    replies enter the inbox). Read/draft tools for Ask and MCP, never sending without confirmation.
 
 ## Parked
 
@@ -382,9 +403,14 @@ On the roadmap, out of the current build.
 
 ## Later: the CRM and Reach
 
+See `CHANNELS.md` for the plan to add direct Amazon SES, SMS (Africa's Talking, Twilio), Meta
+WhatsApp Cloud API, and Telegram Bot API integrations as alternatives to Reach, and eventually make
+direct integrations the primary path with Reach as a secondary/fallback option.
+
 Decided 2026-12-04: keep one Reach account for now and build the roadmap above first. Every
-workspace's SMS and WhatsApp leave from Noria's senders until this is done, so no merchant goes
-live on SMS or WhatsApp before it. Email to contacts goes through each person's Gmail.
+workspace's SMS and WhatsApp leave from Noria's senders until per-workspace senders (direct or
+through Reach) are in place, so no merchant goes live on SMS or WhatsApp before it. Email to
+contacts goes through each person's Gmail.
 
 - The CRM talks to Reach on the merchant's behalf: it creates a Reach account per workspace,
   proxies sender ID requests (documents, payment, approval) from a Channels page in Settings, and

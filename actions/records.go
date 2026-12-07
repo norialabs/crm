@@ -509,7 +509,7 @@ func restoreSequence(ctx context.Context, workspaceID, id uuid.UUID, change db.V
 		return err
 	}
 
-	_, err = db.Exec(ctx, `UPDATE sequence_enrollments e SET status = 'active', next_run_at = ?, stopped_reason = NULL, updated_at = ?
+	_, err = db.Exec(ctx, `UPDATE sequence_enrollments e SET status = 'active', next_run_at = ?, workflow_run_id = NULL, stopped_reason = NULL, updated_at = ?
         WHERE e.workspace_id = ? AND e.sequence_id = ? AND e.status = 'stopped' AND e.stopped_reason = ?
           AND NOT EXISTS (SELECT 1 FROM sequence_enrollments live WHERE live.workspace_id = e.workspace_id
               AND live.sequence_id = e.sequence_id AND live.contact_id = e.contact_id AND live.status = 'active')`,

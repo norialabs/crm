@@ -685,7 +685,13 @@ func MarkSent(r *web.Request) *web.Response {
 			change["deal_id"] = message.DealID
 		}
 		change["recipient_phone"] = phone
-		return model.Update(ctx, &entry, change)
+		if err := model.Update(ctx, &entry, change); err != nil {
+			return err
+		}
+		if !form.FollowUp {
+			return prospecting.StartExpire(ctx, entry)
+		}
+		return nil
 	})
 	if err != nil {
 		return web.Fail(err)

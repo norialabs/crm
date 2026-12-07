@@ -11,7 +11,7 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
-	"go.laravel.com/queue"
+	"go.laravel.com/workflow"
 
 	"app/actions"
 	"app/ai"
@@ -197,7 +197,11 @@ func finishReply(ctx context.Context, tenant tenancy.Tenant, entry models.Outrea
 	if entry.RepliedAt != nil {
 		return nil
 	}
-	return model.Update(ctx, &entry, db.Values{"replied_at": now, "finished_at": now})
+	if err := model.Update(ctx, &entry, db.Values{"replied_at": now, "finished_at": now}); err != nil {
+		return err
+	}
+	_, err := workflow.Resume(ctx, OutreachRepliedFor(entry.ID), true)
+	return err
 }
 
 var DefaultOptOutWords = []string{"stop", "stop all", "unsubscribe", "cancel", "opt out", "no", "acha"}
@@ -329,78 +333,148 @@ func AllowPhone(ctx context.Context, tenant tenancy.Tenant, company models.Compa
 	return phone, nil
 }
 
-func QueueExpiry(ctx context.Context) error {
+var Workflows = []any{OutreachExpire{}}
+
+type OutreachExpire struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	EntryID     uuid.UUID `json:"entry_id"`
+}
+
+func (OutreachExpire) WorkflowName() string { return "outreach.expire" }
+
+func OutreachRepliedFor(entryID uuid.UUID) workflow.Token[bool] {
+	return workflow.Token[bool]("outreach." + entryID.String() + ".replied")
+}
+
+func outreachExpireKey(entryID uuid.UUID) string {
+	return "outreach-expire." + entryID.String()
+}
+
+func StartExpire(ctx context.Context, entry models.OutreachEntry) error {
+	_, err := workflow.StartOnce(ctx, outreachExpireKey(entry.ID), OutreachExpire{WorkspaceID: entry.WorkspaceID, EntryID: entry.ID})
+	return err
+}
+
+func EnsureExpiryRuns(ctx context.Context) error {
 	ctx = tenancy.Without(ctx)
 	workspaces, err := db.Select[uuid.UUID](ctx, "SELECT id FROM workspaces WHERE deletion_requested_at IS NULL AND suspended_at IS NULL ORDER BY id")
 	if err != nil {
 		return err
 	}
 	for _, workspaceID := range workspaces {
-		if _, err := queue.Dispatch(ctx, ExpireJob{WorkspaceID: workspaceID}); err != nil {
+		err := tenancy.Run(ctx, workspaceID, func(ctx context.Context) error {
+			entries, err := model.Query[models.OutreachEntry]().WhereEq("workspace_id", workspaceID).
+				WhereNotNull("sent_at").WhereNull("finished_at").OrderBy("sent_at").OrderBy("id").Limit(200).Get(ctx)
+			if err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				if err := StartExpire(ctx, entry); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-type ExpireJob struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
+type outreachWindow struct {
+	Done           bool  `json:"done"`
+	RemainingNanos int64 `json:"remaining_nanos"`
 }
 
-func (ExpireJob) JobName() string { return "outreach.expire" }
-
-func (j ExpireJob) Handle(ctx context.Context) error {
-	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
-	workspace, err := model.Find[models.Workspace](ctx, j.WorkspaceID)
-	if db.IsNotFound(err) || (err == nil && !workspace.Available()) {
-		return nil
-	}
+func (j OutreachExpire) Handle(run *workflow.Run) error {
+	window, err := run.Step("close window", j.closeWindow)
 	if err != nil {
 		return err
 	}
-	for {
-		finished, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (int, error) {
-			return expireBatch(ctx, workspace)
-		})
-		if err != nil || finished < expiryBatch {
+	if window.Done {
+		return nil
+	}
+	if window.RemainingNanos > 0 {
+		replied, got, err := run.WaitWithin(OutreachRepliedFor(j.EntryID), time.Duration(window.RemainingNanos))
+		if err != nil {
 			return err
 		}
+		if got && replied {
+			return nil
+		}
 	}
+	return run.Do("expire", func(ctx context.Context) error {
+		return j.expire(ctx)
+	})
 }
 
-const expiryBatch = 200
+func (j OutreachExpire) closeWindow(ctx context.Context) (outreachWindow, error) {
+	ctx = tenancy.Without(ctx)
+	return tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (outreachWindow, error) {
+		workspace, err := model.Find[models.Workspace](ctx, j.WorkspaceID)
+		if db.IsNotFound(err) || (err == nil && !workspace.Available()) {
+			return outreachWindow{Done: true}, nil
+		}
+		if err != nil {
+			return outreachWindow{}, err
+		}
+		entry, err := model.Query[models.OutreachEntry]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.EntryID).First(ctx)
+		if db.IsNotFound(err) {
+			return outreachWindow{Done: true}, nil
+		}
+		if err != nil {
+			return outreachWindow{}, err
+		}
+		if entry.FinishedAt != nil || entry.SentAt == nil {
+			return outreachWindow{Done: true}, nil
+		}
+		due := entry.SentAt.Add(time.Duration(workspace.OutreachCloseDays) * 24 * time.Hour)
+		remaining := due.Sub(date.Now(ctx))
+		if remaining < 0 {
+			remaining = 0
+		}
+		return outreachWindow{RemainingNanos: int64(remaining)}, nil
+	})
+}
 
-func expireBatch(ctx context.Context, workspace models.Workspace) (int, error) {
-	now := date.Now(ctx)
-	entries, err := model.Query[models.OutreachEntry]().WhereEq("workspace_id", workspace.ID).
-		WhereNull("finished_at").WhereRaw("sent_at <= ?", now.AddDate(0, 0, -int(workspace.OutreachCloseDays))).
-		OrderBy("sent_at").OrderBy("id").Limit(expiryBatch).LockForUpdate().Get(ctx)
-	if err != nil {
-		return 0, err
-	}
-	for _, entry := range entries {
-		if workspace.OutreachLoseDeals && entry.FirstStageID != nil && entry.DealID != nil {
-			deal, err := model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).WhereEq("id", *entry.DealID).
+func (j OutreachExpire) expire(ctx context.Context) error {
+	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
+	return tenancy.Run(ctx, j.WorkspaceID, func(ctx context.Context) error {
+		workspace, err := model.Find[models.Workspace](ctx, j.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		entry, err := model.Query[models.OutreachEntry]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", j.EntryID).First(ctx)
+		if db.IsNotFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if entry.FinishedAt != nil {
+			return nil
+		}
+		now := date.Now(ctx)
+		if workspace.OutreachLoseDeals && entry.FirstStageID != nil && entry.DealID != nil && entry.SentAt != nil {
+			deal, err := model.Query[models.Deal]().WhereEq("workspace_id", j.WorkspaceID).WhereEq("id", *entry.DealID).
 				Scope(models.OpenDeals).LockForUpdate().First(ctx)
 			if err != nil && !db.IsNotFound(err) {
-				return 0, err
+				return err
 			}
 			if deal.ID != uuid.Nil() && deal.PipelineStageID == *entry.FirstStageID {
-				replied, err := model.Query[models.Message]().WhereEq("workspace_id", workspace.ID).
+				replied, err := model.Query[models.Message]().WhereEq("workspace_id", j.WorkspaceID).
 					WhereEq("deal_id", deal.ID).WhereEq("direction", "inbound").WhereGe("sent_at", *entry.SentAt).Exists(ctx)
 				if err != nil {
-					return 0, err
+					return err
 				}
 				if !replied {
 					if _, err := actions.Lose(ctx, deal, new("No reply to outreach"), entry.OwnerID); err != nil {
-						return 0, err
+						return err
 					}
 				}
 			}
 		}
-		if err := model.Update(ctx, &entry, db.Values{"finished_at": now}); err != nil {
-			return 0, err
-		}
-	}
-	return len(entries), nil
+		return model.Update(ctx, &entry, db.Values{"finished_at": now})
+	})
 }

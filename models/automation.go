@@ -128,6 +128,7 @@ type SequenceEnrollment struct {
 	NextRunAt     *time.Time `json:"next_run_at"`
 	Status        string     `json:"status" db:",default"`
 	StoppedReason *string    `json:"stopped_reason"`
+	WorkflowRunID *uuid.UUID `json:"workflow_run_id"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 
