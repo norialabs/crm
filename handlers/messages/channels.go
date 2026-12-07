@@ -35,8 +35,17 @@ import (
 )
 
 type ChannelSettings struct {
+	Channel       string `json:"channel"`
+	Provider      string `json:"provider"`
+	Name          string `json:"name"`
+	IsDefault     *bool  `json:"is_default"`
 	Enabled       bool   `json:"enabled"`
 	Sender        string `json:"sender"`
+	Domain        string `json:"domain"`
+	FromName      string `json:"from_name"`
+	ReplyTo       string `json:"reply_to"`
+	Region        string `json:"region"`
+	Mode          string `json:"mode"`
 	APIKey        string `json:"api_key"`
 	ClientID      string `json:"client_id"`
 	AccessKey     string `json:"access_key"`
@@ -45,13 +54,36 @@ type ChannelSettings struct {
 	AppSecret     string `json:"app_secret"`
 	VerifyToken   string `json:"verify_token"`
 	BusinessID    string `json:"business_account_id"`
+	BotToken      string `json:"bot_token"`
+	ChatID        string `json:"chat_id"`
+	AccessKeyID   string `json:"access_key_id"`
+	SecretKey     string `json:"secret_access_key"`
 }
 
 func (f *ChannelSettings) Rules() validation.Rules {
-	return validation.For(f, rule.Field(&f.Sender, rule.Max(64)), rule.Field(&f.APIKey, rule.Max(512)),
-		rule.Field(&f.ClientID, rule.Max(128)), rule.Field(&f.AccessKey, rule.Max(512)), rule.Field(&f.WebhookSecret, rule.Max(256)),
-		rule.Field(&f.Token, rule.Max(2048)), rule.Field(&f.AppSecret, rule.Max(256)),
-		rule.Field(&f.VerifyToken, rule.Max(256)), rule.Field(&f.BusinessID, rule.Max(64)))
+	return validation.For(f,
+		rule.Field(&f.Channel, rule.Max(16)),
+		rule.Field(&f.Provider, rule.Max(32)),
+		rule.Field(&f.Name, rule.Max(128)),
+		rule.Field(&f.Sender, rule.Max(256)),
+		rule.Field(&f.Domain, rule.Max(256)),
+		rule.Field(&f.FromName, rule.Max(128)),
+		rule.Field(&f.ReplyTo, rule.Max(256)),
+		rule.Field(&f.Region, rule.Max(32)),
+		rule.Field(&f.Mode, rule.Max(16)),
+		rule.Field(&f.APIKey, rule.Max(512)),
+		rule.Field(&f.ClientID, rule.Max(128)),
+		rule.Field(&f.AccessKey, rule.Max(512)),
+		rule.Field(&f.WebhookSecret, rule.Max(256)),
+		rule.Field(&f.Token, rule.Max(2048)),
+		rule.Field(&f.AppSecret, rule.Max(256)),
+		rule.Field(&f.VerifyToken, rule.Max(256)),
+		rule.Field(&f.BusinessID, rule.Max(64)),
+		rule.Field(&f.BotToken, rule.Max(256)),
+		rule.Field(&f.ChatID, rule.Max(64)),
+		rule.Field(&f.AccessKeyID, rule.Max(128)),
+		rule.Field(&f.SecretKey, rule.Max(256)),
+	)
 }
 
 func UpdateChannel(r *web.Request) *web.Response {
@@ -63,37 +95,191 @@ func UpdateChannel(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	channel := models.Channel(r.PathValue("channel"))
-	if channel != models.ChannelSMS && channel != models.ChannelWhatsApp {
+	if channel != models.ChannelSMS && channel != models.ChannelWhatsApp && channel != models.ChannelEmail && channel != models.ChannelTelegram {
 		return web.Abort(http.StatusNotFound)
 	}
 	form, err := r.Validate[ChannelSettings]()
 	if err != nil {
 		return web.Fail(err)
 	}
+	return saveChannelConnection(r, tenant, nil, channel, form)
+}
+
+func StoreChannelConnection(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[ChannelSettings]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	channel := models.Channel(strings.TrimSpace(form.Channel))
+	if channel != models.ChannelEmail && channel != models.ChannelSMS && channel != models.ChannelWhatsApp && channel != models.ChannelTelegram {
+		return web.Fail(lookups.Invalid("channel", "Pick email, sms, whatsapp or telegram."))
+	}
+	return saveChannelConnection(r, tenant, new(uuid.UUID), channel, form)
+}
+
+func UpdateChannelConnection(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	id, err := lookups.RouteID(r, "connection")
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[ChannelSettings]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	return saveChannelConnection(r, tenant, &id, models.Channel(strings.TrimSpace(form.Channel)), form)
+}
+
+func DestroyChannelConnection(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	id, err := lookups.RouteID(r, "connection")
+	if err != nil {
+		return web.Fail(err)
+	}
 	err = tenant.Scope(r, func(ctx context.Context) error {
-		// Lock the workspace row so concurrent first-time saves cannot replace one another's secrets.
 		if _, err := model.Query[models.Workspace]().WhereEq("id", tenant.WorkspaceID).LockForUpdate().First(ctx); err != nil {
 			return err
 		}
-		connection, err := model.Query[models.ChannelConnection]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("channel", channel).First(ctx)
+		connection, err := model.Query[models.ChannelConnection]().
+			WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).First(ctx)
 		if db.IsNotFound(err) {
-			connection = models.ChannelConnection{WorkspaceID: tenant.WorkspaceID, Channel: channel}
-		} else if err != nil {
+			return &web.Error{Status: http.StatusNotFound}
+		}
+		if err != nil {
 			return err
 		}
+		if _, err := db.Exec(ctx, "DELETE FROM channel_connections WHERE workspace_id = ? AND id = ?", tenant.WorkspaceID, connection.ID); err != nil {
+			return err
+		}
+		if connection.IsDefault {
+			next, err := model.Query[models.ChannelConnection]().
+				WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("channel", connection.Channel).
+				OrderByDesc("enabled").OrderBy("created_at").OrderBy("id").First(ctx)
+			if err == nil {
+				if err := model.Update(ctx, &next, db.Values{"is_default": true}); err != nil {
+					return err
+				}
+			} else if !db.IsNotFound(err) {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "toast", "Channel removed.")
+	return web.Back()
+}
+
+func saveChannelConnection(r *web.Request, tenant tenancy.Tenant, targetID *uuid.UUID, channel models.Channel, form ChannelSettings) *web.Response {
+	err := tenant.Scope(r, func(ctx context.Context) error {
+		// Lock the workspace row so concurrent saves cannot race defaults or clobber secrets.
+		if _, err := model.Query[models.Workspace]().WhereEq("id", tenant.WorkspaceID).LockForUpdate().First(ctx); err != nil {
+			return err
+		}
+		var connection models.ChannelConnection
+		var err error
+		switch {
+		case targetID == nil:
+			connection, err = model.Query[models.ChannelConnection]().
+				WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("channel", channel).
+				OrderByDesc("is_default").OrderBy("created_at").OrderBy("id").First(ctx)
+			if db.IsNotFound(err) {
+				connection = models.ChannelConnection{WorkspaceID: tenant.WorkspaceID, Channel: channel}
+				err = nil
+			}
+		case *targetID == (uuid.UUID{}):
+			connection = models.ChannelConnection{WorkspaceID: tenant.WorkspaceID, Channel: channel}
+		default:
+			connection, err = model.Query[models.ChannelConnection]().
+				WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", *targetID).First(ctx)
+			if db.IsNotFound(err) {
+				return &web.Error{Status: http.StatusNotFound}
+			}
+			channel = connection.Channel
+		}
+		if err != nil {
+			return err
+		}
+
+		provider := cmp.Or(strings.TrimSpace(form.Provider), connection.Provider, channels.DefaultProvider(channel))
+		allowedProviders := channels.ProvidersFor(channel)
+		validProvider := false
+		for _, candidate := range allowedProviders {
+			if candidate == provider {
+				validProvider = true
+				break
+			}
+		}
+		if !validProvider {
+			return lookups.Invalid("provider", "Pick a supported provider for this channel.")
+		}
+
 		sender := cmp.Or(strings.TrimSpace(form.Sender), connection.Sender)
+		name := cmp.Or(strings.TrimSpace(form.Name), connection.Name, sender)
+
+		cfg := maps.Clone(connection.Config.V)
+		if cfg == nil {
+			cfg = models.JSONObject{}
+		}
+		for key, value := range map[string]string{
+			"domain":              form.Domain,
+			"from_name":           form.FromName,
+			"reply_to":            form.ReplyTo,
+			"region":              form.Region,
+			"mode":                form.Mode,
+			"business_account_id": form.BusinessID,
+			"chat_id":             form.ChatID,
+		} {
+			if value = strings.TrimSpace(value); value != "" {
+				cfg[key] = value
+			}
+		}
+
 		secrets := maps.Clone(connection.Credentials.Value)
 		if secrets == nil {
 			secrets = map[string]string{}
 		}
 		var values map[string]string
 		var required []string
-		if channel == models.ChannelSMS {
+		switch channel {
+		case models.ChannelEmail:
+			values = map[string]string{"access_key_id": form.AccessKeyID, "secret_access_key": form.SecretKey}
+			if mode, _ := cfg["mode"].(string); mode == "byo" {
+				required = []string{"access_key_id", "secret_access_key"}
+			}
+		case models.ChannelSMS:
 			values = map[string]string{"api_key": form.APIKey, "client_id": form.ClientID, "access_key": form.AccessKey, "webhook_secret": form.WebhookSecret}
-			required = []string{"api_key", "client_id", "webhook_secret"}
-		} else {
+			if provider == channels.Onfon {
+				required = []string{"api_key", "client_id", "webhook_secret"}
+			}
+		case models.ChannelWhatsApp:
 			values = map[string]string{"token": form.Token, "app_secret": form.AppSecret, "verify_token": form.VerifyToken, "business_account_id": form.BusinessID}
-			required = []string{"token", "app_secret", "verify_token"}
+			if provider == channels.WhatsAppCloud {
+				required = []string{"token", "app_secret", "verify_token"}
+			}
+		case models.ChannelTelegram:
+			values = map[string]string{"bot_token": form.BotToken, "webhook_secret": form.WebhookSecret}
 		}
 		for key, value := range values {
 			if value = strings.TrimSpace(value); value != "" {
@@ -104,12 +290,12 @@ func UpdateChannel(r *web.Request) *web.Response {
 			if sender == "" {
 				return lookups.Invalid("sender", "Enter an approved sender.")
 			}
-			if channel == models.ChannelWhatsApp && (!channels.ValidWhatsAppID(sender) ||
+			if channel == models.ChannelWhatsApp && provider == channels.WhatsAppCloud && (!channels.ValidWhatsAppID(sender) ||
 				(secrets["business_account_id"] != "" && !channels.ValidWhatsAppID(secrets["business_account_id"]))) {
 				return lookups.Invalid("sender", "Enter numeric WhatsApp phone and business account IDs.")
 			}
 			platform := services.From(ctx).Messaging
-			if channel == models.ChannelWhatsApp && platform.WhatsApp.PhoneNumberID == sender &&
+			if channel == models.ChannelWhatsApp && provider == channels.WhatsAppCloud && platform.WhatsApp.PhoneNumberID == sender &&
 				(platform.WorkspaceID != tenant.WorkspaceID.String() || platform.WhatsApp.Number != "") {
 				return lookups.Invalid("sender", "This number is already configured for the platform.")
 			}
@@ -119,15 +305,41 @@ func UpdateChannel(r *web.Request) *web.Response {
 				}
 			}
 		}
+
+		existingCount, err := model.Query[models.ChannelConnection]().
+			WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("channel", channel).Count(ctx)
+		if err != nil {
+			return err
+		}
+		isDefault := connection.IsDefault
+		if form.IsDefault != nil {
+			isDefault = *form.IsDefault
+		} else if connection.ID == (uuid.UUID{}) && existingCount == 0 {
+			isDefault = true
+		}
+		if isDefault {
+			if _, err := db.Exec(ctx, "UPDATE channel_connections SET is_default = false, updated_at = ? WHERE workspace_id = ? AND channel = ? AND is_default AND id <> ?",
+				date.Now(ctx), tenant.WorkspaceID, channel, connection.ID); err != nil {
+				return err
+			}
+		}
+
+		status := cmp.Or(connection.Status, "active")
 		credentials := crypt.NewEncrypted(secrets)
 		if connection.ID == (uuid.UUID{}) {
-			connection.Enabled, connection.Sender, connection.Credentials = form.Enabled, sender, credentials
+			connection.Provider, connection.Name, connection.IsDefault = provider, name, isDefault
+			connection.Enabled, connection.Status, connection.Sender = form.Enabled, status, sender
+			connection.Config, connection.Credentials = db.NewJSON(cfg), credentials
 			return model.Create(ctx, &connection)
 		}
-		return model.Update(ctx, &connection, db.Values{"enabled": form.Enabled, "sender": sender, "credentials": credentials})
+		return model.Update(ctx, &connection, db.Values{
+			"provider": provider, "name": name, "is_default": isDefault,
+			"enabled": form.Enabled, "status": status, "sender": sender,
+			"config": db.NewJSON(cfg), "credentials": credentials,
+		})
 	})
 	if db.IsUniqueViolation(err) {
-		err = lookups.Invalid("sender", "This WhatsApp number is already connected to another workspace.")
+		err = lookups.Invalid("sender", "This sender is already connected.")
 	}
 	if err != nil {
 		return web.Fail(err)
@@ -352,6 +564,18 @@ func WhatsAppAttachment(r *web.Request) *web.Response {
 	route, err := channels.NativeWorkspace(r, tenant.WorkspaceID, models.ChannelWhatsApp)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if route.WhatsApp.PhoneNumberID != sender {
+		connections, err := channels.Connections(r, tenant.WorkspaceID, models.ChannelWhatsApp)
+		if err != nil {
+			return web.Fail(err)
+		}
+		for _, connection := range connections {
+			if connection.Enabled && connection.Sender == sender {
+				route = channels.RouteFromConnection(r, connection)
+				break
+			}
+		}
 	}
 	if mediaID == "" || sender == "" || route.WhatsApp.PhoneNumberID != sender || route.Provider != channels.WhatsAppCloud {
 		return web.Abort(http.StatusNotFound)

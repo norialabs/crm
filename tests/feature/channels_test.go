@@ -309,3 +309,72 @@ func TestNativeProviderDoesNotRepeatAnUnconfirmedDispatch(t *testing.T) {
 	}
 	fake.AssertSentCount(1)
 }
+
+func TestWorkspaceSupportsMultipleChannelConnectionsWithDefaultsAndEmailFallback(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"MESSAGING_PRIMARY": "direct", "MESSAGING_REACH_FALLBACK": "false",
+		"ONFON_SENDER_ID": "GLOBAL", "ONFON_API_KEY": "global-key", "ONFON_CLIENT_ID": "global-client",
+	}))
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme multi-channel")
+	stranger, _ := tests.OwnerWithWorkspace(t, client, "Other workspace")
+
+	// Fresh workspace: email falls back to global SES; SMS/WhatsApp do not inherit global paid senders.
+	emailRoute, err := channels.NativeWorkspace(client.Context(), workspace.ID, models.ChannelEmail)
+	if err != nil || emailRoute.Provider != channels.SES || emailRoute.ConnectionID != nil {
+		t.Fatalf("expected global SES fallback for email, got %+v, err=%v", emailRoute, err)
+	}
+	smsRoute, err := channels.NativeWorkspace(client.Context(), workspace.ID, models.ChannelSMS)
+	if err != nil || smsRoute.Provider != "" {
+		t.Fatalf("expected no SMS route without workspace connection, got %+v, err=%v", smsRoute, err)
+	}
+
+	settings := "/settings/workspace"
+	client.ActingAs(&owner).From(settings).PostJSON("/messaging/connections", map[string]any{
+		"channel": "email", "provider": "ses", "name": "Sales Email", "sender": "sales@acme.com",
+		"domain": "acme.com", "region": "af-south-1", "mode": "managed", "enabled": true,
+	}).AssertRedirectBack()
+	client.ActingAs(&owner).From(settings).PostJSON("/messaging/connections", map[string]any{
+		"channel": "email", "provider": "ses", "name": "Support Email", "sender": "support@acme.com",
+		"domain": "acme.com", "region": "af-south-1", "mode": "managed", "enabled": true, "is_default": false,
+	}).AssertRedirectBack()
+
+	emails, err := channels.Connections(client.Context(), workspace.ID, models.ChannelEmail)
+	if err != nil || len(emails) != 2 || !emails[0].IsDefault || emails[1].IsDefault || emails[0].Sender != "sales@acme.com" {
+		t.Fatalf("email connections = %+v, err=%v", emails, err)
+	}
+
+	// Promote second connection to default.
+	client.ActingAs(&owner).From(settings).PutJSON("/messaging/connections/"+emails[1].ID.String(), map[string]any{
+		"channel": "email", "provider": "ses", "name": "Support Email", "sender": "support@acme.com",
+		"enabled": true, "is_default": true,
+	}).AssertRedirectBack()
+
+	emailRoute, err = channels.NativeWorkspace(client.Context(), workspace.ID, models.ChannelEmail)
+	if err != nil || emailRoute.ConnectionID == nil || *emailRoute.ConnectionID != emails[1].ID {
+		t.Fatalf("expected second email connection as default, got %+v, err=%v", emailRoute, err)
+	}
+
+	// Cross-workspace delete is 404; owner deleting the default promotes the remaining connection.
+	client.ActingAs(&stranger).Delete("/messaging/connections/" + emails[1].ID.String()).AssertNotFound()
+	client.ActingAs(&owner).From(settings).Delete("/messaging/connections/" + emails[1].ID.String()).AssertRedirectBack()
+
+	remaining, err := channels.Connections(client.Context(), workspace.ID, models.ChannelEmail)
+	if err != nil || len(remaining) != 1 || !remaining[0].IsDefault || remaining[0].ID != emails[0].ID {
+		t.Fatalf("remaining email connections = %+v, err=%v", remaining, err)
+	}
+
+	// Multiple SMS senders with default switching.
+	client.ActingAs(&owner).From(settings).PostJSON("/messaging/connections", map[string]any{
+		"channel": "sms", "provider": "onfon", "name": "Transactional", "sender": "ACME-TX",
+		"api_key": "k1", "client_id": "c1", "webhook_secret": "s1", "enabled": true,
+	}).AssertRedirectBack()
+	client.ActingAs(&owner).From(settings).PostJSON("/messaging/connections", map[string]any{
+		"channel": "sms", "provider": "onfon", "name": "Marketing", "sender": "ACME-MKT",
+		"api_key": "k2", "client_id": "c2", "webhook_secret": "s2", "enabled": true, "is_default": true,
+	}).AssertRedirectBack()
+
+	smsRoute, err = channels.NativeWorkspace(client.Context(), workspace.ID, models.ChannelSMS)
+	if err != nil || smsRoute.Provider != channels.Onfon || smsRoute.SMS.SenderID != "ACME-MKT" {
+		t.Fatalf("expected ACME-MKT as default SMS route, got %+v, err=%v", smsRoute, err)
+	}
+}

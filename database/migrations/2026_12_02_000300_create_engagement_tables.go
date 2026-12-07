@@ -199,16 +199,24 @@ func createMessagingAndSequenceTables(ctx context.Context) error {
 		uuidID(table)
 		workspaceID(table, "channel_connections")
 		table.String("channel").Length(16)
+		table.String("provider").Length(32).Default("")
+		table.String("name").Length(128).Default("")
+		table.Boolean("is_default").Default(false)
 		table.Boolean("enabled").Default(true)
-		table.String("sender").Length(64)
+		table.String("status").Length(16).Default("active")
+		table.String("sender").Length(256)
+		jsonbObject(table, "channel_connections", "config")
 		table.Text("credentials")
+		table.Timestamp("verified_at").Nullable()
+		table.String("last_error").Length(1024).Nullable()
 		requiredTimestamps(table)
 		workspaceKey(table)
-		table.Unique("workspace_id", "channel")
-	}); err != nil {
-		return err
-	}
-	if err := execStatements(ctx, `CREATE UNIQUE INDEX channel_connections_whatsapp_sender_unique ON channel_connections (sender) WHERE channel = 'whatsapp' AND enabled`); err != nil {
+		table.Unique("workspace_id", "channel", "provider", "sender")
+		table.Index("workspace_id", "channel", "enabled")
+	},
+		`CREATE UNIQUE INDEX channel_connections_default_unique ON channel_connections (workspace_id, channel) WHERE is_default`,
+		`CREATE UNIQUE INDEX channel_connections_whatsapp_sender_unique ON channel_connections (sender) WHERE channel = 'whatsapp' AND enabled`,
+	); err != nil {
 		return err
 	}
 
@@ -286,6 +294,7 @@ func createMessagingAndSequenceTables(ctx context.Context) error {
 		table.UUID("deal_id").Nullable()
 		table.UUID("partner_id").Nullable()
 		table.UUID("mailbox_connection_id").Nullable()
+		table.UUID("channel_connection_id").Nullable()
 		table.ForeignUUID("user_id").Nullable().Constrained().RestrictOnDelete().Name("messages_user_id_fkey")
 		table.String("tracking_token").Length(32).Nullable()
 		table.Integer("opens").Default(0)
@@ -306,11 +315,13 @@ func createMessagingAndSequenceTables(ctx context.Context) error {
 		table.Index("workspace_id", "deal_id", "sent_at").Name("messages_workspace_id_deal_id_index")
 		table.Index("workspace_id", "partner_id")
 		table.Index("workspace_id", "mailbox_connection_id")
+		table.Index("workspace_id", "channel_connection_id")
 		table.Index("workspace_id", "thread_key")
 		table.Index("workspace_id", "user_id")
 		table.Index("workspace_id", "sent_at")
 	},
 		workspaceForeignNullOnDelete("messages", "mailbox_connection_id", "mailbox_connections", "id"),
+		workspaceForeignNullOnDelete("messages", "channel_connection_id", "channel_connections", "id"),
 		`CREATE UNIQUE INDEX messages_workspace_id_provider_external_id_unique ON messages (workspace_id, provider, external_id)
         WHERE external_id IS NOT NULL`,
 		`CREATE UNIQUE INDEX messages_tracking_token_unique ON messages (tracking_token) WHERE tracking_token IS NOT NULL`,

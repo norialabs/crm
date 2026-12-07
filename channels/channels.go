@@ -12,7 +12,6 @@ import (
 
 	"go.laravel.com/cache"
 	"go.laravel.com/crypt"
-	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 
@@ -23,10 +22,42 @@ import (
 )
 
 const (
-	Onfon         = "onfon"
-	WhatsAppCloud = "whatsapp_cloud"
-	Reach         = "reach"
+	SES            = "ses"
+	Onfon          = "onfon"
+	AfricasTalking = "africas_talking"
+	Twilio         = "twilio"
+	WhatsAppCloud  = "whatsapp_cloud"
+	Telegram       = "telegram"
+	Reach          = "reach"
 )
+
+func DefaultProvider(channel models.Channel) string {
+	switch channel {
+	case models.ChannelEmail:
+		return SES
+	case models.ChannelSMS:
+		return Onfon
+	case models.ChannelWhatsApp:
+		return WhatsAppCloud
+	case models.ChannelTelegram:
+		return Telegram
+	}
+	return ""
+}
+
+func ProvidersFor(channel models.Channel) []string {
+	switch channel {
+	case models.ChannelEmail:
+		return []string{SES, Reach}
+	case models.ChannelSMS:
+		return []string{Onfon, AfricasTalking, Twilio, Reach}
+	case models.ChannelWhatsApp:
+		return []string{WhatsAppCloud, Reach}
+	case models.ChannelTelegram:
+		return []string{Telegram, Reach}
+	}
+	return nil
+}
 
 type Message struct {
 	Channel   string
@@ -44,15 +75,96 @@ type Template struct {
 }
 
 type Route struct {
-	Provider string
-	SMS      services.Onfon
-	WhatsApp services.WhatsApp
+	Provider     string
+	ConnectionID *uuid.UUID
+	SMS          services.Onfon
+	WhatsApp     services.WhatsApp
+}
+
+func AllConnections(ctx context.Context, workspaceID uuid.UUID) ([]models.ChannelConnection, error) {
+	return tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) ([]models.ChannelConnection, error) {
+		return model.Query[models.ChannelConnection]().
+			WhereEq("workspace_id", workspaceID).
+			OrderBy("channel").
+			OrderByDesc("is_default").
+			OrderBy("created_at").
+			OrderBy("id").
+			Get(ctx)
+	})
+}
+
+func Connections(ctx context.Context, workspaceID uuid.UUID, channel models.Channel) ([]models.ChannelConnection, error) {
+	return tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) ([]models.ChannelConnection, error) {
+		return model.Query[models.ChannelConnection]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("channel", channel).
+			OrderByDesc("is_default").
+			OrderBy("created_at").
+			OrderBy("id").
+			Get(ctx)
+	})
 }
 
 func Connection(ctx context.Context, workspaceID uuid.UUID, channel models.Channel) (models.ChannelConnection, error) {
 	return tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.ChannelConnection, error) {
-		return model.Query[models.ChannelConnection]().WhereEq("workspace_id", workspaceID).WhereEq("channel", channel).First(ctx)
+		return model.Query[models.ChannelConnection]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("channel", channel).
+			OrderByDesc("is_default").
+			OrderBy("created_at").
+			OrderBy("id").
+			First(ctx)
 	})
+}
+
+func RouteFromConnection(ctx context.Context, connection models.ChannelConnection) Route {
+	if !connection.Enabled {
+		return Route{Provider: "disabled"}
+	}
+	settings := services.From(ctx).Messaging
+	provider := cmp.Or(connection.Provider, DefaultProvider(connection.Channel))
+	secrets := connection.Credentials.Value
+	id := connection.ID
+	switch connection.Channel {
+	case models.ChannelEmail:
+		if provider == SES && connection.Sender != "" {
+			return Route{Provider: SES, ConnectionID: &id}
+		}
+	case models.ChannelSMS:
+		if provider == Onfon {
+			settings.Onfon = services.Onfon{
+				BaseURL:      cmp.Or(stringConfig(connection.Config.V, "base_url"), settings.Onfon.BaseURL),
+				AllowedHosts: settings.Onfon.AllowedHosts,
+				SenderID:     connection.Sender,
+				APIKey:       secrets["api_key"], ClientID: secrets["client_id"], AccessKey: secrets["access_key"], WebhookSecret: secrets["webhook_secret"],
+			}
+			route := nativeRoute(settings, models.ChannelSMS)
+			route.ConnectionID = &id
+			return route
+		}
+	case models.ChannelWhatsApp:
+		if provider == WhatsAppCloud {
+			settings.WhatsApp = services.WhatsApp{
+				Version:       cmp.Or(stringConfig(connection.Config.V, "graph_version"), settings.WhatsApp.Version),
+				PhoneNumberID: connection.Sender, Token: secrets["token"],
+				AppSecret: secrets["app_secret"], VerifyToken: secrets["verify_token"],
+				BusinessAccountID: cmp.Or(stringConfig(connection.Config.V, "business_account_id"), secrets["business_account_id"]),
+			}
+			route := nativeRoute(settings, models.ChannelWhatsApp)
+			route.ConnectionID = &id
+			return route
+		}
+	case models.ChannelTelegram:
+		if provider == Telegram {
+			return Route{Provider: Telegram, ConnectionID: &id}
+		}
+	}
+	return Route{}
+}
+
+func stringConfig(values models.JSONObject, key string) string {
+	value, _ := values[key].(string)
+	return strings.TrimSpace(value)
 }
 
 func Workspace(ctx context.Context, workspaceID uuid.UUID, channel models.Channel) (Route, error) {
@@ -75,33 +187,31 @@ func Workspace(ctx context.Context, workspaceID uuid.UUID, channel models.Channe
 
 func NativeWorkspace(ctx context.Context, workspaceID uuid.UUID, channel models.Channel) (Route, error) {
 	settings := services.From(ctx).Messaging
-	connection, err := Connection(ctx, workspaceID, channel)
-	if db.IsNotFound(err) {
+	rows, err := Connections(ctx, workspaceID, channel)
+	if err != nil {
+		return Route{}, err
+	}
+	if len(rows) == 0 {
+		if channel == models.ChannelEmail {
+			return Route{Provider: SES}, nil
+		}
 		if settings.WorkspaceID == workspaceID.String() && (channel != models.ChannelWhatsApp || settings.WhatsApp.Number == "") {
 			return nativeRoute(settings, channel), nil
 		}
 		return Route{}, nil
 	}
-	if err != nil {
-		return Route{}, err
-	}
-	if !connection.Enabled {
-		return Route{Provider: "disabled"}, nil
-	}
-	secrets := connection.Credentials.Value
-	switch channel {
-	case models.ChannelSMS:
-		settings.Onfon = services.Onfon{
-			BaseURL: settings.Onfon.BaseURL, AllowedHosts: settings.Onfon.AllowedHosts, SenderID: connection.Sender,
-			APIKey: secrets["api_key"], ClientID: secrets["client_id"], AccessKey: secrets["access_key"], WebhookSecret: secrets["webhook_secret"],
+	for _, connection := range rows {
+		if !connection.Enabled {
+			continue
 		}
-	case models.ChannelWhatsApp:
-		settings.WhatsApp = services.WhatsApp{
-			Version: settings.WhatsApp.Version, PhoneNumberID: connection.Sender, Token: secrets["token"],
-			AppSecret: secrets["app_secret"], VerifyToken: secrets["verify_token"], BusinessAccountID: secrets["business_account_id"],
+		if route := RouteFromConnection(ctx, connection); route.Provider != "" && route.Provider != "disabled" {
+			return route, nil
 		}
 	}
-	return nativeRoute(settings, channel), nil
+	if channel == models.ChannelEmail {
+		return Route{Provider: SES}, nil
+	}
+	return Route{Provider: "disabled"}, nil
 }
 
 func destinationPhone(raw string) (string, bool) {
