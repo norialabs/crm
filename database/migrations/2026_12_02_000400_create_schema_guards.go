@@ -59,6 +59,10 @@ var searchIndexes = map[string]string{
 	"knowledge_chunks": `content`,
 }
 
+var jsonIndexes = map[string][]string{
+	"agent_actions": {"arguments"},
+}
+
 func createSchemaGuards(ctx context.Context) error {
 	statements := []string{
 		`CREATE EXTENSION IF NOT EXISTS pg_trgm`,
@@ -100,6 +104,11 @@ func createSchemaGuards(ctx context.Context) error {
 	}
 	for table, expression := range searchIndexes {
 		statements = append(statements, fmt.Sprintf(`CREATE INDEX %[1]s_search_index ON %[1]s USING gin (workspace_id, (%[2]s) gin_trgm_ops)`, table, expression))
+	}
+	for table, columns := range jsonIndexes {
+		for _, column := range columns {
+			statements = append(statements, fmt.Sprintf(`CREATE INDEX %[1]s_%[2]s_gin_index ON %[1]s USING gin (workspace_id, %[2]s jsonb_path_ops)`, table, column))
+		}
 	}
 
 	carry, err := carryOver()

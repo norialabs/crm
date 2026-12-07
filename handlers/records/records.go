@@ -957,12 +957,14 @@ func SetTags(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, i
 }
 
 type NewAttachment struct {
-	File *web.Upload `json:"file"`
+	File  *web.Upload `json:"file"`
+	Label *string     `json:"label"`
 }
 
 func (f *NewAttachment) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.File, rule.Required, rule.File, rule.Max(25*1024)),
+		rule.Field(&f.Label, rule.Max(64)),
 	)
 }
 
@@ -993,6 +995,12 @@ func StoreAttachment(r *web.Request) *web.Response {
 		}
 
 		link := models.LinkTo(entity, id)
+		var label *string
+		if form.Label != nil {
+			if trimmed := strings.TrimSpace(*form.Label); trimmed != "" {
+				label = &trimmed
+			}
+		}
 		attachment := models.Attachment{
 			WorkspaceID: tenant.WorkspaceID,
 			DealID:      link.DealID,
@@ -1001,6 +1009,7 @@ func StoreAttachment(r *web.Request) *web.Response {
 			PartnerID:   link.PartnerID,
 			ObjectID:    link.ObjectID,
 			FileName:    clipName(form.File.Name),
+			Label:       label,
 			ContentType: form.File.ContentType(),
 			SizeBytes:   form.File.Size,
 			Path:        path,

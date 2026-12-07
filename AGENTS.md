@@ -70,7 +70,11 @@ the builder cannot express, such as row-level security, partial indexes and trig
 
 Keep the fewest migration files: one per area, each carrying its tables, columns, indexes, policies
 and functions together, and a final `create_schema_guards` that drives money bounds, append-only
-triggers, search indexes, derived-column restores and schema-rebuild carry-over from declared lists.
+triggers, search indexes, jsonb GIN indexes, derived-column restores and schema-rebuild carry-over
+from declared lists. Use relational tables and foreign keys for entities, references, money and
+lifecycle state; use `jsonb` where it fits (variable-shape payloads, tool arguments, specs,
+provider metadata), check its top-level shape with `jsonb_typeof(...)`, and register any `jsonb`
+column queried with `@>` in `jsonIndexes` (`USING gin (workspace_id, <col> jsonb_path_ops)`).
 Never add a forward or `ALTER` migration: change the file that owns the table, rebuild locally with
 `laravel migrate:fresh` and `laravel demo:seed`, and rebuild production with `./rebuild-db <tag>`.
 `rebuild-db` is generic and should not be edited per release: it copies the database aside, dumps

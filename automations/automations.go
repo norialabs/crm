@@ -480,6 +480,47 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 			}
 			return model.Create(ctx, &task)
 		})
+	case "create_object":
+		if action.ObjectTypeID == nil {
+			return errors.New("pick a record type to create")
+		}
+		return tenancy.Run(ctx, subject.WorkspaceID, func(ctx context.Context) error {
+			kind, err := model.Query[models.ObjectType]().
+				WhereEq("workspace_id", subject.WorkspaceID).
+				WhereEq("id", *action.ObjectTypeID).
+				Scope(models.ActiveObjectTypes).
+				First(ctx)
+			if err != nil {
+				return err
+			}
+			owner := action.AssigneeID
+			if owner == nil {
+				owner = subject.OwnerID
+			}
+			name := clipped(text(action.Subject), 256)
+			if name == "" {
+				label := strings.TrimSpace(subject.Values["deal.title"])
+				if label == "" {
+					label = strings.TrimSpace(subject.Fields["title"])
+				}
+				if label == "" {
+					label = strings.TrimSpace(subject.Fields["name"])
+				}
+				if label != "" {
+					name = clipped(kind.Singular+" - "+label, 256)
+				} else {
+					name = kind.Singular
+				}
+			}
+			object := models.Object{
+				WorkspaceID: subject.WorkspaceID, ObjectTypeID: kind.ID, Name: name, OwnerID: owner,
+				CompanyID: subject.CompanyID, ContactID: subject.ContactID, DealID: subject.DealID, Notes: optional(text(action.Body)),
+			}
+			if err := model.Create(ctx, &object); err != nil {
+				return err
+			}
+			return events.Record(ctx, subject.WorkspaceID, models.EntityObject, object.ID, "created")
+		})
 	case "send_email", "send_whatsapp", "send_sms":
 		if subject.ContactID == nil {
 			return ErrNoRecipient

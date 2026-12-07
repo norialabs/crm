@@ -36,10 +36,10 @@ import {
     cx,
 } from '@/components/ui';
 import { ago, date, dateTime, fullName, lineTotal, money, percent, toMajor } from '@/lib/format';
-import { useTenant } from '@/layouts';
+import { useShared, useTenant } from '@/layouts';
 import { HealthBadge } from '@/components/assistant';
 import { CloseDialog, RecordPage, RetroPanel } from '@/components/records';
-import type { Extras, Activity, Commission, Deal, DealLine, Lookups, Quote, StageChange } from '@/types';
+import type { Extras, Activity, Commission, Deal, DealLine, Lookups, ObjectType, Quote, StageChange } from '@/types';
 import { quoteTone } from '@/pages/quotes/Show';
 import { PhoneLinks } from '@/components/messages';
 
@@ -67,8 +67,11 @@ export default function DealShow({
     quotes,
 }: Props) {
     const tenant = useTenant();
+    const { object_types } = useShared();
+    const recordTypes = object_types ?? [];
     const [editing, setEditing] = useState(false);
     const [closing, setClosing] = useState<'won' | 'lost' | null>(null);
+    const [creatingRecord, setCreatingRecord] = useState(false);
     const stages = lookups.pipelines.find((pipeline) => pipeline.id === deal.pipeline_id)?.stages ?? [];
     const currentIndex = stages.findIndex((stage) => stage.id === deal.pipeline_stage_id);
     const open = deal.status === 'open';
@@ -105,17 +108,33 @@ export default function DealShow({
                                 </Button>
                             </>
                         ) : (
-                            <Button
-                                icon={<RotateCcw />}
-                                onClick={() => router.delete(`/deals/${deal.id}/outcome`, { preserveScroll: true })}
-                            >
-                                Reopen
-                            </Button>
+                            <>
+                                {deal.status === 'won' && recordTypes.length > 0 && (
+                                    <Button icon={<Plus />} onClick={() => setCreatingRecord(true)}>
+                                        New record
+                                    </Button>
+                                )}
+                                <Button
+                                    icon={<RotateCcw />}
+                                    onClick={() => router.delete(`/deals/${deal.id}/outcome`, { preserveScroll: true })}
+                                >
+                                    Reopen
+                                </Button>
+                            </>
                         )}
                         <RowActions
                             variant="page"
                             actions={[
                                 { label: 'Edit', icon: Pencil, onSelect: () => setEditing(true) },
+                                ...(recordTypes.length > 0
+                                    ? [
+                                          {
+                                              label: 'Create linked record',
+                                              icon: Plus,
+                                              onSelect: () => setCreatingRecord(true),
+                                          },
+                                      ]
+                                    : []),
                                 {
                                     label: 'Delete',
                                     icon: Trash2,
@@ -215,6 +234,11 @@ export default function DealShow({
             <Dialog open={editing} onClose={() => setEditing(false)} title="Edit deal">
                 <DealForm lookups={lookups} deal={deal} onDone={() => setEditing(false)} />
             </Dialog>
+            {recordTypes.length > 0 && (
+                <Dialog open={creatingRecord} onClose={() => setCreatingRecord(false)} title="Create linked record">
+                    <LinkedRecordForm deal={deal} types={recordTypes} onDone={() => setCreatingRecord(false)} />
+                </Dialog>
+            )}
             <CloseDialog
                 deal={closing ? deal : null}
                 outcome={closing ?? 'lost'}
@@ -784,5 +808,67 @@ function QuotesPanel({ deal, quotes }: { deal: Deal; quotes: Quote[] }) {
                 </ul>
             )}
         </Panel>
+    );
+}
+
+function LinkedRecordForm({ deal, types, onDone }: { deal: Deal; types: ObjectType[]; onDone: () => void }) {
+    const form = useForm({
+        object_type_id: types[0]?.id ?? '',
+        name: deal.title,
+        owner_id: deal.owner_id,
+        company_id: deal.company_id,
+        contact_id: deal.contact_id,
+        deal_id: deal.id,
+        notes: '',
+    });
+
+    return (
+        <form
+            className="space-y-4"
+            onSubmit={(event) => {
+                event.preventDefault();
+                form.transform((data) => ({
+                    ...data,
+                    notes: data.notes.trim() || null,
+                }));
+                form.post('/records', { onSuccess: onDone });
+            }}
+        >
+            <Field label="Record type" error={form.errors.object_type_id}>
+                <Select
+                    value={form.data.object_type_id}
+                    onChange={(event) => form.setData('object_type_id', event.target.value)}
+                >
+                    {types.map((type) => (
+                        <option key={type.id} value={type.id}>
+                            {type.singular}
+                        </option>
+                    ))}
+                </Select>
+            </Field>
+            <Field label="Name" error={form.errors.name}>
+                <Input
+                    value={form.data.name}
+                    onChange={(event) => form.setData('name', event.target.value)}
+                    placeholder="Record name"
+                    required
+                />
+            </Field>
+            <Field label="Notes" error={form.errors.notes}>
+                <Input
+                    value={form.data.notes}
+                    onChange={(event) => form.setData('notes', event.target.value)}
+                    placeholder="Optional notes"
+                />
+            </Field>
+            <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" tone="ghost" onClick={onDone}>
+                    Cancel
+                </Button>
+                <Button type="submit" tone="primary" loading={form.processing}>
+                    Create
+                </Button>
+            </div>
+        </form>
     );
 }

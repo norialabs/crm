@@ -130,7 +130,17 @@ export function MessageComposer({
     defaultTo?: string;
     defaultSubject?: string;
 }) {
-    const form = useForm({ channel: defaultChannel, to: defaultTo, subject: defaultSubject, body: '' });
+    const form = useForm({
+        channel: defaultChannel,
+        to: defaultTo,
+        subject: defaultSubject,
+        body: '',
+        template: '',
+        template_language: 'en',
+        template_parameters: [] as string[],
+    });
+    const [templateMode, setTemplateMode] = useState(false);
+    const showTemplate = templateMode && form.data.channel === 'whatsapp';
 
     return (
         <form
@@ -141,10 +151,13 @@ export function MessageComposer({
                     ...data,
                     to: data.to || null,
                     subject: data.channel === 'email' ? data.subject : null,
+                    template: showTemplate ? data.template : '',
+                    template_parameters: showTemplate ? data.template_parameters : [],
+                    body: showTemplate ? '' : data.body,
                 }));
                 form.post(`/records/${entity}/${id}/messages`, {
                     preserveScroll: true,
-                    onSuccess: () => form.reset('body', 'subject'),
+                    onSuccess: () => form.reset('body', 'subject', 'template', 'template_parameters'),
                 });
             }}
         >
@@ -178,59 +191,93 @@ export function MessageComposer({
                     />
                 </Field>
             )}
-            <Textarea
-                rows={3}
-                placeholder="Write a message"
-                value={form.data.body}
-                onChange={(event) => form.setData('body', event.target.value)}
-            />
+            {form.data.channel === 'whatsapp' && (
+                <label className="flex items-center gap-2 text-sm">
+                    <input
+                        type="checkbox"
+                        checked={showTemplate}
+                        onChange={(event) => setTemplateMode(event.target.checked)}
+                    />
+                    Send an approved template
+                </label>
+            )}
+            {showTemplate ? (
+                <WhatsAppTemplateFields
+                    name={form.data.template}
+                    language={form.data.template_language}
+                    parameters={form.data.template_parameters}
+                    error={form.errors.template || form.errors.template_language || form.errors.template_parameters}
+                    onChange={(name, language, parameters) =>
+                        form.setData({
+                            ...form.data,
+                            template: name,
+                            template_language: language,
+                            template_parameters: parameters,
+                        })
+                    }
+                />
+            ) : (
+                <Textarea
+                    rows={3}
+                    placeholder="Write a message"
+                    value={form.data.body}
+                    onChange={(event) => form.setData('body', event.target.value)}
+                />
+            )}
             {form.errors.body && <p className="text-xs text-destructive">{form.errors.body}</p>}
             <div className="flex flex-wrap justify-end gap-2">
-                <BookingLinkButton
-                    onPick={(link) =>
-                        form.setData('body', form.data.body.trim() ? `${form.data.body.trimEnd()}\n\n${link}` : link)
-                    }
-                />
-                <TemplatePicker
-                    channel={form.data.channel}
-                    onPick={(template) =>
-                        form.setData({
-                            ...form.data,
-                            subject: template.subject ?? form.data.subject,
-                            body: template.body,
-                        })
-                    }
-                />
-                <DraftButton
-                    entity={entity}
-                    id={id}
-                    channel={form.data.channel}
-                    seed={form.data.body}
-                    onDraft={(draft) =>
-                        form.setData({
-                            ...form.data,
-                            subject: draft.subject || form.data.subject,
-                            body: draft.body,
-                        })
-                    }
-                />
-                {form.data.channel !== 'email' && (
-                    <Button
-                        size="sm"
-                        icon={<Smartphone />}
-                        disabled={!form.data.body.trim()}
-                        onClick={() =>
-                            sendFromPhone({
-                                entity,
-                                id,
-                                name: name ?? 'this record',
-                                phone: form.data.to || phone || null,
-                                body: form.data.body,
-                            })
-                        }
-                    >
-                        From phone
-                    </Button>
+                {!showTemplate && (
+                    <>
+                        <BookingLinkButton
+                            onPick={(link) =>
+                                form.setData(
+                                    'body',
+                                    form.data.body.trim() ? `${form.data.body.trimEnd()}\n\n${link}` : link,
+                                )
+                            }
+                        />
+                        <TemplatePicker
+                            channel={form.data.channel}
+                            onPick={(template) =>
+                                form.setData({
+                                    ...form.data,
+                                    subject: template.subject ?? form.data.subject,
+                                    body: template.body,
+                                })
+                            }
+                        />
+                        <DraftButton
+                            entity={entity}
+                            id={id}
+                            channel={form.data.channel}
+                            seed={form.data.body}
+                            onDraft={(draft) =>
+                                form.setData({
+                                    ...form.data,
+                                    subject: draft.subject || form.data.subject,
+                                    body: draft.body,
+                                })
+                            }
+                        />
+                        {form.data.channel !== 'email' && (
+                            <Button
+                                size="sm"
+                                icon={<Smartphone />}
+                                disabled={!form.data.body.trim()}
+                                onClick={() =>
+                                    sendFromPhone({
+                                        entity,
+                                        id,
+                                        name: name ?? 'this record',
+                                        phone: form.data.to || phone || null,
+                                        body: form.data.body,
+                                    })
+                                }
+                            >
+                                From phone
+                            </Button>
+                        )}
+                    </>
                 )}
                 <Button
                     size="sm"
@@ -238,12 +285,142 @@ export function MessageComposer({
                     type="submit"
                     icon={<Send />}
                     loading={form.processing}
-                    disabled={!form.data.body.trim()}
+                    disabled={
+                        showTemplate
+                            ? !form.data.template || form.data.template_parameters.some((value) => !value.trim())
+                            : !form.data.body.trim()
+                    }
                 >
                     Send
                 </Button>
             </div>
         </form>
+    );
+}
+
+interface ApprovedTemplate {
+    name: string;
+    language: string;
+    body: string;
+    parameters: number;
+}
+
+function WhatsAppTemplateFields({
+    name,
+    language,
+    parameters,
+    error,
+    onChange,
+}: {
+    name: string;
+    language: string;
+    parameters: string[];
+    error?: string;
+    onChange: (name: string, language: string, parameters: string[]) => void;
+}) {
+    const [templates, setTemplates] = useState<ApprovedTemplate[]>([]);
+    const [next, setNext] = useState('');
+    const [feedback, setFeedback] = useState('');
+    const [loading, setLoading] = useState(false);
+    async function load(after = '') {
+        setLoading(true);
+        setFeedback('');
+        try {
+            const response = await fetch(`/messaging/whatsapp/templates?after=${encodeURIComponent(after)}`, {
+                headers: { Accept: 'application/json', ...workspaceHeader() },
+            });
+            if (!response.ok) throw new Error();
+            const body = (await response.json()) as {
+                templates: ApprovedTemplate[];
+                next: string;
+                configured: boolean;
+            };
+            setTemplates((existing) => (after ? [...existing, ...body.templates] : body.templates));
+            setNext(body.next);
+            if (!body.configured) setFeedback('Connect a WhatsApp business account to load its approved templates.');
+            else if (!body.templates.length && !body.next) setFeedback('No approved templates were returned.');
+        } catch {
+            setFeedback('Could not load approved templates.');
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    const selected = templates.find((template) => template.name === name && template.language === language);
+    return (
+        <div className="space-y-2">
+            <div className="flex flex-wrap gap-2">
+                <Button size="sm" loading={loading} onClick={() => void load(next)}>
+                    {next ? 'Load more templates' : 'Load approved templates'}
+                </Button>
+                {templates.length > 0 && (
+                    <Select
+                        aria-label="Approved template"
+                        value={selected ? JSON.stringify([name, language]) : ''}
+                        onChange={(event) => {
+                            const template = templates.find(
+                                (item) => JSON.stringify([item.name, item.language]) === event.target.value,
+                            );
+                            if (template)
+                                onChange(template.name, template.language, Array<string>(template.parameters).fill(''));
+                        }}
+                    >
+                        <option value="">Choose approved template</option>
+                        {templates.map((template) => {
+                            const id = JSON.stringify([template.name, template.language]);
+                            return (
+                                <option key={id} value={id}>
+                                    {template.name} ({template.language})
+                                </option>
+                            );
+                        })}
+                    </Select>
+                )}
+            </div>
+            {feedback && <p className="text-xs text-muted-foreground">{feedback}</p>}
+            <div className="grid gap-2 sm:grid-cols-2">
+                <Field label="Approved template name" error={error}>
+                    <Input
+                        placeholder="template_name"
+                        value={name}
+                        onChange={(event) => onChange(event.target.value, language, parameters)}
+                    />
+                </Field>
+                <Field label="Template language">
+                    <Input
+                        placeholder="en"
+                        value={language}
+                        onChange={(event) => onChange(name, event.target.value, parameters)}
+                    />
+                </Field>
+            </div>
+            {selected && <p className="whitespace-pre-line text-sm text-muted-foreground">{selected.body}</p>}
+            {parameters.map((parameter, index) => (
+                <Field label={`Parameter ${index + 1}`} key={index}>
+                    <Input
+                        placeholder={`Parameter ${index + 1}`}
+                        value={parameter}
+                        onChange={(event) =>
+                            onChange(
+                                name,
+                                language,
+                                parameters.map((value, i) => (i === index ? event.target.value : value)),
+                            )
+                        }
+                    />
+                </Field>
+            ))}
+            {!selected && parameters.length < 32 && (
+                <Button size="sm" onClick={() => onChange(name, language, [...parameters, ''])}>
+                    Add parameter
+                </Button>
+            )}
+            {!selected && parameters.length > 0 && (
+                <Button size="sm" onClick={() => onChange(name, language, parameters.slice(0, -1))}>
+                    Remove last parameter
+                </Button>
+            )}
+        </div>
     );
 }
 
@@ -550,7 +727,15 @@ export function MessageItem({ message }: { message: Message }) {
                 </span>
             </button>
             {open && (
-                <div className="mt-1 flex justify-end">
+                <div className="mt-1 flex justify-end gap-2">
+                    {message.metadata?.whatsapp_media_id && (
+                        <a
+                            className="self-center text-xs text-primary hover:underline"
+                            href={`/messages/${message.id}/attachment`}
+                        >
+                            Download attachment
+                        </a>
+                    )}
                     <Button size="sm" tone="ghost" icon={<ChevronUp />} onClick={() => setOpen(false)}>
                         Show less
                     </Button>

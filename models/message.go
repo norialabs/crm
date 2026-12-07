@@ -5,6 +5,7 @@ import (
 	"uuid"
 
 	"go.laravel.com/crypt"
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 )
 
@@ -18,6 +19,17 @@ const (
 
 var Channels = []Channel{ChannelEmail, ChannelWhatsApp, ChannelSMS}
 
+type ChannelConnection struct {
+	ID          uuid.UUID                          `json:"id"`
+	WorkspaceID uuid.UUID                          `json:"workspace_id"`
+	Channel     Channel                            `json:"channel"`
+	Enabled     bool                               `json:"enabled" db:",default"`
+	Sender      string                             `json:"sender"`
+	Credentials crypt.Encrypted[map[string]string] `json:"-"`
+	CreatedAt   time.Time                          `json:"created_at"`
+	UpdatedAt   time.Time                          `json:"updated_at"`
+}
+
 type MessageStatus string
 
 const (
@@ -30,40 +42,41 @@ const (
 )
 
 type Message struct {
-	ID                  uuid.UUID     `json:"id"`
-	WorkspaceID         uuid.UUID     `json:"workspace_id"`
-	Channel             Channel       `json:"channel"`
-	Direction           string        `json:"direction"`
-	Provider            string        `json:"provider"`
-	ExternalID          *string       `json:"-"`
-	ThreadKey           *string       `json:"thread_key"`
-	FromAddress         *string       `json:"from_address"`
-	FromName            *string       `json:"from_name"`
-	ToAddresses         *string       `json:"to_addresses"`
-	CcAddresses         *string       `json:"cc_addresses"`
-	Subject             *string       `json:"subject"`
-	BodyText            *string       `json:"body_text"`
-	Snippet             *string       `json:"snippet"`
-	Status              MessageStatus `json:"status"`
-	Error               *string       `json:"error"`
-	SentAt              time.Time     `json:"sent_at"`
-	ContactID           *uuid.UUID    `json:"contact_id"`
-	CompanyID           *uuid.UUID    `json:"company_id"`
-	DealID              *uuid.UUID    `json:"deal_id"`
-	PartnerID           *uuid.UUID    `json:"partner_id"`
-	MailboxConnectionID *uuid.UUID    `json:"mailbox_connection_id"`
-	UserID              *uuid.UUID    `json:"user_id"`
-	AIIntent            *string       `json:"ai_intent" db:"ai_intent"`
-	TrackingToken       *string       `json:"-" db:"tracking_token"`
-	Opens               int32         `json:"opens" db:",default"`
-	Clicks              int32         `json:"clicks" db:",default"`
-	OpenedAt            *time.Time    `json:"opened_at"`
-	ClickedAt           *time.Time    `json:"clicked_at"`
-	AISentiment         *string       `json:"ai_sentiment" db:"ai_sentiment"`
-	AISummary           *string       `json:"ai_summary" db:"ai_summary"`
-	DeletedAt           *time.Time    `json:"deleted_at"`
-	CreatedAt           time.Time     `json:"created_at"`
-	UpdatedAt           time.Time     `json:"updated_at"`
+	ID                  uuid.UUID           `json:"id"`
+	WorkspaceID         uuid.UUID           `json:"workspace_id"`
+	Channel             Channel             `json:"channel"`
+	Direction           string              `json:"direction"`
+	Provider            string              `json:"provider"`
+	ExternalID          *string             `json:"-"`
+	ThreadKey           *string             `json:"thread_key"`
+	FromAddress         *string             `json:"from_address"`
+	FromName            *string             `json:"from_name"`
+	ToAddresses         *string             `json:"to_addresses"`
+	CcAddresses         *string             `json:"cc_addresses"`
+	Subject             *string             `json:"subject"`
+	BodyText            *string             `json:"body_text"`
+	Snippet             *string             `json:"snippet"`
+	Status              MessageStatus       `json:"status"`
+	Error               *string             `json:"error"`
+	SentAt              time.Time           `json:"sent_at"`
+	ContactID           *uuid.UUID          `json:"contact_id"`
+	CompanyID           *uuid.UUID          `json:"company_id"`
+	DealID              *uuid.UUID          `json:"deal_id"`
+	PartnerID           *uuid.UUID          `json:"partner_id"`
+	MailboxConnectionID *uuid.UUID          `json:"mailbox_connection_id"`
+	UserID              *uuid.UUID          `json:"user_id"`
+	AIIntent            *string             `json:"ai_intent" db:"ai_intent"`
+	TrackingToken       *string             `json:"-" db:"tracking_token"`
+	Opens               int32               `json:"opens" db:",default"`
+	Clicks              int32               `json:"clicks" db:",default"`
+	OpenedAt            *time.Time          `json:"opened_at"`
+	ClickedAt           *time.Time          `json:"clicked_at"`
+	AISentiment         *string             `json:"ai_sentiment" db:"ai_sentiment"`
+	AISummary           *string             `json:"ai_summary" db:"ai_summary"`
+	Metadata            db.JSON[JSONObject] `json:"metadata,omitzero" db:",default"`
+	DeletedAt           *time.Time          `json:"deleted_at"`
+	CreatedAt           time.Time           `json:"created_at"`
+	UpdatedAt           time.Time           `json:"updated_at"`
 
 	Contact *Contact `json:"contact,omitzero" model:"belongs_to"`
 	Deal    *Deal    `json:"deal,omitzero" model:"belongs_to"`

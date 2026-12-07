@@ -1,0 +1,18 @@
+$kind: http-request
+name: Reject a Telegram update without the webhook secret
+method: POST
+url: '{{baseUrl}}/hooks/telegram/assistant'
+order: 2000
+headers:
+    Content-Type: application/json
+body:
+    type: json
+    content: |
+        {"update_id": 123456789}
+scripts:
+    - type: afterResponse
+      language: text/javascript
+      code: |
+          pm.test('Rejects requests without the webhook secret', () => {
+            pm.response.to.have.status(401);
+          });

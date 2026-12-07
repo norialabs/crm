@@ -17,11 +17,10 @@ import (
 	"go.laravel.com/notification"
 	"go.laravel.com/urls"
 
+	"app/channels"
 	"app/mails"
 	"app/models"
 	"app/money"
-	"app/reach"
-	"app/services"
 	"app/telegram"
 	"app/tenancy"
 )
@@ -882,14 +881,14 @@ func TextChannelsFor(ctx context.Context, workspace models.Workspace, user model
 	hasPhone := user.Phone != nil && *user.Phone != ""
 
 	return TextChannels{
-		SMS:      workspace.SMSAlerts && hasPhone,
+		SMS:      workspace.SMSAlerts && hasPhone && channels.Platform(ctx, models.ChannelSMS).Provider != "",
 		WhatsApp: workspace.WhatsAppAlerts && hasPhone && WhatsAppReady(ctx),
 		Telegram: user.TelegramChat != nil,
 	}
 }
 
 func WhatsAppReady(ctx context.Context) bool {
-	return services.From(ctx).Reach.AlertTemplate != ""
+	return channels.WhatsAppAlert(ctx).Name != ""
 }
 
 type Notice struct {
@@ -1018,36 +1017,36 @@ func notify(ctx context.Context, workspace models.Workspace, user models.User, k
 }
 
 func text(ctx context.Context, workspace models.Workspace, user models.User, preference Preference, notice Notice) error {
-	channels := TextChannelsFor(ctx, workspace, user)
+	available := TextChannelsFor(ctx, workspace, user)
 	url := link(ctx, workspace, notice.Path)
 	details := cmp.Or(clip(notice.Body, 200), notice.Title)
 
-	if preference.SMS && channels.SMS {
+	if preference.SMS && available.SMS {
 		message := workspace.Name + ": " + notice.Title
 		if notice.Body != "" {
 			message += " - " + clip(notice.Body, 200)
 		}
-		if err := reach.Queue(ctx, reach.SMS(ctx, *user.Phone, message+"\n"+url, "notify:"+uuid.NewV7().String())); err != nil {
+		if err := channels.Queue(ctx, channels.Message{Channel: "sms", To: *user.Phone, Text: message + "\n" + url, Key: "notify:" + uuid.NewV7().String()}); err != nil {
 			return err
 		}
 	}
 
-	if preference.Telegram && channels.Telegram {
+	if preference.Telegram && available.Telegram {
 		html := "<b>" + telegram.Escape(workspace.Name+": "+notice.Title) + "</b>"
 		if notice.Body != "" {
 			html += "\n" + telegram.Escape(clip(notice.Body, 3000))
 		}
 		html += "\n" + telegram.Escape(url)
-		if err := reach.Queue(ctx, reach.Telegram(ctx, *user.TelegramChat, "notify:"+uuid.NewV7().String(), html, nil, 0)); err != nil {
+		if err := telegram.Queue(ctx, *user.TelegramChat, telegram.Message{Key: "notify:" + uuid.NewV7().String(), Lines: []string{html}}); err != nil {
 			return err
 		}
 	}
 
-	if preference.WhatsApp && channels.WhatsApp {
-		settings := services.From(ctx).Reach
-		parameters := []string{workspace.Name + ": " + notice.Title, details, url}
-		outgoing := reach.WhatsAppTemplate(ctx, *user.Phone, settings.AlertTemplate, settings.AlertLanguage, parameters, "notify:"+uuid.NewV7().String())
-		if err := reach.Queue(ctx, outgoing); err != nil {
+	if preference.WhatsApp && available.WhatsApp {
+		template := channels.WhatsAppAlert(ctx)
+		template.Parameters = []string{workspace.Name + ": " + notice.Title, details, url}
+		if err := channels.Queue(ctx, channels.Message{Channel: "whatsapp", To: *user.Phone, Key: "notify:" + uuid.NewV7().String(),
+			Template: &template}); err != nil {
 			return err
 		}
 	}

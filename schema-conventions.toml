@@ -10,6 +10,12 @@ ignore_tables = [
     "job_batches",
     "job_batch_jobs",
     "failed_jobs",
+    "features",
+    "workflow_runs",
+    "workflow_steps",
+    "workflow_waits",
+    "workflow_resumes",
+    "workflow_attributes",
     "laraveltest_build",
 ]
 
@@ -45,9 +51,6 @@ phone = { width = 16, standard = "E.164" }
 contact_phone = { width = 16, standard = "E.164" }
 token_hash = { width = 64, standard = "hex-encoded SHA-256" }
 content_hash = { width = 64, standard = "hex-encoded SHA-256" }
-
-[columns.json]
-allowed = ["agent_actions.arguments", "reports.spec"]
 
 [lifecycle]
 soft_delete = [
@@ -107,6 +110,7 @@ retire = [
     "discoveries",
 ]
 composed = [
+    "channel_connections",
     "call_settings",
     "close_reasons",
     "form_fields",
@@ -132,6 +136,7 @@ composed = [
 ephemeral = ["notifications", "embeddings", "oauth_codes", "oauth_clients", "ai_reservations"]
 
 [uniqueness.exceptions]
+channel_connections_whatsapp_sender_unique = "a WhatsApp number can have only one active workspace connection"
 users_email_unique = "users are retired, never soft deleted"
 memberships_workspace_id_user_id_unique = "owner and assignee keys reference the seat, so a returning member gets it restored"
 invitations_token_hash_unique = "a token is never reissued, even after its invitation is revoked"

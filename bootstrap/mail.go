@@ -9,7 +9,11 @@ import (
 	"app/telegram"
 )
 
-func configureMail(cfg *config.Config, env *config.Env) {}
+func configureMail(cfg *config.Config, env *config.Env) {
+	if _, explicit := env.Lookup("MAIL_MAILER"); !explicit {
+		cfg.Mail.Mailer = "ses"
+	}
+}
 
 func registerMail(app *laravel.Registrar) error {
 	app.Mailer("reach", reach.Mail{})
@@ -27,14 +31,18 @@ func registerMail(app *laravel.Registrar) error {
 }
 
 func mailersFor(mailer, signinFallback string) (secure, signin []string) {
-	if mailer != "reach" {
-		return []string{mailer}, []string{mailer}
+	secure, signin = []string{mailer}, []string{mailer}
+	if mailer == "reach" {
+		secure, signin = []string{"reach_secure"}, []string{"reach_signin"}
 	}
 
-	signin = []string{"reach_signin"}
-	if signinFallback != "" {
+	switch signinFallback {
+	case "reach", "reach_delivery", "reach_secure":
+		signinFallback = "reach_signin"
+	}
+	if signinFallback != "" && signinFallback != signin[0] && signinFallback != "signin" && signinFallback != "secure" {
 		signin = append(signin, signinFallback)
 	}
 
-	return []string{"reach_secure"}, signin
+	return secure, signin
 }

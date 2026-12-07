@@ -60,7 +60,12 @@ interface Props {
     workspace: Workspace;
     members: Member[];
     invitations: Invitation[];
-    messaging: { reach_hook: string; has_reach_secret: boolean; whatsapp_ready: boolean };
+    messaging: {
+        reach_hook: string;
+        has_reach_secret: boolean;
+        whatsapp_ready: boolean;
+        native: Record<NativeChannel, NativeConnection>;
+    };
     ai: {
         configured: boolean;
         provider: AIProvider;
@@ -662,8 +667,8 @@ function TextAlerts({
                     <span>
                         <span className="font-medium">SMS</span>
                         <span className="block text-xs text-muted-foreground">
-                            Members with a phone on their account can get their notifications by SMS. Each message is
-                            billed through Reach.
+                            Members with a phone on their account can get notifications by SMS through the configured
+                            provider.
                         </span>
                     </span>
                 </label>
@@ -1022,15 +1027,148 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
     );
 }
 
-function Messaging({ messaging }: { messaging: { reach_hook: string; has_reach_secret: boolean } }) {
+type NativeChannel = 'sms' | 'whatsapp';
+
+interface NativeConnection {
+    hook: string;
+    connected: boolean;
+    enabled: boolean;
+    sender: string;
+    business_account_id: string;
+}
+
+function NativeMessaging({ channel, connection }: { channel: NativeChannel; connection: NativeConnection }) {
+    const sms = channel === 'sms';
+    const form = useForm({
+        enabled: connection.connected ? connection.enabled : true,
+        sender: connection.sender,
+        api_key: '',
+        client_id: '',
+        access_key: '',
+        webhook_secret: '',
+        token: '',
+        app_secret: '',
+        verify_token: '',
+        business_account_id: connection.business_account_id,
+    });
+    const fields = sms
+        ? ([
+              ['api_key', 'API key'],
+              ['client_id', 'Client ID'],
+              ['access_key', 'Access key'],
+              ['webhook_secret', 'Delivery webhook secret'],
+          ] as const)
+        : ([
+              ['token', 'Access token'],
+              ['app_secret', 'App secret'],
+              ['verify_token', 'Webhook verify token'],
+          ] as const);
+    return (
+        <form
+            className="space-y-3 text-sm"
+            onSubmit={(event) => {
+                event.preventDefault();
+                form.put(`/messaging/${channel}`, {
+                    preserveScroll: true,
+                    onSuccess: () =>
+                        form.reset(
+                            'api_key',
+                            'client_id',
+                            'access_key',
+                            'webhook_secret',
+                            'token',
+                            'app_secret',
+                            'verify_token',
+                        ),
+                });
+            }}
+        >
+            <div className="flex items-center justify-between gap-3">
+                <h3 className="font-medium">{sms ? 'Onfon SMS' : 'Meta WhatsApp'}</h3>
+                <Badge>
+                    {connection.connected ? (connection.enabled ? 'Configured' : 'Disabled') : 'Not configured'}
+                </Badge>
+            </div>
+            <Field label={sms ? 'Approved sender ID' : 'Phone number ID'} error={form.errors.sender}>
+                <Input
+                    placeholder={sms ? 'Sender ID' : 'Phone number ID'}
+                    value={form.data.sender}
+                    onChange={(event) => form.setData('sender', event.target.value)}
+                />
+            </Field>
+            {!sms && (
+                <Field
+                    label="Business account ID"
+                    error={form.errors.business_account_id}
+                    hint="Required to list approved templates."
+                >
+                    <Input
+                        placeholder="Business account ID"
+                        value={form.data.business_account_id}
+                        onChange={(event) => form.setData('business_account_id', event.target.value)}
+                    />
+                </Field>
+            )}
+            <div className="grid gap-2 sm:grid-cols-2">
+                {fields.map(([key, label]) => (
+                    <Field key={key} label={label} error={form.errors[key]}>
+                        <Input
+                            type="password"
+                            autoComplete="new-password"
+                            placeholder={connection.connected ? 'Leave blank to keep' : ''}
+                            value={form.data[key]}
+                            onChange={(event) => form.setData(key, event.target.value)}
+                        />
+                    </Field>
+                ))}
+            </div>
+            <Field
+                label="Webhook address"
+                hint={
+                    sms
+                        ? 'Configure this as the Onfon delivery callback. Append ?token= followed by your delivery webhook secret if Onfon cannot send the secret header.'
+                        : 'Subscribe this Meta callback to messages.'
+                }
+            >
+                <div className="flex gap-2">
+                    <Input readOnly placeholder="Webhook address" className="figure text-xs" value={connection.hook} />
+                    <Button icon={<Copy />} onClick={() => navigator.clipboard?.writeText(connection.hook)}>
+                        Copy
+                    </Button>
+                </div>
+            </Field>
+            <div className="flex items-center justify-between gap-3">
+                <label className="flex items-center gap-2">
+                    <input
+                        type="checkbox"
+                        checked={form.data.enabled}
+                        onChange={(event) => form.setData('enabled', event.target.checked)}
+                    />
+                    Enable this channel
+                </label>
+                <Button type="submit" tone="primary" loading={form.processing}>
+                    Save
+                </Button>
+            </div>
+        </form>
+    );
+}
+
+function Messaging({ messaging }: { messaging: Props['messaging'] }) {
     const form = useForm({ reach_signing_secret: '' });
 
     return (
-        <Panel title="WhatsApp and SMS" note="Two-way messages through Reach">
-            <div className="space-y-3 text-sm">
+        <Panel title="WhatsApp and SMS">
+            <div className="grid gap-5 lg:grid-cols-2">
+                <NativeMessaging channel="sms" connection={messaging.native.sms} />
+                <NativeMessaging channel="whatsapp" connection={messaging.native.whatsapp} />
+            </div>
+            <details className="mt-5 space-y-3 border-t border-rule pt-3 text-sm">
+                <summary className="cursor-pointer font-medium">Reach fallback</summary>
                 <p className="text-muted-foreground">
-                    In Reach, add a webhook for <code className="figure text-foreground">message.received</code> and the
-                    delivery events pointing at this address, then paste its signing secret here.
+                    For existing Reach senders, add a webhook for{' '}
+                    <code className="figure text-foreground">message.received</code> and the delivery events pointing at
+                    this address, then paste its signing secret here.
                 </p>
                 <div className="flex gap-2">
                     <Input
@@ -1079,7 +1217,7 @@ function Messaging({ messaging }: { messaging: { reach_hook: string; has_reach_s
                         </Button>
                     </FieldAction>
                 </form>
-            </div>
+            </details>
         </Panel>
     );
 }

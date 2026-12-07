@@ -1,0 +1,20 @@
+$kind: http-request
+name: Answer the Meta webhook challenge
+method: GET
+url: '{{baseUrl}}/hooks/whatsapp/{{workspaceId}}?hub.mode=subscribe&hub.verify_token={{whatsappVerifyToken}}&hub.challenge=1234'
+queryParams:
+    - key: hub.mode
+      value: subscribe
+    - key: hub.verify_token
+      value: '{{whatsappVerifyToken}}'
+    - key: hub.challenge
+      value: '1234'
+order: 4000
+scripts:
+    - type: afterResponse
+      language: text/javascript
+      code: |
+          pm.test('Returns the challenge verbatim', () => {
+            pm.response.to.have.status(200);
+            pm.expect(pm.response.text()).to.equal('1234');
+          });

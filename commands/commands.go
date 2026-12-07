@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+	"uuid"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
@@ -24,6 +25,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/channels"
 	"app/mails"
 	"app/models"
 	"app/notifications"
@@ -37,11 +39,93 @@ var All = []laravel.Command{
 	&PruneInvitations{},
 	&Digest{},
 	&TelegramTest{},
+	&TelegramWebhook{},
 	&Health{},
 	&ScheduleLoop{},
 	&DemoSeed{},
 	&PlatformOwner{},
 	&ReachSend{},
+	&ChannelTest{},
+}
+
+type ChannelTest struct {
+	workspace, channel, to, body, template, language string
+	balance                                          bool
+}
+
+func (*ChannelTest) Name() string { return "channels:test" }
+
+func (*ChannelTest) Description() string { return "Test the configured SMS or WhatsApp sender" }
+
+func (c *ChannelTest) Flags(flags *flag.FlagSet) {
+	flags.StringVar(&c.workspace, "workspace", "", "Use the workspace connection for this UUID")
+	flags.StringVar(&c.channel, "channel", "sms", "Use sms or whatsapp")
+	flags.StringVar(&c.to, "to", "", "The recipient's phone number")
+	flags.StringVar(&c.body, "text", "", "Text to send")
+	flags.StringVar(&c.template, "template", "", "Approved WhatsApp template without parameters")
+	flags.StringVar(&c.language, "language", "en", "WhatsApp template language")
+	flags.BoolVar(&c.balance, "balance", false, "Read the Onfon SMS balance without sending")
+}
+
+func (c *ChannelTest) Run(ctx context.Context, out *console.Console) error {
+	channel := models.Channel(c.channel)
+	if channel != models.ChannelSMS && channel != models.ChannelWhatsApp {
+		return errors.New("use --channel sms or --channel whatsapp")
+	}
+	route := channels.Platform(ctx, channel)
+	if c.workspace != "" {
+		workspaceID, err := uuid.Parse(c.workspace)
+		if err != nil {
+			return errors.New("--workspace must be a workspace UUID")
+		}
+		route, err = channels.Workspace(ctx, workspaceID, channel)
+		if err != nil {
+			return err
+		}
+	}
+	if c.balance {
+		credits, err := route.SMSBalance(ctx)
+		if err != nil {
+			return err
+		}
+		out.Linef("Onfon SMS credits: %d", credits)
+		return nil
+	}
+	phone, ok := models.NormalizePhone(c.to)
+	if !ok || (strings.TrimSpace(c.body) == "" && c.template == "") || (c.template != "" && channel != models.ChannelWhatsApp) {
+		return errors.New("provide --to and --text, or provide --to and an approved --template for WhatsApp")
+	}
+	message := channels.Message{Channel: c.channel, To: phone, Text: c.body, Key: "test:" + uuid.NewV7().String()}
+	if c.template != "" {
+		message.Template = &channels.Template{Name: c.template, Language: c.language}
+	}
+	id, err := route.Send(ctx, message)
+	if err != nil {
+		return err
+	}
+	out.Linef("%s accepted %s", route.Provider, id)
+	return nil
+}
+
+type TelegramWebhook struct{ set bool }
+
+func (*TelegramWebhook) Name() string { return "telegram:webhook" }
+
+func (*TelegramWebhook) Description() string {
+	return "Inspect or register the direct Telegram assistant webhook"
+}
+
+func (c *TelegramWebhook) Flags(flags *flag.FlagSet) {
+	flags.BoolVar(&c.set, "set", false, "Register the webhook at APP_URL")
+}
+
+func (c *TelegramWebhook) Run(ctx context.Context, out *console.Console) error {
+	address, err := telegram.ConfigureWebhook(ctx, c.set)
+	if err != nil {
+		return err
+	}
+	out.Line(cmp.Or(address, "Telegram has no webhook registered for this bot."))
+	return nil
 }
 
 type ReachSend struct {

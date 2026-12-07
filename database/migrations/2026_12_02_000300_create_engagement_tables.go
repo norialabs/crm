@@ -21,7 +21,7 @@ func createEngagementTables(ctx context.Context) error {
 
 	return protectWorkspaceTables(ctx,
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
-		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages",
+		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages", "channel_connections",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
 		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "knowledge_sources", "knowledge_chunks", "message_templates", "forms", "form_fields", "form_submissions", "reports", "agent_actions", "ai_reservations", "notifications", "notification_preferences", "embeddings", "booking_connections", "call_settings",
 	)
@@ -36,6 +36,7 @@ func createEventAndRecordToolTables(ctx context.Context) error {
 		table.String("type").Length(64)
 		table.ForeignUUID("actor_id").Nullable().References("users").RestrictOnDelete().Name("record_events_actor_id_fkey")
 		table.String("source").Length(16)
+		jsonbObject(table, "record_events", "metadata")
 		table.Timestamp("occurred_at")
 
 		workspaceKey(table)
@@ -173,6 +174,7 @@ func createEventAndRecordToolTables(ctx context.Context) error {
 		workspaceID(table, "attachments")
 		recordParents(table, "attachments", false)
 		table.String("file_name").Length(256)
+		table.String("label").Length(64).Nullable()
 		table.String("content_type").Length(128)
 		table.BigInteger("size_bytes")
 		table.String("path").Length(512)
@@ -193,6 +195,23 @@ func createEventAndRecordToolTables(ctx context.Context) error {
 }
 
 func createMessagingAndSequenceTables(ctx context.Context) error {
+	if err := createTable(ctx, "channel_connections", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "channel_connections")
+		table.String("channel").Length(16)
+		table.Boolean("enabled").Default(true)
+		table.String("sender").Length(64)
+		table.Text("credentials")
+		requiredTimestamps(table)
+		workspaceKey(table)
+		table.Unique("workspace_id", "channel")
+	}); err != nil {
+		return err
+	}
+	if err := execStatements(ctx, `CREATE UNIQUE INDEX channel_connections_whatsapp_sender_unique ON channel_connections (sender) WHERE channel = 'whatsapp' AND enabled`); err != nil {
+		return err
+	}
+
 	if err := createTable(ctx, "webhook_deliveries", func(table *schema.Blueprint) {
 		uuidID(table)
 		workspaceID(table, "webhook_deliveries")
@@ -273,6 +292,7 @@ func createMessagingAndSequenceTables(ctx context.Context) error {
 		table.Integer("clicks").Default(0)
 		table.Timestamp("opened_at").Nullable()
 		table.Timestamp("clicked_at").Nullable()
+		jsonbObject(table, "messages", "metadata")
 		table.SoftDeletes()
 		requiredTimestamps(table)
 
@@ -286,6 +306,7 @@ func createMessagingAndSequenceTables(ctx context.Context) error {
 		table.Index("workspace_id", "deal_id", "sent_at").Name("messages_workspace_id_deal_id_index")
 		table.Index("workspace_id", "partner_id")
 		table.Index("workspace_id", "mailbox_connection_id")
+		table.Index("workspace_id", "thread_key")
 		table.Index("workspace_id", "user_id")
 		table.Index("workspace_id", "sent_at")
 	},
@@ -416,6 +437,7 @@ func createAutomationAndAITables(ctx context.Context) error {
 		table.UUID("stage_id").Nullable()
 		table.UUID("tag_id").Nullable()
 		table.UUID("sequence_id").Nullable()
+		table.UUID("object_type_id").Nullable()
 		table.String("field").Length(64).Nullable()
 		table.String("value").Length(1024).Nullable()
 		table.Integer("due_in_days").Nullable()
@@ -429,10 +451,12 @@ func createAutomationAndAITables(ctx context.Context) error {
 		table.Index("workspace_id", "stage_id")
 		table.Index("workspace_id", "tag_id")
 		table.Index("workspace_id", "sequence_id")
+		table.Index("workspace_id", "object_type_id")
 	},
 		workspaceForeignNullOnDelete("automation_actions", "assignee_id", "memberships", "user_id"),
 		workspaceForeignNullOnDelete("automation_actions", "tag_id", "tags", "id"),
 		workspaceForeignNullOnDelete("automation_actions", "sequence_id", "sequences", "id"),
+		workspaceForeignNullOnDelete("automation_actions", "object_type_id", "object_types", "id"),
 	); err != nil {
 		return err
 	}
@@ -488,6 +512,7 @@ func createAutomationAndAITables(ctx context.Context) error {
 		table.String("change_mode").Length(8).Nullable()
 		table.String("message_mode").Length(8).Nullable()
 		table.String("event_trigger").Length(32).Nullable()
+		jsonbObject(table, "agents", "config")
 		table.Boolean("enabled").Default(false)
 		table.BigInteger("budget_minor").Nullable()
 		table.String("currency").Length(3).Default("USD")
@@ -517,6 +542,7 @@ func createAutomationAndAITables(ctx context.Context) error {
 		table.String("error").Length(1024).Nullable()
 		table.Integer("proposed").Default(0)
 		table.Integer("applied").Default(0)
+		jsonbObject(table, "agent_runs", "metadata")
 		table.Timestamp("started_at")
 		table.Timestamp("finished_at")
 
@@ -561,6 +587,7 @@ func createAutomationAndAITables(ctx context.Context) error {
 		table.Timestamp("next_refresh_at").Nullable()
 		table.Timestamp("last_read_at").Nullable()
 		table.String("content_hash").Length(64).Nullable()
+		jsonbObject(table, "knowledge_sources", "metadata")
 		table.ForeignUUID("creator_id").References("users").RestrictOnDelete().Name("knowledge_sources_creator_id_fkey")
 		table.SoftDeletes()
 		requiredTimestamps(table)
@@ -669,6 +696,7 @@ func createFormAndCommunicationTables(ctx context.Context) error {
 		table.UUID("form_id")
 		table.UUID("contact_id").Nullable()
 		table.UUID("deal_id").Nullable()
+		jsonbObject(table, "form_submissions", "payload")
 		table.Timestamp("created_at")
 
 		table.Foreign("workspace_id", "form_id").References("forms", "workspace_id", "id").CascadeOnDelete().Name("form_submissions_form_id_foreign")
@@ -694,6 +722,7 @@ func createFormAndCommunicationTables(ctx context.Context) error {
 		requiredTimestamps(table)
 
 		workspaceKey(table)
+		table.Check("reports_spec_object", "jsonb_typeof(spec) = 'object'")
 		table.Index("workspace_id", "creator_id")
 	}); err != nil {
 		return err
@@ -722,13 +751,16 @@ func createFormAndCommunicationTables(ctx context.Context) error {
 		requiredTimestamps(table)
 
 		workspaceKey(table)
+		table.Check("agent_actions_arguments_object", "jsonb_typeof(arguments) = 'object'")
 		table.Foreign("workspace_id", "agent_id").References("agents", "workspace_id", "id").Name("agent_actions_agent_id_foreign")
 		table.Foreign("workspace_id", "enrollment_id").References("sequence_enrollments", "workspace_id", "id").RestrictOnDelete().Name("agent_actions_enrollment_id_foreign")
 		table.Index("workspace_id", "agent_id")
 		table.Index("workspace_id", "requester_id", "status")
+		table.Index("workspace_id", "tool", "created_at")
 		table.Index("workspace_id", "decider_id")
 	},
 		`CREATE INDEX agent_actions_workspace_id_enrollment_id_index ON agent_actions (workspace_id, enrollment_id) WHERE enrollment_id IS NOT NULL`,
+		`CREATE INDEX agent_actions_workspace_id_record_index ON agent_actions (workspace_id, entity, record_id) WHERE entity IS NOT NULL AND record_id IS NOT NULL`,
 	); err != nil {
 		return err
 	}

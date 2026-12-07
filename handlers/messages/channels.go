@@ -1,0 +1,373 @@
+package messages
+
+import (
+	"cmp"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"path"
+
+	"strconv"
+	"strings"
+	"time"
+	"uuid"
+
+	"go.laravel.com/crypt"
+	"go.laravel.com/date"
+	"go.laravel.com/db"
+	"go.laravel.com/inertia"
+	"go.laravel.com/model"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/actions"
+	"app/channels"
+	"app/handlers/lookups"
+	"app/jobs"
+	"app/models"
+	"app/services"
+	"app/tenancy"
+)
+
+type ChannelSettings struct {
+	Enabled       bool   `json:"enabled"`
+	Sender        string `json:"sender"`
+	APIKey        string `json:"api_key"`
+	ClientID      string `json:"client_id"`
+	AccessKey     string `json:"access_key"`
+	WebhookSecret string `json:"webhook_secret"`
+	Token         string `json:"token"`
+	AppSecret     string `json:"app_secret"`
+	VerifyToken   string `json:"verify_token"`
+	BusinessID    string `json:"business_account_id"`
+}
+
+func (f *ChannelSettings) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Sender, rule.Max(64)), rule.Field(&f.APIKey, rule.Max(512)),
+		rule.Field(&f.ClientID, rule.Max(128)), rule.Field(&f.AccessKey, rule.Max(512)), rule.Field(&f.WebhookSecret, rule.Max(256)),
+		rule.Field(&f.Token, rule.Max(2048)), rule.Field(&f.AppSecret, rule.Max(256)),
+		rule.Field(&f.VerifyToken, rule.Max(256)), rule.Field(&f.BusinessID, rule.Max(64)))
+}
+
+func UpdateChannel(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	channel := models.Channel(r.PathValue("channel"))
+	if channel != models.ChannelSMS && channel != models.ChannelWhatsApp {
+		return web.Abort(http.StatusNotFound)
+	}
+	form, err := r.Validate[ChannelSettings]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	err = tenant.Scope(r, func(ctx context.Context) error {
+		// Lock the workspace row so concurrent first-time saves cannot replace one another's secrets.
+		if _, err := model.Query[models.Workspace]().WhereEq("id", tenant.WorkspaceID).LockForUpdate().First(ctx); err != nil {
+			return err
+		}
+		connection, err := model.Query[models.ChannelConnection]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("channel", channel).First(ctx)
+		if db.IsNotFound(err) {
+			connection = models.ChannelConnection{WorkspaceID: tenant.WorkspaceID, Channel: channel}
+		} else if err != nil {
+			return err
+		}
+		sender := cmp.Or(strings.TrimSpace(form.Sender), connection.Sender)
+		secrets := maps.Clone(connection.Credentials.Value)
+		if secrets == nil {
+			secrets = map[string]string{}
+		}
+		var values map[string]string
+		var required []string
+		if channel == models.ChannelSMS {
+			values = map[string]string{"api_key": form.APIKey, "client_id": form.ClientID, "access_key": form.AccessKey, "webhook_secret": form.WebhookSecret}
+			required = []string{"api_key", "client_id", "webhook_secret"}
+		} else {
+			values = map[string]string{"token": form.Token, "app_secret": form.AppSecret, "verify_token": form.VerifyToken, "business_account_id": form.BusinessID}
+			required = []string{"token", "app_secret", "verify_token"}
+		}
+		for key, value := range values {
+			if value = strings.TrimSpace(value); value != "" {
+				secrets[key] = value
+			}
+		}
+		if form.Enabled {
+			if sender == "" {
+				return lookups.Invalid("sender", "Enter an approved sender.")
+			}
+			if channel == models.ChannelWhatsApp && (!channels.ValidWhatsAppID(sender) ||
+				(secrets["business_account_id"] != "" && !channels.ValidWhatsAppID(secrets["business_account_id"]))) {
+				return lookups.Invalid("sender", "Enter numeric WhatsApp phone and business account IDs.")
+			}
+			platform := services.From(ctx).Messaging
+			if channel == models.ChannelWhatsApp && platform.WhatsApp.PhoneNumberID == sender &&
+				(platform.WorkspaceID != tenant.WorkspaceID.String() || platform.WhatsApp.Number != "") {
+				return lookups.Invalid("sender", "This number is already configured for the platform.")
+			}
+			for _, key := range required {
+				if secrets[key] == "" {
+					return lookups.Invalid(key, "Enter this credential to enable the channel.")
+				}
+			}
+		}
+		credentials := crypt.NewEncrypted(secrets)
+		if connection.ID == (uuid.UUID{}) {
+			connection.Enabled, connection.Sender, connection.Credentials = form.Enabled, sender, credentials
+			return model.Create(ctx, &connection)
+		}
+		return model.Update(ctx, &connection, db.Values{"enabled": form.Enabled, "sender": sender, "credentials": credentials})
+	})
+	if db.IsUniqueViolation(err) {
+		err = lookups.Invalid("sender", "This WhatsApp number is already connected to another workspace.")
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "toast", "Channel saved.")
+	return web.Back()
+}
+
+func NativeWhatsAppVerify(r *web.Request) *web.Response {
+	_, route, response := nativeHook(r, models.ChannelWhatsApp)
+	if response != nil {
+		return response
+	}
+	return WhatsAppChallenge(r, route.WhatsApp.VerifyToken)
+}
+
+func WhatsAppChallenge(r *web.Request, secret string) *web.Response {
+	query := r.URL.Query()
+	if query.Get("hub.mode") != "subscribe" || !sharedSecret(secret, query.Get("hub.verify_token")) || query.Get("hub.challenge") == "" {
+		return web.Abort(http.StatusForbidden)
+	}
+	return web.Text(query.Get("hub.challenge"))
+}
+
+func ReadWhatsAppUpdate(r *web.Request, secret string) (channels.WhatsAppEvent, *web.Response) {
+	var event channels.WhatsAppEvent
+	const limit = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil || len(body) > limit {
+		return event, web.Abort(http.StatusBadRequest)
+	}
+	if !channels.WhatsAppSignature(secret, r.Header.Get("X-Hub-Signature-256"), body) {
+		return event, web.Abort(http.StatusForbidden)
+	}
+	if err := json.Unmarshal(body, &event); err != nil || event.Object != "whatsapp_business_account" {
+		return event, web.Abort(http.StatusBadRequest)
+	}
+	return event, nil
+}
+
+func NativeWhatsAppHook(r *web.Request) *web.Response {
+	workspaceID, route, response := nativeHook(r, models.ChannelWhatsApp)
+	if response != nil {
+		return response
+	}
+	event, response := ReadWhatsAppUpdate(r, route.WhatsApp.AppSecret)
+	if response != nil {
+		return response
+	}
+	err := tenancy.Run(tenancy.Without(r), workspaceID, func(ctx context.Context) error {
+		for _, entry := range event.Entries {
+			if route.WhatsApp.BusinessAccountID != "" && entry.ID != route.WhatsApp.BusinessAccountID {
+				continue
+			}
+			for _, change := range entry.Changes {
+				if change.Field != "messages" || change.Value.Metadata.PhoneNumberID != route.WhatsApp.PhoneNumberID {
+					continue
+				}
+				if err := recordWhatsAppChange(ctx, workspaceID, change.Value); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]bool{"ok": true})
+}
+
+func recordWhatsAppChange(ctx context.Context, workspaceID uuid.UUID, change channels.WhatsAppChange) error {
+	names := make(map[string]string, len(change.Contacts))
+	for _, contact := range change.Contacts {
+		names[contact.ID] = contact.Profile.Name
+	}
+	for _, inbound := range change.Messages {
+		phone, ok := models.NormalizePhone("+" + strings.TrimPrefix(inbound.From, "+"))
+		if !ok || inbound.ID == "" || len(inbound.ID) > 512 {
+			continue
+		}
+		text, media := inbound.Content()
+		var metadata models.JSONObject
+		if channels.ValidWhatsAppID(media.ID) {
+			metadata = models.JSONObject{"whatsapp_media_id": media.ID, "whatsapp_media_type": inbound.Type,
+				"whatsapp_media_name": media.Name, "whatsapp_phone_number_id": change.Metadata.PhoneNumberID}
+			if text == "" {
+				text = "WhatsApp " + inbound.Type
+			}
+		}
+		if text == "" {
+			continue
+		}
+		sentAt := date.Now(ctx)
+		if unix, err := strconv.ParseInt(inbound.Timestamp, 10, 64); err == nil && unix > 0 && unix <= sentAt.Add(time.Hour).Unix() {
+			sentAt = time.Unix(unix, 0)
+		}
+		if _, err := actions.RecordInbound(ctx, workspaceID, actions.Inbound{
+			Provider: channels.WhatsAppCloud, Channel: models.ChannelWhatsApp, From: phone, FromName: names[inbound.From],
+			Text: text, ExternalID: inbound.ID, SentAt: sentAt, Metadata: metadata,
+		}); err != nil {
+			return err
+		}
+	}
+	for _, receipt := range change.Statuses {
+		status := models.MessageStatus(receipt.Status)
+		switch status {
+		case models.MessageSent, models.MessageDelivered, models.MessageRead, models.MessageFailed:
+		default:
+			continue
+		}
+		if receipt.ID == "" || len(receipt.ID) > 512 {
+			continue
+		}
+		var failure *string
+		if status == models.MessageFailed && len(receipt.Errors) > 0 {
+			failure = new(fmt.Sprintf("Meta could not deliver this message (code %d).", receipt.Errors[0].Code))
+		}
+		if _, err := actions.UpdateDelivery(ctx, workspaceID, channels.WhatsAppCloud, receipt.ID, receipt.Reference, status, failure); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func OnfonHook(r *web.Request) *web.Response {
+	workspaceID, route, response := nativeHook(r, models.ChannelSMS)
+	if response != nil {
+		return response
+	}
+	query := r.URL.Query()
+	if !sharedSecret(route.SMS.WebhookSecret, cmp.Or(r.Header.Get("X-Webhook-Token"), query.Get("token"))) {
+		return web.Abort(http.StatusForbidden)
+	}
+	receipt := jobs.OnfonReceipt{
+		WorkspaceID: workspaceID, ExternalID: cmp.Or(query.Get("MessageId"), query.Get("messageId"), query.Get("message_id")),
+	}
+	switch strings.ToLower(strings.TrimSpace(cmp.Or(query.Get("Status"), query.Get("status"), query.Get("DeliveryStatus")))) {
+	case "delivered", "delivrd", "success":
+		receipt.Status = models.MessageDelivered
+	case "read":
+		receipt.Status = models.MessageRead
+	case "failed", "undeliv", "rejected", "expired", "deleted", "unknown":
+		receipt.Status = models.MessageFailed
+	}
+	if receipt.ExternalID != "" && len(receipt.ExternalID) <= 512 && receipt.Status != "" {
+		if err := receipt.ApplyOrQueue(tenancy.Without(r)); err != nil {
+			return web.Fail(err)
+		}
+	}
+	return web.JSON(map[string]bool{"ok": true})
+}
+
+func nativeHook(r *web.Request, channel models.Channel) (uuid.UUID, channels.Route, *web.Response) {
+	workspaceID, err := uuid.Parse(r.PathValue("workspace"))
+	if err != nil {
+		return workspaceID, channels.Route{}, web.Abort(http.StatusNotFound)
+	}
+	workspace, err := model.Find[models.Workspace](r, workspaceID)
+	if db.IsNotFound(err) || (err == nil && !workspace.Available()) {
+		return workspaceID, channels.Route{}, web.Abort(http.StatusNotFound)
+	}
+	if err != nil {
+		return workspaceID, channels.Route{}, web.Fail(err)
+	}
+	route, err := channels.NativeWorkspace(r, workspaceID, channel)
+	if err != nil {
+		return workspaceID, route, web.Fail(err)
+	}
+	if route.Provider != channels.WhatsAppCloud && route.Provider != channels.Onfon {
+		return workspaceID, route, web.Abort(http.StatusNotFound)
+	}
+	return workspaceID, route, nil
+}
+
+func sharedSecret(secret, offered string) bool {
+	return secret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(offered)) == 1
+}
+
+func WhatsAppTemplates(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	route, err := channels.Workspace(r, tenant.WorkspaceID, models.ChannelWhatsApp)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if route.Provider != channels.WhatsAppCloud || route.WhatsApp.BusinessAccountID == "" {
+		return web.JSON(map[string]any{"templates": []channels.ApprovedTemplate{}, "next": "", "configured": false})
+	}
+	cursor := r.URL.Query().Get("after")
+	if len(cursor) > 512 {
+		return web.Abort(http.StatusBadRequest)
+	}
+	templates, next, err := channels.ApprovedWhatsAppTemplates(r, route.WhatsApp, cursor)
+	if err != nil {
+		return web.Fail(web.Errorf(http.StatusBadGateway, "%s", err.Error()))
+	}
+	return web.JSON(map[string]any{"templates": templates, "next": next, "configured": true})
+}
+
+func WhatsAppAttachment(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	messageID, err := uuid.Parse(r.PathValue("message"))
+	if err != nil {
+		return web.Abort(http.StatusNotFound)
+	}
+	message, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Message, error) {
+		return model.Query[models.Message]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", messageID).
+			WhereEq("provider", channels.WhatsAppCloud).WhereEq("direction", "inbound").
+			Scope(models.LiveMessages).When(!tenant.Partners, models.WithoutPartnerOnlyMessages).First(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	mediaID, _ := message.Metadata.V["whatsapp_media_id"].(string)
+	sender, _ := message.Metadata.V["whatsapp_phone_number_id"].(string)
+	route, err := channels.NativeWorkspace(r, tenant.WorkspaceID, models.ChannelWhatsApp)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if mediaID == "" || sender == "" || route.WhatsApp.PhoneNumberID != sender || route.Provider != channels.WhatsAppCloud {
+		return web.Abort(http.StatusNotFound)
+	}
+	body, mime, err := channels.DownloadWhatsAppMedia(r, route.WhatsApp, mediaID)
+	if err != nil {
+		return web.Fail(web.Errorf(http.StatusBadGateway, "%s", err.Error()))
+	}
+	name, _ := message.Metadata.V["whatsapp_media_name"].(string)
+	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
+	if name == "." || name == "/" || name == "" {
+		extension := map[string]string{"audio/ogg": ".ogg", "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "video/mp4": ".mp4", "application/pdf": ".pdf"}[mime]
+		name = "whatsapp-attachment" + cmp.Or(extension, ".bin")
+	}
+	return web.StreamDownload(name, func(w io.Writer) error {
+		_, err := w.Write(body)
+		return err
+	}).WithHeader("Content-Type", "application/octet-stream").WithHeader("X-Content-Type-Options", "nosniff").WithHeader("Cache-Control", "private, no-store")
+}

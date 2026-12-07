@@ -42,6 +42,7 @@ import (
 	"app/handlers/reports"
 	"app/handlers/workspaces"
 	"app/models"
+	"app/telegram"
 	"app/tenancy"
 )
 
@@ -343,6 +344,9 @@ func workspaceRoutes(route *routing.Router) {
 	route.Post("/mailboxes/{mailbox}/sync", messages.SyncNow)
 	route.Delete("/mailboxes/{mailbox}", messages.Disconnect)
 	route.Put("/messaging", messages.UpdateSettings)
+	route.Put("/messaging/{channel}", messages.UpdateChannel)
+	route.Get("/messaging/whatsapp/templates", messages.WhatsAppTemplates)
+	route.Get("/messages/{message}/attachment", messages.WhatsAppAttachment)
 	route.Post("/booking-connections", messages.ConnectBooking)
 	route.Delete("/booking-connections", messages.DisconnectBooking)
 	route.Get("/booking-links", messages.BookingLinks)
@@ -403,7 +407,13 @@ func workspaceRoutes(route *routing.Router) {
 
 func Bare(route *routing.Router, cfg *config.Config) {
 	route.Post("/hooks/reach/{workspace}", messages.ReachHook)
+	route.Get("/hooks/sms/onfon/{workspace}", messages.OnfonHook)
+	route.Get("/hooks/whatsapp/{workspace}", messages.NativeWhatsAppVerify)
+	route.Post("/hooks/whatsapp/{workspace}", messages.NativeWhatsAppHook).Limits(web.Limits{Body: 1 << 20})
+	route.Get("/hooks/whatsapp/assistant", agents.WhatsAppAssistantVerify)
+	route.Post("/hooks/whatsapp/assistant", agents.WhatsAppAssistantHook).Limits(web.Limits{Body: 1 << 20})
 	route.Post("/hooks/assistant", agents.AssistantHook)
+	route.Post(telegram.AssistantWebhookPath, agents.TelegramHook).Limits(web.Limits{Body: 1 << 20})
 	route.Post("/hooks/calcom/{workspace}/{connection}", messages.CalcomHook)
 	route.Get("/.well-known/oauth-protected-resource", access.ProtectedResource)
 	route.Get("/.well-known/oauth-protected-resource/mcp", access.ProtectedResource)
