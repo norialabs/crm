@@ -10,6 +10,12 @@ ignore_tables = [
     "job_batches",
     "job_batch_jobs",
     "failed_jobs",
+    "features",
+    "workflow_runs",
+    "workflow_steps",
+    "workflow_waits",
+    "workflow_resumes",
+    "workflow_attributes",
     "laraveltest_build",
 ]
 
@@ -45,9 +51,6 @@ phone = { width = 16, standard = "E.164" }
 contact_phone = { width = 16, standard = "E.164" }
 token_hash = { width = 64, standard = "hex-encoded SHA-256" }
 content_hash = { width = 64, standard = "hex-encoded SHA-256" }
-
-[columns.json]
-allowed = ["agent_actions.arguments", "reports.spec"]
 
 [lifecycle]
 soft_delete = [

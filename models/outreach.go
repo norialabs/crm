@@ -4,6 +4,7 @@ import (
 	"time"
 	"uuid"
 
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 )
 
@@ -90,21 +91,22 @@ const (
 )
 
 type Discovery struct {
-	ID              uuid.UUID       `json:"id"`
-	WorkspaceID     uuid.UUID       `json:"workspace_id"`
-	SearchID        *uuid.UUID      `json:"search_id"`
-	SourceURL       string          `json:"source_url"`
-	Name            string          `json:"name"`
-	Category        *string         `json:"category"`
-	Website         *string         `json:"website"`
-	WebsiteStatus   *string         `json:"website_status"`
-	Phone           *string         `json:"phone"`
-	City            *string         `json:"city"`
-	Status          DiscoveryStatus `json:"status" db:",default"`
-	CompanyID       *uuid.UUID      `json:"company_id"`
-	OutreachPending bool            `json:"-" db:",default"`
-	DecidedBy       *uuid.UUID      `json:"decided_by"`
-	DecidedAt       *time.Time      `json:"decided_at"`
-	CreatedAt       time.Time       `json:"created_at"`
-	UpdatedAt       time.Time       `json:"updated_at"`
+	ID              uuid.UUID           `json:"id"`
+	WorkspaceID     uuid.UUID           `json:"workspace_id"`
+	SearchID        *uuid.UUID          `json:"search_id"`
+	SourceURL       string              `json:"source_url"`
+	Name            string              `json:"name"`
+	Category        *string             `json:"category"`
+	Website         *string             `json:"website"`
+	WebsiteStatus   *string             `json:"website_status"`
+	Phone           *string             `json:"phone"`
+	City            *string             `json:"city"`
+	Status          DiscoveryStatus     `json:"status" db:",default"`
+	CompanyID       *uuid.UUID          `json:"company_id"`
+	OutreachPending bool                `json:"-" db:",default"`
+	Metadata        db.JSON[JSONObject] `json:"metadata,omitzero" db:",default"`
+	DecidedBy       *uuid.UUID          `json:"decided_by"`
+	DecidedAt       *time.Time          `json:"decided_at"`
+	CreatedAt       time.Time           `json:"created_at"`
+	UpdatedAt       time.Time           `json:"updated_at"`
 }

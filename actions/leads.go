@@ -111,7 +111,36 @@ func TakeLead(ctx context.Context, form models.Form, lead Lead) (Intake, error) 
 		}
 	}
 
-	submission := models.FormSubmission{WorkspaceID: form.WorkspaceID, FormID: form.ID, ContactID: &contact.ID, CreatedAt: date.Now(ctx)}
+	payload := models.JSONObject{}
+	if value := strings.TrimSpace(lead.Name); value != "" {
+		payload["name"] = value
+	}
+	if value := leadEmail(lead); value != "" {
+		payload["email"] = value
+	}
+	if value := strings.TrimSpace(lead.Phone); value != "" {
+		payload["phone"] = value
+	}
+	if value := strings.TrimSpace(lead.Company); value != "" {
+		payload["company"] = value
+	}
+	if value := strings.TrimSpace(lead.Message); value != "" {
+		payload["message"] = value
+	}
+	if len(lead.Details) > 0 {
+		payload["details"] = lead.Details
+	}
+	if value := strings.TrimSpace(lead.PageURL); value != "" {
+		payload["page_url"] = clipText(value, 512)
+	}
+	if lead.Consented {
+		payload["consented"] = true
+	}
+
+	submission := models.FormSubmission{
+		WorkspaceID: form.WorkspaceID, FormID: form.ID, ContactID: &contact.ID,
+		Payload: db.NewJSON(payload), CreatedAt: date.Now(ctx),
+	}
 	if intake.Deal != nil {
 		submission.DealID = &intake.Deal.ID
 	}

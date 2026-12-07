@@ -7,6 +7,7 @@ import (
 	"uuid"
 
 	"go.laravel.com/crypt"
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 )
 
@@ -53,6 +54,7 @@ type Workspace struct {
 	PartnersEnabled      bool                     `json:"partners_enabled" db:"partners_enabled,default"`
 	SMSAlerts            bool                     `json:"sms_alerts" db:"sms_alerts,default"`
 	WhatsAppAlerts       bool                     `json:"whatsapp_alerts" db:"whatsapp_alerts,default"`
+	Settings             db.JSON[JSONObject]      `json:"settings,omitzero" db:",default"`
 	DeletionRequestedAt  *time.Time               `json:"deletion_requested_at"`
 	SuspendedAt          *time.Time               `json:"suspended_at"`
 	CreatedAt            time.Time                `json:"created_at"`

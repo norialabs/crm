@@ -53,6 +53,11 @@ func requiredTimestamps(table *schema.Blueprint) {
 	table.Timestamp("updated_at")
 }
 
+func jsonbObject(table *schema.Blueprint, name, column string) {
+	table.JSONB(column).Default(db.Raw("'{}'::jsonb"))
+	table.Check(name+"_"+column+"_object", "jsonb_typeof("+column+") = 'object'")
+}
+
 func workspaceForeignNullOnDelete(table, column, referencedTable, referencedColumn string) string {
 	return fmt.Sprintf(`ALTER TABLE %[1]s ADD CONSTRAINT %[1]s_%[2]s_foreign
         FOREIGN KEY (workspace_id, %[2]s) REFERENCES %[3]s (workspace_id, %[4]s) ON DELETE SET NULL (%[2]s)`,

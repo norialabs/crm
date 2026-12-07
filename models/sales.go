@@ -7,6 +7,7 @@ import (
 
 	"go.laravel.com/crypt"
 	"go.laravel.com/date"
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 )
 
@@ -77,6 +78,7 @@ type Quote struct {
 	ApprovedAt          *time.Time               `json:"approved_at"`
 	ApproverID          *uuid.UUID               `json:"approver_id"`
 	ApprovedDiscountBps *int32                   `json:"approved_discount_bps"`
+	Metadata            db.JSON[JSONObject]      `json:"metadata,omitzero" db:",default"`
 	DeletedAt           *time.Time               `json:"deleted_at"`
 	CreatedAt           time.Time                `json:"created_at"`
 	UpdatedAt           time.Time                `json:"updated_at"`
