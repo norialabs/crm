@@ -4,6 +4,7 @@ import (
 	"time"
 	"uuid"
 
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 )
 
@@ -43,32 +44,33 @@ const (
 var CallOutcomes = []CallOutcome{CallConnected, CallNoAnswer, CallVoicemail, CallBusy, CallWrongNumber, CallFailed, CallCanceled}
 
 type Activity struct {
-	ID               uuid.UUID      `json:"id"`
-	WorkspaceID      uuid.UUID      `json:"workspace_id"`
-	Kind             ActivityKind   `json:"kind"`
-	Subject          string         `json:"subject"`
-	Body             *string        `json:"body"`
-	DueAt            *time.Time     `json:"due_at"`
-	EndsAt           *time.Time     `json:"ends_at"`
-	InviteContact    bool           `json:"invite_contact" db:",default"`
-	CallDirection    *CallDirection `json:"call_direction"`
-	CallOutcome      *CallOutcome   `json:"call_outcome"`
-	DurationSeconds  *int32         `json:"duration_seconds"`
-	CompletedAt      *time.Time     `json:"completed_at"`
-	AssigneeID       *uuid.UUID     `json:"assignee_id"`
-	CreatorID        uuid.UUID      `json:"creator_id"`
-	DealID           *uuid.UUID     `json:"deal_id"`
-	CompanyID        *uuid.UUID     `json:"company_id"`
-	ContactID        *uuid.UUID     `json:"contact_id"`
-	ObjectID         *uuid.UUID     `json:"object_id"`
-	PartnerID        *uuid.UUID     `json:"partner_id"`
-	ImportID         *uuid.UUID     `json:"import_id"`
-	Source           *string        `json:"source"`
-	ExternalID       *string        `json:"-"`
-	OverdueAlertedAt *time.Time     `json:"-"`
-	DeletedAt        *time.Time     `json:"deleted_at"`
-	CreatedAt        time.Time      `json:"created_at"`
-	UpdatedAt        time.Time      `json:"updated_at"`
+	ID               uuid.UUID           `json:"id"`
+	WorkspaceID      uuid.UUID           `json:"workspace_id"`
+	Kind             ActivityKind        `json:"kind"`
+	Subject          string              `json:"subject"`
+	Body             *string             `json:"body"`
+	DueAt            *time.Time          `json:"due_at"`
+	EndsAt           *time.Time          `json:"ends_at"`
+	InviteContact    bool                `json:"invite_contact" db:",default"`
+	CallDirection    *CallDirection      `json:"call_direction"`
+	CallOutcome      *CallOutcome        `json:"call_outcome"`
+	DurationSeconds  *int32              `json:"duration_seconds"`
+	CompletedAt      *time.Time          `json:"completed_at"`
+	AssigneeID       *uuid.UUID          `json:"assignee_id"`
+	CreatorID        uuid.UUID           `json:"creator_id"`
+	DealID           *uuid.UUID          `json:"deal_id"`
+	CompanyID        *uuid.UUID          `json:"company_id"`
+	ContactID        *uuid.UUID          `json:"contact_id"`
+	ObjectID         *uuid.UUID          `json:"object_id"`
+	PartnerID        *uuid.UUID          `json:"partner_id"`
+	ImportID         *uuid.UUID          `json:"import_id"`
+	Source           *string             `json:"source"`
+	ExternalID       *string             `json:"-"`
+	Metadata         db.JSON[JSONObject] `json:"metadata,omitzero" db:",default"`
+	OverdueAlertedAt *time.Time          `json:"-"`
+	DeletedAt        *time.Time          `json:"deleted_at"`
+	CreatedAt        time.Time           `json:"created_at"`
+	UpdatedAt        time.Time           `json:"updated_at"`
 
 	Assignee *User    `json:"assignee,omitzero" model:"belongs_to,foreign_key=assignee_id"`
 	Creator  *User    `json:"creator,omitzero" model:"belongs_to,foreign_key=creator_id"`

@@ -114,8 +114,9 @@ type AssistantChange struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-const assistantContact = `((entity = 'contact' AND record_id::text = ?)
-    OR arguments->>'contact_id' = ? OR (arguments->>'entity' = 'contact' AND arguments->>'id' = ?))`
+const assistantContact = `((entity = 'contact' AND record_id = ?::uuid)
+    OR arguments @> jsonb_build_object('contact_id', ?::text)
+    OR arguments @> jsonb_build_object('entity', 'contact', 'id', ?::text))`
 
 func contactIdentifiers(ctx context.Context, contact models.Contact) ([]byte, error) {
 	identifiers, err := db.Select[string](ctx, `SELECT DISTINCT value FROM record_event_changes c
@@ -235,13 +236,14 @@ func EraseContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UU
 
 		statements := []string{
 			`UPDATE contacts SET first_name = 'Erased contact', last_name = NULL, job_title = NULL, email = NULL, phone = NULL,
-                notes = NULL, deleted_at = coalesce(deleted_at, ?), updated_at = ? WHERE workspace_id = ? AND id = ?`,
+                notes = NULL, metadata = '{}'::jsonb, deleted_at = coalesce(deleted_at, ?), updated_at = ? WHERE workspace_id = ? AND id = ?`,
 			`DELETE FROM custom_field_values WHERE workspace_id = ? AND contact_id = ?`,
 			`DELETE FROM taggings WHERE workspace_id = ? AND contact_id = ?`,
 			`UPDATE messages SET body_text = NULL, snippet = NULL, subject = NULL, from_address = NULL, from_name = NULL,
-                to_addresses = NULL, cc_addresses = NULL, ai_summary = NULL, deleted_at = coalesce(deleted_at, ?), updated_at = ?
+                to_addresses = NULL, cc_addresses = NULL, ai_summary = NULL, metadata = '{}'::jsonb, deleted_at = coalesce(deleted_at, ?), updated_at = ?
                 WHERE workspace_id = ? AND contact_id = ?`,
-			`UPDATE activities SET body = NULL, updated_at = ? WHERE workspace_id = ? AND contact_id = ?`,
+			`UPDATE activities SET body = NULL, metadata = '{}'::jsonb, updated_at = ? WHERE workspace_id = ? AND contact_id = ?`,
+			`UPDATE form_submissions SET payload = '{}'::jsonb WHERE workspace_id = ? AND contact_id = ?`,
 			`UPDATE sequence_enrollments SET status = 'stopped', next_run_at = NULL, stopped_reason = 'Their data was erased.', updated_at = ?
                 WHERE workspace_id = ? AND contact_id = ? AND status = 'active'`,
 			`DELETE FROM ai_insights WHERE workspace_id = ? AND contact_id = ?`,
@@ -255,6 +257,7 @@ func EraseContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UU
 			{workspaceID, contactID},
 			{now, now, workspaceID, contactID},
 			{now, workspaceID, contactID},
+			{workspaceID, contactID},
 			{now, workspaceID, contactID},
 			{workspaceID, contactID},
 			{workspaceID, contactID},

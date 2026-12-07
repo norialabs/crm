@@ -360,6 +360,9 @@ works, goes ahead of reshaping screens.
 
 ## Waiting on the Reach work
 
+See `MARKETING.md` for the full marketing automation plan, phased rollout, and adaptable ICP
+playbook (starting with a Nairobi property management and marketing company).
+
 These can be built, but no merchant goes live on them until each workspace sends from its own
 number and senders (see Later: the CRM and Reach).
 

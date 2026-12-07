@@ -84,6 +84,7 @@ func createIdentityTables(ctx context.Context) error {
 		table.Boolean("partners_enabled").Default(false)
 		table.Boolean("sms_alerts").Default(false)
 		table.Boolean("whatsapp_alerts").Default(false)
+		jsonbObject(table, "workspaces", "settings")
 		table.Timestamp("deletion_requested_at").Nullable()
 		table.Timestamp("suspended_at").Nullable()
 		requiredTimestamps(table)

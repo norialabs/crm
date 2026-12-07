@@ -2,7 +2,6 @@ package reports
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"uuid"
@@ -64,7 +63,7 @@ func Show(r *web.Request) *web.Response {
 		if err != nil {
 			return nil, err
 		}
-		result, err := engine.Run(ctx, tenant, specOf(report))
+		result, err := engine.Run(ctx, tenant, report.Spec.V)
 		if err != nil {
 			return nil, err
 		}
@@ -203,7 +202,7 @@ func Store(r *web.Request) *web.Response {
 
 	report, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Report, error) {
 		report := models.Report{
-			WorkspaceID: tenant.WorkspaceID, Name: strings.TrimSpace(form.Name), Spec: db.JSON[models.ReportSpec]{V: flatten(spec)},
+			WorkspaceID: tenant.WorkspaceID, Name: strings.TrimSpace(form.Name), Spec: db.JSON[models.ReportSpec]{V: spec},
 			CreatorID: tenant.UserID, Shared: form.Shared, Pinned: form.Pinned,
 		}
 		return report, model.Create(ctx, &report)
@@ -241,7 +240,7 @@ func Update(r *web.Request) *web.Response {
 			return err
 		}
 		return model.Update(ctx, &report, db.Values{
-			"name": strings.TrimSpace(form.Name), "spec": db.JSON[models.ReportSpec]{V: flatten(spec)}, "shared": form.Shared, "pinned": form.Pinned,
+			"name": strings.TrimSpace(form.Name), "spec": db.JSON[models.ReportSpec]{V: spec}, "shared": form.Shared, "pinned": form.Pinned,
 		})
 	})
 	if err != nil {
@@ -296,7 +295,7 @@ func PinnedFor(ctx context.Context, tenant tenancy.Tenant) ([]Pinned, error) {
 
 	pinned := make([]Pinned, 0, len(saved))
 	for _, report := range saved {
-		result, err := engine.Run(ctx, tenant, specOf(report))
+		result, err := engine.Run(ctx, tenant, report.Spec.V)
 		if err != nil {
 			continue
 		}
@@ -335,20 +334,4 @@ func editable(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.
 	}
 
 	return report, err
-}
-
-func specOf(report models.Report) engine.Spec {
-	var spec engine.Spec
-	encoded, _ := json.Marshal(report.Spec.V)
-	_ = json.Unmarshal(encoded, &spec)
-
-	return spec
-}
-
-func flatten(spec engine.Spec) models.ReportSpec {
-	var flat models.ReportSpec
-	encoded, _ := json.Marshal(spec)
-	_ = json.Unmarshal(encoded, &flat)
-
-	return flat
 }

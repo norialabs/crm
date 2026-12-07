@@ -12,20 +12,11 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 
+	"app/models"
 	"app/tenancy"
 )
 
-type Spec struct {
-	Object     string `json:"object" jsonschema:"enum=deals,enum=contacts,enum=companies,enum=activities,enum=messages"`
-	Measure    string `json:"measure" jsonschema:"enum=count,enum=value,enum=average_value,enum=weighted_value,enum=win_rate,description=value and the ones after it are for deals only"`
-	GroupBy    string `json:"group_by" jsonschema:"enum=none,enum=stage,enum=pipeline,enum=owner,enum=status,enum=reason,enum=month,enum=week,enum=company,enum=forecast,enum=kind,enum=channel,enum=direction,enum=city,enum=country"`
-	DateField  string `json:"date_field" jsonschema:"enum=created,enum=closed,enum=expected_close,enum=due,enum=completed,enum=sent,description=Which date the period and month or week grouping use"`
-	Period     string `json:"period" jsonschema:"enum=all,enum=this_month,enum=last_month,enum=this_quarter,enum=last_quarter,enum=this_year,enum=last_year,enum=last_30_days,enum=last_90_days,enum=last_12_months"`
-	Status     string `json:"status" jsonschema:"enum=any,enum=open,enum=won,enum=lost,description=Deals only"`
-	Chart      string `json:"chart" jsonschema:"enum=bar,enum=column,enum=number,enum=table"`
-	OwnerID    string `json:"owner_id" jsonschema:"description=A member's id to narrow to\\, or empty"`
-	PipelineID string `json:"pipeline_id" jsonschema:"description=A pipeline's id to narrow deals to\\, or empty"`
-}
+type Spec = models.ReportSpec
 
 type Row struct {
 	Key   string  `json:"key"`
