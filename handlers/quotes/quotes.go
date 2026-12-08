@@ -486,6 +486,7 @@ func Mail(ctx context.Context, tenant tenancy.Tenant, quote models.Quote, link s
 	}
 
 	notifications.Settle(ctx, mail.To(mail.Addr(to)).Queue(ctx, mails.QuoteEmail{
+		From:      mails.From(ctx, workspace.Name),
 		PDF:       document,
 		Workspace: workspace.Name,
 		Sender:    sender.Name,

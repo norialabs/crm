@@ -49,7 +49,7 @@ func withTelegram(t *testing.T) *laraveltest.Client {
 func withReach(t *testing.T) *laraveltest.Client {
 	return tests.New(t, laraveltest.Env(map[string]string{
 		"MAIL_MAILER":           "reach",
-		"MAIL_FROM_ADDRESS":     "hello@noria.co.ke",
+		"MAIL_FROM_ADDRESS":     "crm@noria.co.ke",
 		"MAIL_FROM_NAME":        "Noria CRM",
 		"REACH_URL":             "https://reach.test/",
 		"REACH_KEY":             "reach_test_secret",
@@ -474,7 +474,7 @@ func TestEmailGoesToReachWithAKeyThatSurvivesRetries(t *testing.T) {
 		t.Error("the request has no bearer token")
 	case body["channel"] != "email",
 		body["to"] != strings.ToLower(user.Email),
-		body["from"] != "hello@noria.co.ke",
+		body["from"] != "crm@noria.co.ke",
 		body["from_name"] != "Noria CRM",
 		body["subject"] != "Welcome to Noria CRM",
 		!strings.Contains(html, "Wanjiku"),
@@ -786,6 +786,63 @@ func TestEveryEmailPreviewRendersAndNoneInProduction(t *testing.T) {
 	production := tests.New(t, laraveltest.Env(map[string]string{"APP_ENV": "production", "APP_DEBUG": "false", "APP_URL": "http://example.com"}))
 	production.Get("/dev/mail").AssertNotFound()
 	production.Get("/dev/mail/" + names[0][1]).AssertNotFound()
+}
+
+func TestEmailsAlwaysIncludeAppOrWorkspaceNameInFromHeader(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"APP_NAME":          "Noria CRM",
+		"MAIL_FROM_ADDRESS": "crm@noria.co.ke",
+		"MAIL_FROM_NAME":    "",
+	}))
+
+	ctx := client.Context()
+	appEmail, err := mail.Render(ctx, mails.Sample(ctx, "sign-in-code"))
+	if err != nil {
+		t.Fatalf("rendering sign-in-code: %v", err)
+	}
+	if appEmail.From.Name != "Noria CRM" || appEmail.From.Email != "crm@noria.co.ke" {
+		t.Fatalf("app email From = %+v, want Noria CRM <crm@noria.co.ke>", appEmail.From)
+	}
+
+	wsEmail, err := mail.Render(ctx, mails.Sample(ctx, "quote"))
+	if err != nil {
+		t.Fatalf("rendering quote: %v", err)
+	}
+	if wsEmail.From.Name != "Noria Technologies via Noria CRM" || wsEmail.From.Email != "crm@noria.co.ke" {
+		t.Fatalf("workspace email From = %+v, want Noria Technologies via Noria CRM <crm@noria.co.ke>", wsEmail.From)
+	}
+
+	raw, err := wsEmail.MIME(ctx)
+	if err != nil {
+		t.Fatalf("encoding MIME: %v", err)
+	}
+	if !strings.Contains(string(raw), `From: "Noria Technologies via Noria CRM" <crm@noria.co.ke>`) {
+		t.Fatalf("MIME From header missing display name and address:\n%s", string(raw[:min(len(raw), 400)]))
+	}
+
+	sesClient := tests.New(t, laraveltest.Env(map[string]string{
+		"APP_NAME":              "Noria CRM",
+		"MAIL_MAILER":           "ses",
+		"MAIL_FROM_ADDRESS":     "crm@noria.co.ke",
+		"MAIL_FROM_NAME":        "",
+		"AWS_DEFAULT_REGION":    "af-south-1",
+		"AWS_ACCESS_KEY_ID":     "AKIAEXAMPLE",
+		"AWS_SECRET_ACCESS_KEY": "secret-example",
+	}))
+	sesHTTP := httpclienttest.New(sesClient).Respond(
+		"https://email.af-south-1.amazonaws.com/v2/email/outbound-emails",
+		httpclienttest.JSON(map[string]string{"MessageId": "ses-test-1"}),
+	)
+	if err := mail.Use("ses").To(mail.Addr("buyer@example.com")).Send(sesClient.Context(), mails.Sample(sesClient.Context(), "quote")); err != nil {
+		t.Fatalf("SES send: %v", err)
+	}
+	sesHTTP.AssertSent(func(req *httpclienttest.Request) bool {
+		var body struct {
+			FromEmailAddress string
+		}
+		_ = json.Unmarshal(req.Body, &body)
+		return body.FromEmailAddress == `"Noria Technologies via Noria CRM" <crm@noria.co.ke>`
+	})
 }
 
 func inAppNotices(t *testing.T, client *laraveltest.Client, workspace models.Workspace, user models.User) []models.Notification {

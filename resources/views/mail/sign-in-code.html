@@ -5,7 +5,7 @@
 {{define "content"}}
 {{template "title" "Your sign-in code"}}
 <p>Enter this code on the Noria CRM sign-in page. It works once, for {{.Minutes}} minutes.</p>
-{{template "figure" (dict "Label" "Sign-in code" "Value" .Code)}}
+{{template "figure" (dict "Label" "Sign-in code" "Value" .Code "Code" true)}}
 {{template "button" (dict "Label" "Sign in" "URL" .URL)}}
 <p>If you didn't try to sign in, you can ignore this email. Nobody gets in without the code.</p>
 {{template "link_fallback" .URL}}

@@ -5,7 +5,7 @@
 {{define "content"}}
 {{template "title" "Your sign-in code"}}
 <p>Enter this code to open the {{.Workspace}} partner portal. It works for {{.Minutes}} minutes.</p>
-{{template "figure" (dict "Label" "Code" "Value" .Code "Note" "" "Tone" "")}}
+{{template "figure" (dict "Label" "Verification code" "Value" .Code "Code" true)}}
 <p>If you didn't ask for it, ignore this email.</p>
 {{end -}}
 

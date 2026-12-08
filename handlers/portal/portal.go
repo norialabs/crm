@@ -171,7 +171,7 @@ func SendCode(r *web.Request) *web.Response {
 		if err := cache.Put(r, codeKey(workspace.ID, form.Email), actions.HashToken(code), codeMinutes*time.Minute); err != nil {
 			return web.Fail(err)
 		}
-		if err := mail.Use("secure").To(mail.Addr(form.Email)).Queue(r, mails.PortalCodeEmail{Code: code, Minutes: codeMinutes, Workspace: workspace.Name}); err != nil {
+		if err := mail.Use("secure").To(mail.Addr(form.Email)).Queue(r, mails.PortalCodeEmail{From: mails.From(r, workspace.Name), Code: code, Minutes: codeMinutes, Workspace: workspace.Name}); err != nil {
 			return web.Fail(err)
 		}
 	}
@@ -463,7 +463,7 @@ func announce(ctx context.Context, visitor Visitor, registration models.DealRegi
 		owner, err := model.Find[models.User](ctx, *visitor.Partner.OwnerID)
 		if err == nil {
 			err = mail.To(mail.Address{Name: owner.Name, Email: owner.Email}).Queue(ctx, mails.RegistrationReceivedEmail{
-				Name: strings.Fields(owner.Name + " ")[0], Partner: visitor.Partner.Name, Company: registration.CompanyName,
+				From: mails.From(ctx, visitor.Workspace.Name), Name: strings.Fields(owner.Name + " ")[0], Partner: visitor.Partner.Name, Company: registration.CompanyName,
 				Value: value, Workspace: visitor.Workspace.Name, URL: url,
 			})
 		}
@@ -532,7 +532,7 @@ func Invite(r *web.Request) *web.Response {
 
 	inviter := models.CurrentUser(r)
 	err = mail.To(mail.Address{Name: form.Name, Email: form.Email}).Queue(r, mails.PortalInvitationEmail{
-		Name: strings.Fields(form.Name + " ")[0], Partner: partner.Name, Workspace: tenant.Name, Inviter: inviter.Name,
+		From: mails.From(r, tenant.Name), Name: strings.Fields(form.Name + " ")[0], Partner: partner.Name, Workspace: tenant.Name, Inviter: inviter.Name,
 		URL: urls.To(r, "/p/"+tenant.Slug+"/login"),
 	})
 	if err != nil {
@@ -631,7 +631,7 @@ func Decide(r *web.Request) *web.Response {
 	}
 	if registration.PortalUser != nil {
 		notifications.Settle(r, mail.To(mail.Address{Name: registration.PortalUser.Name, Email: registration.PortalUser.Email}).Queue(r, mails.RegistrationDecisionEmail{
-			Name: strings.Fields(registration.PortalUser.Name + " ")[0], Company: registration.CompanyName,
+			From: mails.From(r, tenant.Name), Name: strings.Fields(registration.PortalUser.Name + " ")[0], Company: registration.CompanyName,
 			Approved: registration.Status == models.RegistrationApproved, Note: note, Workspace: tenant.Name,
 			URL: urls.To(r, "/p/"+tenant.Slug),
 		}))
