@@ -23,7 +23,7 @@ import (
 
 const (
 	SES            = "ses"
-	Onfon          = "onfon"
+	NoriaSMS       = "noriasms"
 	AfricasTalking = "africas_talking"
 	Twilio         = "twilio"
 	WhatsAppCloud  = "whatsapp_cloud"
@@ -36,7 +36,7 @@ func DefaultProvider(channel models.Channel) string {
 	case models.ChannelEmail:
 		return SES
 	case models.ChannelSMS:
-		return Onfon
+		return NoriaSMS
 	case models.ChannelWhatsApp:
 		return WhatsAppCloud
 	case models.ChannelTelegram:
@@ -50,7 +50,7 @@ func ProvidersFor(channel models.Channel) []string {
 	case models.ChannelEmail:
 		return []string{SES, Reach}
 	case models.ChannelSMS:
-		return []string{Onfon, AfricasTalking, Twilio, Reach}
+		return []string{NoriaSMS, AfricasTalking, Twilio, Reach}
 	case models.ChannelWhatsApp:
 		return []string{WhatsAppCloud, Reach}
 	case models.ChannelTelegram:
@@ -77,7 +77,7 @@ type Template struct {
 type Route struct {
 	Provider     string
 	ConnectionID *uuid.UUID
-	SMS          services.Onfon
+	SMS          services.SMS
 	WhatsApp     services.WhatsApp
 }
 
@@ -131,10 +131,10 @@ func RouteFromConnection(ctx context.Context, connection models.ChannelConnectio
 			return Route{Provider: SES, ConnectionID: &id}
 		}
 	case models.ChannelSMS:
-		if provider == Onfon {
-			settings.Onfon = services.Onfon{
-				BaseURL:      cmp.Or(stringConfig(connection.Config.V, "base_url"), settings.Onfon.BaseURL),
-				AllowedHosts: settings.Onfon.AllowedHosts,
+		if provider == NoriaSMS {
+			settings.SMS = services.SMS{
+				BaseURL:      cmp.Or(stringConfig(connection.Config.V, "base_url"), settings.SMS.BaseURL),
+				AllowedHosts: settings.SMS.AllowedHosts,
 				SenderID:     connection.Sender,
 				APIKey:       secrets["api_key"], ClientID: secrets["client_id"], AccessKey: secrets["access_key"], WebhookSecret: secrets["webhook_secret"],
 			}
@@ -255,8 +255,8 @@ func WhatsAppAlert(ctx context.Context) Template {
 func nativeRoute(settings services.Messaging, channel models.Channel) Route {
 	switch channel {
 	case models.ChannelSMS:
-		if settings.Onfon.SenderID != "" && settings.Onfon.APIKey != "" && settings.Onfon.ClientID != "" {
-			return Route{Provider: Onfon, SMS: settings.Onfon}
+		if settings.SMS.SenderID != "" && settings.SMS.APIKey != "" && settings.SMS.ClientID != "" {
+			return Route{Provider: NoriaSMS, SMS: settings.SMS}
 		}
 	case models.ChannelWhatsApp:
 		if settings.WhatsApp.PhoneNumberID != "" && settings.WhatsApp.Token != "" {
@@ -285,7 +285,7 @@ func selectRoute(ctx context.Context, direct Route) Route {
 
 func (r Route) Send(ctx context.Context, message Message) (string, error) {
 	switch r.Provider {
-	case Onfon, WhatsAppCloud:
+	case NoriaSMS, WhatsAppCloud:
 		return r.sendNative(ctx, message)
 	case Reach:
 		outgoing, err := reachMessage(ctx, message)
@@ -326,8 +326,8 @@ func (r Route) sendNative(ctx context.Context, message Message) (string, error) 
 		return "", errors.New("This send was already attempted and delivery could not be confirmed.")
 	}
 	var id string
-	if r.Provider == Onfon {
-		id, err = sendOnfon(ctx, r.SMS, message)
+	if r.Provider == NoriaSMS {
+		id, err = sendNoriaSMS(ctx, r.SMS, message)
 	} else {
 		id, err = sendWhatsApp(ctx, r.WhatsApp, message)
 	}
@@ -349,7 +349,7 @@ func (r Route) Queue(ctx context.Context, message Message) error {
 			return err
 		}
 		return reach.Queue(ctx, outgoing)
-	case Onfon, WhatsAppCloud:
+	case NoriaSMS, WhatsAppCloud:
 		sealed, err := crypt.Encrypt(ctx, message)
 		if err != nil {
 			return err

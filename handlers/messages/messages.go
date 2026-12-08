@@ -496,7 +496,7 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 				return message, err
 			}
 		}
-		if tracked && (route.Provider == channels.Onfon || route.Provider == channels.WhatsAppCloud) {
+		if tracked && (route.Provider == channels.NoriaSMS || route.Provider == channels.WhatsAppCloud) {
 			if _, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", tenant.WorkspaceID.String()+":"+attempt.key); err != nil {
 				return message, err
 			}
@@ -579,7 +579,8 @@ func deliver(ctx context.Context, tenant tenancy.Tenant, sender models.User, mes
 			return "", err
 		}
 
-		return mailboxes.Send(ctx, connection.Provider, token, connection.Email, []string{to}, valueOr(message.Subject), trackedBody(ctx, message))
+		from := mail.Address{Name: cmp.Or(strings.TrimSpace(sender.Name), strings.TrimSpace(tenant.Name)), Email: connection.Email}.String()
+		return mailboxes.Send(ctx, connection.Provider, token, from, []string{to}, valueOr(message.Subject), trackedBody(ctx, message))
 	}
 
 	pixel := ""
@@ -588,6 +589,7 @@ func deliver(ctx context.Context, tenant tenancy.Tenant, sender models.User, mes
 	}
 
 	email := mails.MessageEmail{
+		From:      mails.From(ctx, tenant.Name),
 		Subject:   valueOr(message.Subject),
 		Body:      trackedBody(ctx, message),
 		Pixel:     pixel,

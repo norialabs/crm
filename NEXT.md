@@ -50,7 +50,7 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   PDF comes from the dependency-free writer in `pdf/`, which embeds Noto Sans (SIL Open Font
   License, `pdf/fonts/OFL.txt`) subset to the glyphs used, so Latin, Greek and Cyrillic text prints
   and copies correctly. Scripts outside those, such as Chinese or Arabic, print as question marks.
-- Messages: Gmail sync and sending, direct Onfon SMS with delivery receipts, direct two-way
+- Messages: Gmail sync and sending, direct Noria SMS with delivery receipts, direct two-way
   Meta WhatsApp, and the inbox. Legacy Reach sender and reply support is available.
 - Cal.com: each person connects with an API key on Your account; the CRM registers a signed webhook
   for them. Bookings, reschedules and cancellations become meetings on the right contact (created if
@@ -113,7 +113,7 @@ and OpenRouter set. Locally only `REACH_KEY` is set.
 | Google sign-in | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | The Google button signs in | Joseph makes a `noria-crm-local` client for `http://localhost:8600` |
 | Gmail and Calendar | The same client, scopes declared | Connect Gmail on Your account, sync, meetings with known contacts land on timelines, a CRM meeting appears in Calendar | Joseph submits Google's verification (a reason per scope and a demo video); until then the unverified-app warning and the 100-user cap apply |
 | Cal.com | A Cal.com API key, a public https `APP_URL` | Book a slot as a guest; the meeting lands on the contact | On production: Cal.com refuses localhost webhooks |
-| Onfon SMS and Meta WhatsApp | Verified senders and callbacks in `CHANNELS.md` | Send from a contact, confirm delivery receipts, and confirm a WhatsApp reply arrives in the inbox | Test provider accounts |
+| Noria SMS and Meta WhatsApp | Verified senders and callbacks in `CHANNELS.md` | Send from a contact, confirm delivery receipts, and confirm a WhatsApp reply arrives in the inbox | Test provider accounts |
 | WhatsApp alerts | A Meta template with three body parameters (workspace and title, details, link), `WHATSAPP_ALERT_TEMPLATE` | Enable test text alerts and trigger a notification | Approved Meta test template |
 | Passkeys | A real device in Chrome | Add one on Your account, sign out, sign in with it | Joseph |
 
@@ -404,9 +404,9 @@ On the roadmap, out of the current build.
 
 See `CHANNELS.md` for provider setup, callback URLs and migration checks.
 
-Direct transport is the code default. BillGrid's Onfon SMS and Meta WhatsApp transport contracts
+Direct transport is the code default. BillGrid's Noria SMS and Meta WhatsApp transport contracts
 are implemented in Go alongside SES application mail and Telegram Bot API. Workspace owners can
-configure native SMS and WhatsApp senders. Onfon delivery receipts and Meta messages, templates,
+configure native SMS and WhatsApp senders. Noria SMS delivery receipts and Meta messages, templates,
 receipts, and attachments are covered by feature tests. Live delivery and callbacks still need
 provider credentials and a test environment. The rollout covers one-way SMS with delivery receipts
 and two-way WhatsApp. Reach is available for legacy senders and optional fallback.

@@ -111,11 +111,11 @@ func TestTelegramWebhookCommandRegistersOnlyWithSet(t *testing.T) {
 	})
 }
 
-func TestNativeOnfonSMSByDefaultTracksDeliveryWithReachDisabled(t *testing.T) {
+func TestNativeNoriaSMSByDefaultTracksDeliveryWithReachDisabled(t *testing.T) {
 	client := tests.New(t, laraveltest.Env(map[string]string{
 		"MESSAGING_PRIMARY": "", "MESSAGING_REACH_FALLBACK": "false",
 	}))
-	transport := httpclienttest.New(client).Respond("api.onfonmedia.co.ke/v1/sms/SendBulkSMS", httpclienttest.JSON(map[string]any{
+	transport := httpclienttest.New(client).Respond("sms.noria.co.ke/v1/sms/SendBulkSMS", httpclienttest.JSON(map[string]any{
 		"ErrorCode": 0, "Data": []map[string]string{{"MessageId": "b52e525d-155d-4aa4-ac74-d5dc56a7d341"}},
 	}))
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme SMS")
@@ -141,7 +141,7 @@ func TestNativeOnfonSMSByDefaultTracksDeliveryWithReachDisabled(t *testing.T) {
 		"channel": "sms", "body": "Hello — an update.",
 	}).AssertRedirectBack().AssertValid()
 	transport.AssertSentCount(1)
-	transport.Respond("api.onfonmedia.co.ke/v1/sms/Balance*", httpclienttest.JSON(map[string]any{
+	transport.Respond("sms.noria.co.ke/v1/sms/Balance*", httpclienttest.JSON(map[string]any{
 		"ErrorCode": "000", "Data": []map[string]string{{"PluginType": "Voice", "Credits": "12"}, {"PluginType": "SMS", "Credits": "143 credits"}},
 	}))
 	client.Command("channels:test --workspace " + workspace.ID.String() + " --balance").AssertSuccessful().AssertOutputContains("143")
@@ -150,13 +150,13 @@ func TestNativeOnfonSMSByDefaultTracksDeliveryWithReachDisabled(t *testing.T) {
 		return req.HasHeader("AccessKey", "access-test") && payload["SenderId"] == "ACME" && payload["ApiKey"] == "native-api-test" &&
 			at(payload, "MessageParameters", 0, "Number") == "254700000111" && at(payload, "MessageParameters", 0, "Text") == "Hello - an update."
 	})
-	hook := "/hooks/sms/onfon/" + workspace.ID.String() + "?messageId=b52e525d-155d-4aa4-ac74-d5dc56a7d341&status=DELIVRD"
+	hook := "/hooks/sms/noriasms/" + workspace.ID.String() + "?messageId=b52e525d-155d-4aa4-ac74-d5dc56a7d341&status=DELIVRD"
 	client.NewBrowser().Get(hook).AssertForbidden()
 	client.NewBrowser().WithHeader("X-Webhook-Token", "callback-test").Get(hook).AssertOK()
 	message := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
 		return model.Query[models.Message]().WhereEq("workspace_id", workspace.ID).First(ctx)
 	})
-	if message.Provider != channels.Onfon || message.Status != models.MessageDelivered {
+	if message.Provider != channels.NoriaSMS || message.Status != models.MessageDelivered {
 		t.Fatalf("message = %+v", message)
 	}
 	client.ActingAs(&owner).From(settings).PutJSON(setup, map[string]any{"enabled": false}).AssertRedirectBack().AssertValid()
@@ -297,9 +297,9 @@ func TestNativeWhatsAppAssistantLinksAndQueuesVoiceWithReachDisabled(t *testing.
 func TestNativeProviderDoesNotRepeatAnUnconfirmedDispatch(t *testing.T) {
 	client := tests.New(t, laraveltest.Env(map[string]string{
 		"MESSAGING_PRIMARY": "", "MESSAGING_REACH_FALLBACK": "true", "REACH_KEY": "fallback-test",
-		"ONFON_SENDER_ID": "ACME", "ONFON_API_KEY": "sms-test", "ONFON_CLIENT_ID": "client-test",
+		"SMS_SENDER_ID": "ACME", "SMS_API_KEY": "sms-test", "SMS_CLIENT_ID": "client-test",
 	}))
-	fake := httpclienttest.New(client).Respond("api.onfonmedia.co.ke/v1/sms/SendBulkSMS", httpclienttest.FailedConnection())
+	fake := httpclienttest.New(client).Respond("sms.noria.co.ke/v1/sms/SendBulkSMS", httpclienttest.FailedConnection())
 	route := channels.Platform(client.Context(), models.ChannelSMS)
 	message := channels.Message{Channel: "sms", To: "+254700000124", Text: "A test", Key: "test:uncertain-delivery"}
 	for range 2 {
@@ -313,7 +313,7 @@ func TestNativeProviderDoesNotRepeatAnUnconfirmedDispatch(t *testing.T) {
 func TestWorkspaceSupportsMultipleChannelConnectionsWithDefaultsAndEmailFallback(t *testing.T) {
 	client := tests.New(t, laraveltest.Env(map[string]string{
 		"MESSAGING_PRIMARY": "direct", "MESSAGING_REACH_FALLBACK": "false",
-		"ONFON_SENDER_ID": "GLOBAL", "ONFON_API_KEY": "global-key", "ONFON_CLIENT_ID": "global-client",
+		"SMS_SENDER_ID": "GLOBAL", "SMS_API_KEY": "global-key", "SMS_CLIENT_ID": "global-client",
 	}))
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme multi-channel")
 	stranger, _ := tests.OwnerWithWorkspace(t, client, "Other workspace")
@@ -365,16 +365,16 @@ func TestWorkspaceSupportsMultipleChannelConnectionsWithDefaultsAndEmailFallback
 
 	// Multiple SMS senders with default switching.
 	client.ActingAs(&owner).From(settings).PostJSON("/messaging/connections", map[string]any{
-		"channel": "sms", "provider": "onfon", "name": "Transactional", "sender": "ACME-TX",
+		"channel": "sms", "provider": "noriasms", "name": "Transactional", "sender": "ACME-TX",
 		"api_key": "k1", "client_id": "c1", "webhook_secret": "s1", "enabled": true,
 	}).AssertRedirectBack()
 	client.ActingAs(&owner).From(settings).PostJSON("/messaging/connections", map[string]any{
-		"channel": "sms", "provider": "onfon", "name": "Marketing", "sender": "ACME-MKT",
+		"channel": "sms", "provider": "noriasms", "name": "Marketing", "sender": "ACME-MKT",
 		"api_key": "k2", "client_id": "c2", "webhook_secret": "s2", "enabled": true, "is_default": true,
 	}).AssertRedirectBack()
 
 	smsRoute, err = channels.NativeWorkspace(client.Context(), workspace.ID, models.ChannelSMS)
-	if err != nil || smsRoute.Provider != channels.Onfon || smsRoute.SMS.SenderID != "ACME-MKT" {
+	if err != nil || smsRoute.Provider != channels.NoriaSMS || smsRoute.SMS.SenderID != "ACME-MKT" {
 		t.Fatalf("expected ACME-MKT as default SMS route, got %+v, err=%v", smsRoute, err)
 	}
 }

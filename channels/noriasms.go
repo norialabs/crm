@@ -20,8 +20,8 @@ import (
 
 var smsPunctuation = strings.NewReplacer("‘", "'", "’", "'", "“", "\"", "”", "\"", "–", "-", "—", "-", "…", "...", "\u200b", "", "\u200c", "", "\u200d", "", "\ufeff", "", "\u00a0", " ")
 
-func sendOnfon(ctx context.Context, settings services.Onfon, message Message) (string, error) {
-	base, err := onfonURL(settings)
+func sendNoriaSMS(ctx context.Context, settings services.SMS, message Message) (string, error) {
+	base, err := smsURL(settings)
 	if err != nil {
 		return "", err
 	}
@@ -39,7 +39,7 @@ func sendOnfon(ctx context.Context, settings services.Onfon, message Message) (s
 	}
 	response, err := client.Post(ctx, base+"/SendBulkSMS")
 	if err != nil {
-		return "", errors.New("Onfon did not confirm whether the SMS was accepted.")
+		return "", errors.New("Noria SMS did not confirm whether the SMS was accepted.")
 	}
 	var result struct {
 		ErrorCode json.RawMessage `json:"ErrorCode"`
@@ -58,12 +58,12 @@ func sendOnfon(ctx context.Context, settings services.Onfon, message Message) (s
 		}
 	}
 	if code == "0" || code == "000" || code == "" {
-		return "", fmt.Errorf("Onfon did not confirm SMS acceptance (HTTP %d).", response.Status)
+		return "", fmt.Errorf("Noria SMS did not confirm SMS acceptance (HTTP %d).", response.Status)
 	}
-	return "", fmt.Errorf("Onfon rejected the SMS (HTTP %d, provider code %s).", response.Status, numericCode(code))
+	return "", fmt.Errorf("Noria SMS rejected the SMS (HTTP %d, provider code %s).", response.Status, numericCode(code))
 }
 
-func onfonURL(settings services.Onfon) (string, error) {
+func smsURL(settings services.SMS) (string, error) {
 	base, err := url.Parse(settings.BaseURL)
 	if err == nil && base.Scheme == "https" && base.User == nil && !base.ForceQuery && base.RawQuery == "" && base.Fragment == "" && (base.Port() == "" || base.Port() == "443") {
 		host := strings.ToLower(base.Hostname())
@@ -74,7 +74,7 @@ func onfonURL(settings services.Onfon) (string, error) {
 			}
 		}
 	}
-	return "", errors.New("The Onfon URL must use HTTPS and an approved provider host.")
+	return "", errors.New("The Noria SMS URL must use HTTPS and an approved provider host.")
 }
 
 func numericCode(code string) string {
@@ -89,11 +89,11 @@ func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLa
 var creditLabel = regexp.MustCompile(`[^0-9.]`)
 
 func (r Route) SMSBalance(ctx context.Context) (int64, error) {
-	if r.Provider != Onfon {
-		return 0, errors.New("an Onfon sender is required to read the SMS balance")
+	if r.Provider != NoriaSMS {
+		return 0, errors.New("a Noria SMS sender is required to read the SMS balance")
 	}
 	settings := r.SMS
-	base, err := onfonURL(settings)
+	base, err := smsURL(settings)
 	if err != nil {
 		return 0, err
 	}
@@ -104,7 +104,7 @@ func (r Route) SMSBalance(ctx context.Context) (int64, error) {
 	}
 	response, err := client.Get(ctx, base+"/Balance")
 	if err != nil || !response.Successful() {
-		return 0, errors.New("Onfon could not return the SMS balance")
+		return 0, errors.New("Noria SMS could not return the SMS balance")
 	}
 	result, err := response.JSON[struct {
 		ErrorCode json.RawMessage `json:"ErrorCode"`
@@ -115,7 +115,7 @@ func (r Route) SMSBalance(ctx context.Context) (int64, error) {
 	}]()
 	code := strings.Trim(string(result.ErrorCode), `"`)
 	if err != nil || (code != "0" && code != "000") || len(result.Data) == 0 {
-		return 0, errors.New("Onfon returned an invalid SMS balance")
+		return 0, errors.New("Noria SMS returned an invalid SMS balance")
 	}
 	credits := result.Data[0].Credits
 	for _, row := range result.Data {
@@ -126,7 +126,7 @@ func (r Route) SMSBalance(ctx context.Context) (int64, error) {
 	}
 	balance, err := strconv.ParseFloat(creditLabel.ReplaceAllString(string(credits), ""), 64)
 	if err != nil || balance >= math.MaxInt64 {
-		return 0, errors.New("Onfon returned an invalid SMS balance")
+		return 0, errors.New("Noria SMS returned an invalid SMS balance")
 	}
 	return int64(math.Round(balance)), nil
 }

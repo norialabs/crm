@@ -270,7 +270,7 @@ func saveChannelConnection(r *web.Request, tenant tenancy.Tenant, targetID *uuid
 			}
 		case models.ChannelSMS:
 			values = map[string]string{"api_key": form.APIKey, "client_id": form.ClientID, "access_key": form.AccessKey, "webhook_secret": form.WebhookSecret}
-			if provider == channels.Onfon {
+			if provider == channels.NoriaSMS {
 				required = []string{"api_key", "client_id", "webhook_secret"}
 			}
 		case models.ChannelWhatsApp:
@@ -465,7 +465,7 @@ func recordWhatsAppChange(ctx context.Context, workspaceID uuid.UUID, change cha
 	return nil
 }
 
-func OnfonHook(r *web.Request) *web.Response {
+func SMSHook(r *web.Request) *web.Response {
 	workspaceID, route, response := nativeHook(r, models.ChannelSMS)
 	if response != nil {
 		return response
@@ -474,7 +474,7 @@ func OnfonHook(r *web.Request) *web.Response {
 	if !sharedSecret(route.SMS.WebhookSecret, cmp.Or(r.Header.Get("X-Webhook-Token"), query.Get("token"))) {
 		return web.Abort(http.StatusForbidden)
 	}
-	receipt := jobs.OnfonReceipt{
+	receipt := jobs.SMSReceipt{
 		WorkspaceID: workspaceID, ExternalID: cmp.Or(query.Get("MessageId"), query.Get("messageId"), query.Get("message_id")),
 	}
 	switch strings.ToLower(strings.TrimSpace(cmp.Or(query.Get("Status"), query.Get("status"), query.Get("DeliveryStatus")))) {
@@ -509,7 +509,7 @@ func nativeHook(r *web.Request, channel models.Channel) (uuid.UUID, channels.Rou
 	if err != nil {
 		return workspaceID, route, web.Fail(err)
 	}
-	if route.Provider != channels.WhatsAppCloud && route.Provider != channels.Onfon {
+	if route.Provider != channels.WhatsAppCloud && route.Provider != channels.NoriaSMS {
 		return workspaceID, route, web.Abort(http.StatusNotFound)
 	}
 	return workspaceID, route, nil

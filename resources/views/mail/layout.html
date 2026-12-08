@@ -11,41 +11,46 @@
 <!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><style>table, td, div, p, a, h1 { font-family: Arial, sans-serif !important; }</style><![endif]-->
 <style>
 a[x-apple-data-detectors] { color: inherit !important; text-decoration: none !important; }
-strong { color: #14171c; }
+p { margin: 0 0 16px; }
+p:last-child { margin-bottom: 0; }
+strong { color: #101828; font-weight: 600; }
 @media only screen and (max-width: 620px) {
-.card-cell { padding-left: 22px !important; padding-right: 22px !important; }
-.head-cell { padding: 22px !important; }
-h1 { font-size: 21px !important; }
+.outer-pad { padding: 24px 12px 36px !important; }
+.card-cell { padding: 28px 22px 26px !important; }
+h1 { font-size: 20px !important; }
 }
 </style>
 </head>
-<body style="margin: 0; padding: 0; background-color: #f9fafb;">
-{{if not isText}}<div style="display: none; mso-hide: all; font-size: 1px; color: #f9fafb;">{{block "preheader" .}}{{end}}&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;</div>{{end}}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f9fafb">
+<body style="margin: 0; padding: 0; background-color: #f4f6f9; -webkit-font-smoothing: antialiased;">
+{{if not isText}}<div style="display: none; max-height: 0; overflow: hidden; mso-hide: all; font-size: 1px; line-height: 1px; color: #f4f6f9;">{{block "preheader" .}}{{end}}&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;</div>{{end}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f4f6f9">
 <tr>
-<td align="center" style="padding: 36px 12px 44px;">
+<td class="outer-pad" align="center" style="padding: 40px 16px 48px;">
 <!--[if mso]><table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
 <table role="presentation" align="center" cellpadding="0" cellspacing="0" style="width: 100%; max-width: 600px;">
 <tr>
-<td style="background-color: #ffffff; border: 1px solid #e3e5e9; border-radius: 4px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-<tr>
-<td class="head-cell" align="center" style="padding: 26px 36px; border-bottom: 1px solid #ebedef;">
-<a href="{{config.App.URL}}" target="_blank">{{if isText}}{{config.App.Name}}{{else}}<img src="{{config.App.URL}}/brand/logo-mail.png" width="140" height="32" alt="{{config.App.Name}}" style="border: 0; vertical-align: middle;">{{end}}</a>
+<td align="center" style="padding: 0 0 24px;">
+<a href="{{config.App.URL}}" target="_blank" style="text-decoration: none;">{{if isText}}{{config.App.Name}}{{else}}<img src="{{config.App.URL}}/brand/logo-mail.png" width="144" height="33" alt="{{config.App.Name}}" style="display: block; border: 0; margin: 0 auto;">{{end}}</a>
 </td>
 </tr>
 <tr>
-<td class="card-cell" style="padding: 32px 36px 28px; font-family: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.6; color: #14171c;">
+<td class="card-cell" style="background-color: #ffffff; border: 1px solid #e4e7ec; border-radius: 12px; padding: 36px 36px 32px; box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04); font-family: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.65; color: #344054;">
 {{block "content" .}}{{end}}
 </td>
 </tr>
-</table>
-</td>
-</tr>
 <tr>
-<td align="center" style="padding: 14px 24px 0; font-family: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 12px; line-height: 1.6; color: #626870;">
-<p>{{block "footer_note" .}}{{end}}</p>
-<p><a href="{{config.App.URL}}" target="_blank" style="color: #626870; text-decoration: none;"><b>Noria CRM</b></a> by Noria Technologies, Nairobi</p>
+<td align="center" style="padding: 24px 16px 0; font-family: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 12px; line-height: 1.6; color: #667085;">
+<p style="margin: 0 0 12px; color: #667085;">{{block "footer_note" .}}{{end}}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td style="border-top: 1px solid #e4e7ec; font-size: 0; line-height: 0; height: 1px;">&nbsp;</td></tr>
+</table>
+<p style="margin: 12px 0 0; font-size: 12px; color: #98a2b3;">
+<a href="{{config.App.URL}}" target="_blank" style="color: #475467; font-weight: 600; text-decoration: none;">{{config.App.Name}}</a>
+&nbsp;&middot;&nbsp;
+<a href="{{config.App.URL}}" target="_blank" style="color: #667085; text-decoration: none;">Open workspace</a>
+&nbsp;&middot;&nbsp;
+<span>Nairobi, Kenya</span>
+</p>
 </td>
 </tr>
 </table>

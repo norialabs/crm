@@ -1,6 +1,9 @@
 package bootstrap
 
 import (
+	"cmp"
+	"strings"
+
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 
@@ -13,9 +16,13 @@ func configureMail(cfg *config.Config, env *config.Env) {
 	if _, explicit := env.Lookup("MAIL_MAILER"); !explicit {
 		cfg.Mail.Mailer = "ses"
 	}
+	if strings.TrimSpace(cfg.Mail.FromName) == "" {
+		cfg.Mail.FromName = cmp.Or(strings.TrimSpace(cfg.App.Name), "Noria CRM")
+	}
 }
 
 func registerMail(app *laravel.Registrar) error {
+	app.Mailer("ses", mails.NewSES(app.Config().Mail.SES))
 	app.Mailer("reach", reach.Mail{})
 	app.Mailer("reach_delivery", reach.Mail{Immediate: true})
 	app.Mailer("reach_secure", reach.Mail{Sensitive: true})

@@ -8,7 +8,7 @@ import (
 
 var All = []any{
 	channels.Outbox{},
-	OnfonReceipt{},
+	SMSReceipt{},
 	reach.Outbox{},
 	telegram.Outbox{},
 	DeliverWebhook{},

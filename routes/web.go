@@ -410,7 +410,7 @@ func workspaceRoutes(route *routing.Router) {
 
 func Bare(route *routing.Router, cfg *config.Config) {
 	route.Post("/hooks/reach/{workspace}", messages.ReachHook)
-	route.Get("/hooks/sms/onfon/{workspace}", messages.OnfonHook)
+	route.Get("/hooks/sms/noriasms/{workspace}", messages.SMSHook)
 	route.Get("/hooks/whatsapp/{workspace}", messages.NativeWhatsAppVerify)
 	route.Post("/hooks/whatsapp/{workspace}", messages.NativeWhatsAppHook).Limits(web.Limits{Body: 1 << 20})
 	route.Get("/hooks/whatsapp/assistant", agents.WhatsAppAssistantVerify)

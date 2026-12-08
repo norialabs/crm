@@ -493,6 +493,19 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 			if err != nil {
 				return err
 			}
+			if subject.DealID != nil {
+				existing, err := model.Query[models.Object]().
+					WhereEq("workspace_id", subject.WorkspaceID).
+					WhereEq("object_type_id", kind.ID).
+					WhereEq("deal_id", *subject.DealID).
+					Scope(models.LiveObjects).Count(ctx)
+				if err != nil {
+					return err
+				}
+				if existing > 0 {
+					return nil
+				}
+			}
 			owner := action.AssigneeID
 			if owner == nil {
 				owner = subject.OwnerID
@@ -547,8 +560,12 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 		if err != nil {
 			return err
 		}
+		workspaceName := ""
+		if workspace, err := model.Find[models.Workspace](ctx, subject.WorkspaceID); err == nil {
+			workspaceName = workspace.Name
+		}
 		return mail.To(mail.Address{Name: owner.Name, Email: owner.Email}).Queue(ctx, mails.AutomationEmail{
-			Subject: clipped(text(action.Subject), 200), Body: text(action.Body), Automation: automation.Name,
+			From: mails.From(ctx, workspaceName), Subject: clipped(text(action.Subject), 200), Body: text(action.Body), Automation: automation.Name, Workspace: workspaceName,
 		})
 	case "notify_team":
 		workspace, err := model.Find[models.Workspace](ctx, subject.WorkspaceID)

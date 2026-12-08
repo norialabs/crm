@@ -125,6 +125,15 @@ func TestADealWonAutomationCreatesALinkedCustomRecord(t *testing.T) {
 	if len(history) == 0 || history[0].Type != "object.created" || history[0].Source != "automation" {
 		t.Errorf("object history = %+v", history)
 	}
+
+	client.ActingAs(&owner).From(page).Delete(page + "/outcome").AssertRedirectBack()
+	client.ActingAs(&owner).From(page).Post(page+"/outcome", map[string][]string{"outcome": {"won"}}).AssertRedirectBack()
+	total := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		return model.Query[models.Object]().WhereEq("workspace_id", workspace.ID).WhereEq("object_type_id", kind.ID).Count(ctx)
+	})
+	if total != 1 {
+		t.Errorf("records after winning twice = %d, want 1", total)
+	}
 }
 
 func TestOnlyManagersBuildAutomations(t *testing.T) {

@@ -84,6 +84,7 @@ func TelegramCheck(ctx context.Context, workspace models.Workspace, open telegra
 
 func Welcome(ctx context.Context, user models.User, workspace models.Workspace) error {
 	return mail.To(recipient(user)).Queue(ctx, mails.WelcomeEmail{
+		From:      mails.From(ctx, workspace.Name),
 		Name:      firstName(user.Name),
 		Email:     user.Email,
 		Workspace: workspace.Name,
@@ -99,6 +100,7 @@ func Invitation(ctx context.Context, invitation models.Invitation, token string,
 	}
 
 	return mail.Use("secure").To(mail.Addr(invitation.Email)).Queue(ctx, mails.InvitationEmail{
+		From:      mails.From(ctx, workspace.Name),
 		Inviter:   inviter.Name,
 		Workspace: workspace.Name,
 		Role:      role,
@@ -160,6 +162,7 @@ func WorkspaceClosing(ctx context.Context, workspace models.Workspace, requester
 
 	for _, owner := range owners {
 		err := mail.To(recipient(*owner.User)).Queue(ctx, mails.WorkspaceClosingEmail{
+			From:      mails.From(ctx, workspace.Name),
 			Name:      firstName(owner.User.Name),
 			Requester: requester.Name,
 			Workspace: workspace.Name,
@@ -191,6 +194,7 @@ func MemberJoined(ctx context.Context, workspaceID uuid.UUID, member models.User
 			Body:  "As " + roleName(role),
 			Path:  "/settings/workspace",
 		}, mails.MemberJoinedEmail{
+			From:        mails.From(ctx, workspace.Name),
 			Name:        firstName(inviter.Name),
 			Member:      member.Name,
 			MemberEmail: member.Email,
@@ -333,6 +337,7 @@ func DealWon(ctx context.Context, workspaceID, dealID, actorID uuid.UUID) error 
 			Body:  value,
 			Path:  "/deals/" + deal.ID.String(),
 		}, mails.DealWonEmail{
+			From:       mails.From(ctx, workspace.Name),
 			Name:       firstName(user.Name),
 			Owner:      deal.Owner.Name,
 			Deal:       deal.Title,
@@ -431,6 +436,7 @@ func CommissionPaid(ctx context.Context, workspaceID, commissionID uuid.UUID) er
 
 	if commission.Partner.Email != nil {
 		err := mail.To(mail.Addr(*commission.Partner.Email, commission.Partner.Name)).Queue(ctx, mails.CommissionPaidEmail{
+			From:      mails.From(ctx, workspace.Name),
 			Partner:   commission.Partner.Name,
 			Workspace: workspace.Name,
 			Deal:      commission.Deal.Title,
@@ -533,6 +539,7 @@ func TaskDigests(ctx context.Context, workspace models.Workspace) (int, error) {
 		}
 
 		err = mail.To(recipient(*membership.User)).Queue(ctx, mails.TaskDigestEmail{
+			From:      mails.From(ctx, workspace.Name),
 			Name:      firstName(membership.User.Name),
 			Workspace: workspace.Name,
 			Timezone:  workspace.Timezone,
@@ -597,6 +604,7 @@ func QuoteAccepted(ctx context.Context, workspaceID, quoteID uuid.UUID) error {
 			Body:  "Signed by " + cmp.Or(signer, "the buyer"),
 			Path:  "/quotes/" + quote.ID.String(),
 		}, mails.QuoteAcceptedEmail{
+			From:      mails.From(ctx, workspace.Name),
 			Name:      firstName(user.Name),
 			Reference: quote.Reference(),
 			Deal:      deal.Title,
@@ -654,6 +662,7 @@ func assigned(ctx context.Context, workspace models.Workspace, deal dealContext,
 		Body:  cmp.Or(deal.company, money.Display(deal.ValueMinor, deal.Currency)),
 		Path:  "/deals/" + deal.ID.String(),
 	}, mails.DealAssignedEmail{
+		From:          mails.From(ctx, workspace.Name),
 		Name:          firstName(deal.Owner.Name),
 		Assigner:      actor.Name,
 		Deal:          deal.Title,
@@ -689,6 +698,7 @@ func commissionAccrued(ctx context.Context, workspace models.Workspace, deal dea
 			Body:  deal.Title,
 			Path:  "/commissions?partner=" + deal.Partner.ID.String(),
 		}, mails.CommissionApprovalEmail{
+			From:      mails.From(ctx, workspace.Name),
 			Name:      firstName(manager.Name),
 			Partner:   deal.Partner.Name,
 			Deal:      deal.Title,
@@ -1005,7 +1015,7 @@ func notify(ctx context.Context, workspace models.Workspace, user models.User, k
 	if preference.Email {
 		if email == nil {
 			email = mails.NoticeEmail{
-				Name: firstName(user.Name), Title: notice.Title, Body: notice.Body, Workspace: workspace.Name, URL: link(ctx, workspace, notice.Path),
+				From: mails.From(ctx, workspace.Name), Name: firstName(user.Name), Title: notice.Title, Body: notice.Body, Workspace: workspace.Name, URL: link(ctx, workspace, notice.Path),
 			}
 		}
 		if err := mail.To(recipient(user)).Queue(ctx, email); err != nil {
