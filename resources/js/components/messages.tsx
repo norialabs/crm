@@ -103,6 +103,62 @@ export function PhoneLinks({ phone }: { phone: string }) {
 
 export const channelLabels: Record<Channel, string> = { email: 'Email', whatsapp: 'WhatsApp', sms: 'SMS' };
 
+export const SMS_OPT_OUT_ALLOWANCE = 15;
+
+const GSM7_BASIC = new Set(
+    '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà',
+);
+const GSM7_EXTENDED = new Set('^{}\\[~]|€\f');
+
+function normalizeSmsText(text: string): string {
+    return text
+        .replace(/[‘’]/g, "'")
+        .replace(/[“”]/g, '"')
+        .replace(/[–—]/g, '-')
+        .replace(/…/g, '...')
+        .replace(/\u200b|\u200c|\u200d|\ufeff/g, '')
+        .replace(/\u00a0/g, ' ');
+}
+
+export function smsLength(text: string): { characters: number; limit: number; parts: number; unicode: boolean } {
+    const normalized = normalizeSmsText(text);
+    let units = 0;
+    let unicode = false;
+    for (const char of normalized) {
+        if (GSM7_BASIC.has(char)) {
+            units += 1;
+        } else if (GSM7_EXTENDED.has(char)) {
+            units += 2;
+        } else {
+            unicode = true;
+            break;
+        }
+    }
+    const characters = unicode ? normalized.length : units;
+    const single = unicode ? 70 : 160;
+    const multi = unicode ? 67 : 153;
+    if (characters === 0) {
+        return { characters: 0, limit: single - SMS_OPT_OUT_ALLOWANCE, parts: 0, unicode };
+    }
+    const total = characters + SMS_OPT_OUT_ALLOWANCE;
+    const parts = total <= single ? 1 : Math.ceil(total / multi);
+    const limit = (parts === 1 ? single : parts * multi) - SMS_OPT_OUT_ALLOWANCE;
+    return { characters, limit, parts, unicode };
+}
+
+export function SmsLengthHint({ text }: { text: string }) {
+    const { characters, limit, parts, unicode } = smsLength(text);
+    const summary =
+        parts === 0
+            ? `${characters} / ${limit} chars`
+            : `${characters} / ${limit} chars - ${parts} SMS${unicode ? ', Unicode' : ''}`;
+    return (
+        <p className={cx('text-xs', parts > 1 ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground')}>
+            {summary} (includes {SMS_OPT_OUT_ALLOWANCE}-char opt-out allowance)
+        </p>
+    );
+}
+
 export function statusTone(status: Message['status']) {
     return status === 'failed'
         ? 'destructive'
@@ -224,6 +280,7 @@ export function MessageComposer({
                     onChange={(event) => form.setData('body', event.target.value)}
                 />
             )}
+            {form.data.channel === 'sms' && <SmsLengthHint text={form.data.body} />}
             {form.errors.body && <p className="text-xs text-destructive">{form.errors.body}</p>}
             <div className="flex flex-wrap justify-end gap-2">
                 {!showTemplate && (

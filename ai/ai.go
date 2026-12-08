@@ -1212,7 +1212,7 @@ func DraftMessage(ctx context.Context, tenant tenancy.Tenant, entity models.Enti
 	case models.ChannelWhatsApp:
 		style = "a WhatsApp message, friendly and under 80 words, no subject"
 	case models.ChannelSMS:
-		style = "an SMS under 300 characters, no subject"
+		style = "an SMS under 290 characters (ideally under 145 so it fits one SMS after the 15-character carrier opt-out), no subject"
 	}
 	if strings.TrimSpace(instruction) == "" {
 		instruction = "Write the most useful follow-up given where things stand."

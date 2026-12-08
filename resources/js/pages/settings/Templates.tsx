@@ -1,6 +1,7 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { SmsLengthHint } from '@/components/messages';
 import { Badge, Button, Dialog, Empty, Field, Input, PageHeader, Panel, Segmented, Textarea } from '@/components/ui';
 import { SettingsTabs, useTenant } from '@/layouts';
 import type { Channel, MessageTemplate } from '@/types';
@@ -146,6 +147,7 @@ function TemplateEditor({ template, onDone }: { template: MessageTemplate | null
                     placeholder={'Hi {{first_name}},\n\nThanks for the call today.'}
                     onChange={(event) => form.setData('body', event.target.value)}
                 />
+                {form.data.channel === 'sms' && <SmsLengthHint text={form.data.body} />}
             </Field>
             <label className="flex items-center gap-2 text-sm">
                 <input
