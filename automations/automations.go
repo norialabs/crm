@@ -493,6 +493,19 @@ func Perform(ctx context.Context, automation models.Automation, action models.Au
 			if err != nil {
 				return err
 			}
+			if subject.DealID != nil {
+				existing, err := model.Query[models.Object]().
+					WhereEq("workspace_id", subject.WorkspaceID).
+					WhereEq("object_type_id", kind.ID).
+					WhereEq("deal_id", *subject.DealID).
+					Scope(models.LiveObjects).Count(ctx)
+				if err != nil {
+					return err
+				}
+				if existing > 0 {
+					return nil
+				}
+			}
 			owner := action.AssigneeID
 			if owner == nil {
 				owner = subject.OwnerID

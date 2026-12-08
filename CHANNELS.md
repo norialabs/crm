@@ -1,20 +1,20 @@
 # Messaging channels
 
-The native defaults are Amazon SES for application mail, Onfon for SMS, Meta Cloud API for
+The native defaults are Amazon SES for application mail, Noria SMS for SMS, Meta Cloud API for
 WhatsApp, and Telegram Bot API for Telegram. Connected Gmail mailboxes still send and sync their
-own conversations. For SMS and WhatsApp, the Go transport follows BillGrid's Onfon and Meta
+own conversations. For SMS and WhatsApp, the Go transport follows BillGrid's Noria SMS and Meta
 contracts. Workspace credentials are independent.
 
 ## Workspace SMS and WhatsApp
 
-Owners and managers can configure Onfon and Meta from **Settings → Workspace → WhatsApp and SMS**.
+Owners and managers can configure Noria SMS and Meta from **Settings → Workspace → WhatsApp and SMS**.
 Credentials are encrypted, and empty secret fields keep saved credentials. Disabling a workspace
 channel stops that route and its native callbacks.
 
-- **Onfon SMS:** enter a provider-approved sender ID, API key, client ID, access key if required,
-  and a delivery webhook secret. Configure Onfon's HTTP DLR callback to **GET**
-  `/hooks/sms/onfon/{workspace}`. Use the `X-Webhook-Token` header or add `?token=<secret>` to the
-  callback URL if the gateway cannot set headers. The receipt uses Onfon's `messageId` and
+- **Noria SMS:** enter a provider-approved sender ID, API key, client ID, access key if required,
+  and a delivery webhook secret. Configure Noria SMS's HTTP DLR callback to **GET**
+  `/hooks/sms/noriasms/{workspace}`. Use the `X-Webhook-Token` header or add `?token=<secret>` to the
+  callback URL if the gateway cannot set headers. The receipt uses Noria SMS's `messageId` and
   `status` parameters. A delayed receipt can still match while the original send is being saved.
 - **Meta WhatsApp:** enter the phone number ID, access token, Meta app secret, webhook verify token,
   and optionally the business account ID. Set the callback to `/hooks/whatsapp/{workspace}` and
@@ -25,7 +25,7 @@ channel stops that route and its native callbacks.
   positional body parameters. You can also enter an approved name and language manually.
 - WhatsApp replies and attachments appear in the inbox. Attachments are fetched from Meta on
   demand through the workspace and record access checks. Each download is limited to 20 MB.
-- SMS is one-way for this rollout. Onfon sends messages and returns delivery receipts. WhatsApp
+- SMS is one-way for this rollout. Noria SMS sends messages and returns delivery receipts. WhatsApp
   supports sending and receiving replies.
 
 `NATIVE_MESSAGING_WORKSPACE_ID` can explicitly assign environment-configured senders to one
@@ -34,8 +34,8 @@ number configured for the assistant uses the assistant callback and is reserved 
 
 ## Platform settings
 
-- **Onfon:** `ONFON_SENDER_ID`, `ONFON_API_KEY`, `ONFON_CLIENT_ID`, `ONFON_ACCESS_KEY` and
-  `ONFON_WEBHOOK_SECRET`. Keep `ONFON_BASE_URL` on an HTTPS host listed in `ONFON_ALLOWED_HOSTS`.
+- **Noria SMS:** `SMS_SENDER_ID`, `SMS_API_KEY`, `SMS_CLIENT_ID`, `SMS_ACCESS_KEY` and
+  `SMS_WEBHOOK_SECRET`. Keep `SMS_BASE_URL` on an HTTPS host listed in `SMS_ALLOWED_HOSTS`.
   These credentials are used for personal SMS alerts, and for the designated workspace if set.
 - **WhatsApp:** `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_TOKEN`,
   `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, and `WHATSAPP_GRAPH_VERSION`. To enable contact
@@ -66,7 +66,7 @@ Rebuild the schema using the repository's database rebuild procedure before depl
 Configure provider credentials and callback URLs on an HTTPS test deployment. Use an authorized
 test recipient for the first sends:
 
-- `go run . channels:test --channel sms --balance` reads the configured Onfon account balance.
+- `go run . channels:test --channel sms --balance` reads the configured Noria SMS account balance.
 - `go run . channels:test --workspace <uuid> --to <phone> --text 'Test message'` sends SMS.
   Send a message from a contact as well to verify that its delivery receipt updates the inbox.
 - `go run . channels:test --workspace <uuid> --channel whatsapp --to <phone> --template <name>`
@@ -76,7 +76,7 @@ test recipient for the first sends:
 - Verify SES sign-in, connected Gmail, and Telegram against the same environment with Reach
   fallback disabled.
 
-The feature tests exercise the Onfon and Meta payloads, workspace configuration and access,
+The feature tests exercise the Noria SMS and Meta payloads, workspace configuration and access,
 delivery callbacks, and WhatsApp templates, replies, and media with Reach disabled. The Postman
 callback collection is in `postman/collections/channels`. Production provider access and
 end-to-end delivery require live credentials and callback registration.

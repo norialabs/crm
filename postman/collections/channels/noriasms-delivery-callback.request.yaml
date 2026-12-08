@@ -1,14 +1,14 @@
 $kind: http-request
-name: Acknowledge an authenticated Onfon delivery callback
+name: Acknowledge an authenticated Noria SMS delivery callback
 method: GET
-url: '{{baseUrl}}/hooks/sms/onfon/{{workspaceId}}?messageId=onfon-probe&status=SUBMITTED'
+url: '{{baseUrl}}/hooks/sms/noriasms/{{workspaceId}}?messageId=sms-probe&status=SUBMITTED'
 queryParams:
     - key: messageId
-      value: onfon-probe
+      value: sms-probe
     - key: status
       value: SUBMITTED
 headers:
-    X-Webhook-Token: '{{onfonWebhookSecret}}'
+    X-Webhook-Token: '{{smsWebhookSecret}}'
 order: 3000
 scripts:
     - type: afterResponse

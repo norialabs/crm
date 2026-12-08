@@ -1,9 +1,9 @@
 $kind: collection
 name: CRM channels
-description: Native channel callbacks against a development CRM with the test workspace's Onfon and Meta credentials and direct Telegram enabled.
+description: Native channel callbacks against a development CRM with the test workspace's Noria SMS and Meta credentials and direct Telegram enabled.
 variables:
     baseUrl: 'http://127.0.0.1:8600'
     telegramWebhookSecret: ''
     workspaceId: ''
-    onfonWebhookSecret: ''
+    smsWebhookSecret: ''
     whatsappVerifyToken: ''

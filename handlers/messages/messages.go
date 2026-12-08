@@ -496,7 +496,7 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 				return message, err
 			}
 		}
-		if tracked && (route.Provider == channels.Onfon || route.Provider == channels.WhatsAppCloud) {
+		if tracked && (route.Provider == channels.NoriaSMS || route.Provider == channels.WhatsAppCloud) {
 			if _, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", tenant.WorkspaceID.String()+":"+attempt.key); err != nil {
 				return message, err
 			}

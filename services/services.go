@@ -22,11 +22,11 @@ type Messaging struct {
 	Primary       string
 	ReachFallback bool
 	WorkspaceID   string
-	Onfon         Onfon
+	SMS           SMS
 	WhatsApp      WhatsApp
 }
 
-type Onfon struct {
+type SMS struct {
 	BaseURL, AllowedHosts, SenderID, APIKey, ClientID, AccessKey, WebhookSecret string
 }
 
@@ -105,12 +105,12 @@ func New(env *config.Env, app *laravel.App) Services {
 			Primary:       primary,
 			ReachFallback: env.Bool("MESSAGING_REACH_FALLBACK", true),
 			WorkspaceID:   env.String("NATIVE_MESSAGING_WORKSPACE_ID", ""),
-			Onfon: Onfon{
-				BaseURL:      env.String("ONFON_BASE_URL", "https://api.onfonmedia.co.ke/v1/sms"),
-				AllowedHosts: env.String("ONFON_ALLOWED_HOSTS", "api.onfonmedia.co.ke"),
-				SenderID:     env.String("ONFON_SENDER_ID", ""), APIKey: env.String("ONFON_API_KEY", ""),
-				ClientID: env.String("ONFON_CLIENT_ID", ""), AccessKey: env.String("ONFON_ACCESS_KEY", ""),
-				WebhookSecret: env.String("ONFON_WEBHOOK_SECRET", ""),
+			SMS: SMS{
+				BaseURL:      env.String("SMS_BASE_URL", "https://sms.noria.co.ke/v1/sms"),
+				AllowedHosts: env.String("SMS_ALLOWED_HOSTS", "sms.noria.co.ke"),
+				SenderID:     env.String("SMS_SENDER_ID", ""), APIKey: env.String("SMS_API_KEY", ""),
+				ClientID: env.String("SMS_CLIENT_ID", ""), AccessKey: env.String("SMS_ACCESS_KEY", ""),
+				WebhookSecret: env.String("SMS_WEBHOOK_SECRET", ""),
 			},
 			WhatsApp: WhatsApp{
 				Version:           env.String("WHATSAPP_GRAPH_VERSION", "v25.0"),

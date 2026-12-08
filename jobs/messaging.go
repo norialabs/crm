@@ -13,19 +13,19 @@ import (
 	"app/tenancy"
 )
 
-type OnfonReceipt struct {
+type SMSReceipt struct {
 	WorkspaceID uuid.UUID            `json:"workspace_id"`
 	ExternalID  string               `json:"external_id"`
 	Status      models.MessageStatus `json:"status"`
 }
 
-func (OnfonReceipt) JobName() string { return "messages.onfon_receipt" }
+func (SMSReceipt) JobName() string { return "messages.sms_receipt" }
 
-func (OnfonReceipt) JobOptions() queue.Options {
+func (SMSReceipt) JobOptions() queue.Options {
 	return queue.Options{RetryFor: 2 * time.Minute}
 }
 
-func (j OnfonReceipt) ApplyOrQueue(ctx context.Context) error {
+func (j SMSReceipt) ApplyOrQueue(ctx context.Context) error {
 	found, err := j.apply(ctx)
 	if err != nil || found {
 		return err
@@ -34,7 +34,7 @@ func (j OnfonReceipt) ApplyOrQueue(ctx context.Context) error {
 	return err
 }
 
-func (j OnfonReceipt) Handle(ctx context.Context) error {
+func (j SMSReceipt) Handle(ctx context.Context) error {
 	found, err := j.apply(ctx)
 	if err == nil && !found {
 		return queue.Release(10 * time.Second)
@@ -42,12 +42,12 @@ func (j OnfonReceipt) Handle(ctx context.Context) error {
 	return err
 }
 
-func (j OnfonReceipt) apply(ctx context.Context) (bool, error) {
+func (j SMSReceipt) apply(ctx context.Context) (bool, error) {
 	return tenancy.RunValue(tenancy.Without(ctx), j.WorkspaceID, func(ctx context.Context) (bool, error) {
 		var failure *string
 		if j.Status == models.MessageFailed {
-			failure = new("Onfon could not deliver this message.")
+			failure = new("Noria SMS could not deliver this message.")
 		}
-		return actions.UpdateDelivery(ctx, j.WorkspaceID, channels.Onfon, j.ExternalID, "", j.Status, failure)
+		return actions.UpdateDelivery(ctx, j.WorkspaceID, channels.NoriaSMS, j.ExternalID, "", j.Status, failure)
 	})
 }

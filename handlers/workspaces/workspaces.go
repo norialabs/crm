@@ -359,7 +359,7 @@ func ShowSettings(r *web.Request) *web.Response {
 	channelConnections := []map[string]any{}
 	if tenant.Role.CanManageWorkspace() {
 		baseURL := strings.TrimRight(config.From(r).App.URL, "/")
-		for channel, prefix := range map[models.Channel]string{models.ChannelSMS: "/hooks/sms/onfon/", models.ChannelWhatsApp: "/hooks/whatsapp/"} {
+		for channel, prefix := range map[models.Channel]string{models.ChannelSMS: "/hooks/sms/noriasms/", models.ChannelWhatsApp: "/hooks/whatsapp/"} {
 			connection, err := channels.Connection(r, tenant.WorkspaceID, channel)
 			if err != nil && !db.IsNotFound(err) {
 				return web.Fail(err)

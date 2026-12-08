@@ -44,7 +44,10 @@ var (
 	renamedTables   = map[string]string{} // table: its previous name
 	carriedColumns  = map[string]string{} // table.column: SQL over the previous row
 	droppedData     = []string{}          // previous table, or table.column, whose rows are let go
-	carriedRewrites = []string{}          // statements run once the rows are in, triggers off
+	carriedRewrites = []string{
+		`UPDATE channel_connections SET provider = 'noriasms' WHERE provider = 'onfon'`,
+		`UPDATE messages SET provider = 'noriasms' WHERE provider = 'onfon'`,
+	} // statements run once the rows are in, triggers off
 )
 
 var searchIndexes = map[string]string{

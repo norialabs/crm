@@ -1100,7 +1100,7 @@ function NativeMessaging({ channel, connection }: { channel: NativeChannel; conn
             }}
         >
             <div className="flex items-center justify-between gap-3">
-                <h3 className="font-medium">{sms ? 'Onfon SMS' : 'Meta WhatsApp'}</h3>
+                <h3 className="font-medium">{sms ? 'Noria SMS' : 'Meta WhatsApp'}</h3>
                 <Badge>
                     {connection.connected ? (connection.enabled ? 'Configured' : 'Disabled') : 'Not configured'}
                 </Badge>
@@ -1142,7 +1142,7 @@ function NativeMessaging({ channel, connection }: { channel: NativeChannel; conn
                 label="Webhook address"
                 hint={
                     sms
-                        ? 'Configure this as the Onfon delivery callback. Append ?token= followed by your delivery webhook secret if Onfon cannot send the secret header.'
+                        ? 'Configure this as the Noria SMS delivery callback. Append ?token= followed by your delivery webhook secret if Noria SMS cannot send the secret header.'
                         : 'Subscribe this Meta callback to messages.'
                 }
             >
@@ -1193,7 +1193,7 @@ function Messaging({
 
     const providerOptions: Record<ChannelConnectionItem['channel'], string[]> = {
         email: ['ses', 'reach'],
-        sms: ['onfon', 'africas_talking', 'twilio', 'reach'],
+        sms: ['noriasms', 'africas_talking', 'twilio', 'reach'],
         whatsapp: ['whatsapp_cloud', 'reach'],
         telegram: ['telegram', 'reach'],
     };

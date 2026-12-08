@@ -64,7 +64,7 @@ func (c *ChannelTest) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&c.body, "text", "", "Text to send")
 	flags.StringVar(&c.template, "template", "", "Approved WhatsApp template without parameters")
 	flags.StringVar(&c.language, "language", "en", "WhatsApp template language")
-	flags.BoolVar(&c.balance, "balance", false, "Read the Onfon SMS balance without sending")
+	flags.BoolVar(&c.balance, "balance", false, "Read the Noria SMS balance without sending")
 }
 
 func (c *ChannelTest) Run(ctx context.Context, out *console.Console) error {
@@ -88,7 +88,7 @@ func (c *ChannelTest) Run(ctx context.Context, out *console.Console) error {
 		if err != nil {
 			return err
 		}
-		out.Linef("Onfon SMS credits: %d", credits)
+		out.Linef("Noria SMS credits: %d", credits)
 		return nil
 	}
 	phone, ok := models.NormalizePhone(c.to)
