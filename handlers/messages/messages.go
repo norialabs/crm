@@ -33,6 +33,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/ai"
 	"app/calcom"
 	"app/channels"
 	"app/events"
@@ -222,6 +223,133 @@ func (f *PhoneMessage) Rules() validation.Rules {
 		rule.Field(&f.To, rule.Max(256)),
 		rule.Field(&f.Body, rule.Required, rule.Max(50000)),
 	)
+}
+
+type PhoneDraftQuery struct {
+	Channel *models.Channel `json:"channel"`
+}
+
+type PhoneDraftResponse struct {
+	Body   string     `json:"body"`
+	TaskID *uuid.UUID `json:"task_id,omitempty"`
+	Source string     `json:"source,omitempty"`
+}
+
+func PhoneDraft(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	entity := models.Entity(r.PathValue("entity"))
+	if !entity.Linkable() || !tenant.Offers(entity) {
+		return web.Abort(http.StatusNotFound)
+	}
+	id, err := lookups.RouteID(r, "record")
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	query, err := r.Query[PhoneDraftQuery]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	channel := models.ChannelWhatsApp
+	if query.Channel != nil && *query.Channel == models.ChannelSMS {
+		channel = models.ChannelSMS
+	}
+
+	response, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (PhoneDraftResponse, error) {
+		sender, err := model.Find[models.User](ctx, tenant.UserID)
+		if err != nil {
+			return PhoneDraftResponse{}, err
+		}
+		found, err := resolve(ctx, tenant, entity, id)
+		if err != nil {
+			return PhoneDraftResponse{}, err
+		}
+		found.values["my_name"], found.values["workspace"] = sender.Name, tenant.Name
+
+		if found.companyID != nil {
+			entry, err := model.Query[models.OutreachEntry]().
+				WhereEq("workspace_id", tenant.WorkspaceID).
+				WhereEq("company_id", *found.companyID).
+				WhereNull("sent_at").
+				WhereNull("finished_at").
+				OrderBy("due_at").
+				First(ctx)
+			if err == nil && strings.TrimSpace(entry.Draft) != "" {
+				return PhoneDraftResponse{
+					Body:   fill(strings.TrimSpace(entry.Draft), found.values),
+					TaskID: entry.TaskID,
+					Source: "outreach",
+				}, nil
+			}
+			if err != nil && !db.IsNotFound(err) {
+				return PhoneDraftResponse{}, err
+			}
+		}
+
+		if task, ok, err := pendingOpenerTask(ctx, tenant.WorkspaceID, found); err != nil {
+			return PhoneDraftResponse{}, err
+		} else if ok {
+			return PhoneDraftResponse{
+				Body:   fill(strings.TrimSpace(*task.Body), found.values),
+				TaskID: &task.ID,
+				Source: "task",
+			}, nil
+		}
+
+		return PhoneDraftResponse{}, nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if response.Body == "" && ai.Ready(r, tenant.WorkspaceID) == nil {
+		if draft, err := ai.DraftMessage(r, tenant, entity, id, channel, ""); err == nil && strings.TrimSpace(draft.Body) != "" {
+			response = PhoneDraftResponse{
+				Body:   strings.TrimSpace(draft.Body),
+				Source: "ai",
+			}
+		}
+	}
+
+	return web.JSON(response)
+}
+
+func pendingOpenerTask(ctx context.Context, workspaceID uuid.UUID, found target) (models.Activity, bool, error) {
+	checks := []struct {
+		column string
+		id     *uuid.UUID
+	}{
+		{"deal_id", found.dealID},
+		{"company_id", found.companyID},
+		{"contact_id", found.contactID},
+	}
+	for _, check := range checks {
+		if check.id == nil {
+			continue
+		}
+		task, err := model.Query[models.Activity]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq(check.column, *check.id).
+			WhereEq("kind", models.ActivityTask).
+			WhereNull("completed_at").
+			WhereNotNull("body").
+			WhereRaw("btrim(body) <> ''").
+			Scope(models.LiveActivities).
+			OrderByRaw("due_at ASC NULLS LAST, created_at ASC").
+			First(ctx)
+		if err == nil {
+			return task, true, nil
+		}
+		if !db.IsNotFound(err) {
+			return models.Activity{}, false, err
+		}
+	}
+
+	return models.Activity{}, false, nil
 }
 
 func StorePhone(r *web.Request) *web.Response {

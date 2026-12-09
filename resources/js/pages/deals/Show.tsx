@@ -424,7 +424,10 @@ function PeoplePanel({ deal }: { deal: Deal }) {
                                         <Phone className="size-3.5 shrink-0" />
                                         {contact.phone}
                                     </a>
-                                    <PhoneLinks phone={contact.phone} />
+                                    <PhoneLinks
+                                        phone={contact.phone}
+                                        target={{ entity: 'deal', id: deal.id, name: deal.title }}
+                                    />
                                 </span>
                             )}
                         </li>

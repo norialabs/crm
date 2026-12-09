@@ -215,7 +215,14 @@ export default function CompaniesIndex({ companies, members, filters, extras }: 
                                                 ) : company.phone ? (
                                                     <span className="inline-flex items-center gap-1.5">
                                                         {company.phone}
-                                                        <PhoneLinks phone={company.phone} />
+                                                        <PhoneLinks
+                                                            phone={company.phone}
+                                                            target={{
+                                                                entity: 'company',
+                                                                id: company.id,
+                                                                name: company.name,
+                                                            }}
+                                                        />
                                                     </span>
                                                 ) : (
                                                     '-'
@@ -291,7 +298,11 @@ export default function CompaniesIndex({ companies, members, filters, extras }: 
                                                         href: `mailto:${company.email}`,
                                                         external: true,
                                                     },
-                                                    ...phoneActions(company.phone),
+                                                    ...phoneActions(company.phone, {
+                                                        entity: 'company',
+                                                        id: company.id,
+                                                        name: company.name,
+                                                    }),
                                                     {
                                                         label: 'Delete',
                                                         icon: Trash2,

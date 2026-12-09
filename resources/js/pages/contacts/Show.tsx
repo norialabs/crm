@@ -82,7 +82,11 @@ export default function ContactShow({
                                     href: `mailto:${contact.email}`,
                                     external: true,
                                 },
-                                ...phoneActions(contact.phone),
+                                ...phoneActions(contact.phone, {
+                                    entity: 'contact',
+                                    id: contact.id,
+                                    name: fullName(contact),
+                                }),
                                 {
                                     label: 'Delete',
                                     icon: Trash2,
@@ -130,7 +134,10 @@ export default function ContactShow({
                             >
                                 <Phone className="size-3.5" /> {contact.phone}
                             </a>
-                            <PhoneLinks phone={contact.phone} />
+                            <PhoneLinks
+                                phone={contact.phone}
+                                target={{ entity: 'contact', id: contact.id, name: fullName(contact) }}
+                            />
                         </span>
                     )}
                 </div>

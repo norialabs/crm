@@ -2264,7 +2264,7 @@ export function contactActions(contact: Contact, edit?: () => void): MaybeAction
         { label: 'Open', icon: ExternalLink, href: `/contacts/${contact.id}` },
         edit && { label: 'Edit', icon: Pencil, onSelect: edit },
         contact.email && { label: 'Email', icon: Mail, href: `mailto:${contact.email}`, external: true },
-        ...phoneActions(contact.phone),
+        ...phoneActions(contact.phone, { entity: 'contact', id: contact.id, name: fullName(contact) }),
         contact.email && {
             label: 'Copy email',
             icon: Copy,

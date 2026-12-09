@@ -61,19 +61,65 @@ export function smsLink(phone: string, text?: string): string {
     return `sms:${to}${text ? `?&body=${encodeURIComponent(text)}` : ''}`;
 }
 
-export function phoneActions(phone: string | null | undefined): MaybeAction[] {
+export interface PhoneTarget {
+    entity: Entity;
+    id: string;
+    name: string;
+}
+
+export function phoneActions(phone: string | null | undefined, target?: PhoneTarget): MaybeAction[] {
     if (!phone) return [];
     const whatsapp = whatsappLink(phone);
     return [
         { label: 'Call', icon: Phone, href: `tel:${phone}`, external: true },
-        whatsapp && { label: 'WhatsApp', icon: WhatsAppIcon, href: whatsapp, external: true },
-        { label: 'Text', icon: MessageSquareText, href: smsLink(phone), external: true },
+        whatsapp &&
+            (target
+                ? {
+                      label: 'WhatsApp',
+                      icon: WhatsAppIcon,
+                      onSelect: () => sendFromPhone({ ...target, phone, channel: 'whatsapp' }),
+                  }
+                : { label: 'WhatsApp', icon: WhatsAppIcon, href: whatsapp, external: true }),
+        target
+            ? {
+                  label: 'Text',
+                  icon: MessageSquareText,
+                  onSelect: () => sendFromPhone({ ...target, phone, channel: 'sms' }),
+              }
+            : { label: 'Text', icon: MessageSquareText, href: smsLink(phone), external: true },
     ];
 }
 
-export function PhoneLinks({ phone }: { phone: string }) {
+export function PhoneLinks({ phone, target }: { phone: string; target?: PhoneTarget }) {
     const whatsapp = whatsappLink(phone);
     const icon = 'flex size-9 items-center justify-center rounded-md transition-colors hover:bg-accent sm:size-6';
+
+    if (target) {
+        return (
+            <span className="inline-flex items-center gap-0.5">
+                {whatsapp && (
+                    <button
+                        type="button"
+                        onClick={() => sendFromPhone({ ...target, phone, channel: 'whatsapp' })}
+                        className={cx(icon, 'text-[#25D366]')}
+                        aria-label={`WhatsApp ${phone}`}
+                        title="Send on WhatsApp"
+                    >
+                        <WhatsAppIcon className="size-3.5" />
+                    </button>
+                )}
+                <button
+                    type="button"
+                    onClick={() => sendFromPhone({ ...target, phone, channel: 'sms' })}
+                    className={cx(icon, 'text-muted-foreground hover:text-foreground')}
+                    aria-label={`Text ${phone}`}
+                    title="Send a text"
+                >
+                    <MessageSquareText className="size-3.5" />
+                </button>
+            </span>
+        );
+    }
 
     return (
         <span className="inline-flex items-center gap-0.5">
@@ -486,7 +532,8 @@ export interface PhoneSendRequest {
     id: string;
     name: string;
     phone: string | null;
-    body: string;
+    body?: string;
+    channel?: PhoneChannel;
     taskId?: string;
 }
 
@@ -536,7 +583,7 @@ export function PhoneSend() {
         <Dialog open={request !== null} onClose={() => setRequest(null)} title="Send from your phone">
             {request && (
                 <PhoneSender
-                    key={`${request.entity}:${request.id}:${request.taskId ?? ''}`}
+                    key={`${request.entity}:${request.id}:${request.channel ?? 'whatsapp'}:${request.taskId ?? ''}`}
                     request={request}
                     pipelines={pipelines}
                     onDone={() => setRequest(null)}
@@ -544,6 +591,12 @@ export function PhoneSend() {
             )}
         </Dialog>
     );
+}
+
+interface PhoneDraftPayload {
+    body: string;
+    task_id?: string;
+    source?: string;
 }
 
 function PhoneSender({
@@ -556,16 +609,45 @@ function PhoneSender({
     onDone: () => void;
 }) {
     const [opened, setOpened] = useState(false);
+    const [loadingDraft, setLoadingDraft] = useState(!request.body?.trim());
     const form = useForm({
-        channel: 'whatsapp' as PhoneChannel,
+        channel: (request.channel ?? 'whatsapp') as PhoneChannel,
         to: request.phone ?? '',
-        body: request.body,
+        body: request.body ?? '',
         stage_id: window.localStorage.getItem(phoneStageKey) ?? '',
         task_id: request.taskId ?? null,
     });
     const digits = internationalDigits(form.data.to);
     const unfilled = /\{\{\s*[a-z_]+\s*\}\}/.test(form.data.body);
     const stageKnown = pipelines.some((pipeline) => pipeline.stages.some((stage) => stage.id === form.data.stage_id));
+
+    useEffect(() => {
+        if (request.body?.trim()) return;
+        let cancelled = false;
+        const channel = request.channel ?? 'whatsapp';
+        void fetch(`/records/${request.entity}/${request.id}/messages/phone/draft?channel=${channel}`, {
+            headers: { Accept: 'application/json', ...workspaceHeader() },
+        })
+            .then((response) =>
+                response.ok ? (response.json() as Promise<PhoneDraftPayload>) : ({ body: '' } as PhoneDraftPayload),
+            )
+            .then((draft) => {
+                if (cancelled) return;
+                if (draft.body) {
+                    form.setData((current) => ({
+                        ...current,
+                        body: current.body || draft.body,
+                        task_id: current.task_id ?? draft.task_id ?? null,
+                    }));
+                }
+            })
+            .finally(() => {
+                if (!cancelled) setLoadingDraft(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [request.entity, request.id, request.body, request.channel]);
 
     return (
         <form
@@ -611,10 +693,24 @@ function PhoneSender({
             {form.errors.channel && <p className="text-xs text-destructive">{form.errors.channel}</p>}
             <Textarea
                 rows={6}
-                placeholder="Write the message"
+                placeholder={loadingDraft ? 'Preparing a starter message...' : 'Write the message'}
                 value={form.data.body}
                 onChange={(event) => form.setData('body', event.target.value)}
             />
+            {form.data.channel === 'sms' && <SmsLengthHint text={form.data.body} />}
+            <div className="flex flex-wrap items-center gap-2">
+                <TemplatePicker
+                    channel={form.data.channel}
+                    onPick={(template) => form.setData('body', template.body)}
+                />
+                <DraftButton
+                    entity={request.entity}
+                    id={request.id}
+                    channel={form.data.channel}
+                    seed={form.data.body}
+                    onDraft={(draft) => form.setData('body', draft.body)}
+                />
+            </div>
             {unfilled && <p className="text-xs text-destructive">Replace the merge fields before opening it.</p>}
             {form.errors.body && <p className="text-xs text-destructive">{form.errors.body}</p>}
             <Field label="Add a deal at" error={form.errors.stage_id}>

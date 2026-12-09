@@ -847,3 +847,44 @@ func TestAMessageSentFromThePhoneIsLoggedOpensTheDealAndClosesTheTask(t *testing
 		"channel": "whatsapp", "body": "Habari Baraka",
 	}).AssertInvalid("channel")
 }
+
+func TestPhoneDraftPrepopulates(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Noria Technologies")
+	_, otherWorkspace := tests.OwnerWithWorkspace(t, client, "Other Co")
+
+	business := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
+		phone := "+254726967315"
+		company := models.Company{WorkspaceID: workspace.ID, Name: "White Rhino Hotel", Phone: &phone}
+		return company, model.Create(ctx, &company)
+	})
+	opener := "Hi, I'm {{my_name}} from {{workspace}}. I noticed whiterhinohotel.com is returning a server error right now."
+	task := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Activity, error) {
+		due := client.Now()
+		task := models.Activity{WorkspaceID: workspace.ID, Kind: models.ActivityTask, Subject: "Send the opener on WhatsApp", Body: &opener,
+			DueAt: &due, AssigneeID: &owner.ID, CreatorID: owner.ID, CompanyID: &business.ID, CreatedAt: client.Now(), UpdatedAt: client.Now()}
+		return task, model.Create(ctx, &task)
+	})
+
+	draftURL := tests.Path(workspace, "/records/company/"+business.ID.String()+"/messages/phone/draft?channel=whatsapp")
+	wantTaskBody := "Hi, I'm " + owner.Name + " from " + workspace.Name + ". I noticed whiterhinohotel.com is returning a server error right now."
+	client.ActingAs(&owner).GetJSON(draftURL).AssertOK().
+		AssertJSONPath("source", "task").
+		AssertJSONPath("task_id", task.ID.String()).
+		AssertJSONPath("body", wantTaskBody)
+
+	outreachDraft := "Hi, I'm Joseph from Noria Technologies. Urgent heads up on the domain."
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.OutreachEntry, error) {
+		entry := models.OutreachEntry{
+			WorkspaceID: workspace.ID, CompanyID: business.ID, OwnerID: owner.ID, TaskID: &task.ID,
+			Channel: models.ChannelWhatsApp, Draft: outreachDraft, DueAt: client.Now(),
+		}
+		return entry, model.Create(ctx, &entry)
+	})
+	client.ActingAs(&owner).GetJSON(draftURL).AssertOK().
+		AssertJSONPath("source", "outreach").
+		AssertJSONPath("body", outreachDraft)
+
+	otherCompany := tests.Company(t, client, otherWorkspace, "Other Workspace Co")
+	client.ActingAs(&owner).GetJSON(tests.Path(workspace, "/records/company/"+otherCompany.ID.String()+"/messages/phone/draft")).AssertNotFound()
+}
