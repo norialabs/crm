@@ -22,3 +22,6 @@ rebuild-db
 .dockerignore
 .air.toml
 /app
+data
+data/**
+

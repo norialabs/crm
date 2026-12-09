@@ -1,5 +1,6 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
+import { SmsLengthHint } from '@/components/messages';
 import {
     Badge,
     Button,
@@ -922,6 +923,7 @@ function QueueCompany({ company, stages }: { company: Company; stages: Stage[] }
                             maxLength={4000}
                             onChange={(event) => setDraft(event.target.value)}
                         />
+                        {channel === 'sms' && <SmsLengthHint text={draft} />}
                     </Field>
                     <div className="flex flex-wrap gap-2">
                         <Button

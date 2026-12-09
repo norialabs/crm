@@ -111,7 +111,10 @@ export default function Companieshow({ company, contacts, deals, activities, loo
                             >
                                 <Phone className="size-3.5" /> {company.phone}
                             </a>
-                            <PhoneLinks phone={company.phone} />
+                            <PhoneLinks
+                                phone={company.phone}
+                                target={{ entity: 'company', id: company.id, name: company.name }}
+                            />
                         </span>
                     )}
                     {(company.city || company.country) && (

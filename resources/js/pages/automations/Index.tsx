@@ -1,6 +1,7 @@
 import { Head, router, useForm } from '@inertiajs/react';
 import { Copy, Pause, Pencil, Play, Plus, Trash2, Workflow, X, Zap } from 'lucide-react';
 import { useState } from 'react';
+import { SmsLengthHint } from '@/components/messages';
 import {
     Badge,
     Button,
@@ -982,6 +983,7 @@ function SequenceForm({ sequence, onDone }: { sequence: Sequence | null; onDone:
                         value={step.body}
                         onChange={(event) => setStep(index, { body: event.target.value })}
                     />
+                    {step.channel === 'sms' && !step.written_by_ai && <SmsLengthHint text={step.body} />}
                     {(errors[`steps.${index}.subject`] || errors[`steps.${index}.body`]) && (
                         <p className="text-xs text-destructive">
                             {errors[`steps.${index}.subject`] ?? errors[`steps.${index}.body`]}

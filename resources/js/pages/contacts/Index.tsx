@@ -208,7 +208,14 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                                 {contact.phone ? (
                                                     <span className="inline-flex items-center gap-1.5">
                                                         {contact.phone}
-                                                        <PhoneLinks phone={contact.phone} />
+                                                        <PhoneLinks
+                                                            phone={contact.phone}
+                                                            target={{
+                                                                entity: 'contact',
+                                                                id: contact.id,
+                                                                name: fullName(contact),
+                                                            }}
+                                                        />
                                                     </span>
                                                 ) : (
                                                     '-'
@@ -276,7 +283,11 @@ export default function ContactsIndex({ contacts, lookups, filters, extras }: Pr
                                                         href: `mailto:${contact.email}`,
                                                         external: true,
                                                     },
-                                                    ...phoneActions(contact.phone),
+                                                    ...phoneActions(contact.phone, {
+                                                        entity: 'contact',
+                                                        id: contact.id,
+                                                        name: fullName(contact),
+                                                    }),
                                                     {
                                                         label: 'Delete',
                                                         icon: Trash2,

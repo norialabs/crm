@@ -1210,19 +1210,19 @@ func DraftMessage(ctx context.Context, tenant tenancy.Tenant, entity models.Enti
 	style := "an email, short paragraphs, signed with the sender's first name"
 	switch channel {
 	case models.ChannelWhatsApp:
-		style = "a WhatsApp message, friendly and under 80 words, no subject"
+		style = "a concise, objective WhatsApp message (2-3 short sentences, under 60 words), no subject"
 	case models.ChannelSMS:
-		style = "an SMS under 300 characters, no subject"
+		style = "an SMS under 290 characters (ideally under 145 so it fits one SMS after the 15-character carrier opt-out), no subject"
 	}
 	if strings.TrimSpace(instruction) == "" {
-		instruction = "Write the most useful follow-up given where things stand."
+		instruction = "Write the most useful next message given where things stand. If this is a first touch, lead with a verified observation and ask a brief question to understand their situation rather than pitching."
 	}
 
 	return Structured[Draft](ctx, Call{
 		WorkspaceID: tenant.WorkspaceID,
 		UserID:      &tenant.UserID,
 		Feature:     "draft",
-		System:      "Draft a message from the sender to the contact on this record. Write " + style + ". Match the language of their recent messages.",
+		System:      "Draft a message from the sender to the contact or company on this record. Write " + style + ". If no person's name is known, use a simple greeting like 'Hi,' instead of greeting the business name. Be direct and objective, do not rush to sell, and match the language of their recent messages.",
 		Prompt:      fmt.Sprintf("Sender: %s at %s.\nToday is %s.\nWhat the sender wants: %s\n\n%s%s", sender.Name, tenant.Name, today(ctx, tenant), instruction, briefing, knowledgeFor(ctx, tenant, instruction)),
 		Effort:      "low",
 	})
