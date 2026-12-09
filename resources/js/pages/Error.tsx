@@ -12,7 +12,6 @@ interface Props {
 const headlines: Record<number, string> = {
     403: "You don't have access to this.",
     404: "This page doesn't exist, or it isn't yours to see.",
-    419: 'This page expired. Reload and try again.',
     500: 'Something broke on our side.',
 };
 
