@@ -915,7 +915,7 @@ func signInVerified(r *web.Request, pending pendingSignUp) *web.Response {
 		return web.Fail(err)
 	}
 
-	if user.EmailVerifiedAt == nil {
+	if !user.HasVerifiedEmail() {
 		if err := model.Update(r, &user, db.Values{"password": nil, "email_verified_at": date.Now(r)}); err != nil {
 			return web.Fail(err)
 		}

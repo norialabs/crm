@@ -1,4 +1,4 @@
-const SHELL = 'noria-shell-v4';
+const SHELL = 'noria-shell-v5';
 const ASSETS = 'noria-assets-v1';
 const SHELL_FILES = ['/capture.html', '/brand/favicon.svg', '/brand/icon-192.png'];
 const DB = 'noria-capture';
@@ -100,7 +100,8 @@ async function sync(workspace, token) {
             items: items.map(({ id, kind, text, due_at }) => ({ id, kind, text, due_at: due_at || null })),
         }),
     });
-    if (response.status === 401 || response.status === 419) return { pending: all.length, synced: 0, signedOut: true };
+    if (response.status === 401 || response.headers.get('X-CSRF-Error') === 'token-mismatch')
+        return { pending: all.length, synced: 0, signedOut: true };
     if (response.status === 409) return { pending: all.length, synced: 0, elsewhere: true };
     if (!response.ok) return { pending: all.length, synced: 0, failed: true };
 

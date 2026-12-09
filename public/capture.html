@@ -352,7 +352,7 @@
                         body,
                     }).catch(() => null);
                     if (!response) $('message').textContent = 'The voice note could not be sent. Try again.';
-                    else if (response.status === 401 || response.status === 419)
+                    else if (response.status === 401 || response.headers.get('X-CSRF-Error') === 'token-mismatch')
                         $('message').textContent = 'Sign in to the CRM to send voice notes.';
                     else if (!response.ok) {
                         const failure = await response.json().catch(() => ({}));

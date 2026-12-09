@@ -111,3 +111,4 @@ Load the relevant skill under `.agents/skills/` when working on these areas:
 - `queues-and-workflows` - jobs, workflows, events, listeners and scheduled tasks.
 - `testing-laravel-go-apps` - feature tests, database setup and fakes.
 - `inertia-frontend` - Inertia v3, React, TypeScript pages, forms and shared props.
+- `upgrading-laravel-go` - framework releases and the bundled upgrade guide.

@@ -10,7 +10,7 @@ require (
 	github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa
 	github.com/openai/openai-go/v3 v3.111.0
 	github.com/pdfcpu/pdfcpu v0.16.4
-	go.laravel.com v0.2.0
+	go.laravel.com v0.3.0
 	golang.org/x/text v0.44.0
 )
 

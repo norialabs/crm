@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-06.
+Last updated 2026-12-09.
 
 ## Current build
 
@@ -441,6 +441,8 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 
 ## Working locally
 
+- Laravel for Go is on v0.3.0. Offline capture uses the CSRF mismatch header to prompt for sign-in
+  when its session token expires.
 - `npm run verify` runs every check. Run `git config core.hooksPath .githooks` once per clone so it
   runs before each push. GitHub Actions runs the full Go, carry-over, typecheck, lint and build suite.
 - Migrations build tables, columns, constraints and indexes with the Laravel schema builder and keep
