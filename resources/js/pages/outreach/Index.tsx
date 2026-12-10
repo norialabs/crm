@@ -1,6 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { SmsLengthHint } from '@/components/messages';
+import { TagChips } from '@/components/records';
 import {
     Badge,
     Button,
@@ -17,6 +18,7 @@ import {
 import { dateTime } from '@/lib/format';
 import { confirmFirst, postJSON } from '@/lib/http';
 import { useTenant } from '@/layouts';
+import type { Tag } from '@/types';
 
 interface Company {
     id: string;
@@ -155,6 +157,7 @@ function useOperation() {
 export default function Outreach({
     ready,
     waiting,
+    company_tags = {},
     company,
     stages,
     imports,
@@ -166,6 +169,7 @@ export default function Outreach({
 }: {
     ready: Entry[];
     waiting: Entry[];
+    company_tags?: Record<string, Tag[]>;
     company: Company;
     stages: Stage[];
     imports: ImportChoice[];
@@ -178,8 +182,58 @@ export default function Outreach({
     const tenant = useTenant();
     const manage = tenant.role !== 'member';
     const [tab, setTab] = useState<'queue' | 'discover' | 'settings'>('queue');
+    const [selectedCategory, setSelectedCategory] = useState<string>('all');
+    const [searchQuery, setSearchQuery] = useState('');
+
+    const categoryOptions = useMemo(() => {
+        const counts = new Map<string, { value: string; label: string; count: number }>();
+        for (const entry of [...ready, ...waiting]) {
+            const seenForEntry = new Set<string>();
+            for (const tag of company_tags[entry.company.id] ?? []) {
+                const key = `tag:${tag.id}`;
+                if (seenForEntry.has(key)) continue;
+                seenForEntry.add(key);
+                const prev = counts.get(key);
+                counts.set(key, { value: key, label: tag.name, count: (prev?.count ?? 0) + 1 });
+            }
+            if (entry.segment) {
+                const key = `segment:${entry.segment}`;
+                if (!seenForEntry.has(key)) {
+                    seenForEntry.add(key);
+                    const prev = counts.get(key);
+                    counts.set(key, { value: key, label: entry.segment, count: (prev?.count ?? 0) + 1 });
+                }
+            }
+        }
+        return Array.from(counts.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+    }, [ready, waiting, company_tags]);
+
+    const matchesFilter = (entry: Entry) => {
+        if (selectedCategory !== 'all') {
+            if (selectedCategory.startsWith('tag:')) {
+                const tagId = selectedCategory.slice(4);
+                const tags = company_tags[entry.company.id] ?? [];
+                if (!tags.some((t) => t.id === tagId)) return false;
+            } else if (selectedCategory.startsWith('segment:')) {
+                if (entry.segment !== selectedCategory.slice(8)) return false;
+            }
+        }
+        const q = searchQuery.trim().toLowerCase();
+        if (q) {
+            const tags = (company_tags[entry.company.id] ?? []).map((t) => t.name).join(' ');
+            const haystack = `${entry.company.name} ${entry.segment ?? ''} ${tags} ${entry.draft}`.toLowerCase();
+            if (!haystack.includes(q)) return false;
+        }
+        return true;
+    };
+
+    const filteredReady = ready.filter(matchesFilter);
+    const filteredWaiting = waiting.filter(matchesFilter);
+    const totalCount = ready.length + waiting.length;
+    const isFiltered = selectedCategory !== 'all' || searchQuery.trim() !== '';
+
     const tabs: Array<{ value: 'queue' | 'discover' | 'settings'; label: string }> = [
-        { value: 'queue', label: `Queue (${ready.length + waiting.length})` },
+        { value: 'queue', label: `Queue (${totalCount})` },
         { value: 'discover', label: `Discover (${discoveries.length})` },
         ...(manage ? [{ value: 'settings' as const, label: 'Settings' }] : []),
     ];
@@ -197,23 +251,83 @@ export default function Outreach({
                 <div className="mx-auto max-w-5xl space-y-4 p-4 sm:p-6">
                     {company.id && <QueueCompany key={company.id} company={company} stages={stages} />}
                     {imports.length > 0 && <ImportedOpeners imports={imports} stages={stages} />}
-                    <Panel title="Due now" note={`${ready.length} ${ready.length === 1 ? 'message' : 'messages'}`}>
+                    {totalCount > 0 && (
+                        <div className="space-y-2 rounded-lg border bg-card p-3">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Input
+                                    value={searchQuery}
+                                    onChange={(event) => setSearchQuery(event.target.value)}
+                                    placeholder="Filter queue by company, category, or message..."
+                                    className="max-w-xs"
+                                />
+                                {isFiltered && (
+                                    <Button
+                                        size="sm"
+                                        tone="ghost"
+                                        onClick={() => {
+                                            setSelectedCategory('all');
+                                            setSearchQuery('');
+                                        }}
+                                    >
+                                        Clear filter
+                                    </Button>
+                                )}
+                            </div>
+                            {categoryOptions.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <Button
+                                        size="sm"
+                                        tone={selectedCategory === 'all' ? 'primary' : 'secondary'}
+                                        onClick={() => setSelectedCategory('all')}
+                                    >
+                                        All ({totalCount})
+                                    </Button>
+                                    {categoryOptions.map((option) => (
+                                        <Button
+                                            key={option.value}
+                                            size="sm"
+                                            tone={selectedCategory === option.value ? 'primary' : 'secondary'}
+                                            onClick={() => setSelectedCategory(option.value)}
+                                        >
+                                            {option.label} ({option.count})
+                                        </Button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                    <Panel
+                        title="Due now"
+                        note={`${filteredReady.length} ${filteredReady.length === 1 ? 'message' : 'messages'}`}
+                    >
                         <div className="divide-y">
-                            {ready.map((entry) => (
-                                <OutreachEntry key={entry.id} entry={entry} due />
+                            {filteredReady.map((entry) => (
+                                <OutreachEntry
+                                    key={entry.id}
+                                    entry={entry}
+                                    tags={company_tags[entry.company.id] ?? []}
+                                    due
+                                />
                             ))}
                         </div>
-                        {ready.length === 0 && (
+                        {filteredReady.length === 0 && (
                             <p className="text-sm text-muted-foreground">
-                                No outreach due. Open a company to add it to your queue.
+                                {isFiltered
+                                    ? 'No due messages match this category filter.'
+                                    : 'No outreach due. Open a company to add it to your queue.'}
                             </p>
                         )}
                     </Panel>
-                    {waiting.length > 0 && (
-                        <Panel title="Upcoming and awaiting replies" note={`${waiting.length}`}>
+                    {filteredWaiting.length > 0 && (
+                        <Panel title="Upcoming and awaiting replies" note={`${filteredWaiting.length}`}>
                             <div className="divide-y">
-                                {waiting.map((entry) => (
-                                    <OutreachEntry key={entry.id} entry={entry} due={false} />
+                                {filteredWaiting.map((entry) => (
+                                    <OutreachEntry
+                                        key={entry.id}
+                                        entry={entry}
+                                        tags={company_tags[entry.company.id] ?? []}
+                                        due={false}
+                                    />
                                 ))}
                             </div>
                         </Panel>
@@ -973,7 +1087,7 @@ function QueueCompany({ company, stages }: { company: Company; stages: Stage[] }
     );
 }
 
-function OutreachEntry({ entry, due }: { entry: Entry; due: boolean }) {
+function OutreachEntry({ entry, tags, due }: { entry: Entry; tags: Tag[]; due: boolean }) {
     const [draft, setDraft] = useState(
         entry.sent_at
             ? `Hi, I'm following up on my last message. If you'd rather not hear from us, please reply STOP.`
@@ -1001,6 +1115,7 @@ function OutreachEntry({ entry, due }: { entry: Entry; due: boolean }) {
                 </Link>
                 <Badge>{entry.sent_at ? 'Follow-up' : 'First message'}</Badge>
                 {entry.segment && <Badge>{entry.segment}</Badge>}
+                {tags.length > 0 && <TagChips tags={tags} />}
                 {!due && (
                     <span className="text-xs text-muted-foreground">
                         {entry.followed_up_at ? 'Awaiting reply' : dateTime(entry.due_at)}

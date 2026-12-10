@@ -522,3 +522,31 @@ func TestOutreachEnsureExpiryRunsBackfillsExistingEntries(t *testing.T) {
 		t.Fatalf("pre-deploy overdue outreach entry should be expired by EnsureExpiryRuns: %+v", after)
 	}
 }
+
+func TestOutreachPageIncludesCompanyTagsForFiltering(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	company := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Company, error) {
+		phone := "+254721566140"
+		c := models.Company{WorkspaceID: workspace.ID, Name: "Colnet Ltd", Phone: &phone, OwnerID: &owner.ID}
+		if err := model.Create(ctx, &c); err != nil {
+			return c, err
+		}
+		tag := models.Tag{WorkspaceID: workspace.ID, Name: "BillGrid Waste", Color: "blue"}
+		if err := model.Create(ctx, &tag); err != nil {
+			return c, err
+		}
+		if err := model.Create(ctx, &models.Tagging{WorkspaceID: workspace.ID, TagID: tag.ID, CompanyID: &c.ID}); err != nil {
+			return c, err
+		}
+		e := models.OutreachEntry{
+			WorkspaceID: workspace.ID, OwnerID: owner.ID, CompanyID: c.ID,
+			Channel: models.ChannelWhatsApp, Draft: "Quick question", DueAt: client.Now(),
+		}
+		return c, model.Create(ctx, &e)
+	})
+
+	client.ActingAs(&owner).Get(tests.Path(workspace, "/outreach")).AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Equals(fmt.Sprintf("company_tags.%s.0.name", company.ID), "BillGrid Waste")
+	})
+}

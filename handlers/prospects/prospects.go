@@ -19,6 +19,7 @@ import (
 
 	"app/handlers/lookups"
 	"app/handlers/messages"
+	"app/handlers/records"
 	"app/models"
 	"app/prospecting"
 	"app/services"
@@ -84,15 +85,21 @@ func Index(r *web.Request) *web.Response {
 		}
 		ready := []models.OutreachEntry{}
 		waiting := []models.OutreachEntry{}
+		companyIDs := make([]uuid.UUID, 0, len(entries))
 		for _, entry := range entries {
 			if entry.Company == nil || entry.Company.OutreachOptedOutAt != nil {
 				continue
 			}
+			companyIDs = append(companyIDs, entry.Company.ID)
 			if !entry.DueAt.After(now) && entry.FollowedUpAt == nil {
 				ready = append(ready, entry)
 			} else {
 				waiting = append(waiting, entry)
 			}
+		}
+		companyTags, err := records.TagsByRecord(ctx, tenant, models.EntityCompany, companyIDs)
+		if err != nil {
+			return nil, err
 		}
 		selected, err := prospecting.Company(ctx, tenant, companyQuery(r))
 		if err != nil && !db.IsNotFound(err) {
@@ -123,7 +130,7 @@ func Index(r *web.Request) *web.Response {
 		if workspace.PlacesMonth == nil || *workspace.PlacesMonth != now.UTC().Format("2006-01") {
 			used = 0
 		}
-		return inertia.Props{"ready": ready, "waiting": waiting, "company": selected, "stages": stages, "imports": imports,
+		return inertia.Props{"ready": ready, "waiting": waiting, "company_tags": companyTags, "company": selected, "stages": stages, "imports": imports,
 			"discoveries": discoveries, "searches": searches,
 			"settings": map[string]any{"monthly_limit": workspace.PlacesMonthlyLimit, "follow_up_days": workspace.OutreachFollowUpDays,
 				"close_days": workspace.OutreachCloseDays, "lose_deals": workspace.OutreachLoseDeals, "needs_consent": workspace.OutreachNeedsConsent,

@@ -666,3 +666,23 @@ func TestAFileAtTheRowLimitChecksAndImportsInOneRequest(t *testing.T) {
 		t.Errorf("companies = %d, want %d", imported, transfer.MaxRows)
 	}
 }
+
+func TestImportingCompaniesAttachesTags(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+
+	csvData := "Name,City,Tags\nColnet Ltd,Nairobi,\"BillGrid Waste, Waste collection\"\nRunda Water,Nairobi,\"BillGrid Water, Water supply\"\n"
+	review := upload(t, client, owner, workspace, "companies", "billgrid.csv", []byte(csvData))
+	rows := []cells{
+		{"name": "Colnet Ltd", "city": "Nairobi", "tags": "BillGrid Waste, Waste collection"},
+		{"name": "Runda Water", "city": "Nairobi", "tags": "BillGrid Water, Water supply"},
+	}
+	assertRedirected(t, client.WithoutRedirects().ActingAs(&owner).PostJSON(review, map[string]any{"rows": rows}))
+
+	if tags := count(t, client, workspace, all[models.Tag]); tags != 4 {
+		t.Fatalf("tags = %d, want 4", tags)
+	}
+	if taggings := count(t, client, workspace, all[models.Tagging]); taggings != 4 {
+		t.Fatalf("taggings = %d, want 4", taggings)
+	}
+}

@@ -401,6 +401,7 @@ func connectedMailbox(t *testing.T, client *laraveltest.Client, workspace models
 
 func TestAMeetingLoggedInTheCRMLandsOnTheCalendarOnce(t *testing.T) {
 	client := tests.New(t)
+	client.TravelTo(time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC))
 	calendar := "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 	listed := map[string]any{"items": []map[string]any{{
 		"id": "evt-1", "status": "confirmed", "summary": "Pricing call, moved",

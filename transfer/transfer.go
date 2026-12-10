@@ -3454,6 +3454,7 @@ var companyFields = []Field{
 	field("city", "City", "town", "location"),
 	field("country", "Country", "country code").hinted("2-letter code, like KE"),
 	field("owner", "Owner", "account owner", "owner email", "assigned to").hinted("Member email or name"),
+	field("tags", "Tags", "tag", "categories", "category", "labels", "label").hinted("Comma-separated tags"),
 	field("notes", "Notes", "note", "description", "comments"),
 }
 
@@ -3907,6 +3908,33 @@ func (c *cells) website(key string) *string {
 	return &value
 }
 
+func (c *cells) tags(key string) []string {
+	raw, ok := c.raw(key)
+	if !ok {
+		return nil
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' })
+	seen := map[string]bool{}
+	var out []string
+	for _, part := range parts {
+		name := strings.TrimSpace(part)
+		if name == "" {
+			continue
+		}
+		if utf8.RuneCountInString(name) > 64 {
+			c.flag(key, "Each tag must be at most 64 characters.")
+			return nil
+		}
+		norm := strings.ToLower(name)
+		if seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		out = append(out, name)
+	}
+	return out
+}
+
 func (c *cells) country(key string) *string {
 	raw, ok := c.raw(key)
 	if !ok {
@@ -4167,6 +4195,7 @@ type draft struct {
 	name, code, title, subject, firstName string
 
 	website, email, phone, city, country, notes *string
+	tags                                        []string
 	lastName, jobTitle, description, lostReason *string
 	body                                        *string
 
@@ -4208,6 +4237,7 @@ func makeDraft(kind models.TransferKind, row Row, tenant tenancy.Tenant, locatio
 		d.city = c.text("city", 128)
 		d.country = c.country("country")
 		d.ownerID = c.reference("owner", known.members, "member")
+		d.tags = c.tags("tags")
 		d.notes = c.text("notes", 10_000)
 	case models.TransferContacts:
 		d.firstName = c.requiredText("first_name", 128)
@@ -4218,6 +4248,7 @@ func makeDraft(kind models.TransferKind, row Row, tenant tenancy.Tenant, locatio
 		d.companyID = c.reference("company", known.companies, "company")
 		d.partnerID = c.reference("partner", known.partners, "partner")
 		d.ownerID = c.reference("owner", known.members, "member")
+		d.tags = c.tags("tags")
 		d.notes = c.text("notes", 10_000)
 	case models.TransferPartners:
 		d.name = c.requiredText("name", 256)
@@ -4578,10 +4609,14 @@ func insert(ctx context.Context, kind models.TransferKind, d *draft, tenant tena
 
 	switch kind {
 	case models.TransferCompanies:
-		return model.Create(ctx, &models.Company{
+		company := models.Company{
 			WorkspaceID: workspaceID, Name: d.name, Website: d.website, Email: d.email, Phone: d.phone,
 			City: d.city, Country: d.country, OwnerID: d.ownerID, Notes: d.notes, ImportID: &importID,
-		})
+		}
+		if err := model.Create(ctx, &company); err != nil {
+			return err
+		}
+		return attachCompanyTags(ctx, tenant, company.ID, d.tags)
 	case models.TransferContacts:
 		return model.Create(ctx, &models.Contact{
 			WorkspaceID: workspaceID, FirstName: d.firstName, LastName: d.lastName, JobTitle: d.jobTitle,
@@ -4721,7 +4756,12 @@ func revise(ctx context.Context, kind models.TransferKind, d *draft, target uuid
 		setPresent(changes, "country", d.country)
 		setPresent(changes, "owner_id", d.ownerID)
 		setPresent(changes, "notes", d.notes)
-		return reviseRecord[models.Company](ctx, tenant, target, changes)
+		if len(changes) > 0 {
+			if err := reviseRecord[models.Company](ctx, tenant, target, changes); err != nil {
+				return err
+			}
+		}
+		return attachCompanyTags(ctx, tenant, target, d.tags)
 	case models.TransferContacts:
 		changes["first_name"] = d.firstName
 		setPresent(changes, "last_name", d.lastName)
@@ -4771,6 +4811,34 @@ func reviseRecord[M any](ctx context.Context, tenant tenancy.Tenant, target uuid
 	}
 
 	return model.Update(ctx, &record, changes)
+}
+
+func attachCompanyTags(ctx context.Context, tenant tenancy.Tenant, companyID uuid.UUID, names []string) error {
+	for _, name := range names {
+		tag, err := records.EnsureTag(ctx, tenant, name)
+		if err != nil {
+			return err
+		}
+		exists, err := model.Query[models.Tagging]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("tag_id", tag.ID).
+			WhereEq("company_id", companyID).
+			Exists(ctx)
+		if err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		if err := model.Create(ctx, &models.Tagging{
+			WorkspaceID: tenant.WorkspaceID,
+			TagID:       tag.ID,
+			CompanyID:   &companyID,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type Undone struct {
