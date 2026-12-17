@@ -19,6 +19,8 @@ const (
 var BillingPeriods = []BillingPeriod{BillingOneOff, BillingMonthly, BillingQuarterly, BillingYearly}
 
 type Product struct {
+	model.Model
+
 	ID            uuid.UUID     `json:"id"`
 	WorkspaceID   uuid.UUID     `json:"workspace_id"`
 	Name          string        `json:"name"`

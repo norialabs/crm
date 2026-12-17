@@ -333,7 +333,11 @@ func Show(r *web.Request) *web.Response {
 			return nil, err
 		}
 
-		err = model.Load(ctx, &deal, "company", "contact", "partner", "owner", "pipeline", "pipeline_stage")
+		relations := []string{"company", "contact", "owner", "pipeline", "pipeline_stage"}
+		if tenant.Partners {
+			relations = append(relations, "partner")
+		}
+		err = model.Load(ctx, &deal, relations...)
 		if err != nil {
 			return nil, err
 		}
@@ -868,7 +872,11 @@ func Find(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models.Deal
 		if err != nil {
 			return deal, err
 		}
-		if err := model.Load(ctx, &deal, "company", "contact", "partner", "owner", "pipeline", "pipeline_stage"); err != nil {
+		relations := []string{"company", "contact", "owner", "pipeline", "pipeline_stage"}
+		if tenant.Partners {
+			relations = append(relations, "partner")
+		}
+		if err := model.Load(ctx, &deal, relations...); err != nil {
 			return deal, err
 		}
 		if !tenant.Partners {

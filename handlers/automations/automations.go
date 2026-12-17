@@ -31,10 +31,10 @@ func Index(r *web.Request) *web.Response {
 
 	props, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (inertia.Props, error) {
 		automations, err := model.Query[models.Automation]().
-			WithQuery("conditions", func(q *model.Builder[models.AutomationCondition]) *model.Builder[models.AutomationCondition] {
+			WithWhere("conditions", func(q *model.Builder[models.AutomationCondition]) *model.Builder[models.AutomationCondition] {
 				return q.OrderBy("position")
 			}).
-			WithQuery("actions", func(q *model.Builder[models.AutomationAction]) *model.Builder[models.AutomationAction] {
+			WithWhere("actions", func(q *model.Builder[models.AutomationAction]) *model.Builder[models.AutomationAction] {
 				return q.OrderBy("position")
 			}).
 			WhereEq("workspace_id", tenant.WorkspaceID).
@@ -56,7 +56,7 @@ func Index(r *web.Request) *web.Response {
 		}
 
 		sequences, err := model.Query[models.Sequence]().
-			WithQuery("steps", func(q *model.Builder[models.SequenceStep]) *model.Builder[models.SequenceStep] {
+			WithWhere("steps", func(q *model.Builder[models.SequenceStep]) *model.Builder[models.SequenceStep] {
 				return q.OrderBy("position")
 			}).
 			WhereEq("workspace_id", tenant.WorkspaceID).

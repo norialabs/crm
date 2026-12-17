@@ -27,8 +27,10 @@ type SyncMailbox struct {
 func (SyncMailbox) JobName() string { return "mailboxes.sync" }
 
 func (SyncMailbox) JobOptions() queue.Options {
-	return queue.Options{Tries: 3, Backoff: []time.Duration{time.Minute, 5 * time.Minute}, Timeout: 5 * time.Minute}
+	return queue.Options{Tries: 3, Backoff: []time.Duration{time.Minute, 5 * time.Minute}, Timeout: 5 * time.Minute, UniqueFor: 15 * time.Minute}
 }
+
+func (j SyncMailbox) UniqueID() string { return j.ConnectionID.String() }
 
 func (j SyncMailbox) Handle(ctx context.Context) error {
 	ctx = tenancy.Without(ctx)
@@ -187,8 +189,10 @@ type PushMeeting struct {
 func (PushMeeting) JobName() string { return "calendar.push" }
 
 func (PushMeeting) JobOptions() queue.Options {
-	return queue.Options{Tries: 3, Backoff: []time.Duration{time.Minute, 5 * time.Minute}, Timeout: time.Minute}
+	return queue.Options{Tries: 3, Backoff: []time.Duration{time.Minute, 5 * time.Minute}, Timeout: time.Minute, UniqueFor: 5 * time.Minute}
 }
+
+func (j PushMeeting) UniqueID() string { return j.ActivityID.String() }
 
 func (j PushMeeting) Handle(ctx context.Context) error {
 	ctx = tenancy.Without(ctx)

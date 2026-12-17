@@ -374,8 +374,10 @@ type DiscoveryJob struct {
 func (DiscoveryJob) JobName() string { return "outreach.discover" }
 
 func (DiscoveryJob) JobOptions() queue.Options {
-	return queue.Options{Tries: 4, Timeout: 30 * time.Minute, Backoff: []time.Duration{2 * time.Minute, 10 * time.Minute, time.Hour}}
+	return queue.Options{Tries: 4, Timeout: 30 * time.Minute, Backoff: []time.Duration{2 * time.Minute, 10 * time.Minute, time.Hour}, UniqueFor: 30 * time.Minute}
 }
+
+func (j DiscoveryJob) UniqueID() string { return j.SearchID.String() }
 
 func (j DiscoveryJob) Handle(ctx context.Context) error {
 	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)
@@ -468,8 +470,10 @@ type DiscoveryOutreachJob struct {
 func (DiscoveryOutreachJob) JobName() string { return "outreach.discovery-draft" }
 
 func (DiscoveryOutreachJob) JobOptions() queue.Options {
-	return queue.Options{Tries: 4, Timeout: 5 * time.Minute, Backoff: []time.Duration{2 * time.Minute, 10 * time.Minute, time.Hour}}
+	return queue.Options{Tries: 4, Timeout: 5 * time.Minute, Backoff: []time.Duration{2 * time.Minute, 10 * time.Minute, time.Hour}, UniqueFor: 15 * time.Minute}
 }
+
+func (j DiscoveryOutreachJob) UniqueID() string { return j.DiscoveryID.String() }
 
 func (j DiscoveryOutreachJob) Handle(ctx context.Context) error {
 	ctx = events.As(tenancy.Without(ctx), nil, events.SourceAutomation)

@@ -13,6 +13,8 @@ import (
 )
 
 type User struct {
+	model.Model
+
 	ID              uuid.UUID  `json:"id"`
 	Name            string     `json:"name"`
 	Email           string     `json:"email"`
@@ -91,6 +93,8 @@ func NormalizePhone(raw string) (string, bool) {
 }
 
 type UserIdentity struct {
+	model.Model
+
 	ID        uuid.UUID `json:"id"`
 	UserID    uuid.UUID `json:"user_id"`
 	Provider  string    `json:"provider"`
@@ -109,6 +113,8 @@ func (u User) HasTwoFactor() bool {
 }
 
 type Passkey struct {
+	model.Model
+
 	ID           uuid.UUID  `json:"id"`
 	UserID       uuid.UUID  `json:"user_id"`
 	Name         string     `json:"name"`
@@ -122,6 +128,8 @@ type Passkey struct {
 }
 
 type Notification struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	UserID      uuid.UUID  `json:"user_id"`
@@ -139,6 +147,8 @@ func UnreadNotifications(q *model.Builder[Notification]) *model.Builder[Notifica
 }
 
 type NotificationPreference struct {
+	model.Model
+
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	UserID      uuid.UUID `json:"user_id"`

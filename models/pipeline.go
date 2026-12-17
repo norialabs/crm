@@ -8,6 +8,8 @@ import (
 )
 
 type Pipeline struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Name        string     `json:"name"`
@@ -24,6 +26,8 @@ func ActivePipelines(q *model.Builder[Pipeline]) *model.Builder[Pipeline] {
 }
 
 type PipelineStage struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	PipelineID  uuid.UUID  `json:"pipeline_id"`

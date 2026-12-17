@@ -441,7 +441,7 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 
 ## Working locally
 
-- Laravel for Go is on v0.3.0. Offline capture uses the CSRF mismatch header to prompt for sign-in
+- Laravel for Go is on v0.4.0. Offline capture uses the CSRF mismatch header to prompt for sign-in
   when its session token expires.
 - `npm run verify` runs every check. Run `git config core.hooksPath .githooks` once per clone so it
   runs before each push. GitHub Actions runs the full Go, carry-over, typecheck, lint and build suite.

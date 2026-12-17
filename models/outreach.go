@@ -9,6 +9,8 @@ import (
 )
 
 type OutreachEntry struct {
+	model.Model
+
 	ID               uuid.UUID  `json:"id"`
 	WorkspaceID      uuid.UUID  `json:"workspace_id"`
 	CompanyID        uuid.UUID  `json:"company_id"`
@@ -59,6 +61,8 @@ func (f SiteFilter) Allows(hasWebsite bool, status string) bool {
 }
 
 type DiscoverySearch struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	OwnerID     uuid.UUID  `json:"owner_id"`
@@ -91,6 +95,8 @@ const (
 )
 
 type Discovery struct {
+	model.Model
+
 	ID              uuid.UUID           `json:"id"`
 	WorkspaceID     uuid.UUID           `json:"workspace_id"`
 	SearchID        *uuid.UUID          `json:"search_id"`

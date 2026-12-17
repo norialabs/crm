@@ -170,10 +170,10 @@ func (j RunAutomation) evaluate(ctx context.Context) (automationEval, error) {
 
 	automation, err := tenancy.RunValue(ctx, j.WorkspaceID, func(ctx context.Context) (models.Automation, error) {
 		return model.Query[models.Automation]().
-			WithQuery("conditions", func(q *model.Builder[models.AutomationCondition]) *model.Builder[models.AutomationCondition] {
+			WithWhere("conditions", func(q *model.Builder[models.AutomationCondition]) *model.Builder[models.AutomationCondition] {
 				return q.OrderBy("position")
 			}).
-			WithQuery("actions", func(q *model.Builder[models.AutomationAction]) *model.Builder[models.AutomationAction] {
+			WithWhere("actions", func(q *model.Builder[models.AutomationAction]) *model.Builder[models.AutomationAction] {
 				return q.OrderBy("position").OrderBy("id")
 			}).
 			WhereEq("workspace_id", j.WorkspaceID).
@@ -1030,7 +1030,7 @@ func dueOf(enrollment models.SequenceEnrollment) *time.Time {
 func Enroll(ctx context.Context, workspaceID, sequenceID, contactID uuid.UUID, dealID *uuid.UUID, enrollerID uuid.UUID) (models.SequenceEnrollment, error) {
 	return tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.SequenceEnrollment, error) {
 		sequence, err := model.Query[models.Sequence]().
-			WithQuery("steps", func(q *model.Builder[models.SequenceStep]) *model.Builder[models.SequenceStep] {
+			WithWhere("steps", func(q *model.Builder[models.SequenceStep]) *model.Builder[models.SequenceStep] {
 				return q.OrderBy("position")
 			}).
 			WhereEq("workspace_id", workspaceID).WhereEq("id", sequenceID).Scope(models.LiveSequences).First(ctx)
@@ -1109,7 +1109,7 @@ func AdvanceSequences(ctx context.Context) error {
 func sequenceOf(ctx context.Context, enrollment models.SequenceEnrollment) (models.Sequence, error) {
 	return tenancy.RunValue(ctx, enrollment.WorkspaceID, func(ctx context.Context) (models.Sequence, error) {
 		return model.Query[models.Sequence]().
-			WithQuery("steps", func(q *model.Builder[models.SequenceStep]) *model.Builder[models.SequenceStep] {
+			WithWhere("steps", func(q *model.Builder[models.SequenceStep]) *model.Builder[models.SequenceStep] {
 				return q.OrderBy("position").OrderBy("id")
 			}).
 			WhereEq("workspace_id", enrollment.WorkspaceID).WhereEq("id", enrollment.SequenceID).First(ctx)

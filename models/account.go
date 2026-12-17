@@ -9,6 +9,8 @@ import (
 )
 
 type Company struct {
+	model.Model
+
 	DiscoverySourceURL *string             `json:"discovery_source_url"`
 	DiscoveredAt       *time.Time          `json:"discovered_at"`
 	PhoneSourceURL     *string             `json:"phone_source_url"`
@@ -45,6 +47,8 @@ func LiveCompanies(q *model.Builder[Company]) *model.Builder[Company] {
 }
 
 type Contact struct {
+	model.Model
+
 	ID          uuid.UUID           `json:"id"`
 	WorkspaceID uuid.UUID           `json:"workspace_id"`
 	CompanyID   *uuid.UUID          `json:"company_id"`
@@ -86,6 +90,8 @@ func (c Contact) FullName() string {
 }
 
 type Consent struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	ContactID   uuid.UUID  `json:"contact_id"`
@@ -109,6 +115,8 @@ var ConsentChannels = []string{"email", "whatsapp", "sms", "phone"}
 var ConsentBases = []string{"consent", "contract", "legitimate_interest", "legal_obligation"}
 
 type DataRequest struct {
+	model.Model
+
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	ContactID   uuid.UUID `json:"contact_id"`

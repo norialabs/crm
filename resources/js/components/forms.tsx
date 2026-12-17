@@ -59,7 +59,7 @@ export function DealForm({
     const tenant = useTenant();
     const firstStage = lookups.pipelines[0]?.stages[0]?.id ?? '';
 
-    const form = useForm({
+    const form = useForm(deal ? 'put' : 'post', deal ? `/deals/${deal.id}` : '/deals', {
         title: deal?.title ?? '',
         pipeline_stage_id: deal?.pipeline_stage_id ?? stageId ?? firstStage,
         company_id: deal?.company_id ?? companyId ?? null,
@@ -93,6 +93,7 @@ export function DealForm({
                     placeholder="What are you selling, to whom"
                     value={form.data.title}
                     onChange={(event) => form.setData('title', event.target.value)}
+                    onBlur={() => form.validate('title')}
                 />
             </Field>
             {!deal && (
@@ -208,7 +209,7 @@ export function CompanyForm({
     onDone: () => void;
 }) {
     const tenant = useTenant();
-    const form = useForm({
+    const form = useForm(company ? 'put' : 'post', company ? `/companies/${company.id}` : '/companies', {
         name: company?.name ?? '',
         website: company?.website ?? '',
         email: company?.email ?? '',
@@ -235,6 +236,7 @@ export function CompanyForm({
                     autoFocus
                     value={form.data.name}
                     onChange={(event) => form.setData('name', event.target.value)}
+                    onBlur={() => form.validate('name')}
                 />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -243,6 +245,7 @@ export function CompanyForm({
                         placeholder="https://"
                         value={form.data.website}
                         onChange={(event) => form.setData('website', event.target.value)}
+                        onBlur={() => form.validate('website')}
                     />
                 </Field>
                 <Field label="Email" error={form.errors.email}>
@@ -251,6 +254,7 @@ export function CompanyForm({
                         type="email"
                         value={form.data.email}
                         onChange={(event) => form.setData('email', event.target.value)}
+                        onBlur={() => form.validate('email')}
                     />
                 </Field>
                 <Field label="Phone" error={form.errors.phone}>
@@ -311,7 +315,7 @@ export function ContactForm({
     onDone: () => void;
 }) {
     const tenant = useTenant();
-    const form = useForm({
+    const form = useForm(contact ? 'put' : 'post', contact ? `/contacts/${contact.id}` : '/contacts', {
         first_name: contact?.first_name ?? '',
         last_name: contact?.last_name ?? '',
         job_title: contact?.job_title ?? '',
@@ -340,6 +344,7 @@ export function ContactForm({
                         autoFocus
                         value={form.data.first_name}
                         onChange={(event) => form.setData('first_name', event.target.value)}
+                        onBlur={() => form.validate('first_name')}
                     />
                 </Field>
                 <Field label="Last name" error={form.errors.last_name}>
@@ -418,7 +423,7 @@ export function PartnerForm({
     onDone: () => void;
 }) {
     const tenant = useTenant();
-    const form = useForm({
+    const form = useForm(partner ? 'put' : 'post', partner ? `/partners/${partner.id}` : '/partners', {
         name: partner?.name ?? '',
         status: partner?.status ?? ('prospect' as PartnerStatus),
         commission_percent: partner ? String(partner.commission_bps / 100) : '10',
@@ -448,6 +453,7 @@ export function PartnerForm({
                     autoFocus
                     value={form.data.name}
                     onChange={(event) => form.setData('name', event.target.value)}
+                    onBlur={() => form.validate('name')}
                 />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -547,7 +553,7 @@ export function PartnerForm({
 
 export function ProductForm({ product, onDone }: { product?: Product; onDone: () => void }) {
     const tenant = useTenant();
-    const form = useForm({
+    const form = useForm(product ? 'put' : 'post', product ? `/products/${product.id}` : '/products', {
         name: product?.name ?? '',
         code: product?.code ?? '',
         description: product?.description ?? '',
@@ -572,6 +578,7 @@ export function ProductForm({ product, onDone }: { product?: Product; onDone: ()
                         autoFocus
                         value={form.data.name}
                         onChange={(event) => form.setData('name', event.target.value)}
+                        onBlur={() => form.validate('name')}
                     />
                 </Field>
                 <Field label="Code" error={form.errors.code}>
@@ -580,6 +587,7 @@ export function ProductForm({ product, onDone }: { product?: Product; onDone: ()
                         className="figure uppercase"
                         value={form.data.code}
                         onChange={(event) => form.setData('code', event.target.value.toUpperCase())}
+                        onBlur={() => form.validate('code')}
                     />
                 </Field>
             </div>

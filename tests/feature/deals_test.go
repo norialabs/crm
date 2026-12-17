@@ -432,7 +432,7 @@ func activePipelines(t *testing.T, client *laraveltest.Client, workspace models.
 
 	return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Pipeline, error) {
 		return model.Query[models.Pipeline]().
-			WithQuery("stages", func(q *model.Builder[models.PipelineStage]) *model.Builder[models.PipelineStage] {
+			WithWhere("stages", func(q *model.Builder[models.PipelineStage]) *model.Builder[models.PipelineStage] {
 				return q.Scope(models.ActiveStages).OrderBy("position").OrderBy("id")
 			}).
 			WhereEq("workspace_id", workspace.ID).
@@ -705,4 +705,54 @@ func TestOneFieldOfADealChangesInPlace(t *testing.T) {
 	product := tests.Product(t, client, workspace, "PAY", 3_000)
 	client.ActingAs(&owner).From(path).PostJSON(path+"/products", map[string]any{"product_id": product.ID, "quantity": 2}).AssertRedirect(path)
 	client.ActingAs(&owner).From(page).PatchJSON(path, map[string]any{"value": "1"}).AssertInvalid("value")
+}
+
+func TestPrecognitionValidatesDealsWithoutSavingAndModelTracksLoadedRelations(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	stage := activePipelines(t, client, workspace)[0].Stages[0]
+
+	client.ActingAs(&owner).
+		WithHeader("Precognition", "true").
+		WithHeader("Precognition-Validate-Only", "title").
+		PostJSON(tests.Path(workspace, "/deals"), map[string]any{
+			"title":             "",
+			"pipeline_stage_id": stage.ID,
+			"owner_id":          owner.ID,
+		}).
+		AssertStatus(422).
+		AssertJSONPath("errors.title.0", "The title field is required.")
+
+	client.ActingAs(&owner).
+		WithHeader("Precognition", "true").
+		WithHeader("Precognition-Validate-Only", "title").
+		PostJSON(tests.Path(workspace, "/deals"), map[string]any{
+			"title":             "Annual renewal",
+			"pipeline_stage_id": stage.ID,
+			"owner_id":          owner.ID,
+		}).
+		AssertNoContent()
+
+	count := tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		return model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).Count(ctx)
+	})
+	if count != 0 {
+		t.Fatalf("precognition saved %d deals, want 0", count)
+	}
+
+	deal := tests.Deal(t, client, workspace, owner, "Annual renewal", 10_000, nil)
+	loaded := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Deal, error) {
+		found, err := model.Query[models.Deal]().WhereEq("workspace_id", workspace.ID).WhereEq("id", deal.ID).First(ctx)
+		if err != nil {
+			return found, err
+		}
+		if found.RelationLoaded("company") {
+			t.Errorf("company should not be marked loaded before model.Load")
+		}
+		err = model.Load(ctx, &found, "company")
+		return found, err
+	})
+	if !loaded.RelationLoaded("company") {
+		t.Errorf("company should be marked loaded after model.Load even when CompanyID is nil")
+	}
 }

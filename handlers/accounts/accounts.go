@@ -560,7 +560,11 @@ func ShowContact(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		if err := model.Load(ctx, &contact, "company", "partner", "owner"); err != nil {
+		relations := []string{"company", "owner"}
+		if tenant.Partners {
+			relations = append(relations, "partner")
+		}
+		if err := model.Load(ctx, &contact, relations...); err != nil {
 			return err
 		}
 		if !tenant.Partners {
@@ -731,7 +735,11 @@ func FindContact(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (mode
 			return contact, err
 		}
 
-		if err := model.Load(ctx, &contact, "company", "partner", "owner"); err != nil {
+		relations := []string{"company", "owner"}
+		if tenant.Partners {
+			relations = append(relations, "partner")
+		}
+		if err := model.Load(ctx, &contact, relations...); err != nil {
 			return contact, err
 		}
 		if !tenant.Partners {

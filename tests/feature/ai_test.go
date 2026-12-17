@@ -1741,7 +1741,7 @@ func TestAManagerSetsUpTheWorkspaceFromADescription(t *testing.T) {
 
 	pipelines := tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Pipeline, error) {
 		return model.Query[models.Pipeline]().
-			WithQuery("stages", func(q *model.Builder[models.PipelineStage]) *model.Builder[models.PipelineStage] {
+			WithWhere("stages", func(q *model.Builder[models.PipelineStage]) *model.Builder[models.PipelineStage] {
 				return q.OrderBy("position")
 			}).
 			WhereEq("workspace_id", workspace.ID).OrderBy("position").Get(ctx)

@@ -12,6 +12,8 @@ import (
 )
 
 type Workspace struct {
+	model.Model
+
 	ID                   uuid.UUID                `json:"id"`
 	Name                 string                   `json:"name"`
 	Slug                 string                   `json:"slug"`
@@ -145,6 +147,8 @@ const (
 var Visibilities = []Visibility{VisibleToEveryone, VisibleToTeam, VisibleToOwner}
 
 type Team struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Name        string     `json:"name"`
@@ -160,6 +164,8 @@ func LiveTeams(q *model.Builder[Team]) *model.Builder[Team] {
 }
 
 type TeamMember struct {
+	model.Model
+
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	TeamID      uuid.UUID `json:"team_id"`
@@ -178,6 +184,8 @@ const (
 )
 
 type APIToken struct {
+	model.Model
+
 	ID               uuid.UUID    `json:"id"`
 	WorkspaceID      uuid.UUID    `json:"workspace_id"`
 	UserID           uuid.UUID    `json:"user_id"`
@@ -199,6 +207,8 @@ type APIToken struct {
 }
 
 type OAuthClient struct {
+	model.Model
+
 	ID           uuid.UUID `json:"id"`
 	ClientID     string    `json:"client_id"`
 	Name         string    `json:"name"`
@@ -212,6 +222,8 @@ func (OAuthClient) TableName() string {
 }
 
 type OAuthCode struct {
+	model.Model
+
 	ID            uuid.UUID    `json:"id"`
 	WorkspaceID   uuid.UUID    `json:"workspace_id"`
 	UserID        uuid.UUID    `json:"user_id"`
@@ -239,6 +251,8 @@ func LiveTokens(q *model.Builder[APIToken]) *model.Builder[APIToken] {
 }
 
 type WebhookEndpoint struct {
+	model.Model
+
 	ID          uuid.UUID               `json:"id"`
 	WorkspaceID uuid.UUID               `json:"workspace_id"`
 	URL         string                  `json:"url"`
@@ -279,6 +293,8 @@ const (
 )
 
 type WebhookDelivery struct {
+	model.Model
+
 	ID                uuid.UUID      `json:"id"`
 	WorkspaceID       uuid.UUID      `json:"workspace_id"`
 	WebhookEndpointID uuid.UUID      `json:"webhook_endpoint_id"`
@@ -325,6 +341,8 @@ func (role Role) CanGrant(granted Role) bool {
 }
 
 type Membership struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	UserID      uuid.UUID  `json:"user_id"`
@@ -342,6 +360,8 @@ func LiveMemberships(q *model.Builder[Membership]) *model.Builder[Membership] {
 }
 
 type Invitation struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Email       string     `json:"email"`

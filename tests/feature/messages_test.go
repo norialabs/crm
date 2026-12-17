@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"go.laravel.com/crypt"
 	"go.laravel.com/db"
@@ -21,6 +22,7 @@ import (
 	"go.laravel.com/mail"
 	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/queuetest"
 	"go.laravel.com/webtest"
 
@@ -888,4 +890,25 @@ func TestPhoneDraftPrepopulates(t *testing.T) {
 
 	otherCompany := tests.Company(t, client, otherWorkspace, "Other Workspace Co")
 	client.ActingAs(&owner).GetJSON(tests.Path(workspace, "/records/company/"+otherCompany.ID.String()+"/messages/phone/draft")).AssertNotFound()
+}
+
+func TestSyncMailboxJobIsUniquePerConnection(t *testing.T) {
+	client := tests.New(t)
+	_, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
+	queued := queuetest.New(client)
+
+	first := uuid.NewV7()
+	second := uuid.NewV7()
+
+	if _, err := queue.Dispatch(client.Context(), jobs.SyncMailbox{WorkspaceID: workspace.ID, ConnectionID: first}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.Dispatch(client.Context(), jobs.SyncMailbox{WorkspaceID: workspace.ID, ConnectionID: first}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.Dispatch(client.Context(), jobs.SyncMailbox{WorkspaceID: workspace.ID, ConnectionID: second}); err != nil {
+		t.Fatal(err)
+	}
+
+	queued.AssertPushedTimes[jobs.SyncMailbox](2)
 }

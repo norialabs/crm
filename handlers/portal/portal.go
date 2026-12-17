@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -219,8 +220,12 @@ func VerifyCode(r *web.Request) *web.Response {
 
 	attempts := "portal-verify:" + workspace.ID.String() + ":" + email
 	limit := rate.Per(5, 10*time.Minute)
-	if _, err := rate.Check(r, attempts, limit); err != nil {
-		return web.Invalid("code", "Too many wrong codes. Ask for a new one in a few minutes.")
+	if _, err := rate.Attempt(r, attempts, limit); err != nil {
+		if _, over := errors.AsType[*rate.TooManyAttemptsError](err); over {
+			return web.Invalid("code", "Too many wrong codes. Ask for a new one in a few minutes.")
+		}
+
+		return web.Fail(err)
 	}
 
 	expected, found, err := cache.Get[string](r, codeKey(workspace.ID, email))
@@ -228,10 +233,10 @@ func VerifyCode(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if !found || expected != actions.HashToken(strings.TrimSpace(form.Code)) {
-		_ = rate.Hit(r, attempts, limit)
 		return web.Invalid("code", "That code is wrong or has expired.")
 	}
 	_ = cache.Forget(r, codeKey(workspace.ID, email))
+	_ = rate.Clear(r, attempts)
 
 	user, err := tenancy.RunValue(tenancy.Without(r), workspace.ID, func(ctx context.Context) (models.PortalUser, error) {
 		user, err := model.Query[models.PortalUser]().
