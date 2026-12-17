@@ -248,7 +248,7 @@ func Members(ctx context.Context, tenant tenancy.Tenant) ([]Choice, error) {
 
 func Pipelines(ctx context.Context, tenant tenancy.Tenant) ([]PipelineChoice, error) {
 	pipelines, err := model.Query[models.Pipeline]().
-		WithQuery("stages", func(q *model.Builder[models.PipelineStage]) *model.Builder[models.PipelineStage] {
+		WithWhere("stages", func(q *model.Builder[models.PipelineStage]) *model.Builder[models.PipelineStage] {
 			return q.Scope(models.ActiveStages).OrderBy("position").OrderBy("id")
 		}).
 		WhereEq("workspace_id", tenant.WorkspaceID).

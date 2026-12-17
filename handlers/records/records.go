@@ -263,7 +263,7 @@ func TagsByRecord(ctx context.Context, tenant tenancy.Tenant, entity models.Enti
 	}
 
 	taggings, err := model.Query[models.Tagging]().
-		WithQuery("tag", func(q *model.Builder[models.Tag]) *model.Builder[models.Tag] { return q.Scope(models.LiveTags) }).
+		WithWhere("tag", func(q *model.Builder[models.Tag]) *model.Builder[models.Tag] { return q.Scope(models.LiveTags) }).
 		WhereEq("workspace_id", tenant.WorkspaceID).
 		WhereIn(entity.Column(), ids).
 		Get(ctx)
@@ -358,7 +358,7 @@ func ObjectFields(ctx context.Context, tenant tenancy.Tenant, typeID uuid.UUID) 
 
 func activeFields(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, typeID *uuid.UUID) ([]models.CustomField, error) {
 	query := model.Query[models.CustomField]().
-		WithQuery("options", func(q *model.Builder[models.CustomFieldOption]) *model.Builder[models.CustomFieldOption] {
+		WithWhere("options", func(q *model.Builder[models.CustomFieldOption]) *model.Builder[models.CustomFieldOption] {
 			return q.Scope(models.ActiveOptions).OrderBy("position").OrderBy("id")
 		}).
 		WhereEq("workspace_id", tenant.WorkspaceID).
@@ -392,7 +392,7 @@ func ShowFields(r *web.Request) *web.Response {
 
 	props, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (inertia.Props, error) {
 		fields, err := model.Query[models.CustomField]().
-			WithQuery("options", func(q *model.Builder[models.CustomFieldOption]) *model.Builder[models.CustomFieldOption] {
+			WithWhere("options", func(q *model.Builder[models.CustomFieldOption]) *model.Builder[models.CustomFieldOption] {
 				return q.Scope(models.ActiveOptions).OrderBy("position").OrderBy("id")
 			}).
 			WhereEq("workspace_id", tenant.WorkspaceID).

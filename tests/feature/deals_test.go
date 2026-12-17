@@ -432,7 +432,7 @@ func activePipelines(t *testing.T, client *laraveltest.Client, workspace models.
 
 	return tests.Scoped(t, client, workspace, func(ctx context.Context) ([]models.Pipeline, error) {
 		return model.Query[models.Pipeline]().
-			WithQuery("stages", func(q *model.Builder[models.PipelineStage]) *model.Builder[models.PipelineStage] {
+			WithWhere("stages", func(q *model.Builder[models.PipelineStage]) *model.Builder[models.PipelineStage] {
 				return q.Scope(models.ActiveStages).OrderBy("position").OrderBy("id")
 			}).
 			WhereEq("workspace_id", workspace.ID).
