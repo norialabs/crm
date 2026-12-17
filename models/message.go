@@ -22,6 +22,8 @@ var Channels = []Channel{ChannelEmail, ChannelWhatsApp, ChannelSMS}
 var ConnectionChannels = []Channel{ChannelEmail, ChannelSMS, ChannelWhatsApp, ChannelTelegram}
 
 type ChannelConnection struct {
+	model.Model
+
 	ID          uuid.UUID                          `json:"id"`
 	WorkspaceID uuid.UUID                          `json:"workspace_id"`
 	Channel     Channel                            `json:"channel"`
@@ -51,6 +53,8 @@ const (
 )
 
 type Message struct {
+	model.Model
+
 	ID                  uuid.UUID           `json:"id"`
 	WorkspaceID         uuid.UUID           `json:"workspace_id"`
 	Channel             Channel             `json:"channel"`
@@ -115,6 +119,8 @@ func HideMessagePartners(rows []Message) {
 }
 
 type MailboxConnection struct {
+	model.Model
+
 	ID               uuid.UUID                `json:"id"`
 	WorkspaceID      uuid.UUID                `json:"workspace_id"`
 	UserID           uuid.UUID                `json:"user_id"`
@@ -137,6 +143,8 @@ func LiveMailboxes(q *model.Builder[MailboxConnection]) *model.Builder[MailboxCo
 }
 
 type BookingConnection struct {
+	model.Model
+
 	ID            uuid.UUID               `json:"id"`
 	WorkspaceID   uuid.UUID               `json:"workspace_id"`
 	UserID        uuid.UUID               `json:"user_id"`
@@ -159,6 +167,8 @@ func LiveBookingConnections(q *model.Builder[BookingConnection]) *model.Builder[
 }
 
 type MessageTemplate struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Name        string     `json:"name"`

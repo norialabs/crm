@@ -21,6 +21,8 @@ const (
 var PartnerStatuses = []PartnerStatus{PartnerProspect, PartnerOnboarding, PartnerActive, PartnerPaused, PartnerEnded}
 
 type Partner struct {
+	model.Model
+
 	ID            uuid.UUID     `json:"id"`
 	WorkspaceID   uuid.UUID     `json:"workspace_id"`
 	Name          string        `json:"name"`
@@ -47,6 +49,8 @@ func LivePartners(q *model.Builder[Partner]) *model.Builder[Partner] {
 }
 
 type PartnerProduct struct {
+	model.Model
+
 	ID            uuid.UUID  `json:"id"`
 	WorkspaceID   uuid.UUID  `json:"workspace_id"`
 	PartnerID     uuid.UUID  `json:"partner_id"`
@@ -73,6 +77,8 @@ const (
 )
 
 type Commission struct {
+	model.Model
+
 	ID          uuid.UUID        `json:"id"`
 	WorkspaceID uuid.UUID        `json:"workspace_id"`
 	PartnerID   uuid.UUID        `json:"partner_id"`
@@ -102,6 +108,8 @@ func UnpaidCommissions(q *model.Builder[Commission]) *model.Builder[Commission] 
 }
 
 type PortalUser struct {
+	model.Model
+
 	ID             uuid.UUID  `json:"id"`
 	WorkspaceID    uuid.UUID  `json:"workspace_id"`
 	PartnerID      uuid.UUID  `json:"partner_id"`
@@ -129,6 +137,8 @@ const (
 )
 
 type DealRegistration struct {
+	model.Model
+
 	ID                  uuid.UUID          `json:"id"`
 	WorkspaceID         uuid.UUID          `json:"workspace_id"`
 	PartnerID           uuid.UUID          `json:"partner_id"`

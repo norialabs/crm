@@ -21,6 +21,8 @@ var ActionKinds = []string{
 }
 
 type Automation struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Name        string     `json:"name"`
@@ -42,6 +44,8 @@ func LiveAutomations(q *model.Builder[Automation]) *model.Builder[Automation] {
 }
 
 type AutomationCondition struct {
+	model.Model
+
 	ID           uuid.UUID `json:"id"`
 	WorkspaceID  uuid.UUID `json:"workspace_id"`
 	AutomationID uuid.UUID `json:"automation_id"`
@@ -54,6 +58,8 @@ type AutomationCondition struct {
 }
 
 type AutomationAction struct {
+	model.Model
+
 	ID           uuid.UUID  `json:"id"`
 	WorkspaceID  uuid.UUID  `json:"workspace_id"`
 	AutomationID uuid.UUID  `json:"automation_id"`
@@ -75,6 +81,8 @@ type AutomationAction struct {
 }
 
 type AutomationRun struct {
+	model.Model
+
 	ID            uuid.UUID  `json:"id"`
 	WorkspaceID   uuid.UUID  `json:"workspace_id"`
 	AutomationID  uuid.UUID  `json:"automation_id"`
@@ -87,6 +95,8 @@ type AutomationRun struct {
 }
 
 type Sequence struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Name        string     `json:"name"`
@@ -105,6 +115,8 @@ func LiveSequences(q *model.Builder[Sequence]) *model.Builder[Sequence] {
 }
 
 type SequenceStep struct {
+	model.Model
+
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	SequenceID  uuid.UUID `json:"sequence_id"`
@@ -119,6 +131,8 @@ type SequenceStep struct {
 }
 
 type SequenceEnrollment struct {
+	model.Model
+
 	ID            uuid.UUID  `json:"id"`
 	WorkspaceID   uuid.UUID  `json:"workspace_id"`
 	SequenceID    uuid.UUID  `json:"sequence_id"`

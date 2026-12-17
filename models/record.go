@@ -122,6 +122,8 @@ func (l RecordLink) Parent() (Entity, uuid.UUID) {
 type JSONObject = map[string]any
 
 type RecordEvent struct {
+	model.Model
+
 	ID          uuid.UUID           `json:"id"`
 	WorkspaceID uuid.UUID           `json:"workspace_id"`
 	Entity      Entity              `json:"entity"`
@@ -137,6 +139,8 @@ type RecordEvent struct {
 }
 
 type RecordEventChange struct {
+	model.Model
+
 	ID            uuid.UUID `json:"id"`
 	WorkspaceID   uuid.UUID `json:"workspace_id"`
 	RecordEventID uuid.UUID `json:"record_event_id"`
@@ -184,6 +188,8 @@ func (k FieldKind) HasOptions() bool {
 }
 
 type CustomField struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Entity      Entity     `json:"entity"`
@@ -204,6 +210,8 @@ func ActiveFields(q *model.Builder[CustomField]) *model.Builder[CustomField] {
 }
 
 type CustomFieldOption struct {
+	model.Model
+
 	ID            uuid.UUID  `json:"id"`
 	WorkspaceID   uuid.UUID  `json:"workspace_id"`
 	CustomFieldID uuid.UUID  `json:"custom_field_id"`
@@ -219,6 +227,8 @@ func ActiveOptions(q *model.Builder[CustomFieldOption]) *model.Builder[CustomFie
 }
 
 type CustomFieldValue struct {
+	model.Model
+
 	ID            uuid.UUID        `json:"id"`
 	WorkspaceID   uuid.UUID        `json:"workspace_id"`
 	CustomFieldID uuid.UUID        `json:"custom_field_id"`
@@ -238,6 +248,8 @@ type CustomFieldValue struct {
 }
 
 type Tag struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Name        string     `json:"name"`
@@ -254,6 +266,8 @@ func LiveTags(q *model.Builder[Tag]) *model.Builder[Tag] {
 }
 
 type Tagging struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	TagID       uuid.UUID  `json:"tag_id"`
@@ -269,6 +283,8 @@ type Tagging struct {
 }
 
 type SavedView struct {
+	model.Model
+
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	OwnerID     uuid.UUID `json:"owner_id"`
@@ -281,6 +297,8 @@ type SavedView struct {
 }
 
 type Attachment struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	DealID      *uuid.UUID `json:"deal_id"`
@@ -431,6 +449,8 @@ var AgentEventTriggers = []string{
 }
 
 type Agent struct {
+	model.Model
+
 	ChangeMode     *ApprovalMode       `json:"change_mode"`
 	MessageMode    *ApprovalMode       `json:"message_mode"`
 	EventTrigger   *string             `json:"event_trigger"`
@@ -503,6 +523,8 @@ const (
 )
 
 type AgentRun struct {
+	model.Model
+
 	ID          uuid.UUID           `json:"id"`
 	WorkspaceID uuid.UUID           `json:"workspace_id"`
 	AgentID     uuid.UUID           `json:"agent_id"`
@@ -520,6 +542,8 @@ type AgentRun struct {
 }
 
 type ObjectType struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Key         string     `json:"key"`
@@ -536,6 +560,8 @@ func ActiveObjectTypes(q *model.Builder[ObjectType]) *model.Builder[ObjectType] 
 }
 
 type Object struct {
+	model.Model
+
 	ID           uuid.UUID  `json:"id"`
 	WorkspaceID  uuid.UUID  `json:"workspace_id"`
 	ObjectTypeID uuid.UUID  `json:"object_type_id"`
@@ -562,6 +588,8 @@ func LiveObjects(q *model.Builder[Object]) *model.Builder[Object] {
 }
 
 type Report struct {
+	model.Model
+
 	ID          uuid.UUID           `json:"id"`
 	WorkspaceID uuid.UUID           `json:"workspace_id"`
 	Name        string              `json:"name"`
@@ -600,6 +628,8 @@ const (
 )
 
 type Form struct {
+	model.Model
+
 	ID              uuid.UUID  `json:"id"`
 	WorkspaceID     uuid.UUID  `json:"workspace_id"`
 	Name            string     `json:"name"`
@@ -635,6 +665,8 @@ const (
 var FormFieldKinds = []FormFieldKind{FormName, FormEmail, FormPhone, FormCompany, FormMessage, FormCustom}
 
 type FormField struct {
+	model.Model
+
 	ID            uuid.UUID     `json:"id"`
 	WorkspaceID   uuid.UUID     `json:"workspace_id"`
 	FormID        uuid.UUID     `json:"form_id"`
@@ -668,6 +700,8 @@ func LiveForms(q *model.Builder[Form]) *model.Builder[Form] {
 }
 
 type FormSubmission struct {
+	model.Model
+
 	ID          uuid.UUID           `json:"id"`
 	WorkspaceID uuid.UUID           `json:"workspace_id"`
 	FormID      uuid.UUID           `json:"form_id"`
@@ -678,6 +712,8 @@ type FormSubmission struct {
 }
 
 type KnowledgeSource struct {
+	model.Model
+
 	ID            uuid.UUID           `json:"id"`
 	WorkspaceID   uuid.UUID           `json:"workspace_id"`
 	Title         string              `json:"title"`
@@ -704,6 +740,8 @@ func LiveKnowledge(q *model.Builder[KnowledgeSource]) *model.Builder[KnowledgeSo
 }
 
 type KnowledgeChunk struct {
+	model.Model
+
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	SourceID    uuid.UUID `json:"source_id"`

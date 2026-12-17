@@ -1,6 +1,7 @@
 package models
 
 import (
+	"go.laravel.com/model"
 	"time"
 	"uuid"
 )
@@ -47,6 +48,8 @@ func TransferKindLabelled(label string) (TransferKind, bool) {
 }
 
 type Import struct {
+	model.Model
+
 	ID           uuid.UUID    `json:"id"`
 	WorkspaceID  uuid.UUID    `json:"workspace_id"`
 	Kind         TransferKind `json:"kind"`

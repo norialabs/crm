@@ -21,18 +21,6 @@ func createTable(ctx context.Context, name string, define func(*schema.Blueprint
 		return err
 	}
 
-	// The Laravel Go blueprint emits timestamp without time zone on PostgreSQL.
-	alters, err := db.Select[string](ctx, `SELECT format('ALTER TABLE %s %s', to_regclass(?),
-        string_agg(format('ALTER COLUMN %I TYPE timestamptz', attname), ', ' ORDER BY attnum))
-        FROM pg_attribute WHERE attrelid = to_regclass(?) AND attnum > 0 AND NOT attisdropped
-          AND atttypid = 'timestamp'::regtype HAVING count(*) > 0`, name, name)
-	if err != nil {
-		return err
-	}
-	if err := execStatements(ctx, alters...); err != nil {
-		return err
-	}
-
 	return execStatements(ctx, statements...)
 }
 
@@ -49,8 +37,8 @@ func workspaceKey(table *schema.Blueprint) {
 }
 
 func requiredTimestamps(table *schema.Blueprint) {
-	table.Timestamp("created_at")
-	table.Timestamp("updated_at")
+	table.TimestampTZ("created_at")
+	table.TimestampTZ("updated_at")
 }
 
 func jsonbObject(table *schema.Blueprint, name, column string) {

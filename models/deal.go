@@ -19,6 +19,8 @@ const (
 )
 
 type Deal struct {
+	model.Model
+
 	ID               uuid.UUID           `json:"id"`
 	WorkspaceID      uuid.UUID           `json:"workspace_id"`
 	PipelineID       uuid.UUID           `json:"pipeline_id"`
@@ -71,6 +73,8 @@ func OpenDeals(q *model.Builder[Deal]) *model.Builder[Deal] {
 }
 
 type DealProduct struct {
+	model.Model
+
 	ID             uuid.UUID  `json:"id"`
 	WorkspaceID    uuid.UUID  `json:"workspace_id"`
 	DealID         uuid.UUID  `json:"deal_id"`
@@ -125,6 +129,8 @@ func clampToInt64(n *big.Int) int64 {
 }
 
 type DealStageChange struct {
+	model.Model
+
 	ID          uuid.UUID   `json:"id"`
 	WorkspaceID uuid.UUID   `json:"workspace_id"`
 	DealID      uuid.UUID   `json:"deal_id"`
@@ -139,6 +145,8 @@ type DealStageChange struct {
 }
 
 type CloseReason struct {
+	model.Model
+
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	Outcome     DealStatus `json:"outcome"`
@@ -154,6 +162,8 @@ var DefaultCloseReasons = map[DealStatus][]string{
 }
 
 type ExchangeRate struct {
+	model.Model
+
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	Currency    string    `json:"currency"`

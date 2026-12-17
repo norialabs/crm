@@ -44,6 +44,8 @@ const (
 var CallOutcomes = []CallOutcome{CallConnected, CallNoAnswer, CallVoicemail, CallBusy, CallWrongNumber, CallFailed, CallCanceled}
 
 type Activity struct {
+	model.Model
+
 	ID               uuid.UUID           `json:"id"`
 	WorkspaceID      uuid.UUID           `json:"workspace_id"`
 	Kind             ActivityKind        `json:"kind"`
@@ -94,6 +96,8 @@ func OpenTasks(q *model.Builder[Activity]) *model.Builder[Activity] {
 }
 
 type CallSettings struct {
+	model.Model
+
 	ID               uuid.UUID  `json:"id"`
 	WorkspaceID      uuid.UUID  `json:"workspace_id"`
 	AssigneeID       *uuid.UUID `json:"assignee_id"`

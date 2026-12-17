@@ -47,6 +47,8 @@ const (
 )
 
 type Quote struct {
+	model.Model
+
 	ID                  uuid.UUID                `json:"id"`
 	WorkspaceID         uuid.UUID                `json:"workspace_id"`
 	DealID              uuid.UUID                `json:"deal_id"`
@@ -101,6 +103,8 @@ func (q Quote) Expired(today date.Date) bool {
 }
 
 type QuoteLine struct {
+	model.Model
+
 	ID             uuid.UUID  `json:"id"`
 	WorkspaceID    uuid.UUID  `json:"workspace_id"`
 	QuoteID        uuid.UUID  `json:"quote_id"`
@@ -122,6 +126,8 @@ func LineTotal(quantity int32, unitPriceMinor int64, discountBps int32) int64 {
 }
 
 type Quota struct {
+	model.Model
+
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	UserID      uuid.UUID `json:"user_id"`
