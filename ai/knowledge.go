@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -24,6 +23,7 @@ import (
 	"github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 	pdfmodel "github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
+	laravelai "go.laravel.com/ai"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -755,13 +755,12 @@ func transcribeScan(ctx context.Context, call Call, conn connection, route []str
 	if len(data) > scanBytes {
 		return "", errScanSize
 	}
-	encoded := "data:" + media + ";base64," + base64.StdEncoding.EncodeToString(data)
-	part := map[string]any{"type": "image_url", "image_url": map[string]string{"url": encoded}}
+	attachment := laravelai.FromBytes(data, media)
 	if media == "application/pdf" {
-		part = map[string]any{"type": "file", "file": map[string]string{"filename": "pages.pdf", "file_data": encoded}}
+		attachment = attachment.Name("pages.pdf")
 	}
 	const system = "Transcribe the attached pages in order. Preserve headings, lists and table rows. Return only the transcription. If no text is visible, return " + blankScan + "."
-	read, err := multimodal(ctx, call, conn, route, system, "Transcribe this attachment.", part, int64(pages)*2000)
+	read, err := multimodal(ctx, call, conn, route, system, "Transcribe this attachment.", attachment, int64(pages)*2000)
 	read = strings.TrimSpace(read)
 	if read == blankScan {
 		read = ""

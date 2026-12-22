@@ -4,17 +4,19 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,13 +24,7 @@ import (
 	"unicode/utf8"
 	"uuid"
 
-	"github.com/anthropics/anthropic-sdk-go/v2"
-	anthropicoption "github.com/anthropics/anthropic-sdk-go/v2/option"
-	"github.com/invopop/jsonschema"
-	"github.com/openai/openai-go/v3"
-	openaioption "github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/responses"
-	"github.com/openai/openai-go/v3/shared"
+	laravelai "go.laravel.com/ai"
 	"go.laravel.com/cache"
 	"go.laravel.com/config"
 	"go.laravel.com/crypt"
@@ -746,54 +742,288 @@ type Call struct {
 	AgentBudgetCurrency string
 }
 
-type message struct {
-	Role       string          `json:"role"`
-	Content    *string         `json:"content"`
-	ToolCalls  []toolCall      `json:"tool_calls,omitempty"`
-	ToolCallID string          `json:"tool_call_id,omitempty"`
-	Refusal    *string         `json:"refusal,omitempty"`
-	Native     json.RawMessage `json:"-"`
+type openRouterProvider struct {
+	conn    connection
+	route   []string
+	timeout time.Duration
 }
 
-type toolCall struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
+func (p *openRouterProvider) Name() string { return "openrouter" }
+
+func (p *openRouterProvider) DefaultModel(laravelai.Model) string {
+	if len(p.route) > 0 {
+		return p.route[0]
+	}
+	return Offered[0]
 }
 
-func text(role, content string) message {
-	return message{Role: role, Content: &content}
+func (p *openRouterProvider) GenerateText(ctx context.Context, req laravelai.TextRequest) (laravelai.TextStep, error) {
+	hasAttachments := false
+	msgs := make([]map[string]any, 0, len(req.Messages)+1)
+	if req.Instructions != "" {
+		msgs = append(msgs, map[string]any{"role": "system", "content": req.Instructions})
+	}
+	for _, entry := range req.Messages {
+		switch entry.Role {
+		case laravelai.RoleSystem:
+			msgs = append(msgs, map[string]any{"role": "system", "content": entry.Text()})
+		case laravelai.RoleUser:
+			var parts []map[string]any
+			msgHasAtt := false
+			for _, part := range entry.Parts {
+				if part.Kind == laravelai.PartAttachment && part.Attachment != nil {
+					msgHasAtt = true
+					hasAttachments = true
+					break
+				}
+			}
+			if !msgHasAtt {
+				msgs = append(msgs, map[string]any{"role": "user", "content": entry.Text()})
+				continue
+			}
+			for _, part := range entry.Parts {
+				switch part.Kind {
+				case laravelai.PartText:
+					if part.Text != "" {
+						parts = append(parts, map[string]any{"type": "text", "text": part.Text})
+					}
+				case laravelai.PartAttachment:
+					att := part.Attachment
+					if att == nil {
+						continue
+					}
+					switch {
+					case att.IsImage():
+						dataURL := fmt.Sprintf("data:%s;base64,%s", att.MediaType, att.Data)
+						parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": dataURL}})
+					case att.MediaType == "application/pdf":
+						dataURL := fmt.Sprintf("data:application/pdf;base64,%s", att.Data)
+						parts = append(parts, map[string]any{"type": "file", "file": map[string]string{"filename": cmp.Or(att.Filename, "pages.pdf"), "file_data": dataURL}})
+					case strings.HasPrefix(att.MediaType, "audio/"):
+						parts = append(parts, map[string]any{"type": "input_audio", "input_audio": map[string]string{"data": att.Data, "format": audioFormat(*att)}})
+					}
+				}
+			}
+			msgs = append(msgs, map[string]any{"role": "user", "content": parts})
+		case laravelai.RoleAssistant:
+			m := map[string]any{"role": "assistant"}
+			if t := entry.Text(); t != "" {
+				m["content"] = t
+			}
+			if calls := entry.ToolCalls(); len(calls) > 0 {
+				tcList := make([]map[string]any, len(calls))
+				for i, tc := range calls {
+					tcList[i] = map[string]any{
+						"id":   tc.ID,
+						"type": "function",
+						"function": map[string]any{
+							"name":      tc.Name,
+							"arguments": string(tc.Arguments),
+						},
+					}
+				}
+				m["tool_calls"] = tcList
+			}
+			msgs = append(msgs, m)
+		case laravelai.RoleTool:
+			for _, res := range entry.ToolResults() {
+				msgs = append(msgs, map[string]any{
+					"role":         "tool",
+					"tool_call_id": res.CallID,
+					"content":      string(res.Output),
+				})
+			}
+		}
+	}
+
+	maxTokens := 16000
+	if req.MaxOutputTokens != nil && *req.MaxOutputTokens > 0 {
+		maxTokens = *req.MaxOutputTokens
+	}
+	providerPrefs := map[string]any{"data_collection": "deny"}
+	if !hasAttachments {
+		providerPrefs["require_parameters"] = true
+	}
+	body := map[string]any{
+		"models":     p.route,
+		"messages":   msgs,
+		"max_tokens": maxTokens,
+		"provider":   providerPrefs,
+	}
+	if req.Reasoning != "" && req.Reasoning != laravelai.ReasoningNone {
+		body["reasoning"] = map[string]any{"effort": string(req.Reasoning)}
+	}
+	if len(req.Tools) > 0 {
+		tools := make([]map[string]any, 0, len(req.Tools))
+		for _, t := range req.Tools {
+			params := t.Schema.Raw
+			if len(params) == 0 {
+				params = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+			tools = append(tools, map[string]any{
+				"type": "function",
+				"function": map[string]any{
+					"name":        t.Name,
+					"description": t.Description,
+					"parameters":  params,
+				},
+			})
+		}
+		body["tools"] = tools
+	}
+	if req.OutputSchema != nil && len(req.OutputSchema.Raw) > 0 {
+		body["response_format"] = map[string]any{
+			"type": "json_schema",
+			"json_schema": map[string]any{
+				"name":   cmp.Or(req.OutputSchema.Name, "output"),
+				"strict": true,
+				"schema": req.OutputSchema.Raw,
+			},
+		}
+	}
+
+	timeout := p.timeout
+	if timeout <= 0 {
+		timeout = 3 * time.Minute
+	}
+	response, err := httpclient.TotalTimeout(timeout).
+		Token(p.conn.key).
+		Header("X-Title", "Noria CRM").
+		AcceptJSON().
+		JSON(body).
+		Post(ctx, strings.TrimRight(p.conn.baseURL, "/")+"/chat/completions")
+	if err != nil {
+		return laravelai.TextStep{}, fmt.Errorf("ask the assistant: %w", err)
+	}
+	if !response.Successful() {
+		failure, _ := response.JSON[apiFailure]()
+		return laravelai.TextStep{}, &laravelai.ProviderError{
+			Provider:  "openrouter",
+			Status:    response.Status,
+			Message:   cmp.Or(failure.Error.Message, http.StatusText(response.Status)),
+			Retryable: response.Status == http.StatusTooManyRequests || response.Status >= 500,
+		}
+	}
+	var answer openRouterCompletion
+	if answer, err = response.JSON[openRouterCompletion](); err != nil {
+		return laravelai.TextStep{}, fmt.Errorf("read the assistant's answer: %w", err)
+	}
+	if len(answer.Choices) == 0 {
+		return laravelai.TextStep{}, &laravelai.ProviderError{
+			Provider: "openrouter",
+			Status:   http.StatusBadGateway,
+			Message:  "the model returned no answer",
+		}
+	}
+	choice := answer.Choices[0]
+	step := laravelai.TextStep{
+		Provider: "openrouter",
+		Model:    cmp.Or(answer.Model, p.DefaultModel(laravelai.Model{})),
+		Usage: laravelai.Usage{
+			InputTokens:  uint64(max(answer.Usage.PromptTokens, 0)),
+			OutputTokens: uint64(max(answer.Usage.CompletionTokens, 0)),
+		},
+		FinishReason: laravelai.FinishStop,
+	}
+	if choice.Message.Content != nil {
+		step.Text = strings.TrimSpace(*choice.Message.Content)
+	}
+	for _, tc := range choice.Message.ToolCalls {
+		args := strings.TrimSpace(tc.Function.Arguments)
+		if args == "" {
+			args = "{}"
+		}
+		step.ToolCalls = append(step.ToolCalls, laravelai.ToolCall{
+			ID:        tc.ID,
+			Name:      tc.Function.Name,
+			Arguments: jsontext.Value(args),
+		})
+	}
+	switch {
+	case choice.FinishReason == "content_filter" || choice.FinishReason == "refusal" ||
+		(choice.Message.Refusal != nil && *choice.Message.Refusal != ""):
+		step.FinishReason = laravelai.FinishContentFilter
+	case slices.Contains([]string{"length", "max_tokens", "max_output_tokens"}, choice.FinishReason):
+		step.FinishReason = laravelai.FinishLength
+	case choice.FinishReason == "tool_calls" || len(step.ToolCalls) > 0:
+		step.FinishReason = laravelai.FinishToolCalls
+	}
+	return step, nil
 }
 
-type completionRequest struct {
-	Models         []string        `json:"models"`
-	Messages       []message       `json:"messages"`
-	Tools          []toolSpec      `json:"tools,omitempty"`
-	ResponseFormat *responseFormat `json:"response_format,omitempty"`
-	Reasoning      map[string]any  `json:"reasoning,omitempty"`
-	MaxTokens      int             `json:"max_tokens"`
-	Provider       map[string]any  `json:"provider"`
+func (p *openRouterProvider) StreamText(ctx context.Context, req laravelai.TextRequest) iter.Seq2[laravelai.StreamChunk, error] {
+	return func(yield func(laravelai.StreamChunk, error) bool) {
+		step, err := p.GenerateText(ctx, req)
+		if err != nil {
+			yield(laravelai.StreamChunk{}, err)
+			return
+		}
+		if step.Text != "" {
+			if !yield(laravelai.StreamChunk{Kind: laravelai.ChunkTextDelta, Delta: step.Text}, nil) {
+				return
+			}
+		}
+		for i := range step.ToolCalls {
+			tc := step.ToolCalls[i]
+			if !yield(laravelai.StreamChunk{Kind: laravelai.ChunkToolCall, ToolCall: &tc}, nil) {
+				return
+			}
+		}
+		u := step.Usage
+		if !yield(laravelai.StreamChunk{Kind: laravelai.ChunkUsage, Usage: &u}, nil) {
+			return
+		}
+		yield(laravelai.StreamChunk{Kind: laravelai.ChunkFinish, FinishReason: step.FinishReason, Model: step.Model}, nil)
+	}
 }
 
-type responseFormat struct {
-	Type       string `json:"type"`
-	JSONSchema struct {
-		Name   string         `json:"name"`
-		Strict bool           `json:"strict"`
-		Schema map[string]any `json:"schema"`
-	} `json:"json_schema"`
-}
+func (p *openRouterProvider) DefaultEmbeddingModel() string   { return EmbeddingModel }
+func (p *openRouterProvider) DefaultEmbeddingDimensions() int { return 0 }
+func (p *openRouterProvider) MaxEmbeddingBatchSize() int      { return embeddingBatch }
 
-type toolSpec struct {
-	Type     string `json:"type"`
-	Function struct {
-		Name        string         `json:"name"`
-		Description string         `json:"description"`
-		Parameters  map[string]any `json:"parameters"`
-	} `json:"function"`
+func (p *openRouterProvider) Embed(ctx context.Context, req laravelai.EmbeddingRequest) (*laravelai.EmbeddingProviderResponse, error) {
+	inputs := make([]string, len(req.Inputs))
+	for i, in := range req.Inputs {
+		inputs[i] = in.Text
+	}
+	modelID := cmp.Or(req.Model, EmbeddingModel)
+	response, err := httpclient.TotalTimeout(cmp.Or(req.Timeout, time.Minute)).
+		Token(p.conn.key).
+		Header("X-Title", "Noria CRM").
+		AcceptJSON().
+		JSON(map[string]any{"model": modelID, "input": inputs, "provider": map[string]any{"data_collection": "deny"}}).
+		Post(ctx, strings.TrimRight(p.conn.baseURL, "/")+"/embeddings")
+	if err != nil {
+		return nil, fmt.Errorf("embed text: %w", err)
+	}
+	if !response.Successful() {
+		failure, _ := response.JSON[apiFailure]()
+		return nil, &laravelai.ProviderError{
+			Provider:  "openrouter",
+			Status:    response.Status,
+			Message:   cmp.Or(failure.Error.Message, http.StatusText(response.Status)),
+			Retryable: response.Status == http.StatusTooManyRequests || response.Status >= 500,
+		}
+	}
+	answer, err := response.JSON[embeddingAnswer]()
+	if err != nil {
+		return nil, fmt.Errorf("read the embeddings: %w", err)
+	}
+	if len(answer.Data) != len(inputs) {
+		return nil, fmt.Errorf("asked for %d embeddings, got %d", len(inputs), len(answer.Data))
+	}
+	vectors := make([]laravelai.Embedding, len(inputs))
+	for _, item := range answer.Data {
+		if item.Index < 0 || item.Index >= len(vectors) {
+			return nil, fmt.Errorf("an embedding came back for input %d of %d", item.Index, len(inputs))
+		}
+		vectors[item.Index] = laravelai.Embedding(item.Embedding)
+	}
+	return &laravelai.EmbeddingProviderResponse{
+		Embeddings: vectors,
+		Usage:      laravelai.Usage{InputTokens: uint64(max(answer.Usage.PromptTokens, 0))},
+		Model:      cmp.Or(answer.Model, modelID),
+	}, nil
 }
 
 type apiFailure struct {
@@ -802,11 +1032,23 @@ type apiFailure struct {
 	} `json:"error"`
 }
 
-type completion struct {
+type openRouterCompletion struct {
 	Model   string `json:"model"`
 	Choices []struct {
-		Message      message `json:"message"`
-		FinishReason string  `json:"finish_reason"`
+		Message struct {
+			Role      string  `json:"role"`
+			Content   *string `json:"content"`
+			ToolCalls []struct {
+				ID       string `json:"id"`
+				Type     string `json:"type"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls,omitempty"`
+			Refusal *string `json:"refusal,omitempty"`
+		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage struct {
 		PromptTokens     int `json:"prompt_tokens"`
@@ -814,81 +1056,179 @@ type completion struct {
 	} `json:"usage"`
 }
 
-func (c Call) request(route []string, messages []message) completionRequest {
-	maxTokens := c.MaxTokens
-	if maxTokens == 0 {
-		maxTokens = 16000
+func audioFormat(att laravelai.Attachment) string {
+	if ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(att.Filename)), "."); ext != "" {
+		return ext
 	}
-	effort := c.Effort
-	if effort == "" {
-		effort = "medium"
-	}
-
-	return completionRequest{
-		Models:    route,
-		Messages:  append([]message{text("system", house+"\n\n"+c.System)}, messages...),
-		Reasoning: map[string]any{"effort": effort},
-		MaxTokens: maxTokens,
-		Provider:  map[string]any{"require_parameters": true, "data_collection": "deny"},
-	}
-}
-
-func send(ctx context.Context, call Call, conn connection, body completionRequest) (completion, error) {
-	var answer completion
-
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return answer, err
-	}
-	held, err := reserve(ctx, call, conn.provider, body.Models, int64(len(encoded)), int64(body.MaxTokens))
-	if err != nil {
-		return answer, err
-	}
-
-	switch conn.provider {
-	case models.ProviderAnthropic:
-		answer, err = sendAnthropic(ctx, conn, body)
-	case models.ProviderOpenAI:
-		answer, err = sendOpenAI(ctx, conn, body)
+	subtype := strings.TrimPrefix(strings.ToLower(att.MediaType), "audio/")
+	subtype, _, _ = strings.Cut(subtype, ";")
+	switch subtype {
+	case "mpeg":
+		return "mp3"
+	case "x-wav":
+		return "wav"
+	case "x-m4a":
+		return "m4a"
 	default:
-		answer, err = sendOpenRouter(ctx, conn, body)
+		return cmp.Or(subtype, "mp3")
 	}
-	if err != nil {
-		var refused *APIError
-		settle(ctx, call, held, "", held.input, held.output, !errors.As(err, &refused))
-		return answer, err
-	}
-	settle(ctx, call, held, answer.Model, int64(answer.Usage.PromptTokens), int64(answer.Usage.CompletionTokens), true)
-	if len(answer.Choices) == 0 {
-		return answer, &APIError{Status: http.StatusBadGateway, Message: "the model returned no answer"}
-	}
-	if choice := answer.Choices[0]; choice.FinishReason == "content_filter" || choice.FinishReason == "refusal" ||
-		(choice.Message.Refusal != nil && *choice.Message.Refusal != "") {
-		return answer, ErrRefused
-	}
-
-	return answer, nil
 }
 
-func sendOpenRouter(ctx context.Context, conn connection, body completionRequest) (completion, error) {
-	var answer completion
-	response, err := httpclient.TotalTimeout(3*time.Minute).
-		Token(conn.key).
-		Header("X-Title", "Noria CRM").
-		AcceptJSON().
-		JSON(body).
-		Post(ctx, strings.TrimRight(conn.baseURL, "/")+"/chat/completions")
-	if err != nil {
-		return answer, fmt.Errorf("ask the assistant: %w", err)
+func audioMediaType(format string) string {
+	switch strings.ToLower(strings.TrimPrefix(format, ".")) {
+	case "mp3", "mpeg":
+		return "audio/mpeg"
+	case "wav":
+		return "audio/wav"
+	case "m4a", "mp4":
+		return "audio/mp4"
+	case "aac":
+		return "audio/aac"
+	case "ogg":
+		return "audio/ogg"
+	case "flac":
+		return "audio/flac"
+	case "webm":
+		return "audio/webm"
+	default:
+		return "audio/" + strings.ToLower(strings.TrimPrefix(format, "."))
 	}
-	if !response.Successful() {
-		failure, _ := response.JSON[apiFailure]()
-		return answer, &APIError{Status: response.Status, Message: cmp.Or(failure.Error.Message, http.StatusText(response.Status))}
+}
+
+func reasoningEffort(effort string) laravelai.ReasoningEffort {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none":
+		return laravelai.ReasoningNone
+	case "minimal":
+		return laravelai.ReasoningMinimal
+	case "low":
+		return laravelai.ReasoningLow
+	case "high":
+		return laravelai.ReasoningHigh
+	case "max":
+		return laravelai.ReasoningMax
+	default:
+		return laravelai.ReasoningMedium
 	}
-	if answer, err = response.JSON[completion](); err != nil {
-		return answer, fmt.Errorf("read the assistant's answer: %w", err)
+}
+
+func providerTarget(conn connection, route []string, timeout time.Duration) laravelai.ProviderTarget {
+	if conn.provider == models.ProviderOpenRouter {
+		return laravelai.Custom(&openRouterProvider{conn: conn, route: route, timeout: timeout})
 	}
-	return answer, nil
+	targets := make([]laravelai.ProviderTarget, 0, len(route))
+	for _, id := range route {
+		var target laravelai.ProviderTarget
+		if conn.provider == models.ProviderAnthropic {
+			target = laravelai.Anthropic(conn.key)
+		} else {
+			target = laravelai.OpenAI(conn.key)
+		}
+		targets = append(targets, target.BaseURL(conn.baseURL).WithModel(laravelai.ModelID(nativeModel(id))))
+	}
+	if len(targets) == 1 {
+		return targets[0]
+	}
+	return laravelai.Failover(targets...)
+}
+
+func canonicalModel(provider models.AIProvider, used string, route []string) string {
+	if provider == models.ProviderOpenRouter || used == "" {
+		return used
+	}
+	for _, id := range route {
+		if id == used || nativeModel(id) == used {
+			return id
+		}
+	}
+	for _, entry := range nativeCatalog(provider) {
+		if entry.ID == used || nativeModel(entry.ID) == used {
+			return entry.ID
+		}
+	}
+	return used
+}
+
+func mapAIError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrRefused) || errors.Is(err, ErrOverBudget) || errors.Is(err, ErrUnpriced) ||
+		errors.Is(err, ErrDisabled) || errors.Is(err, ErrNotConfigured) {
+		return err
+	}
+	var existing *APIError
+	if errors.As(err, &existing) {
+		return existing
+	}
+	var rateErr *laravelai.RateLimitedError
+	if errors.As(err, &rateErr) {
+		return &APIError{Status: http.StatusTooManyRequests, Message: cmp.Or(rateErr.Message, http.StatusText(http.StatusTooManyRequests))}
+	}
+	var overloadErr *laravelai.OverloadedError
+	if errors.As(err, &overloadErr) {
+		status := cmp.Or(overloadErr.Status, http.StatusServiceUnavailable)
+		return &APIError{Status: status, Message: cmp.Or(overloadErr.Message, http.StatusText(status))}
+	}
+	var creditErr *laravelai.InsufficientCreditsError
+	if errors.As(err, &creditErr) {
+		return &APIError{Status: http.StatusPaymentRequired, Message: cmp.Or(creditErr.Message, http.StatusText(http.StatusPaymentRequired))}
+	}
+	var provErr *laravelai.ProviderError
+	if errors.As(err, &provErr) && provErr.Status > 0 {
+		return &APIError{Status: provErr.Status, Message: cmp.Or(provErr.Message, http.StatusText(provErr.Status))}
+	}
+	var tooMany *laravelai.TooManyStepsError
+	if errors.As(err, &tooMany) {
+		return errors.New("the assistant needed too many steps to answer")
+	}
+	return err
+}
+
+func budgetMiddleware(call Call, conn connection, route []string, estimateInput, maxOutput int64) laravelai.Middleware {
+	return laravelai.Middleware{
+		Step: func(ctx context.Context, step *laravelai.PendingStep, next laravelai.NextStep) (laravelai.StepOutcome, error) {
+			inputEstimate := estimateInput
+			if inputEstimate <= 0 {
+				specs := make([]laravelai.ToolSpec, 0, len(step.Tools))
+				for _, t := range step.Tools {
+					if t != nil {
+						specs = append(specs, t.Spec())
+					}
+				}
+				encoded, err := json.Marshal(struct {
+					Instructions string               `json:"instructions"`
+					Messages     []laravelai.Message  `json:"messages"`
+					Tools        []laravelai.ToolSpec `json:"tools,omitempty"`
+				}{
+					Instructions: step.Instructions,
+					Messages:     step.Messages,
+					Tools:        specs,
+				})
+				if err != nil {
+					return laravelai.StepOutcome{}, err
+				}
+				inputEstimate = int64(len(encoded))
+			}
+			held, err := reserve(ctx, call, conn.provider, route, inputEstimate, maxOutput)
+			if err != nil {
+				return laravelai.StepOutcome{}, err
+			}
+			outcome, err := next(ctx, step)
+			if err != nil {
+				mapped := mapAIError(err)
+				var refused *APIError
+				settle(ctx, call, held, "", held.input, held.output, !errors.As(mapped, &refused))
+				return outcome, mapped
+			}
+			outcome.Step.Model = canonicalModel(conn.provider, outcome.Step.Model, route)
+			settle(ctx, call, held, outcome.Step.Model, int64(outcome.Step.Usage.InputTokens), int64(outcome.Step.Usage.OutputTokens), true)
+			if outcome.Step.FinishReason == laravelai.FinishContentFilter {
+				return outcome, ErrRefused
+			}
+			return outcome, nil
+		},
+	}
 }
 
 func Structured[T any](ctx context.Context, call Call) (T, error) {
@@ -904,83 +1244,50 @@ func structured[T any](ctx context.Context, call Call) (T, string, error) {
 		return result, "", err
 	}
 
+	route := routing(ctx, workspace, call.Tier)
 	conn, _ := connectionFor(ctx, workspace, providerOf(workspace))
-	body := call.request(routing(ctx, workspace, call.Tier), []message{text("user", call.Prompt)})
-	format := &responseFormat{Type: "json_schema"}
-	format.JSONSchema.Name = call.Feature
-	format.JSONSchema.Strict = true
-	format.JSONSchema.Schema = schemaFor[T]()
-	body.ResponseFormat = format
-
-	answer, err := send(ctx, call, conn, body)
+	maxTokens := call.MaxTokens
+	if maxTokens == 0 {
+		maxTokens = 16000
+	}
+	res, err := laravelai.AgentOf[T](call.Feature).
+		Instructions(house + "\n\n" + call.System).
+		Provider(providerTarget(conn, route, 3*time.Minute)).
+		Use(budgetMiddleware(call, conn, route, 0, int64(maxTokens))).
+		Prompt(call.Prompt).
+		MaxOutputTokens(maxTokens).
+		Reasoning(reasoningEffort(call.Effort)).
+		Timeout(3 * time.Minute).
+		Run(ctx)
 	if err != nil {
-		return result, "", err
+		return result, "", mapAIError(err)
 	}
 
-	if err := json.Unmarshal([]byte(unfence(contentOf(answer.Choices[0].Message))), &result); err != nil {
-		return result, answer.Model, fmt.Errorf("read the assistant's answer: %w", err)
-	}
-
-	return result, answer.Model, nil
-}
-
-func contentOf(m message) string {
-	if m.Content == nil {
-		return ""
-	}
-
-	return strings.TrimSpace(*m.Content)
-}
-
-// Some models still wrap structured output in a markdown fence.
-func unfence(content string) string {
-	content = strings.TrimSpace(content)
-	if !strings.HasPrefix(content, "```") {
-		return content
-	}
-	content = strings.TrimPrefix(content, "```json")
-	content = strings.TrimPrefix(content, "```")
-
-	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(content), "```"))
-}
-
-func schemaFor[T any]() map[string]any {
-	reflector := jsonschema.Reflector{DoNotReference: true, ExpandedStruct: true}
-	encoded, _ := json.Marshal(reflector.Reflect(new(T)))
-
-	var schema map[string]any
-	_ = json.Unmarshal(encoded, &schema)
-	delete(schema, "$schema")
-	delete(schema, "$id")
-	if _, ok := schema["properties"]; !ok {
-		schema["properties"] = map[string]any{}
-	}
-
-	return schema
+	return res.Output, canonicalModel(conn.provider, res.Model, route), nil
 }
 
 type SetupPlan struct {
-	Pipelines []PlannedPipeline `json:"pipelines" jsonschema:"description=One to three pipelines\\, one per distinct way this business sells"`
-	Fields    []PlannedField    `json:"fields" jsonschema:"description=Up to eight custom fields worth tracking that a CRM does not already have"`
-	Tags      []string          `json:"tags" jsonschema:"description=Up to eight short tags for grouping records"`
+	Pipelines []PlannedPipeline `json:"pipelines" description:"One to three pipelines, one per distinct way this business sells"`
+	Fields    []PlannedField    `json:"fields" description:"Up to eight custom fields worth tracking that a CRM does not already have"`
+	Tags      []string          `json:"tags" description:"Up to eight short tags for grouping records"`
 }
 
 type PlannedPipeline struct {
-	Name   string         `json:"name" jsonschema:"description=A short name"`
-	Stages []PlannedStage `json:"stages" jsonschema:"description=Four to seven open stages in order\\, before won or lost"`
+	Name   string         `json:"name" description:"A short name"`
+	Stages []PlannedStage `json:"stages" description:"Four to seven open stages in order, before won or lost"`
 }
 
 type PlannedStage struct {
 	Name        string `json:"name"`
-	Probability int    `json:"probability" jsonschema:"description=Chance of winning from this stage\\, 0 to 100\\, rising stage by stage"`
-	RotDays     int    `json:"rot_days" jsonschema:"description=Days a deal may sit in this stage before it counts as quiet\\, 0 for no limit"`
+	Probability int    `json:"probability" description:"Chance of winning from this stage, 0 to 100, rising stage by stage"`
+	RotDays     int    `json:"rot_days" description:"Days a deal may sit in this stage before it counts as quiet, 0 for no limit"`
 }
 
 type PlannedField struct {
-	Entity  string   `json:"entity" jsonschema:"enum=deal,enum=contact,enum=company"`
+	Entity  string   `json:"entity" ai:"enum=deal|contact|company"`
 	Label   string   `json:"label"`
-	Kind    string   `json:"kind" jsonschema:"enum=text,enum=long_text,enum=number,enum=money,enum=date,enum=boolean,enum=choice,enum=multi_choice,enum=url,enum=email,enum=phone"`
-	Options []string `json:"options" jsonschema:"description=The choices\\, for choice and multi_choice only\\, otherwise empty"`
+	Kind    string   `json:"kind" ai:"enum=text|long_text|number|money|date|boolean|choice|multi_choice|url|email|phone"`
+	Options []string `json:"options" description:"The choices, for choice and multi_choice only, otherwise empty"`
 }
 
 func PlanWorkspace(ctx context.Context, tenant tenancy.Tenant, description string) (SetupPlan, error) {
@@ -997,7 +1304,7 @@ Keep it lean: what a small sales team would actually fill in.`,
 
 type ColumnMatch struct {
 	Field  string `json:"field"`
-	Column int    `json:"column" jsonschema:"description=The column number from the list\\, or -1 when no column fits"`
+	Column int    `json:"column" description:"The column number from the list, or -1 when no column fits"`
 }
 
 type ColumnMatches struct {
@@ -1086,84 +1393,47 @@ func Transcribe(ctx context.Context, workspaceID uuid.UUID, userID *uuid.UUID, a
 	}
 
 	call := Call{WorkspaceID: workspaceID, UserID: userID, Feature: "transcribe"}
+	attachment := laravelai.FromBytes(audio, audioMediaType(format)).Name("recording." + format)
 	return multimodal(ctx, call, conn, route,
 		"Transcribe recordings of sales calls and voice notes word for word. Mark speakers as Speaker 1, Speaker 2 when you can tell them apart. Return only the transcript.",
 		"Transcribe this recording.",
-		map[string]any{"type": "input_audio", "input_audio": map[string]string{"data": base64.StdEncoding.EncodeToString(audio), "format": format}},
+		attachment,
 		int64(len(audio))*2)
 }
 
-func multimodal(ctx context.Context, call Call, conn connection, route []string, system, instruction string, part map[string]any, estimate int64) (string, error) {
-	body := map[string]any{
-		"models": route,
-		"messages": []map[string]any{
-			{"role": "system", "content": system},
-			{"role": "user", "content": []map[string]any{{"type": "text", "text": instruction}, part}},
-		},
-		"max_tokens": 16000,
-		"provider":   map[string]any{"data_collection": "deny"},
-	}
-	held, err := reserve(ctx, call, conn.provider, route, estimate, 16000)
+func multimodal(ctx context.Context, call Call, conn connection, route []string, system, instruction string, attachment laravelai.Attachment, estimate int64) (string, error) {
+	res, err := laravelai.Prompt(instruction).
+		Instructions(system).
+		Attach(attachment).
+		Provider(providerTarget(conn, route, 5*time.Minute)).
+		MaxOutputTokens(16000).
+		Use(budgetMiddleware(call, conn, route, estimate, 16000)).
+		Timeout(5 * time.Minute).
+		Run(ctx)
 	if err != nil {
-		return "", err
+		return "", mapAIError(err)
 	}
-
-	var answer completion
-	switch conn.provider {
-	case models.ProviderAnthropic:
-		answer, err = partsAnthropic(ctx, conn, route, system, instruction, part)
-	case models.ProviderOpenAI:
-		answer, err = partsOpenAI(ctx, conn, route, system, instruction, part)
-	default:
-		answer, err = partsOpenRouter(ctx, conn, body)
-	}
-	if err != nil {
-		var refused *APIError
-		settle(ctx, call, held, "", held.input, held.output, !errors.As(err, &refused))
-		return "", err
-	}
-	settle(ctx, call, held, answer.Model, int64(answer.Usage.PromptTokens), int64(answer.Usage.CompletionTokens), true)
-	if len(answer.Choices) > 0 && slices.Contains([]string{"length", "max_tokens", "max_output_tokens"}, answer.Choices[0].FinishReason) {
+	if res.FinishReason == laravelai.FinishLength {
 		return "", errScanLength
 	}
-	if len(answer.Choices) == 0 || contentOf(answer.Choices[0].Message) == "" {
+	text := strings.TrimSpace(res.Text)
+	if text == "" {
 		return "", &APIError{Status: http.StatusBadGateway, Message: "the model returned no text"}
 	}
 
-	return contentOf(answer.Choices[0].Message), nil
-}
-
-func partsOpenRouter(ctx context.Context, conn connection, body map[string]any) (completion, error) {
-	var answer completion
-	response, err := httpclient.TotalTimeout(5*time.Minute).
-		Token(conn.key).
-		Header("X-Title", "Noria CRM").
-		AcceptJSON().
-		JSON(body).
-		Post(ctx, strings.TrimRight(conn.baseURL, "/")+"/chat/completions")
-	if err != nil {
-		return answer, fmt.Errorf("send the file: %w", err)
-	}
-	if !response.Successful() {
-		failure, _ := response.JSON[apiFailure]()
-		return answer, &APIError{Status: response.Status, Message: cmp.Or(failure.Error.Message, http.StatusText(response.Status))}
-	}
-	if answer, err = response.JSON[completion](); err != nil {
-		return answer, fmt.Errorf("read the answer: %w", err)
-	}
-	return answer, nil
+	return text, nil
 }
 
 type Suggestion struct {
-	Subject   string `json:"subject" jsonschema:"description=A short task\\, starting with a verb"`
-	DueInDays int    `json:"due_in_days" jsonschema:"description=Days from today the task should be done\\, 0 to 30"`
-	Why       string `json:"why" jsonschema:"description=One sentence on why this matters now"`
+	Subject   string `json:"subject" description:"A short task, starting with a verb"`
+	DueInDays int    `json:"due_in_days" description:"Days from today the task should be done, 0 to 30"`
+	Why       string `json:"why" description:"One sentence on why this matters now"`
 }
 
 type Summary struct {
-	Summary   string       `json:"summary" jsonschema:"description=Three to five sentences on where this stands and what happened recently"`
-	Risks     []string     `json:"risks" jsonschema:"description=Concrete risks seen in the data\\, at most four\\, empty if none"`
-	NextSteps []Suggestion `json:"next_steps" jsonschema:"description=The best next actions\\, at most three"`
+	Summary   string       `json:"summary" description:"Three to five sentences on where this stands and what happened recently"`
+	Risks     []string     `json:"risks" description:"Concrete risks seen in the data, at most four, empty if none"`
+	NextSteps []Suggestion `json:"next_steps" description:"The best next actions, at most three"`
 }
 
 func Summarize(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID) (Summary, error) {
@@ -1192,8 +1462,8 @@ func Summarize(ctx context.Context, tenant tenancy.Tenant, entity models.Entity,
 }
 
 type Draft struct {
-	Subject string `json:"subject" jsonschema:"description=Email subject line\\, empty for WhatsApp or SMS"`
-	Body    string `json:"body" jsonschema:"description=The message\\, ready to send"`
+	Subject string `json:"subject" description:"Email subject line, empty for WhatsApp or SMS"`
+	Body    string `json:"body" description:"The message, ready to send"`
 }
 
 func DraftMessage(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, channel models.Channel, instruction string) (Draft, error) {
@@ -1229,11 +1499,11 @@ func DraftMessage(ctx context.Context, tenant tenancy.Tenant, entity models.Enti
 }
 
 type Notes struct {
-	Summary     string       `json:"summary" jsonschema:"description=What was discussed and decided\\, in short paragraphs"`
-	ActionItems []Suggestion `json:"action_items" jsonschema:"description=Follow-ups the team committed to\\, at most eight"`
-	Value       string       `json:"value" jsonschema:"description=A deal amount that was agreed or quoted\\, as a plain number\\, or empty"`
-	CloseDate   string       `json:"close_date" jsonschema:"description=A decision or signing date mentioned\\, as YYYY-MM-DD\\, or empty"`
-	Sentiment   string       `json:"sentiment" jsonschema:"enum=positive,enum=neutral,enum=negative"`
+	Summary     string       `json:"summary" description:"What was discussed and decided, in short paragraphs"`
+	ActionItems []Suggestion `json:"action_items" description:"Follow-ups the team committed to, at most eight"`
+	Value       string       `json:"value" description:"A deal amount that was agreed or quoted, as a plain number, or empty"`
+	CloseDate   string       `json:"close_date" description:"A decision or signing date mentioned, as YYYY-MM-DD, or empty"`
+	Sentiment   string       `json:"sentiment" ai:"enum=positive|neutral|negative"`
 }
 
 func MeetingNotes(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id uuid.UUID, transcript string) (Notes, error) {
@@ -1252,12 +1522,12 @@ func MeetingNotes(ctx context.Context, tenant tenancy.Tenant, entity models.Enti
 }
 
 type Profile struct {
-	Description string `json:"description" jsonschema:"description=Two sentences on what the company does and for whom"`
-	City        string `json:"city" jsonschema:"description=City of the headquarters\\, or empty"`
-	Country     string `json:"country" jsonschema:"description=ISO 3166-1 alpha-2 country code\\, or empty"`
-	Phone       string `json:"phone" jsonschema:"description=Main phone number in international format\\, or empty"`
-	Email       string `json:"email" jsonschema:"description=General contact email\\, or empty"`
-	Size        string `json:"size" jsonschema:"description=Approximate number of employees if stated\\, or empty"`
+	Description string `json:"description" description:"Two sentences on what the company does and for whom"`
+	City        string `json:"city" description:"City of the headquarters, or empty"`
+	Country     string `json:"country" description:"ISO 3166-1 alpha-2 country code, or empty"`
+	Phone       string `json:"phone" description:"Main phone number in international format, or empty"`
+	Email       string `json:"email" description:"General contact email, or empty"`
+	Size        string `json:"size" description:"Approximate number of employees if stated, or empty"`
 }
 
 func Enrich(ctx context.Context, tenant tenancy.Tenant, company models.Company) (Profile, error) {
@@ -1322,9 +1592,9 @@ func readSite(ctx context.Context, website string) (string, error) {
 }
 
 type Triage struct {
-	Intent    string `json:"intent" jsonschema:"enum=buying,enum=question,enum=support,enum=not_interested,enum=scheduling,enum=spam,enum=other"`
-	Sentiment string `json:"sentiment" jsonschema:"enum=positive,enum=neutral,enum=negative"`
-	Summary   string `json:"summary" jsonschema:"description=One sentence\\, under 25 words"`
+	Intent    string `json:"intent" ai:"enum=buying|question|support|not_interested|scheduling|spam|other"`
+	Sentiment string `json:"sentiment" ai:"enum=positive|neutral|negative"`
+	Summary   string `json:"summary" description:"One sentence, under 25 words"`
 }
 
 func TriageMessage(ctx context.Context, workspaceID uuid.UUID, message models.Message) (Triage, error) {
@@ -1524,18 +1794,6 @@ type Tool struct {
 	Run         func(ctx context.Context, arguments json.RawMessage) (any, error)
 }
 
-func NewTool[T any](name, description string, run func(context.Context, T) (any, error)) Tool {
-	return Tool{Name: name, Description: description, Parameters: schemaFor[T](), Run: func(ctx context.Context, arguments json.RawMessage) (any, error) {
-		var input T
-		if len(arguments) > 0 && string(arguments) != "null" {
-			if err := json.Unmarshal(arguments, &input); err != nil {
-				return nil, fmt.Errorf("the arguments did not match the schema: %w", err)
-			}
-		}
-		return run(ctx, input)
-	}}
-}
-
 const maxToolRounds = 12
 
 type Reply struct {
@@ -1549,69 +1807,55 @@ func Converse(ctx context.Context, call Call, history []Turn, tools []Tool) (Rep
 		return Reply{}, err
 	}
 
-	var messages []message
+	var messages []laravelai.Message
 	for _, turn := range history {
 		if strings.TrimSpace(turn.Content) == "" {
 			continue
 		}
-		role := "user"
 		if turn.Role == "assistant" {
-			role = "assistant"
+			messages = append(messages, laravelai.AssistantMessage(turn.Content))
+		} else {
+			messages = append(messages, laravelai.UserMessage(turn.Content))
 		}
-		messages = append(messages, text(role, turn.Content))
 	}
-	messages = append(messages, text("user", call.Prompt))
 
-	specs := make([]toolSpec, 0, len(tools))
-	byName := map[string]Tool{}
+	sdkTools := make([]laravelai.Tool, 0, len(tools))
 	for _, tool := range tools {
-		spec := toolSpec{Type: "function"}
-		spec.Function.Name, spec.Function.Description, spec.Function.Parameters = tool.Name, tool.Description, tool.Parameters
-		specs = append(specs, spec)
-		byName[tool.Name] = tool
+		t := tool
+		sdkTools = append(sdkTools, laravelai.Dynamic(
+			t.Name,
+			t.Description,
+			laravelai.Schema{Name: t.Name, Raw: t.Parameters},
+			func(ctx context.Context, args jsontext.Value) (any, error) {
+				return t.Run(ctx, json.RawMessage(args))
+			},
+		))
 	}
 
 	route := routing(ctx, workspace, call.Tier)
 	conn, _ := connectionFor(ctx, workspace, providerOf(workspace))
-	for range maxToolRounds {
-		body := call.request(route, messages)
-		body.Tools = specs
-
-		answer, err := send(ctx, call, conn, body)
-		if err != nil {
-			return Reply{}, err
-		}
-		reply := answer.Choices[0].Message
-		if len(reply.ToolCalls) == 0 {
-			return Reply{Text: contentOf(reply), Model: answer.Model}, nil
-		}
-
-		messages = append(messages, message{Role: "assistant", Content: reply.Content, ToolCalls: reply.ToolCalls, Native: reply.Native})
-		for _, requested := range reply.ToolCalls {
-			messages = append(messages, message{Role: "tool", ToolCallID: requested.ID, Content: new(runTool(ctx, byName, requested))})
-		}
+	maxTokens := call.MaxTokens
+	if maxTokens == 0 {
+		maxTokens = 16000
 	}
-
-	return Reply{}, errors.New("the assistant needed too many steps to answer")
-}
-
-func runTool(ctx context.Context, tools map[string]Tool, requested toolCall) string {
-	tool, ok := tools[requested.Function.Name]
-	if !ok {
-		return `{"error":"there is no tool by that name"}`
-	}
-
-	result, err := tool.Run(ctx, json.RawMessage(requested.Function.Arguments))
+	res, err := laravelai.Agent(call.Feature).
+		Instructions(house + "\n\n" + call.System).
+		Provider(providerTarget(conn, route, 3*time.Minute)).
+		Tools(sdkTools...).
+		MaxSteps(maxToolRounds).
+		RepairUnknownTools(true).
+		Use(budgetMiddleware(call, conn, route, 0, int64(maxTokens))).
+		Prompt(call.Prompt).
+		Messages(messages...).
+		MaxOutputTokens(maxTokens).
+		Reasoning(reasoningEffort(call.Effort)).
+		Timeout(3 * time.Minute).
+		Run(ctx)
 	if err != nil {
-		encoded, _ := json.Marshal(map[string]string{"error": err.Error()})
-		return string(encoded)
-	}
-	encoded, err := json.Marshal(result)
-	if err != nil {
-		return `{"error":"the result could not be encoded"}`
+		return Reply{}, mapAIError(err)
 	}
 
-	return string(encoded)
+	return Reply{Text: strings.TrimSpace(res.Text), Model: canonicalModel(conn.provider, res.Model, route)}, nil
 }
 
 func ScoreDeals(ctx context.Context) error {
@@ -1651,10 +1895,10 @@ func ScoreDeals(ctx context.Context) error {
 const nightlyAssessments = 100
 
 type Assessment struct {
-	Score   int      `json:"score" jsonschema:"description=How likely this deal is to close as planned\\, 0 to 100"`
-	Verdict string   `json:"verdict" jsonschema:"description=One sentence on the state of the deal"`
-	Reasons []string `json:"reasons" jsonschema:"description=The evidence behind the score\\, at most four\\, each one sentence"`
-	Advice  string   `json:"advice" jsonschema:"description=The single most useful thing the owner can do this week"`
+	Score   int      `json:"score" description:"How likely this deal is to close as planned, 0 to 100"`
+	Verdict string   `json:"verdict" description:"One sentence on the state of the deal"`
+	Reasons []string `json:"reasons" description:"The evidence behind the score, at most four, each one sentence"`
+	Advice  string   `json:"advice" description:"The single most useful thing the owner can do this week"`
 }
 
 func AssessDeal(ctx context.Context, tenant tenancy.Tenant, dealID uuid.UUID, requester *uuid.UUID) (Assessment, error) {
@@ -1832,8 +2076,8 @@ var Jobs = []any{TriageJob{}, QualifyJob{}, RetroJob{}}
 var Workflows = []any{KnowledgeJob{}}
 
 type Fit struct {
-	Fit string `json:"fit" jsonschema:"enum=strong,enum=possible,enum=poor"`
-	Why string `json:"why" jsonschema:"description=One or two sentences on why\\, from what the lead said"`
+	Fit string `json:"fit" ai:"enum=strong|possible|poor"`
+	Why string `json:"why" description:"One or two sentences on why, from what the lead said"`
 }
 
 var ErrNoIdealCustomer = errors.New("the workspace has not described a good customer")
@@ -2001,37 +2245,27 @@ func Embed(ctx context.Context, workspaceID uuid.UUID, userID *uuid.UUID, inputs
 		return nil, err
 	}
 
-	response, err := httpclient.TotalTimeout(time.Minute).
-		Token(conn.key).
-		Header("X-Title", "Noria CRM").
-		AcceptJSON().
-		JSON(map[string]any{"model": EmbeddingModel, "input": inputs, "provider": map[string]any{"data_collection": "deny"}}).
-		Post(ctx, strings.TrimRight(conn.baseURL, "/")+"/embeddings")
+	res, err := laravelai.Embeddings(inputs...).
+		Provider(laravelai.CustomService("openrouter", &openRouterProvider{conn: conn})).
+		Model(EmbeddingModel).
+		WithoutCache().
+		Timeout(time.Minute).
+		Run(ctx)
 	if err != nil {
-		settle(ctx, call, held, "", held.input, 0, true)
-		return nil, fmt.Errorf("embed text: %w", err)
-	}
-	if !response.Successful() {
-		settle(ctx, call, held, "", 0, 0, false)
-		failure, _ := response.JSON[apiFailure]()
-		return nil, &APIError{Status: response.Status, Message: cmp.Or(failure.Error.Message, http.StatusText(response.Status))}
-	}
-	answer, err := response.JSON[embeddingAnswer]()
-	if err != nil {
-		settle(ctx, call, held, "", held.input, 0, true)
-		return nil, fmt.Errorf("read the embeddings: %w", err)
-	}
-	settle(ctx, call, held, cmp.Or(answer.Model, EmbeddingModel), int64(answer.Usage.PromptTokens), 0, true)
-	if len(answer.Data) != len(inputs) {
-		return nil, fmt.Errorf("asked for %d embeddings, got %d", len(inputs), len(answer.Data))
-	}
-
-	vectors := make([][]float32, len(inputs))
-	for _, item := range answer.Data {
-		if item.Index < 0 || item.Index >= len(vectors) {
-			return nil, fmt.Errorf("an embedding came back for input %d of %d", item.Index, len(inputs))
+		mapped := mapAIError(err)
+		var apiErr *APIError
+		if errors.As(mapped, &apiErr) {
+			settle(ctx, call, held, "", 0, 0, false)
+		} else {
+			settle(ctx, call, held, "", held.input, 0, true)
 		}
-		vectors[item.Index] = item.Embedding
+		return nil, mapped
+	}
+	settle(ctx, call, held, cmp.Or(res.Model, EmbeddingModel), int64(res.Usage.InputTokens), 0, true)
+
+	vectors := make([][]float32, len(res.Embeddings))
+	for i, embedding := range res.Embeddings {
+		vectors[i] = []float32(embedding)
 	}
 
 	return vectors, nil
@@ -2660,9 +2894,9 @@ func knowledgeFor(ctx context.Context, tenant tenancy.Tenant, about string) stri
 }
 
 type Retro struct {
-	Summary string   `json:"summary" jsonschema:"description=Why this deal was won or lost\\, in two or three sentences grounded in its history"`
-	Factors []string `json:"factors" jsonschema:"description=The deciding factors\\, at most four short phrases"`
-	Lesson  string   `json:"lesson" jsonschema:"description=One thing to repeat or change on the next deal like it"`
+	Summary string   `json:"summary" description:"Why this deal was won or lost, in two or three sentences grounded in its history"`
+	Factors []string `json:"factors" description:"The deciding factors, at most four short phrases"`
+	Lesson  string   `json:"lesson" description:"One thing to repeat or change on the next deal like it"`
 }
 
 type RetroJob struct {
@@ -2719,23 +2953,23 @@ func (j RetroJob) Handle(ctx context.Context) error {
 }
 
 type FormPlan struct {
-	Name        string            `json:"name" jsonschema:"description=A short internal name the team will recognize\\, like Website enquiries or Trade show stand"`
-	Title       string            `json:"title" jsonschema:"description=The heading visitors see\\, under 60 characters\\, inviting and specific to this business"`
-	Intro       string            `json:"intro" jsonschema:"description=One or two sentences under the heading on what to share and what happens next\\, under 300 characters"`
-	SubmitLabel string            `json:"submit_label" jsonschema:"description=The button text\\, two to four words\\, an action the visitor takes"`
-	Thanks      string            `json:"thanks" jsonschema:"description=The message after sending\\, one sentence\\, promising only what the request says the business does"`
-	ConsentText string            `json:"consent_text" jsonschema:"description=A tick box line asking to send marketing email\\, only when the request asks for one\\, otherwise empty"`
-	CreatesDeal bool              `json:"creates_deal" jsonschema:"description=True when each submission is a sales opportunity worth tracking as a deal"`
-	Questions   []PlannedQuestion `json:"questions" jsonschema:"description=The questions in the order asked\\, four to eight in all"`
+	Name        string            `json:"name" description:"A short internal name the team will recognize, like Website enquiries or Trade show stand"`
+	Title       string            `json:"title" description:"The heading visitors see, under 60 characters, inviting and specific to this business"`
+	Intro       string            `json:"intro" description:"One or two sentences under the heading on what to share and what happens next, under 300 characters"`
+	SubmitLabel string            `json:"submit_label" description:"The button text, two to four words, an action the visitor takes"`
+	Thanks      string            `json:"thanks" description:"The message after sending, one sentence, promising only what the request says the business does"`
+	ConsentText string            `json:"consent_text" description:"A tick box line asking to send marketing email, only when the request asks for one, otherwise empty"`
+	CreatesDeal bool              `json:"creates_deal" description:"True when each submission is a sales opportunity worth tracking as a deal"`
+	Questions   []PlannedQuestion `json:"questions" description:"The questions in the order asked, four to eight in all"`
 }
 
 type PlannedQuestion struct {
-	Kind        string       `json:"kind" jsonschema:"enum=name,enum=email,enum=phone,enum=company,enum=message,enum=field,enum=new_field"`
-	FieldKey    string       `json:"field_key" jsonschema:"description=For field: the key of an existing field from the list\\, otherwise empty"`
-	NewField    PlannedField `json:"new_field" jsonschema:"description=For new_field: the field to create\\, otherwise empty values"`
-	Label       string       `json:"label" jsonschema:"description=What the visitor reads\\, a short question or noun"`
-	Placeholder string       `json:"placeholder" jsonschema:"description=An example answer shown in the empty box\\, never a repeat of the label\\, empty for choices and tick boxes"`
-	Required    bool         `json:"required"`
+	Kind        string        `json:"kind" ai:"enum=name|email|phone|company|message|field|new_field"`
+	FieldKey    string        `json:"field_key" description:"For field: the key of an existing field from the list, otherwise empty"`
+	NewField    *PlannedField `json:"new_field,omitempty" description:"For new_field: the field to create, otherwise null"`
+	Label       string        `json:"label" description:"What the visitor reads, a short question or noun"`
+	Placeholder string        `json:"placeholder" description:"An example answer shown in the empty box, never a repeat of the label, empty for choices and tick boxes"`
+	Required    bool          `json:"required"`
 }
 
 type FormBrief struct {
@@ -2803,335 +3037,4 @@ func nativeModel(id string) string {
 		return strings.ReplaceAll(slug, ".", "-")
 	}
 	return slug
-}
-
-func retryable(err error) bool {
-	var anthropicFailure *anthropic.Error
-	if errors.As(err, &anthropicFailure) {
-		return anthropicFailure.StatusCode == http.StatusNotFound || anthropicFailure.StatusCode == http.StatusTooManyRequests || anthropicFailure.StatusCode >= 500
-	}
-	var openaiFailure *openai.Error
-	if errors.As(err, &openaiFailure) {
-		return openaiFailure.Code == "model_not_found" || openaiFailure.StatusCode == http.StatusTooManyRequests || openaiFailure.StatusCode >= 500
-	}
-	return false
-}
-
-func providerFailure(err error) error {
-	var anthropicFailure *anthropic.Error
-	if errors.As(err, &anthropicFailure) {
-		return &APIError{Status: anthropicFailure.StatusCode, Message: cmp.Or(anthropicFailure.Message, http.StatusText(anthropicFailure.StatusCode))}
-	}
-	var openaiFailure *openai.Error
-	if errors.As(err, &openaiFailure) {
-		return &APIError{Status: openaiFailure.StatusCode, Message: cmp.Or(openaiFailure.Message, http.StatusText(openaiFailure.StatusCode))}
-	}
-	return fmt.Errorf("ask the assistant: %w", err)
-}
-
-func anthropicClient(conn connection, timeout time.Duration) anthropic.Client {
-	return anthropic.NewClient(anthropicoption.WithAPIKey(conn.key), anthropicoption.WithBaseURL(conn.baseURL),
-		anthropicoption.WithRequestTimeout(timeout))
-}
-
-func openaiClient(conn connection, timeout time.Duration) openai.Client {
-	return openai.NewClient(openaioption.WithAPIKey(conn.key), openaioption.WithBaseURL(conn.baseURL),
-		openaioption.WithRequestTimeout(timeout))
-}
-
-func sendOpenAI(ctx context.Context, conn connection, body completionRequest) (completion, error) {
-	params := responses.ResponseNewParams{
-		MaxOutputTokens: openai.Int(int64(body.MaxTokens)),
-		Store:           openai.Bool(false),
-		Include:         []responses.ResponseIncludable{responses.ResponseIncludableReasoningEncryptedContent},
-	}
-	if effort, ok := body.Reasoning["effort"].(string); ok && effort != "" {
-		params.Reasoning.Effort = shared.ReasoningEffort(effort)
-	}
-	if body.ResponseFormat != nil {
-		format := body.ResponseFormat.JSONSchema
-		params.Text.Format.OfJSONSchema = &responses.ResponseFormatTextJSONSchemaConfigParam{
-			Name: format.Name, Schema: format.Schema, Strict: openai.Bool(format.Strict),
-		}
-	}
-	for _, spec := range body.Tools {
-		tool := spec.Function
-		params.Tools = append(params.Tools, responses.ToolUnionParam{OfFunction: &responses.FunctionToolParam{
-			Name: tool.Name, Description: openai.String(tool.Description), Parameters: tool.Parameters, Strict: openai.Bool(false),
-		}})
-	}
-	for _, entry := range body.Messages {
-		switch entry.Role {
-		case "tool":
-			result := responses.ResponseInputItemParamOfFunctionCallOutput(contentOf(entry))
-			result.OfFunctionCallOutput.CallID = openai.String(entry.ToolCallID)
-			params.Input.OfInputItemList = append(params.Input.OfInputItemList, result)
-		case "assistant":
-			if len(entry.Native) > 0 {
-				var output []responses.ResponseInputItemUnionParam
-				if err := json.Unmarshal(entry.Native, &output); err != nil {
-					return completion{}, fmt.Errorf("replay the assistant's turn: %w", err)
-				}
-				params.Input.OfInputItemList = append(params.Input.OfInputItemList, output...)
-			} else {
-				params.Input.OfInputItemList = append(params.Input.OfInputItemList, responses.ResponseInputItemParamOfMessage(contentOf(entry), "assistant"))
-			}
-		default:
-			role := responses.EasyInputMessageRole(entry.Role)
-			if role == "system" {
-				role = "developer"
-			}
-			params.Input.OfInputItemList = append(params.Input.OfInputItemList, responses.ResponseInputItemParamOfMessage(contentOf(entry), role))
-		}
-	}
-	return openaiCall(ctx, conn, body.Models, params, 3*time.Minute)
-}
-
-func partsOpenAI(ctx context.Context, conn connection, route []string, system, instruction string, part map[string]any) (completion, error) {
-	content := responses.ResponseInputMessageContentListParam{responses.ResponseInputContentParamOfInputText(instruction)}
-	switch part["type"] {
-	case "file":
-		file, _ := part["file"].(map[string]string)
-		content = append(content, responses.ResponseInputContentUnionParam{OfInputFile: &responses.ResponseInputFileParam{
-			Filename: openai.String(file["filename"]), FileData: openai.String(file["file_data"]),
-		}})
-	case "image_url":
-		image, _ := part["image_url"].(map[string]string)
-		content = append(content, responses.ResponseInputContentUnionParam{OfInputImage: &responses.ResponseInputImageParam{
-			ImageURL: openai.String(image["url"]), Detail: responses.ResponseInputImageDetailAuto,
-		}})
-	default:
-		return completion{}, errors.New("This model cannot read that attachment.")
-	}
-	params := responses.ResponseNewParams{
-		Instructions: openai.String(system), Store: openai.Bool(false), MaxOutputTokens: openai.Int(16000),
-		Input: responses.ResponseNewParamsInputUnion{OfInputItemList: responses.ResponseInputParam{
-			responses.ResponseInputItemParamOfMessage(content, "user"),
-		}},
-	}
-	return openaiCall(ctx, conn, route, params, 5*time.Minute)
-}
-
-func openaiCall(ctx context.Context, conn connection, route []string, params responses.ResponseNewParams, timeout time.Duration) (completion, error) {
-	client := openaiClient(conn, timeout)
-	for index, id := range route {
-		params.Model = shared.ResponsesModel(nativeModel(id))
-		response, err := client.Responses.New(ctx, params)
-		if err != nil {
-			if retryable(err) && index < len(route)-1 {
-				continue
-			}
-			return completion{}, providerFailure(err)
-		}
-		if response.Status == "failed" {
-			return completion{}, &APIError{Status: http.StatusBadGateway, Message: cmp.Or(response.Error.Message, "the model failed")}
-		}
-		answer, err := openAICompletion(id, response)
-		return answer, err
-	}
-	return completion{}, &APIError{Status: http.StatusBadGateway, Message: "no model answered"}
-}
-
-func openAICompletion(id string, response *responses.Response) (completion, error) {
-	reply := text("assistant", response.OutputText())
-	finish := "stop"
-	if response.Status == "incomplete" {
-		finish = cmp.Or(response.IncompleteDetails.Reason, "length")
-	}
-	var output []json.RawMessage
-	for _, item := range response.Output {
-		output = append(output, json.RawMessage(item.RawJSON()))
-		switch item.Type {
-		case "function_call":
-			function := item.AsFunctionCall()
-			call := toolCall{ID: function.CallID, Type: "function"}
-			call.Function.Name, call.Function.Arguments = function.Name, function.Arguments
-			reply.ToolCalls = append(reply.ToolCalls, call)
-		case "message":
-			for _, part := range item.AsMessage().Content {
-				if part.Type == "refusal" {
-					reply.Refusal = &part.Refusal
-				}
-			}
-		}
-	}
-	var err error
-	reply.Native, err = json.Marshal(output)
-	if err != nil {
-		return completion{}, err
-	}
-	answer := completion{Model: id}
-	answer.Usage.PromptTokens, answer.Usage.CompletionTokens = int(response.Usage.InputTokens), int(response.Usage.OutputTokens)
-	answer.Choices = append(answer.Choices, struct {
-		Message      message `json:"message"`
-		FinishReason string  `json:"finish_reason"`
-	}{Message: reply, FinishReason: finish})
-	return answer, nil
-}
-
-func sendAnthropic(ctx context.Context, conn connection, body completionRequest) (completion, error) {
-	system, conversation, err := anthropicMessages(body.Messages)
-	if err != nil {
-		return completion{}, err
-	}
-	params := anthropic.MessageNewParams{MaxTokens: int64(body.MaxTokens), System: system, Messages: conversation, Tools: anthropicTools(body.Tools)}
-	if effort, ok := body.Reasoning["effort"].(string); ok && effort != "" {
-		params.OutputConfig.Effort = anthropic.OutputConfigEffort(effort)
-	}
-	if body.ResponseFormat != nil {
-		params.OutputConfig.Format = anthropic.JSONOutputFormatParam{Schema: body.ResponseFormat.JSONSchema.Schema}
-	}
-	return anthropicCall(ctx, conn, body.Models, params, 3*time.Minute)
-}
-
-func partsAnthropic(ctx context.Context, conn connection, route []string, system, instruction string, part map[string]any) (completion, error) {
-	var block anthropic.ContentBlockParamUnion
-	switch part["type"] {
-	case "file":
-		file, _ := part["file"].(map[string]string)
-		media, data, ok := dataURL(file["file_data"])
-		if !ok || media != "application/pdf" {
-			return completion{}, errors.New("only PDF files can be read this way")
-		}
-		block = anthropic.NewDocumentBlock(anthropic.Base64PDFSourceParam{Data: data})
-	case "image_url":
-		image, _ := part["image_url"].(map[string]string)
-		media, data, ok := dataURL(image["url"])
-		if !ok {
-			return completion{}, errors.New("the image could not be read")
-		}
-		block = anthropic.NewImageBlockBase64(media, data)
-	default:
-		return completion{}, ErrNoListener
-	}
-	params := anthropic.MessageNewParams{MaxTokens: 16000, System: []anthropic.TextBlockParam{{Text: system}},
-		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(block, anthropic.NewTextBlock(instruction))}}
-	return anthropicCall(ctx, conn, route, params, 5*time.Minute)
-}
-
-func dataURL(value string) (string, string, bool) {
-	header, data, found := strings.Cut(strings.TrimPrefix(value, "data:"), ",")
-	media, encoded := strings.CutSuffix(header, ";base64")
-	return media, data, found && encoded && strings.HasPrefix(value, "data:")
-}
-
-func anthropicCall(ctx context.Context, conn connection, route []string, params anthropic.MessageNewParams, timeout time.Duration) (completion, error) {
-	client := anthropicClient(conn, timeout)
-	var answer completion
-	for index, id := range route {
-		params.Model = anthropic.Model(nativeModel(id))
-		response, err := client.Messages.New(ctx, params)
-		if err != nil {
-			if retryable(err) && index < len(route)-1 {
-				continue
-			}
-			return answer, providerFailure(err)
-		}
-		if response.StopReason == anthropic.StopReasonRefusal && index < len(route)-1 {
-			continue
-		}
-		return anthropicCompletion(id, response), nil
-	}
-	return answer, &APIError{Status: http.StatusBadGateway, Message: "no model answered"}
-}
-
-func anthropicCompletion(id string, response *anthropic.Message) completion {
-	reply := message{Role: "assistant", Native: json.RawMessage(response.RawJSON())}
-	var written []string
-	for _, block := range response.Content {
-		switch variant := block.AsAny().(type) {
-		case anthropic.TextBlock:
-			written = append(written, variant.Text)
-		case anthropic.ToolUseBlock:
-			call := toolCall{ID: variant.ID, Type: "function"}
-			call.Function.Name, call.Function.Arguments = variant.Name, string(variant.Input)
-			reply.ToolCalls = append(reply.ToolCalls, call)
-		}
-	}
-	joined := strings.Join(written, "")
-	reply.Content = &joined
-	var answer completion
-	answer.Model = id
-	answer.Usage.PromptTokens, answer.Usage.CompletionTokens = int(response.Usage.InputTokens), int(response.Usage.OutputTokens)
-	answer.Choices = append(answer.Choices, struct {
-		Message      message `json:"message"`
-		FinishReason string  `json:"finish_reason"`
-	}{Message: reply, FinishReason: string(response.StopReason)})
-	return answer
-}
-
-func anthropicMessages(history []message) ([]anthropic.TextBlockParam, []anthropic.MessageParam, error) {
-	var system []anthropic.TextBlockParam
-	var conversation []anthropic.MessageParam
-	var results []anthropic.ContentBlockParamUnion
-	flush := func() {
-		if len(results) > 0 {
-			conversation = append(conversation, anthropic.NewUserMessage(results...))
-			results = nil
-		}
-	}
-	for _, entry := range history {
-		if entry.Role != "tool" {
-			flush()
-		}
-		switch entry.Role {
-		case "system":
-			system = append(system, anthropic.TextBlockParam{Text: contentOf(entry)})
-		case "tool":
-			results = append(results, anthropic.NewToolResultBlock(entry.ToolCallID, contentOf(entry), false))
-		case "assistant":
-			if len(entry.Native) > 0 {
-				var replayed anthropic.Message
-				if err := json.Unmarshal(entry.Native, &replayed); err != nil {
-					return nil, nil, fmt.Errorf("replay the assistant's turn: %w", err)
-				}
-				conversation = append(conversation, replayed.ToParam())
-				continue
-			}
-			var blocks []anthropic.ContentBlockParamUnion
-			if said := contentOf(entry); said != "" {
-				blocks = append(blocks, anthropic.NewTextBlock(said))
-			}
-			for _, requested := range entry.ToolCalls {
-				blocks = append(blocks, anthropic.NewToolUseBlock(requested.ID, json.RawMessage(cmp.Or(requested.Function.Arguments, "{}")), requested.Function.Name))
-			}
-			if len(blocks) > 0 {
-				if len(conversation) == 0 {
-					conversation = append(conversation, anthropic.NewUserMessage(anthropic.NewTextBlock("Continue the conversation.")))
-				}
-				conversation = append(conversation, anthropic.NewAssistantMessage(blocks...))
-			}
-		default:
-			if said := contentOf(entry); said != "" {
-				conversation = append(conversation, anthropic.NewUserMessage(anthropic.NewTextBlock(said)))
-			}
-		}
-	}
-	flush()
-	return system, conversation, nil
-}
-
-func anthropicTools(specs []toolSpec) []anthropic.ToolUnionParam {
-	tools := make([]anthropic.ToolUnionParam, 0, len(specs))
-	for _, spec := range specs {
-		schema := anthropic.ToolInputSchemaParam{Properties: spec.Function.Parameters["properties"], ExtraFields: map[string]any{}}
-		switch required := spec.Function.Parameters["required"].(type) {
-		case []string:
-			schema.Required = required
-		case []any:
-			for _, name := range required {
-				if text, ok := name.(string); ok {
-					schema.Required = append(schema.Required, text)
-				}
-			}
-		}
-		for key, value := range spec.Function.Parameters {
-			if key != "type" && key != "properties" && key != "required" {
-				schema.ExtraFields[key] = value
-			}
-		}
-		tool := anthropic.ToolParam{Name: spec.Function.Name, Description: anthropic.String(spec.Function.Description), InputSchema: schema}
-		tools = append(tools, anthropic.ToolUnionParam{OfTool: &tool})
-	}
-	return tools
 }

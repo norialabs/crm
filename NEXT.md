@@ -244,7 +244,8 @@ schedule up to yearly and keep the last successful text when a refresh fails. Ol
 .ppt files are refused with an instruction to save them in the newer format.
 
 AI providers: OpenRouter is the default; a workspace can switch to native Anthropic or OpenAI
-(official Go SDKs), and can save its own key for any of the three. Direct providers have their
+(through `go.laravel.com/ai`, with OpenRouter as a custom `ai.TextProvider` and `ai.EmbeddingProvider`),
+and can save its own key for any of the three. Direct providers have their
 own model lists and standard token rates. OpenAI uses the Responses API for tools and files.
 Validate a real Anthropic and OpenAI key once available, including a scanned PDF on each.
 
@@ -441,7 +442,7 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 
 ## Working locally
 
-- Laravel for Go is on v0.4.0. Offline capture uses the CSRF mismatch header to prompt for sign-in
+- Laravel for Go is on v0.5.0. Offline capture uses the CSRF mismatch header to prompt for sign-in
   when its session token expires.
 - `npm run verify` runs every check. Run `git config core.hooksPath .githooks` once per clone so it
   runs before each push. GitHub Actions runs the full Go, carry-over, typecheck, lint and build suite.

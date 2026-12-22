@@ -901,13 +901,13 @@ Finish with a short report for %s: what you found and what you did or proposed, 
 }
 
 type Brief struct {
-	Headline string      `json:"headline" jsonschema:"description=One line on what matters most today"`
-	Items    []BriefItem `json:"items" jsonschema:"description=What to do today\\, most important first\\, at most six"`
+	Headline string      `json:"headline" description:"One line on what matters most today"`
+	Items    []BriefItem `json:"items" description:"What to do today, most important first, at most six"`
 }
 
 type BriefItem struct {
-	Text string `json:"text" jsonschema:"description=One short line starting with a verb"`
-	Path string `json:"path" jsonschema:"description=The path of the record it is about\\, copied exactly from the data\\, or empty"`
+	Text string `json:"text" description:"One short line starting with a verb"`
+	Path string `json:"path" description:"The path of the record it is about, copied exactly from the data, or empty"`
 }
 
 func briefEveryone(ctx context.Context, workspace models.Workspace, agent models.Agent) error {
@@ -1082,9 +1082,9 @@ func (j PrepJob) Handle(ctx context.Context) error {
 }
 
 type Prep struct {
-	Summary  string   `json:"summary" jsonschema:"description=Two or three sentences: who they are\\, where things stand and what this meeting should achieve"`
-	Points   []string `json:"points" jsonschema:"description=What to raise or ask\\, at most four short lines"`
-	WatchOut []string `json:"watch_out" jsonschema:"description=Risks or open promises to keep in mind\\, at most three\\, empty if none"`
+	Summary  string   `json:"summary" description:"Two or three sentences: who they are, where things stand and what this meeting should achieve"`
+	Points   []string `json:"points" description:"What to raise or ask, at most four short lines"`
+	WatchOut []string `json:"watch_out" description:"Risks or open promises to keep in mind, at most three, empty if none"`
 }
 
 func PrepareMeetings(ctx context.Context) error {
@@ -1470,8 +1470,8 @@ func builtIn(ctx context.Context, workspaceID uuid.UUID, kind models.AgentKind) 
 }
 
 type Written struct {
-	Subject string `json:"subject" jsonschema:"description=A short email subject\\, or empty for WhatsApp and SMS"`
-	Body    string `json:"body" jsonschema:"description=The message itself\\, plain text\\, ready to send"`
+	Subject string `json:"subject" description:"A short email subject, or empty for WhatsApp and SMS"`
+	Body    string `json:"body" description:"The message itself, plain text, ready to send"`
 }
 
 func WriteStep(ctx context.Context, enrollment models.SequenceEnrollment, sequence models.Sequence, step models.SequenceStep) (automations.Written, error) {
@@ -1612,8 +1612,8 @@ const (
 )
 
 type Reading struct {
-	Kind ReplyKind `json:"kind" jsonschema:"enum=interested,enum=not_now,enum=wrong_person,enum=unsubscribe,enum=out_of_office,enum=other"`
-	Why  string    `json:"why" jsonschema:"description=One short sentence on what they said"`
+	Kind ReplyKind `json:"kind" ai:"enum=interested|not_now|wrong_person|unsubscribe|out_of_office|other"`
+	Why  string    `json:"why" description:"One short sentence on what they said"`
 }
 
 func ReviewReply(ctx context.Context, workspaceID, messageID uuid.UUID) error {

@@ -29,6 +29,7 @@ import (
 	"app/handlers/assistant"
 	"app/jobs"
 	"app/listeners"
+	"app/logging"
 	"app/models"
 	"app/money"
 	"app/notifications"
@@ -74,10 +75,11 @@ func Options() laravel.Options {
 				EncryptHistory: true,
 			})
 		},
-		Views:    resources.Views,
-		Password: rule.Password.Min(10),
-		Errors:   web.Errors{Report: telegram.ReportFailure},
-		Register: registerMail,
+		Views:      resources.Views,
+		LogHandler: logging.Handler,
+		Password:   rule.Password.Min(10),
+		Errors:     web.Errors{Report: telegram.ReportFailure},
+		Register:   registerMail,
 
 		Drivers:    []db.Driver{postgres.Driver},
 		Migrations: migrations.All,

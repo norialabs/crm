@@ -1216,19 +1216,19 @@ func offered(tenant tenancy.Tenant, entity models.Entity) bool {
 }
 
 type DealsInput struct {
-	Status        string `json:"status,omitempty" jsonschema:"enum=open,enum=won,enum=lost,description=Defaults to open"`
-	Owner         string `json:"owner,omitempty" jsonschema:"description=Part of the owner's name"`
-	Stage         string `json:"stage,omitempty" jsonschema:"description=Part of the stage name"`
-	ClosingBefore string `json:"closing_before,omitempty" jsonschema:"description=Expected close on or before this date\\, YYYY-MM-DD"`
-	ClosedAfter   string `json:"closed_after,omitempty" jsonschema:"description=For won or lost deals\\, closed on or after this date\\, YYYY-MM-DD"`
-	MinValue      int64  `json:"min_value,omitempty" jsonschema:"description=Minimum value in major currency units"`
-	Unhealthy     bool   `json:"unhealthy,omitempty" jsonschema:"description=Only deals with a health score under 60"`
-	Limit         int    `json:"limit,omitempty" jsonschema:"description=At most this many\\, default 25"`
+	Status        string `json:"status,omitempty" description:"Defaults to open" ai:"enum=open|won|lost"`
+	Owner         string `json:"owner,omitempty" description:"Part of the owner's name"`
+	Stage         string `json:"stage,omitempty" description:"Part of the stage name"`
+	ClosingBefore string `json:"closing_before,omitempty" description:"Expected close on or before this date, YYYY-MM-DD"`
+	ClosedAfter   string `json:"closed_after,omitempty" description:"For won or lost deals, closed on or after this date, YYYY-MM-DD"`
+	MinValue      int64  `json:"min_value,omitempty" description:"Minimum value in major currency units"`
+	Unhealthy     bool   `json:"unhealthy,omitempty" description:"Only deals with a health score under 60"`
+	Limit         int    `json:"limit,omitempty" description:"At most this many, default 25"`
 }
 
 type TasksInput struct {
-	Scope    string `json:"scope" jsonschema:"required,enum=overdue,enum=today,enum=next_7_days"`
-	Assignee string `json:"assignee,omitempty" jsonschema:"description=Part of the assignee's name"`
+	Scope    string `json:"scope" ai:"required,enum=overdue|today|next_7_days"`
+	Assignee string `json:"assignee,omitempty" description:"Part of the assignee's name"`
 }
 
 func ListDeals(ctx context.Context, tenant tenancy.Tenant, input DealsInput) ([]map[string]any, error) {
