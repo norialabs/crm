@@ -40,6 +40,7 @@ import (
 	"app/handlers/quotes"
 	"app/handlers/records"
 	"app/handlers/reports"
+	"app/handlers/status"
 	"app/handlers/workspaces"
 	"app/models"
 	"app/telegram"
@@ -410,6 +411,8 @@ func workspaceRoutes(route *routing.Router) {
 }
 
 func Bare(route *routing.Router, cfg *config.Config) {
+	route.Get("/up", status.Show)
+	route.Get("/status", status.Show)
 	route.Post("/hooks/reach/{workspace}", messages.ReachHook)
 	route.Get("/hooks/sms/noriasms/{workspace}", messages.SMSHook)
 	route.Get("/hooks/whatsapp/{workspace}", messages.NativeWhatsAppVerify)
