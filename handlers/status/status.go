@@ -1,7 +1,6 @@
 package status
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -76,7 +75,10 @@ var (
 
 func Show(r *web.Request) *web.Response {
 	now := date.Now(r).UTC()
-	appName := cmp.Or(config.From(r).App.Name, "Noria CRM")
+	appName := config.From(r).App.Name
+	if appName == "" || appName == "Laravel" {
+		appName = "Noria CRM"
+	}
 
 	components := make([]Component, 5)
 	components[0] = Component{
