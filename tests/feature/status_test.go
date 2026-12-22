@@ -1,12 +1,15 @@
 package feature_test
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
 
 	"app/handlers/status"
 	"app/tests"
@@ -108,4 +111,24 @@ func TestStatusReportsDegradedWhenJobsAreDelayed(t *testing.T) {
 			t.Errorf("%s missing jobs component", path)
 		}
 	}
+}
+
+func TestStatusAllowsLocalProxyHealthChecksInProduction(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"APP_ENV": "production",
+		"APP_URL": "https://crm.noria.co.ke",
+	}))
+
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/up"},
+		{http.MethodHead, "/up"},
+		{http.MethodGet, "/status"},
+	} {
+		client.Do(httptest.NewRequest(tc.method, "http://127.0.0.1:8700"+tc.path, nil)).AssertOK()
+	}
+
+	client.Do(httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8700/login", nil)).AssertStatus(http.StatusBadRequest)
 }

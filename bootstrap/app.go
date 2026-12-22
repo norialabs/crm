@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"cmp"
 	"context"
+	"net/http"
 	"slices"
 	"strings"
 	"uuid"
@@ -13,6 +14,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
 	"go.laravel.com/inertia"
+	"go.laravel.com/middleware"
 	"go.laravel.com/model"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -65,6 +67,8 @@ func Options() laravel.Options {
 			if len(proxies) > 0 {
 				m.Proxies = proxies
 			}
+			m.Global.Remove(middleware.TrustHosts{})
+			m.Global.Prepend(trustHosts{})
 
 			m.Web.Append(auth.Session[models.User]{})
 
@@ -93,6 +97,16 @@ func Options() laravel.Options {
 
 		Services: laravel.BuildServices(services.New),
 	}
+}
+
+type trustHosts struct{}
+
+func (trustHosts) Handle(r *web.Request, next web.Next) *web.Response {
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (r.URL.Path == "/up" || r.URL.Path == "/status") {
+		return next(r)
+	}
+
+	return (middleware.TrustHosts{}).Handle(r, next)
 }
 
 type seat struct {
