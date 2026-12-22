@@ -60,7 +60,6 @@ func Options() laravel.Options {
 			API:      routes.API,
 			Channels: routes.Channels,
 			Bare:     routes.Bare,
-			Health:   "/up",
 		},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
 			if len(proxies) > 0 {
