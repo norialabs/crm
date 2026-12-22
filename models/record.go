@@ -605,15 +605,15 @@ type Report struct {
 }
 
 type ReportSpec struct {
-	Object     string `json:"object" jsonschema:"enum=deals,enum=contacts,enum=companies,enum=activities,enum=messages"`
-	Measure    string `json:"measure" jsonschema:"enum=count,enum=value,enum=average_value,enum=weighted_value,enum=win_rate,description=value and the ones after it are for deals only"`
-	GroupBy    string `json:"group_by" jsonschema:"enum=none,enum=stage,enum=pipeline,enum=owner,enum=status,enum=reason,enum=month,enum=week,enum=company,enum=forecast,enum=kind,enum=channel,enum=direction,enum=city,enum=country"`
-	DateField  string `json:"date_field" jsonschema:"enum=created,enum=closed,enum=expected_close,enum=due,enum=completed,enum=sent,description=Which date the period and month or week grouping use"`
-	Period     string `json:"period" jsonschema:"enum=all,enum=this_month,enum=last_month,enum=this_quarter,enum=last_quarter,enum=this_year,enum=last_year,enum=last_30_days,enum=last_90_days,enum=last_12_months"`
-	Status     string `json:"status" jsonschema:"enum=any,enum=open,enum=won,enum=lost,description=Deals only"`
-	Chart      string `json:"chart" jsonschema:"enum=bar,enum=column,enum=number,enum=table"`
-	OwnerID    string `json:"owner_id" jsonschema:"description=A member's id to narrow to\\, or empty"`
-	PipelineID string `json:"pipeline_id" jsonschema:"description=A pipeline's id to narrow deals to\\, or empty"`
+	Object     string `json:"object" ai:"enum=deals|contacts|companies|activities|messages"`
+	Measure    string `json:"measure" description:"value and the ones after it are for deals only" ai:"enum=count|value|average_value|weighted_value|win_rate"`
+	GroupBy    string `json:"group_by" ai:"enum=none|stage|pipeline|owner|status|reason|month|week|company|forecast|kind|channel|direction|city|country"`
+	DateField  string `json:"date_field" description:"Which date the period and month or week grouping use" ai:"enum=created|closed|expected_close|due|completed|sent"`
+	Period     string `json:"period" ai:"enum=all|this_month|last_month|this_quarter|last_quarter|this_year|last_year|last_30_days|last_90_days|last_12_months"`
+	Status     string `json:"status" description:"Deals only" ai:"enum=any|open|won|lost"`
+	Chart      string `json:"chart" ai:"enum=bar|column|number|table"`
+	OwnerID    string `json:"owner_id" description:"A member's id to narrow to, or empty"`
+	PipelineID string `json:"pipeline_id" description:"A pipeline's id to narrow deals to, or empty"`
 }
 
 func LiveReports(q *model.Builder[Report]) *model.Builder[Report] {

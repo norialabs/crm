@@ -805,6 +805,9 @@ func DraftFrom(plan ai.FormPlan, fields []models.CustomField, stage *uuid.UUID) 
 			}
 			question.Kind, question.CustomFieldID, key = models.FormCustom, &field.ID, field.ID.String()
 		case "new_field":
+			if planned.NewField == nil {
+				continue
+			}
 			entity := models.Entity(planned.NewField.Entity)
 			kind := models.FieldKind(planned.NewField.Kind)
 			name := tidy(planned.NewField.Label, 128)

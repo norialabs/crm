@@ -47,7 +47,7 @@ type WelcomeEmail struct {
 	URL       string
 }
 
-func (m WelcomeEmail) Build() mail.Message {
+func (m WelcomeEmail) Build(ctx context.Context) mail.Message {
 	return message("Welcome to Noria CRM", "mail.welcome", m, m.From)
 }
 
@@ -62,7 +62,7 @@ type InvitationEmail struct {
 	URL       string
 }
 
-func (m InvitationEmail) Build() mail.Message {
+func (m InvitationEmail) Build(ctx context.Context) mail.Message {
 	return message(fmt.Sprintf("%s invited you to %s on Noria CRM", m.Inviter, m.Workspace), "mail.invitation", m, m.From)
 }
 
@@ -73,7 +73,7 @@ type SignInCodeEmail struct {
 	URL     string
 }
 
-func (m SignInCodeEmail) Build() mail.Message {
+func (m SignInCodeEmail) Build(ctx context.Context) mail.Message {
 	return message(m.Code+" is your Noria CRM sign-in code", "mail.sign-in-code", m)
 }
 
@@ -84,7 +84,7 @@ type ResetPasswordEmail struct {
 	URL     string
 }
 
-func (m ResetPasswordEmail) Build() mail.Message {
+func (m ResetPasswordEmail) Build(ctx context.Context) mail.Message {
 	return message("Reset your Noria CRM password", "mail.reset-password", m)
 }
 
@@ -96,7 +96,7 @@ type PasswordChangedEmail struct {
 	ResetURL  string
 }
 
-func (m PasswordChangedEmail) Build() mail.Message {
+func (m PasswordChangedEmail) Build(ctx context.Context) mail.Message {
 	return message("Your Noria CRM password was "+m.Change, "mail.password-changed", m)
 }
 
@@ -106,7 +106,7 @@ type AccountDeletedEmail struct {
 	DeletedAt string
 }
 
-func (m AccountDeletedEmail) Build() mail.Message {
+func (m AccountDeletedEmail) Build(ctx context.Context) mail.Message {
 	return message("Your Noria CRM account is deleted", "mail.account-deleted", m)
 }
 
@@ -119,7 +119,7 @@ type NoticeEmail struct {
 	URL       string
 }
 
-func (m NoticeEmail) Build() mail.Message {
+func (m NoticeEmail) Build(ctx context.Context) mail.Message {
 	return message(m.Title, "mail.notice", m, m.From)
 }
 
@@ -132,7 +132,7 @@ type WorkspaceClosingEmail struct {
 	URL       string
 }
 
-func (m WorkspaceClosingEmail) Build() mail.Message {
+func (m WorkspaceClosingEmail) Build(ctx context.Context) mail.Message {
 	return message(m.Workspace+" will be deleted on "+m.PurgeOn, "mail.workspace-closing", m, m.From)
 }
 
@@ -146,7 +146,7 @@ type MemberJoinedEmail struct {
 	URL         string
 }
 
-func (m MemberJoinedEmail) Build() mail.Message {
+func (m MemberJoinedEmail) Build(ctx context.Context) mail.Message {
 	return message(m.Member+" joined "+m.Workspace, "mail.member-joined", m, m.From)
 }
 
@@ -165,7 +165,7 @@ type DealAssignedEmail struct {
 	URL           string
 }
 
-func (m DealAssignedEmail) Build() mail.Message {
+func (m DealAssignedEmail) Build(ctx context.Context) mail.Message {
 	return message("You now own "+m.Deal, "mail.deal-assigned", m, m.From)
 }
 
@@ -183,7 +183,7 @@ type DealWonEmail struct {
 	URL        string
 }
 
-func (m DealWonEmail) Build() mail.Message {
+func (m DealWonEmail) Build(ctx context.Context) mail.Message {
 	return message("Won: "+m.Deal, "mail.deal-won", m, m.From)
 }
 
@@ -200,7 +200,7 @@ type CommissionApprovalEmail struct {
 	URL       string
 }
 
-func (m CommissionApprovalEmail) Build() mail.Message {
+func (m CommissionApprovalEmail) Build(ctx context.Context) mail.Message {
 	return message("Commission to approve for "+m.Partner, "mail.commission-approval", m, m.From)
 }
 
@@ -215,7 +215,7 @@ type CommissionPaidEmail struct {
 	PaidOn    string
 }
 
-func (m CommissionPaidEmail) Build() mail.Message {
+func (m CommissionPaidEmail) Build(ctx context.Context) mail.Message {
 	return message("Commission paid: "+m.Amount, "mail.commission-paid", m, m.From)
 }
 
@@ -236,7 +236,7 @@ type TaskDigestEmail struct {
 	URL       string
 }
 
-func (m TaskDigestEmail) Build() mail.Message {
+func (m TaskDigestEmail) Build(ctx context.Context) mail.Message {
 	return message("Your tasks today in "+m.Workspace, "mail.task-digest", m, m.From)
 }
 
@@ -255,7 +255,7 @@ type QuoteEmail struct {
 	PDF       []byte
 }
 
-func (m QuoteEmail) Build() mail.Message {
+func (m QuoteEmail) Build(ctx context.Context) mail.Message {
 	built := message(m.Reference+" from "+m.Workspace+": "+m.Title, "mail.quote", m, m.From)
 	if m.ReplyTo != "" {
 		built.ReplyTo = []mail.Address{{Name: m.ReplyName, Email: m.ReplyTo}}
@@ -278,7 +278,7 @@ type MessageEmail struct {
 	Pixel     string
 }
 
-func (m MessageEmail) Build() mail.Message {
+func (m MessageEmail) Build(ctx context.Context) mail.Message {
 	built := message(m.Subject, "mail.message", m, m.From)
 	if m.ReplyTo != "" {
 		built.ReplyTo = []mail.Address{{Name: m.ReplyName, Email: m.ReplyTo}}
@@ -295,7 +295,7 @@ type AutomationEmail struct {
 	Workspace  string
 }
 
-func (m AutomationEmail) Build() mail.Message {
+func (m AutomationEmail) Build(ctx context.Context) mail.Message {
 	subject := m.Subject
 	if subject == "" {
 		subject = m.Automation
@@ -313,7 +313,7 @@ type PortalInvitationEmail struct {
 	URL       string
 }
 
-func (m PortalInvitationEmail) Build() mail.Message {
+func (m PortalInvitationEmail) Build(ctx context.Context) mail.Message {
 	return message(m.Workspace+" invited you to its partner portal", "mail.portal-invitation", m, m.From)
 }
 
@@ -324,7 +324,7 @@ type PortalCodeEmail struct {
 	Workspace string
 }
 
-func (m PortalCodeEmail) Build() mail.Message {
+func (m PortalCodeEmail) Build(ctx context.Context) mail.Message {
 	return message(m.Code+" is your "+m.Workspace+" partner portal code", "mail.portal-code", m, m.From)
 }
 
@@ -338,7 +338,7 @@ type RegistrationDecisionEmail struct {
 	URL       string
 }
 
-func (m RegistrationDecisionEmail) Build() mail.Message {
+func (m RegistrationDecisionEmail) Build(ctx context.Context) mail.Message {
 	verdict := "declined"
 	if m.Approved {
 		verdict = "approved"
@@ -357,7 +357,7 @@ type RegistrationReceivedEmail struct {
 	URL       string
 }
 
-func (m RegistrationReceivedEmail) Build() mail.Message {
+func (m RegistrationReceivedEmail) Build(ctx context.Context) mail.Message {
 	return message(m.Partner+" registered "+m.Company, "mail.registration-received", m, m.From)
 }
 
@@ -372,7 +372,7 @@ type QuoteAcceptedEmail struct {
 	URL       string
 }
 
-func (m QuoteAcceptedEmail) Build() mail.Message {
+func (m QuoteAcceptedEmail) Build(ctx context.Context) mail.Message {
 	return message("Accepted: "+m.Reference+" for "+m.Deal, "mail.quote-accepted", m, m.From)
 }
 

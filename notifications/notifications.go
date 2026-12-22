@@ -29,7 +29,7 @@ type WorkspaceAlert struct {
 	Message telegram.Message
 }
 
-func (n WorkspaceAlert) Messages(workspace *models.Workspace) (notification.Messages, error) {
+func (n WorkspaceAlert) Messages(ctx context.Context, workspace *models.Workspace) (notification.Messages, error) {
 	return notification.Messages{Channels: []any{n.Message}}, nil
 }
 

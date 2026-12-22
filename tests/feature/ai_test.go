@@ -1660,7 +1660,7 @@ func TestARecordingAndAVoiceNoteAreTranscribed(t *testing.T) {
 
 	fake.replies = []any{
 		fake.reply("Speaker 1: We can sign once legal reviews it. Speaker 2: I will send the contract on Monday."),
-		fake.text(map[string]any{"summary": "Legal reviews, then they sign.", "action_items": []any{map[string]any{"subject": "Send the contract", "due_in_days": 3, "why": "Promised"}}, "value": "", "close_date": ""}),
+		fake.text(map[string]any{"summary": "Legal reviews, then they sign.", "action_items": []any{map[string]any{"subject": "Send the contract", "due_in_days": 3, "why": "Promised"}}, "value": "", "close_date": "", "sentiment": "positive"}),
 	}
 	client.ActingAs(&owner).From(page).Upload(tests.Path(workspace, "/records/deal/"+deal.ID.String()+"/ai/recording"), nil, webtest.File{
 		Field: "file", Name: "call.txt", Content: []byte("not audio"),
@@ -1726,7 +1726,12 @@ func TestAManagerSetsUpTheWorkspaceFromADescription(t *testing.T) {
 		},
 		"tags": []string{"Referral", "Expo lead"},
 	}
-	fake.replies = []any{fake.text(plan)}
+	aiPlan := map[string]any{
+		"pipelines": plan["pipelines"],
+		"fields":    plan["fields"].([]any)[:2],
+		"tags":      plan["tags"],
+	}
+	fake.replies = []any{fake.text(aiPlan)}
 
 	client.ActingAs(&member).PostJSON(tests.Path(workspace, "/setup/plan"), map[string]any{"description": "Solar installs"}).AssertForbidden()
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/setup/plan"), map[string]any{"description": "We install solar for homes and businesses."}).
@@ -2147,15 +2152,15 @@ func TestTheAssistantDraftsAFormFromAPlainDescription(t *testing.T) {
 		"name": "School supplies", "title": "Equip your school — on time", "intro": "Tell us about your school and we’ll quote within a day.",
 		"submit_label": "Get a quote", "thanks": "Thanks. Expect a quote within one working day.", "consent_text": "", "creates_deal": false,
 		"questions": []map[string]any{
-			{"kind": "email", "label": "School email", "placeholder": "bursar@school.ac.ke", "required": false},
+			{"kind": "email", "field_key": "", "label": "School email", "placeholder": "bursar@school.ac.ke", "required": false},
 			{"kind": "field", "field_key": "branches", "label": "How many campuses?", "placeholder": "Pick one", "required": true},
-			{"kind": "new_field", "new_field": map[string]any{"entity": "company", "label": "Students enrolled", "kind": "number", "options": []string{}}, "label": "Students enrolled", "placeholder": "850", "required": true},
-			{"kind": "new_field", "new_field": map[string]any{"entity": "deal", "label": "Delivery term", "kind": "choice", "options": []string{"Term 1", "Term 2", "Term 3", "term 1"}}, "label": "Which term?", "required": false},
-			{"kind": "new_field", "new_field": map[string]any{"entity": "contact", "label": "Role", "kind": "choice", "options": []string{"Bursar"}}, "label": "Your role", "required": false},
-			{"kind": "field", "field_key": "made_up", "label": "Ghost", "required": false},
-			{"kind": "phone", "label": "Phone", "placeholder": "+254 7", "required": false},
-			{"kind": "phone", "label": "Phone again", "required": false},
-			{"kind": "message", "label": "Anything else we should know?", "placeholder": "Delivery address, deadlines", "required": false},
+			{"kind": "new_field", "field_key": "", "new_field": map[string]any{"entity": "company", "label": "Students enrolled", "kind": "number", "options": []string{}}, "label": "Students enrolled", "placeholder": "850", "required": true},
+			{"kind": "new_field", "field_key": "", "new_field": map[string]any{"entity": "deal", "label": "Delivery term", "kind": "choice", "options": []string{"Term 1", "Term 2", "Term 3", "term 1"}}, "label": "Which term?", "placeholder": "", "required": false},
+			{"kind": "new_field", "field_key": "", "new_field": map[string]any{"entity": "contact", "label": "Role", "kind": "choice", "options": []string{"Bursar"}}, "label": "Your role", "placeholder": "", "required": false},
+			{"kind": "field", "field_key": "made_up", "label": "Ghost", "placeholder": "", "required": false},
+			{"kind": "phone", "field_key": "", "label": "Phone", "placeholder": "+254 7", "required": false},
+			{"kind": "phone", "field_key": "", "label": "Phone again", "placeholder": "", "required": false},
+			{"kind": "message", "field_key": "", "label": "Anything else we should know?", "placeholder": "Delivery address, deadlines", "required": false},
 		},
 	}
 	fake.replies = []any{fake.text(planned)}
@@ -2257,10 +2262,10 @@ func TestTheAssistantCanCreateAFormThatStartsSwitchedOff(t *testing.T) {
 		"name": "Trade show stand", "title": "Met us at the show?", "intro": "Leave your details and we will follow up this week.", "submit_label": "Send",
 		"thanks": "Thanks. We will be in touch this week.", "consent_text": "", "creates_deal": false,
 		"questions": []map[string]any{
-			{"kind": "name", "label": "Your name", "placeholder": "", "required": true},
-			{"kind": "email", "label": "Email", "placeholder": "", "required": true},
-			{"kind": "company", "label": "Company", "placeholder": "", "required": true},
-			{"kind": "message", "label": "What are you looking for?", "placeholder": "", "required": false},
+			{"kind": "name", "field_key": "", "label": "Your name", "placeholder": "", "required": true},
+			{"kind": "email", "field_key": "", "label": "Email", "placeholder": "", "required": true},
+			{"kind": "company", "field_key": "", "label": "Company", "placeholder": "", "required": true},
+			{"kind": "message", "field_key": "", "label": "What are you looking for?", "placeholder": "", "required": false},
 		},
 	})}
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/agent-actions/"+reply.Actions[0].ID), nil).AssertOK().AssertJSONPath("status", "applied")
@@ -2386,7 +2391,7 @@ func TestAnthropicAnswersWithTheWorkspacesOwnKeyAndReplaysEachTurn(t *testing.T)
 	if len(native.requests) != 2 || len(router.requests) != 0 || router.modelRequests != 0 {
 		t.Fatalf("Anthropic got %d requests and OpenRouter got %d completions and %d model lookups", len(native.requests), len(router.requests), router.modelRequests)
 	}
-	if key := native.headers[0].Get("Authorization"); key != "Bearer sk-ant-workspace" {
+	if key := native.headers[0].Get("x-api-key"); key != "sk-ant-workspace" {
 		t.Errorf("sent %q, want the workspace's own key", key)
 	}
 	if model := native.requests[0]["model"]; model != "claude-haiku-5-5" {
@@ -2432,7 +2437,7 @@ func TestOpenAIAnswersWithTheServerKeyThroughToolCalls(t *testing.T) {
 		t.Errorf("the request should use stateless Responses, got %q and store=%v", native.paths[0], native.requests[0]["store"])
 	}
 	followUp, _ := json.Marshal(native.requests[1]["input"])
-	for _, expected := range []string{`"type":"function_call_output"`, `"call_id":"call_1"`, "encrypted-reasoning", "Fleet tracking"} {
+	for _, expected := range []string{`"type":"function_call"`, `"type":"function_call_output"`, `"call_id":"call_1"`, "Fleet tracking"} {
 		if !strings.Contains(string(followUp), expected) {
 			t.Errorf("the follow-up is missing %q: %s", expected, followUp)
 		}
