@@ -20,6 +20,17 @@ export interface User {
     platform_role: PlatformRole | null;
 }
 
+export interface ModuleDefinition {
+    key: string;
+    group: string;
+    label: string;
+    description: string;
+    default: boolean;
+    requires?: string[];
+}
+
+export type WorkspaceFeatures = Record<string, boolean>;
+
 export interface Tenant {
     workspace_id: Uuid;
     slug: string;
@@ -29,6 +40,7 @@ export interface Tenant {
     user_id: Uuid;
     role: Role;
     partners: boolean;
+    features: WorkspaceFeatures;
 }
 
 export interface Seat {
@@ -533,7 +545,7 @@ export interface Message {
     subject: string | null;
     body_text: string | null;
     snippet: string | null;
-    metadata?: { whatsapp_media_id?: string };
+    metadata?: { whatsapp_media_id?: string; author?: string };
     status: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'received';
     opens?: number;
     clicks?: number;
@@ -606,4 +618,125 @@ export interface KnowledgeSource {
     creator_id: Uuid;
     created_at: string;
     creator?: { name: string };
+}
+
+export type ThreadAIState = 'active' | 'paused' | 'handoff';
+export type QualificationStatus = 'new' | 'qualifying' | 'qualified' | 'disqualified';
+
+export interface WhatsAppConnectionSummary {
+    id: Uuid;
+    name: string;
+    sender: string;
+    enabled: boolean;
+    is_default?: boolean;
+}
+
+export interface PipelineWithStages {
+    id: Uuid;
+    name: string;
+    stages?: PipelineStage[];
+}
+
+export interface WhatsAppThread {
+    id: Uuid;
+    channel_connection_id: Uuid | null;
+    contact_id: Uuid | null;
+    deal_id: Uuid | null;
+    contact_phone: string;
+    contact_name: string | null;
+    status: 'open' | 'closed';
+    ai_state: ThreadAIState;
+    ai_paused_until: Instant | null;
+    ai_note: string | null;
+    handoff_urgency: 'low' | 'normal' | 'high' | 'urgent' | null;
+    qualification_status: QualificationStatus;
+    qualification_score: number | null;
+    qualification_summary: string | null;
+    assignee_id: Uuid | null;
+    last_inbound_at: Instant | null;
+    last_outbound_at: Instant | null;
+    last_message_at: Instant | null;
+    unread_count: number;
+    created_at: Instant;
+    updated_at: Instant;
+    contact?: Contact | null;
+    deal?: Deal | null;
+}
+
+export interface WhatsAppConfig {
+    channel_connection_id?: string;
+    business_name?: string;
+    tone?: string;
+    languages?: string;
+    guardrails?: string;
+    pipeline_id?: string;
+    entry_stage_id?: string;
+    qualified_stage_id?: string;
+    disqualified_stage_id?: string;
+    auto_create_deal?: boolean;
+    qualification_fields?: string[];
+    qualification_rules?: string;
+    handoff_rules?: string;
+    handoff_keywords?: string[];
+    handoff_on_qualified?: boolean;
+    handoff_pause_ai?: boolean;
+    alert_owner_id?: string;
+    debounce_seconds?: number;
+    human_takeover_minutes?: number;
+    history_messages?: number;
+    max_reply_characters?: number;
+    use_knowledge?: boolean;
+    use_products?: boolean;
+    use_booking_links?: boolean;
+}
+
+export interface WhatsAppButton {
+    id: string;
+    title: string;
+}
+
+export interface WhatsAppListRow {
+    id: string;
+    title: string;
+    description?: string;
+}
+
+export interface WhatsAppInteractive {
+    body: string;
+    buttons?: WhatsAppButton[];
+    list_button?: string;
+    list_title?: string;
+    list_rows?: WhatsAppListRow[];
+}
+
+export interface WhatsAppToolCall {
+    name: string;
+    args: Record<string, unknown>;
+    result: unknown;
+}
+
+export interface WhatsAppLeadSnapshot {
+    contact_name?: string;
+    email?: string;
+    company_name?: string;
+    qualification_status?: QualificationStatus;
+    score?: number;
+    summary?: string;
+    custom_fields?: Record<string, string>;
+    notes?: string;
+}
+
+export interface WhatsAppHandoffInfo {
+    reason: string;
+    urgency: string;
+    summary?: string;
+}
+
+export interface WhatsAppSimulationResult {
+    reply: string;
+    interactive?: WhatsAppInteractive;
+    tool_calls: WhatsAppToolCall[];
+    lead?: WhatsAppLeadSnapshot;
+    handoff?: WhatsAppHandoffInfo;
+    model: string;
 }

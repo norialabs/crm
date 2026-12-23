@@ -21,7 +21,7 @@ func createEngagementTables(ctx context.Context) error {
 
 	return protectWorkspaceTables(ctx,
 		"record_events", "record_event_changes", "custom_fields", "custom_field_options", "custom_field_values",
-		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages", "channel_connections",
+		"tags", "taggings", "saved_views", "attachments", "webhook_deliveries", "mailbox_connections", "messages", "channel_connections", "whatsapp_threads",
 		"sequences", "sequence_steps", "sequence_enrollments", "automations", "automation_conditions",
 		"automation_actions", "automation_runs", "ai_insights", "agents", "agent_runs", "ai_usage", "knowledge_sources", "knowledge_chunks", "message_templates", "forms", "form_fields", "form_submissions", "reports", "agent_actions", "ai_reservations", "notifications", "notification_preferences", "embeddings", "booking_connections", "call_settings",
 	)
@@ -335,6 +335,46 @@ func createMessagingAndSequenceTables(ctx context.Context) error {
 		return err
 	}
 
+	if err := createTable(ctx, "whatsapp_threads", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "whatsapp_threads")
+		table.UUID("channel_connection_id").Nullable()
+		table.UUID("contact_id").Nullable()
+		table.UUID("deal_id").Nullable()
+		table.String("contact_phone").Length(16)
+		table.String("contact_name").Length(256).Nullable()
+		table.String("status").Length(16).Default("open")
+		table.String("ai_state").Length(16).Default("active")
+		table.TimestampTZ("ai_paused_until").Nullable()
+		table.String("ai_note").Length(512).Nullable()
+		table.String("handoff_urgency").Length(16).Nullable()
+		table.String("qualification_status").Length(32).Default("new")
+		table.Integer("qualification_score").Nullable()
+		table.Text("qualification_summary").Nullable()
+		table.UUID("assignee_id").Nullable()
+		table.TimestampTZ("last_inbound_at").Nullable()
+		table.TimestampTZ("last_outbound_at").Nullable()
+		table.TimestampTZ("last_message_at").Nullable()
+		table.Integer("unread_count").Default(0)
+		requiredTimestamps(table)
+
+		workspaceKey(table)
+		table.Index("workspace_id", "last_message_at")
+		table.Index("workspace_id", "ai_state")
+		table.Index("workspace_id", "contact_id")
+		table.Index("workspace_id", "deal_id")
+		table.Index("workspace_id", "assignee_id")
+		table.Index("workspace_id", "channel_connection_id")
+	},
+		workspaceForeignNullOnDelete("whatsapp_threads", "channel_connection_id", "channel_connections", "id"),
+		workspaceForeignNullOnDelete("whatsapp_threads", "contact_id", "contacts", "id"),
+		workspaceForeignNullOnDelete("whatsapp_threads", "deal_id", "deals", "id"),
+		workspaceForeignNullOnDelete("whatsapp_threads", "assignee_id", "memberships", "user_id"),
+		`CREATE UNIQUE INDEX whatsapp_threads_workspace_connection_phone_unique ON whatsapp_threads (workspace_id, coalesce(channel_connection_id, '00000000-0000-0000-0000-000000000000'::uuid), contact_phone)`,
+	); err != nil {
+		return err
+	}
+
 	if err := createTable(ctx, "sequences", func(table *schema.Blueprint) {
 		uuidID(table)
 		workspaceID(table, "sequences")
@@ -536,7 +576,7 @@ func createAutomationAndAITables(ctx context.Context) error {
 		table.Index("workspace_id", "owner_id")
 	},
 		workspaceForeignNullOnDelete("agents", "owner_id", "memberships", "user_id"),
-		`CREATE UNIQUE INDEX agents_workspace_id_kind_unique ON agents (workspace_id, kind) WHERE kind <> 'custom' AND deleted_at IS NULL`,
+		`CREATE UNIQUE INDEX agents_workspace_id_kind_unique ON agents (workspace_id, kind) WHERE kind NOT IN ('custom', 'whatsapp') AND deleted_at IS NULL`,
 		`CREATE INDEX agents_workspace_id_event_trigger_index ON agents (workspace_id, event_trigger) WHERE enabled AND deleted_at IS NULL AND event_trigger IS NOT NULL`,
 		`CREATE INDEX agents_due_index ON agents (workspace_id, next_run_at) WHERE enabled AND deleted_at IS NULL`,
 	); err != nil {

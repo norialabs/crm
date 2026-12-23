@@ -819,21 +819,23 @@ func roleName(role models.Role) string {
 type Kind string
 
 const (
-	KindDealAssigned       Kind = "deal_assigned"
-	KindDealWon            Kind = "deal_won"
-	KindDealStalled        Kind = "deal_stalled"
-	KindTaskOverdue        Kind = "task_overdue"
-	KindQuoteAnswered      Kind = "quote_answered"
-	KindCommissionApproval Kind = "commission_approval"
-	KindMemberJoined       Kind = "member_joined"
-	KindMention            Kind = "mention"
-	KindTaskDigest         Kind = "task_digest"
-	KindBooking            Kind = "booking"
-	KindDailyBrief         Kind = "daily_brief"
-	KindMeetingPrep        Kind = "meeting_prep"
-	KindAgentReport        Kind = "agent_report"
-	KindLeadReceived       Kind = "lead_received"
-	KindQuoteApproval      Kind = "quote_approval"
+	KindDealAssigned          Kind = "deal_assigned"
+	KindDealWon               Kind = "deal_won"
+	KindDealStalled           Kind = "deal_stalled"
+	KindTaskOverdue           Kind = "task_overdue"
+	KindQuoteAnswered         Kind = "quote_answered"
+	KindCommissionApproval    Kind = "commission_approval"
+	KindMemberJoined          Kind = "member_joined"
+	KindMention               Kind = "mention"
+	KindTaskDigest            Kind = "task_digest"
+	KindBooking               Kind = "booking"
+	KindDailyBrief            Kind = "daily_brief"
+	KindMeetingPrep           Kind = "meeting_prep"
+	KindAgentReport           Kind = "agent_report"
+	KindLeadReceived          Kind = "lead_received"
+	KindQuoteApproval         Kind = "quote_approval"
+	KindWhatsAppHandoff       Kind = "whatsapp_handoff"
+	KindWhatsAppLeadQualified Kind = "whatsapp_lead_qualified"
 )
 
 type KindInfo struct {
@@ -862,6 +864,8 @@ var Kinds = []KindInfo{
 	{Kind: KindQuoteApproval, Label: "A quote waits for approval, or yours is answered", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
 	{Kind: KindLeadReceived, Label: "A new lead from a form is yours", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
 	{Kind: KindAgentReport, Label: "An agent you run reports back", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
+	{Kind: KindWhatsAppHandoff, Label: "A WhatsApp chat needs a person", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
+	{Kind: KindWhatsAppLeadQualified, Label: "A WhatsApp lead is qualified", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
 }
 
 func Deliver(ctx context.Context, workspace models.Workspace, user models.User, kind Kind, notice Notice) error {
@@ -990,6 +994,77 @@ func SavePreference(ctx context.Context, workspaceID, userID uuid.UUID, kind Kin
 
 		return model.Create(ctx, &saved)
 	})
+}
+
+func WhatsAppHandoff(ctx context.Context, workspace models.Workspace, thread models.WhatsAppThread, contact *models.Contact, deal *models.Deal, reason, urgency string, assigneeID *uuid.UUID) error {
+	who := thread.ContactPhone
+	if contact != nil && strings.TrimSpace(contact.FullName()) != "" {
+		who = contact.FullName()
+	} else if thread.ContactName != nil && strings.TrimSpace(*thread.ContactName) != "" {
+		who = *thread.ContactName
+	}
+	title := "WhatsApp handoff: " + who
+	body := cmp.Or(strings.TrimSpace(reason), "The conversation needs a person.")
+	if urgency != "" {
+		body = "[" + strings.ToUpper(urgency) + "] " + body
+	}
+	path := "/inbox?thread=" + thread.ID.String()
+	recipients, err := whatsappRecipients(ctx, workspace.ID, assigneeID)
+	if err != nil {
+		return err
+	}
+	for _, user := range recipients {
+		if err := notify(ctx, workspace, user, KindWhatsAppHandoff, Notice{Title: title, Body: body, Path: path}, nil); err != nil {
+			return err
+		}
+	}
+	message := telegram.Titled("🙋", "WhatsApp handoff").Headline(who).Line(body)
+	if deal != nil {
+		message = message.Gap().Field("Deal", deal.Title)
+	}
+	return Alert(ctx, workspace, models.AlertDeals, message.Button("Open chat", link(ctx, workspace, path)))
+}
+
+func WhatsAppLeadQualified(ctx context.Context, workspace models.Workspace, thread models.WhatsAppThread, contact *models.Contact, deal *models.Deal, score int, summary string, assigneeID *uuid.UUID) error {
+	who := thread.ContactPhone
+	if contact != nil && strings.TrimSpace(contact.FullName()) != "" {
+		who = contact.FullName()
+	} else if thread.ContactName != nil && strings.TrimSpace(*thread.ContactName) != "" {
+		who = *thread.ContactName
+	}
+	title := fmt.Sprintf("Qualified lead: %s", who)
+	if score > 0 {
+		title = fmt.Sprintf("Qualified lead (%d/100): %s", score, who)
+	}
+	body := cmp.Or(strings.TrimSpace(summary), "Qualified through WhatsApp AI responder.")
+	path := "/inbox?thread=" + thread.ID.String()
+	recipients, err := whatsappRecipients(ctx, workspace.ID, assigneeID)
+	if err != nil {
+		return err
+	}
+	for _, user := range recipients {
+		if err := notify(ctx, workspace, user, KindWhatsAppLeadQualified, Notice{Title: title, Body: body, Path: path}, nil); err != nil {
+			return err
+		}
+	}
+	message := telegram.Titled("✅", "Qualified WhatsApp lead").Headline(who).Line(body)
+	if score > 0 {
+		message = message.Gap().Field("Score", fmt.Sprintf("%d/100", score))
+	}
+	if deal != nil {
+		message = message.Field("Deal", deal.Title)
+	}
+	return Alert(ctx, workspace, models.AlertDeals, message.Button("Open chat", link(ctx, workspace, path)))
+}
+
+func whatsappRecipients(ctx context.Context, workspaceID uuid.UUID, assigneeID *uuid.UUID) ([]models.User, error) {
+	if assigneeID != nil {
+		user, err := model.Find[models.User](tenancy.Without(ctx), *assigneeID)
+		if err == nil && user.RetiredAt == nil {
+			return []models.User{user}, nil
+		}
+	}
+	return managers(ctx, workspaceID)
 }
 
 func notify(ctx context.Context, workspace models.Workspace, user models.User, kind Kind, notice Notice, email mail.Mailable) error {

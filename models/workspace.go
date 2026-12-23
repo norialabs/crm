@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"path"
 	"strings"
 	"time"
@@ -72,6 +73,212 @@ const (
 )
 
 var AIProviders = []AIProvider{ProviderOpenRouter, ProviderAnthropic, ProviderOpenAI}
+
+const (
+	ModuleWhatsApp    = "whatsapp"
+	ModuleEmail       = "email"
+	ModuleSMS         = "sms"
+	ModuleDeals       = "deals"
+	ModuleCompanies   = "companies"
+	ModuleProducts    = "products"
+	ModuleQuotes      = "quotes"
+	ModuleForecast    = "forecast"
+	ModuleReports     = "reports"
+	ModuleTasks       = "tasks"
+	ModuleForms       = "forms"
+	ModuleRecords     = "records"
+	ModuleKnowledge   = "knowledge"
+	ModuleAgents      = "agents"
+	ModuleOutreach    = "outreach"
+	ModuleAutomations = "automations"
+	ModulePartners    = "partners"
+)
+
+type Module struct {
+	Key         string   `json:"key"`
+	Group       string   `json:"group"`
+	Label       string   `json:"label"`
+	Description string   `json:"description"`
+	Default     bool     `json:"default"`
+	Requires    []string `json:"requires,omitempty"`
+}
+
+var Modules = []Module{
+	{Key: ModuleWhatsApp, Group: "Channels", Label: "WhatsApp", Description: "Two-way WhatsApp Cloud API conversations, templates and AI responder.", Default: true},
+	{Key: ModuleEmail, Group: "Channels", Label: "Email", Description: "Mailbox sync, email composer, sequences and email tracking.", Default: true},
+	{Key: ModuleSMS, Group: "Channels", Label: "SMS", Description: "Direct SMS sending and delivery receipts.", Default: true},
+	{Key: ModuleDeals, Group: "Sales and CRM", Label: "Deals and pipelines", Description: "Pipelines, stages and lead qualification boards.", Default: true},
+	{Key: ModuleCompanies, Group: "Sales and CRM", Label: "Companies", Description: "Company records, websites and enrichment.", Default: true},
+	{Key: ModuleProducts, Group: "Sales and CRM", Label: "Products and catalog", Description: "Items, pricing and billing periods the AI can quote.", Default: true},
+	{Key: ModuleQuotes, Group: "Sales and CRM", Label: "Quotes", Description: "Quotes, approvals and downloadable PDFs.", Default: true, Requires: []string{ModuleDeals}},
+	{Key: ModuleForecast, Group: "Sales and CRM", Label: "Forecast", Description: "Forecast categories, quotas and monthly targets.", Default: true, Requires: []string{ModuleDeals}},
+	{Key: ModuleReports, Group: "Sales and CRM", Label: "Reports", Description: "Custom reports and saved charts.", Default: true},
+	{Key: ModuleTasks, Group: "Sales and CRM", Label: "Tasks", Description: "Follow-up tasks and due-date lists.", Default: true},
+	{Key: ModuleForms, Group: "Growth and tools", Label: "Lead forms", Description: "Hosted web forms, embeds and lead routing.", Default: true},
+	{Key: ModuleRecords, Group: "Growth and tools", Label: "Custom records", Description: "Workspace-defined record types and linked objects.", Default: true},
+	{Key: ModuleKnowledge, Group: "Growth and tools", Label: "Knowledge base", Description: "Documents and web pages searched by the assistant and responders.", Default: true},
+	{Key: ModuleAgents, Group: "Growth and tools", Label: "AI agents", Description: "Scheduled, event-driven and WhatsApp AI responders plus Suggestions.", Default: true},
+	{Key: ModuleOutreach, Group: "Growth and tools", Label: "Outreach and discovery", Description: "Prospect discovery, website checks and outbound openers.", Default: true},
+	{Key: ModuleAutomations, Group: "Growth and tools", Label: "Automations and sequences", Description: "Rule-based workflows and multi-step follow-up sequences.", Default: true},
+	{Key: ModulePartners, Group: "Growth and tools", Label: "Partners and commission", Description: "For businesses that sell through agents, resellers or referrers: partners on deals, commission on wins, and a partner portal.", Default: false},
+}
+
+type WorkspaceFeatures map[string]bool
+
+func ModuleByKey(key string) (Module, bool) {
+	for _, mod := range Modules {
+		if mod.Key == key {
+			return mod, true
+		}
+	}
+	return Module{}, false
+}
+
+func DefaultFeatures(partners bool) WorkspaceFeatures {
+	features := make(WorkspaceFeatures, len(Modules))
+	for _, mod := range Modules {
+		features[mod.Key] = mod.Default
+	}
+	features[ModulePartners] = partners
+	return features
+}
+
+func FeaturesFromSelection(selected []string) (WorkspaceFeatures, error) {
+	features := make(WorkspaceFeatures, len(Modules))
+	for _, mod := range Modules {
+		features[mod.Key] = false
+	}
+	var enable func(key string) error
+	enable = func(key string) error {
+		mod, ok := ModuleByKey(key)
+		if !ok {
+			return fmt.Errorf("unknown module %q", key)
+		}
+		if features[key] {
+			return nil
+		}
+		features[key] = true
+		for _, req := range mod.Requires {
+			if err := enable(req); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, key := range selected {
+		if err := enable(key); err != nil {
+			return nil, err
+		}
+	}
+	return features, nil
+}
+
+func ApplyFeatureChanges(current WorkspaceFeatures, changes map[string]bool) (WorkspaceFeatures, error) {
+	features := make(WorkspaceFeatures, len(Modules))
+	for _, mod := range Modules {
+		features[mod.Key] = current.Has(mod.Key)
+	}
+	var enable func(key string)
+	enable = func(key string) {
+		mod, ok := ModuleByKey(key)
+		if !ok {
+			return
+		}
+		features[key] = true
+		for _, req := range mod.Requires {
+			enable(req)
+		}
+	}
+	var disable func(key string)
+	disable = func(key string) {
+		features[key] = false
+		for _, mod := range Modules {
+			for _, req := range mod.Requires {
+				if req == key && features[mod.Key] {
+					disable(mod.Key)
+				}
+			}
+		}
+	}
+	for key := range changes {
+		if _, ok := ModuleByKey(key); !ok {
+			return nil, fmt.Errorf("unknown module %q", key)
+		}
+	}
+	for key, enabled := range changes {
+		if enabled {
+			enable(key)
+		}
+	}
+	for key, enabled := range changes {
+		if !enabled {
+			disable(key)
+		}
+	}
+	return features, nil
+}
+
+func (f WorkspaceFeatures) Has(key string) bool {
+	if f != nil {
+		if val, ok := f[key]; ok {
+			return val
+		}
+	}
+	if mod, ok := ModuleByKey(key); ok {
+		return mod.Default
+	}
+	return true
+}
+
+func (f WorkspaceFeatures) ChannelEnabled(ch Channel) bool {
+	switch ch {
+	case ChannelWhatsApp:
+		return f.Has(ModuleWhatsApp)
+	case ChannelEmail:
+		return f.Has(ModuleEmail)
+	case ChannelSMS:
+		return f.Has(ModuleSMS)
+	default:
+		return true
+	}
+}
+
+func (f WorkspaceFeatures) Map() map[string]any {
+	out := make(map[string]any, len(Modules))
+	for _, mod := range Modules {
+		out[mod.Key] = f.Has(mod.Key)
+	}
+	return out
+}
+
+func (w Workspace) Features() WorkspaceFeatures {
+	features := DefaultFeatures(w.PartnersEnabled)
+	if raw, ok := w.Settings.V["features"].(map[string]any); ok {
+		for _, mod := range Modules {
+			if value, exists := raw[mod.Key].(bool); exists {
+				features[mod.Key] = value
+			}
+		}
+	}
+	features[ModulePartners] = w.PartnersEnabled
+	changed := true
+	for changed {
+		changed = false
+		for _, mod := range Modules {
+			if !features[mod.Key] {
+				continue
+			}
+			for _, req := range mod.Requires {
+				if !features[req] {
+					features[mod.Key] = false
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	return features
+}
 
 func (w Workspace) Closing() bool {
 	return w.DeletionRequestedAt != nil
