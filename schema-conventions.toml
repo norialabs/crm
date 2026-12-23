@@ -111,6 +111,7 @@ retire = [
 ]
 composed = [
     "channel_connections",
+    "whatsapp_threads",
     "call_settings",
     "close_reasons",
     "form_fields",

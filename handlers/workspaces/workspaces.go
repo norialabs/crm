@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -36,8 +37,9 @@ import (
 )
 
 type NewWorkspace struct {
-	Name     string `json:"name"`
-	Currency string `json:"currency" transform:"uppercase"`
+	Name     string    `json:"name"`
+	Currency string    `json:"currency" transform:"uppercase"`
+	Modules  *[]string `json:"modules"`
 }
 
 func (f *NewWorkspace) Rules() validation.Rules {
@@ -206,7 +208,7 @@ func Index(r *web.Request) *web.Response {
 		})
 	}
 
-	return inertia.Render("workspaces/Index", inertia.Props{"workspaces": workspaces})
+	return inertia.Render("workspaces/Index", inertia.Props{"workspaces": workspaces, "modules": models.Modules})
 }
 
 func Store(r *web.Request) *web.Response {
@@ -217,9 +219,34 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	var selectedFeatures models.WorkspaceFeatures
+	if form.Modules != nil {
+		selectedFeatures, err = models.FeaturesFromSelection(*form.Modules)
+		if err != nil {
+			return web.Fail(lookups.Invalid("modules", err.Error()))
+		}
+	}
+
 	workspace, err := actions.CreateWorkspace(r, *user, form.Name, form.Currency)
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	if form.Modules != nil {
+		err = tenancy.Run(r, workspace.ID, func(ctx context.Context) error {
+			settings := maps.Clone(workspace.Settings.V)
+			if settings == nil {
+				settings = models.JSONObject{}
+			}
+			settings["features"] = selectedFeatures.Map()
+			return model.Update(ctx, &workspace, db.Values{
+				"partners_enabled": selectedFeatures.Has(models.ModulePartners),
+				"settings":         db.NewJSON(settings),
+			})
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
 	}
 
 	notifications.Settle(r, notifications.Welcome(r, *user, workspace))
@@ -411,6 +438,7 @@ func ShowSettings(r *web.Request) *web.Response {
 			"whatsapp_ready":   notifications.WhatsAppReady(r),
 		},
 		"workspace":   workspace,
+		"modules":     models.Modules,
 		"brand":       workspace.Brand(),
 		"members":     members,
 		"invitations": invitations,
@@ -983,7 +1011,9 @@ func HandOver(r *web.Request) *web.Response {
 }
 
 type Features struct {
-	Partners *bool `json:"partners"`
+	Enabled  *[]string       `json:"enabled"`
+	Features map[string]bool `json:"features"`
+	Partners *bool           `json:"partners"`
 }
 
 func (f *Features) Rules() validation.Rules {
@@ -1003,9 +1033,6 @@ func UpdateFeatures(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if form.Partners == nil {
-		return web.Back()
-	}
 
 	err = tenant.Scope(r, func(ctx context.Context) error {
 		workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
@@ -1013,17 +1040,44 @@ func UpdateFeatures(r *web.Request) *web.Response {
 			return err
 		}
 
-		return model.Update(ctx, &workspace, db.Values{"partners_enabled": *form.Partners})
+		features := workspace.Features()
+		if form.Enabled != nil {
+			features, err = models.FeaturesFromSelection(*form.Enabled)
+			if err != nil {
+				return lookups.Invalid("enabled", err.Error())
+			}
+		}
+
+		changes := maps.Clone(form.Features)
+		if form.Partners != nil {
+			if changes == nil {
+				changes = map[string]bool{}
+			}
+			changes[models.ModulePartners] = *form.Partners
+		}
+		if len(changes) > 0 {
+			features, err = models.ApplyFeatureChanges(features, changes)
+			if err != nil {
+				return lookups.Invalid("features", err.Error())
+			}
+		}
+
+		settings := maps.Clone(workspace.Settings.V)
+		if settings == nil {
+			settings = models.JSONObject{}
+		}
+		settings["features"] = features.Map()
+
+		return model.Update(ctx, &workspace, db.Values{
+			"partners_enabled": features.Has(models.ModulePartners),
+			"settings":         db.NewJSON(settings),
+		})
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	if *form.Partners {
-		inertia.Flash(r, "toast", "Partners and commission are on.")
-	} else {
-		inertia.Flash(r, "toast", "Partners and commission are off. Nothing was deleted.")
-	}
+	inertia.Flash(r, "toast", "Workspace modules updated. Turning a module off deletes nothing.")
 
 	return web.Back()
 }

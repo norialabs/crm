@@ -398,7 +398,7 @@ func NativeWhatsAppHook(r *web.Request) *web.Response {
 				if change.Field != "messages" || change.Value.Metadata.PhoneNumberID != route.WhatsApp.PhoneNumberID {
 					continue
 				}
-				if err := recordWhatsAppChange(ctx, workspaceID, change.Value); err != nil {
+				if err := recordWhatsAppChange(ctx, workspaceID, route.ConnectionID, change.Value); err != nil {
 					return err
 				}
 			}
@@ -411,7 +411,7 @@ func NativeWhatsAppHook(r *web.Request) *web.Response {
 	return web.JSON(map[string]bool{"ok": true})
 }
 
-func recordWhatsAppChange(ctx context.Context, workspaceID uuid.UUID, change channels.WhatsAppChange) error {
+func recordWhatsAppChange(ctx context.Context, workspaceID uuid.UUID, connectionID *uuid.UUID, change channels.WhatsAppChange) error {
 	names := make(map[string]string, len(change.Contacts))
 	for _, contact := range change.Contacts {
 		names[contact.ID] = contact.Profile.Name
@@ -438,7 +438,7 @@ func recordWhatsAppChange(ctx context.Context, workspaceID uuid.UUID, change cha
 			sentAt = time.Unix(unix, 0)
 		}
 		if _, err := actions.RecordInbound(ctx, workspaceID, actions.Inbound{
-			Provider: channels.WhatsAppCloud, Channel: models.ChannelWhatsApp, From: phone, FromName: names[inbound.From],
+			Provider: channels.WhatsAppCloud, Channel: models.ChannelWhatsApp, ChannelConnectionID: connectionID, From: phone, FromName: names[inbound.From],
 			Text: text, ExternalID: inbound.ID, SentAt: sentAt, Metadata: metadata,
 		}); err != nil {
 			return err

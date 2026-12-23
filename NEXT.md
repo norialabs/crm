@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-09.
+Last updated 2026-12-23.
 
 ## Current build
 
@@ -50,8 +50,16 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   PDF comes from the dependency-free writer in `pdf/`, which embeds Noto Sans (SIL Open Font
   License, `pdf/fonts/OFL.txt`) subset to the glyphs used, so Latin, Greek and Cyrillic text prints
   and copies correctly. Scripts outside those, such as Chinese or Arabic, print as question marks.
+- Workspace modules: each workspace selects only the modules it needs from the catalog in
+  `models.Modules` (during workspace creation and in Settings, Workspace), with dependency tracking
+  (for example, quotes and forecast require deals), route gating (`tenancy.RequireFeature`), sidebar
+  filtering and zero data deletion when a module is turned off.
 - Messages: Gmail sync and sending, direct Noria SMS with delivery receipts, direct two-way
-  Meta WhatsApp, and the inbox. Legacy Reach sender and reply support is available.
+  Meta WhatsApp with per-number conversation threads (`whatsapp_threads`), a split Conversations
+  inbox with AI pause/resume and 24-hour window enforcement, and an inbound WhatsApp AI responder
+  (`agents.WhatsAppReplyJob`, Settings, Agents) with knowledge/catalog/booking tools, interactive
+  buttons/lists, lead qualification, company/deal linking, handoff alerts and a dry-run test chat
+  simulator. Legacy Reach sender and reply support is available.
 - Cal.com: each person connects with an API key on Your account; the CRM registers a signed webhook
   for them. Bookings, reschedules and cancellations become meetings on the right contact (created if
   new, linked to their open deal), with a notification, and Booking link in the message composer
@@ -363,9 +371,9 @@ playbook (starting with a Nairobi property management and marketing company).
 These can be built, but no merchant goes live on them until each workspace sends from its own
 number and senders (see Messaging channels).
 
-- An inbound WhatsApp agent: answers from workspace knowledge, qualifies, books a meeting
-  through Cal.com, and hands over to a person with a summary. Business hours, a handover keyword,
-  a full transcript on the contact. Built on the agent runtime in the CRM.
+- Inbound WhatsApp AI responder is built (knowledge base, catalog, booking links, lead qualification,
+  handoff alerts, pause/resume, interactive replies, dry-run simulator). Live Meta webhook and
+  end-to-end provider checks wait on messaging rollout.
 - WhatsApp Flows: add structured exchanges to two-way WhatsApp conversations.
 - Broadcasts and newsletters: one feature for email newsletters, WhatsApp templates and SMS blasts,
   built on durable workflows (`go.laravel.com/workflow`) once workspaces send from their own verified

@@ -701,7 +701,7 @@ func clip(text string, limit int) string {
 	return string(runes[:limit-3]) + "..."
 }
 
-var Jobs = []any{RunJob{}, PrepJob{}, ReplyJob{}, CaptureJob{}, ChatJob{}, EventJob{}}
+var Jobs = []any{RunJob{}, PrepJob{}, ReplyJob{}, CaptureJob{}, ChatJob{}, EventJob{}, WhatsAppReplyJob{}}
 
 type RunJob struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`

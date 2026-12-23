@@ -218,15 +218,16 @@ func RecordMeeting(ctx context.Context, connection models.MailboxConnection, eve
 }
 
 type Inbound struct {
-	Channel    models.Channel
-	Provider   string
-	From       string
-	FromName   string
-	Text       string
-	ExternalID string
-	ThreadKey  string
-	SentAt     time.Time
-	Metadata   models.JSONObject
+	Channel             models.Channel
+	ChannelConnectionID *uuid.UUID
+	Provider            string
+	From                string
+	FromName            string
+	Text                string
+	ExternalID          string
+	ThreadKey           string
+	SentAt              time.Time
+	Metadata            models.JSONObject
 }
 
 func RecordInbound(ctx context.Context, workspaceID uuid.UUID, inbound Inbound) (models.Message, error) {
@@ -265,23 +266,29 @@ func RecordInbound(ctx context.Context, workspaceID uuid.UUID, inbound Inbound) 
 		return models.Message{}, err
 	}
 
+	threadKey := inbound.ThreadKey
+	if threadKey == "" && inbound.Channel == models.ChannelWhatsApp {
+		threadKey = "wa:" + inbound.From
+	}
+
 	message := models.Message{
-		WorkspaceID: workspaceID,
-		Channel:     inbound.Channel,
-		Direction:   "inbound",
-		Provider:    provider,
-		ExternalID:  optional(inbound.ExternalID),
-		ThreadKey:   optional(inbound.ThreadKey),
-		FromAddress: optional(inbound.From),
-		FromName:    optional(inbound.FromName),
-		BodyText:    optional(clipText(inbound.Text, 200_000)),
-		Snippet:     optional(clipText(inbound.Text, 512)),
-		Status:      models.MessageReceived,
-		SentAt:      inbound.SentAt,
-		ContactID:   linked.contactID,
-		CompanyID:   linked.companyID,
-		DealID:      linked.dealID,
-		PartnerID:   linked.partnerID,
+		WorkspaceID:         workspaceID,
+		Channel:             inbound.Channel,
+		ChannelConnectionID: inbound.ChannelConnectionID,
+		Direction:           "inbound",
+		Provider:            provider,
+		ExternalID:          optional(inbound.ExternalID),
+		ThreadKey:           optional(threadKey),
+		FromAddress:         optional(inbound.From),
+		FromName:            optional(inbound.FromName),
+		BodyText:            optional(clipText(inbound.Text, 200_000)),
+		Snippet:             optional(clipText(inbound.Text, 512)),
+		Status:              models.MessageReceived,
+		SentAt:              inbound.SentAt,
+		ContactID:           linked.contactID,
+		CompanyID:           linked.companyID,
+		DealID:              linked.dealID,
+		PartnerID:           linked.partnerID,
 	}
 	if inbound.Metadata != nil {
 		message.Metadata = db.NewJSON(inbound.Metadata)
@@ -291,7 +298,130 @@ func RecordInbound(ctx context.Context, workspaceID uuid.UUID, inbound Inbound) 
 		return message, err
 	}
 
+	if inbound.Channel == models.ChannelWhatsApp {
+		if _, err := UpsertWhatsAppInboundThread(ctx, workspaceID, inbound.ChannelConnectionID, inbound.From, inbound.FromName, linked.contactID, linked.dealID, inbound.SentAt); err != nil {
+			return message, err
+		}
+	}
+
 	return message, ConsentFromReply(ctx, workspaceID, contact.ID, inbound.Channel, inbound.Text)
+}
+
+func FindWhatsAppThread(ctx context.Context, workspaceID uuid.UUID, connectionID *uuid.UUID, phone string) (models.WhatsAppThread, error) {
+	query := model.Query[models.WhatsAppThread]().
+		WhereEq("workspace_id", workspaceID).
+		WhereEq("contact_phone", phone)
+	if connectionID == nil {
+		query = query.WhereNull("channel_connection_id")
+	} else {
+		query = query.WhereEq("channel_connection_id", *connectionID)
+	}
+	return query.First(ctx)
+}
+
+func UpsertWhatsAppInboundThread(ctx context.Context, workspaceID uuid.UUID, connectionID *uuid.UUID, phone, name string, contactID, dealID *uuid.UUID, at time.Time) (models.WhatsAppThread, error) {
+	existing, err := FindWhatsAppThread(ctx, workspaceID, connectionID, phone)
+	if db.IsNotFound(err) {
+		thread := models.WhatsAppThread{
+			ID:                  uuid.NewV7(),
+			WorkspaceID:         workspaceID,
+			ChannelConnectionID: connectionID,
+			ContactID:           contactID,
+			DealID:              dealID,
+			ContactPhone:        clipText(phone, 16),
+			ContactName:         optional(clipText(strings.TrimSpace(name), 256)),
+			Status:              models.ThreadOpen,
+			AIState:             models.AIStateActive,
+			QualificationStatus: models.QualNew,
+			LastInboundAt:       &at,
+			LastMessageAt:       &at,
+			UnreadCount:         1,
+		}
+		if err := model.Create(ctx, &thread); err != nil {
+			return models.WhatsAppThread{}, err
+		}
+		return thread, nil
+	}
+	if err != nil {
+		return models.WhatsAppThread{}, err
+	}
+	lastInbound := at
+	if existing.LastInboundAt != nil && existing.LastInboundAt.After(at) {
+		lastInbound = *existing.LastInboundAt
+	}
+	lastMessage := at
+	if existing.LastMessageAt != nil && existing.LastMessageAt.After(at) {
+		lastMessage = *existing.LastMessageAt
+	}
+	updates := db.Values{
+		"last_inbound_at": lastInbound,
+		"last_message_at": lastMessage,
+		"unread_count":    existing.UnreadCount + 1,
+		"status":          models.ThreadOpen,
+	}
+	if trimmed := clipText(strings.TrimSpace(name), 256); trimmed != "" {
+		updates["contact_name"] = trimmed
+	}
+	if existing.ContactID == nil && contactID != nil {
+		updates["contact_id"] = *contactID
+	}
+	if existing.DealID == nil && dealID != nil {
+		updates["deal_id"] = *dealID
+	}
+	if err := model.Update(ctx, &existing, updates); err != nil {
+		return models.WhatsAppThread{}, err
+	}
+	return existing, nil
+}
+
+func TouchWhatsAppOutbound(ctx context.Context, workspaceID uuid.UUID, connectionID *uuid.UUID, phone string, contactID, dealID *uuid.UUID, at time.Time, pauseMinutes *int, pauseNote string) error {
+	existing, err := FindWhatsAppThread(ctx, workspaceID, connectionID, phone)
+	if db.IsNotFound(err) {
+		thread := models.WhatsAppThread{
+			ID:                  uuid.NewV7(),
+			WorkspaceID:         workspaceID,
+			ChannelConnectionID: connectionID,
+			ContactID:           contactID,
+			DealID:              dealID,
+			ContactPhone:        clipText(phone, 16),
+			Status:              models.ThreadOpen,
+			AIState:             models.AIStateActive,
+			QualificationStatus: models.QualNew,
+			LastOutboundAt:      &at,
+			LastMessageAt:       &at,
+		}
+		if pauseMinutes != nil && *pauseMinutes > 0 {
+			until := at.Add(time.Duration(*pauseMinutes) * time.Minute)
+			thread.AIState = models.AIStatePaused
+			thread.AIPausedUntil = &until
+			thread.AINote = optional(clipText(pauseNote, 512))
+		}
+		return model.Create(ctx, &thread)
+	}
+	if err != nil {
+		return err
+	}
+	lastMessage := at
+	if existing.LastMessageAt != nil && existing.LastMessageAt.After(at) {
+		lastMessage = *existing.LastMessageAt
+	}
+	updates := db.Values{
+		"last_outbound_at": at,
+		"last_message_at":  lastMessage,
+	}
+	if existing.ContactID == nil && contactID != nil {
+		updates["contact_id"] = *contactID
+	}
+	if existing.DealID == nil && dealID != nil {
+		updates["deal_id"] = *dealID
+	}
+	if pauseMinutes != nil && *pauseMinutes > 0 && existing.AIState != models.AIStateHandoff {
+		until := at.Add(time.Duration(*pauseMinutes) * time.Minute)
+		updates["ai_state"] = models.AIStatePaused
+		updates["ai_paused_until"] = until
+		updates["ai_note"] = optional(clipText(pauseNote, 512))
+	}
+	return model.Update(ctx, &existing, updates)
 }
 
 func RecordOutbound(ctx context.Context, message *models.Message) error {
