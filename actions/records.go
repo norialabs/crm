@@ -35,6 +35,7 @@ var MergeReferences = map[models.Entity][]reference{
 		{table: "taggings", column: "contact_id", unique: []string{"tag_id"}},
 		{table: "custom_field_values", column: "contact_id", unique: []string{"custom_field_id"}},
 		{table: "messages", column: "contact_id"},
+		{table: "whatsapp_threads", column: "contact_id"},
 		{table: "sequence_enrollments", column: "contact_id", unique: []string{"sequence_id"}, when: "status = 'active'"},
 		{table: "ai_insights", column: "contact_id", unique: []string{"kind"}},
 		{table: "contact_consents", column: "contact_id", copied: "channel, status, basis, source, note, recorder_id, recorded_at"},

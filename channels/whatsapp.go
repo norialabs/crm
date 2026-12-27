@@ -53,10 +53,14 @@ func sendWhatsApp(ctx context.Context, settings services.WhatsApp, message Messa
 	if message.Reference != "" {
 		payload["biz_opaque_callback_data"] = message.Reference
 	}
-	if message.Template == nil {
+	switch {
+	case message.Interactive != nil:
+		payload["type"] = "interactive"
+		payload["interactive"] = message.Interactive.Payload()
+	case message.Template == nil:
 		payload["type"] = "text"
 		payload["text"] = map[string]string{"body": message.Text}
-	} else {
+	default:
 		template := message.Template
 		payload["type"] = "template"
 		body := map[string]any{"name": template.Name, "language": map[string]string{"code": cmp.Or(template.Language, "en")}}
@@ -245,6 +249,84 @@ func DownloadWhatsAppMedia(ctx context.Context, settings services.WhatsApp, medi
 	}
 	mime, _, _ := strings.Cut(cmp.Or(media.Mime, data.Header.Get("Content-Type")), ";")
 	return body, strings.ToLower(strings.TrimSpace(mime)), nil
+}
+
+type WhatsAppButton struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+type WhatsAppListRow struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+}
+
+type WhatsAppInteractive struct {
+	Body       string            `json:"body"`
+	Buttons    []WhatsAppButton  `json:"buttons,omitempty"`
+	ListButton string            `json:"list_button,omitempty"`
+	ListTitle  string            `json:"list_title,omitempty"`
+	ListRows   []WhatsAppListRow `json:"list_rows,omitempty"`
+}
+
+func (i WhatsAppInteractive) Payload() map[string]any {
+	if len(i.ListRows) > 0 {
+		rows := make([]map[string]any, 0, len(i.ListRows))
+		for _, row := range i.ListRows {
+			item := map[string]any{"id": row.ID, "title": row.Title}
+			if strings.TrimSpace(row.Description) != "" {
+				item["description"] = row.Description
+			}
+			rows = append(rows, item)
+		}
+		return map[string]any{
+			"type": "list",
+			"body": map[string]string{"text": i.Body},
+			"action": map[string]any{
+				"button":   cmp.Or(strings.TrimSpace(i.ListButton), "Options"),
+				"sections": []map[string]any{{"title": cmp.Or(strings.TrimSpace(i.ListTitle), "Choices"), "rows": rows}},
+			},
+		}
+	}
+	buttons := make([]map[string]any, 0, len(i.Buttons))
+	for _, btn := range i.Buttons {
+		buttons = append(buttons, map[string]any{
+			"type":  "reply",
+			"reply": map[string]string{"id": btn.ID, "title": btn.Title},
+		})
+	}
+	return map[string]any{
+		"type":   "button",
+		"body":   map[string]string{"text": i.Body},
+		"action": map[string]any{"buttons": buttons},
+	}
+}
+
+func MarkWhatsAppRead(ctx context.Context, settings services.WhatsApp, messageID string, typing bool) error {
+	if settings.PhoneNumberID == "" || settings.Token == "" || messageID == "" {
+		return nil
+	}
+	base, err := graphURL(settings, settings.PhoneNumberID)
+	if err != nil {
+		return err
+	}
+	body := map[string]any{
+		"messaging_product": "whatsapp",
+		"status":            "read",
+		"message_id":        messageID,
+	}
+	if typing {
+		body["typing_indicator"] = map[string]string{"type": "text"}
+	}
+	response, err := graphClient(settings).JSON(body).Post(ctx, base+"/messages")
+	if err != nil {
+		return err
+	}
+	if !response.Successful() {
+		return fmt.Errorf("Meta answered HTTP %d for read receipt", response.Status)
+	}
+	return nil
 }
 
 type ApprovedTemplate struct {

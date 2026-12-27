@@ -1,7 +1,7 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { Check, Copy, Crown, LogOut, Mail, Plus, Send, Trash2, Upload, UserMinus, X } from 'lucide-react';
 import { WorkspaceMark, brandStyle, type WorkspaceBrand } from '@/components/brand';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
     ActionsTd,
     Avatar,
@@ -24,7 +24,7 @@ import {
 } from '@/components/ui';
 import { ago, currencySymbol, date } from '@/lib/format';
 import { SettingsTabs, useTenant } from '@/layouts';
-import type { Role, Workspace } from '@/types';
+import type { ModuleDefinition, Role, Workspace, WorkspaceFeatures } from '@/types';
 import { phoneActions } from '@/components/messages';
 
 interface Member {
@@ -73,6 +73,7 @@ interface Props {
     currencies: string[];
     channel_connections: ChannelConnectionItem[];
     workspace: Workspace;
+    modules: ModuleDefinition[];
     members: Member[];
     invitations: Invitation[];
     messaging: {
@@ -147,6 +148,7 @@ export default function WorkspaceSettings({
     currencies,
     channel_connections,
     workspace,
+    modules,
     members,
     invitations,
     messaging,
@@ -270,7 +272,7 @@ export default function WorkspaceSettings({
                             .
                         </p>
                     </Panel>
-                    <Features partners={tenant.partners} canManage={canManage} />
+                    <Features modules={modules} features={tenant.features} canManage={canManage} />
                 </div>
 
                 <div id="ws-alerts" className="scroll-mt-20 space-y-4">
@@ -632,27 +634,205 @@ export default function WorkspaceSettings({
     );
 }
 
-function Features({ partners, canManage }: { partners: boolean; canManage: boolean }) {
+function toggleModuleSelection(modules: ModuleDefinition[], current: Set<string>, key: string, checked: boolean) {
+    const next = new Set(current);
+    const byKey = new Map(modules.map((mod) => [mod.key, mod]));
+    const enable = (k: string) => {
+        const mod = byKey.get(k);
+        if (!mod || next.has(k)) return;
+        next.add(k);
+        for (const req of mod.requires ?? []) {
+            enable(req);
+        }
+    };
+    const disable = (k: string) => {
+        if (!next.has(k)) return;
+        next.delete(k);
+        for (const mod of modules) {
+            if ((mod.requires ?? []).includes(k)) {
+                disable(mod.key);
+            }
+        }
+    };
+    if (checked) enable(key);
+    else disable(key);
+    return next;
+}
+
+function groupModules(modules: ModuleDefinition[]) {
+    const groups: Array<{ title: string; items: ModuleDefinition[] }> = [];
+    for (const mod of modules) {
+        let group = groups.find((entry) => entry.title === mod.group);
+        if (!group) {
+            group = { title: mod.group, items: [] };
+            groups.push(group);
+        }
+        group.items.push(mod);
+    }
+    return groups;
+}
+
+function Features({
+    modules,
+    features,
+    canManage,
+}: {
+    modules: ModuleDefinition[];
+    features: WorkspaceFeatures;
+    canManage: boolean;
+}) {
+    const baseline = useMemo(
+        () => new Set(modules.filter((mod) => Boolean(features[mod.key])).map((mod) => mod.key)),
+        [modules, features],
+    );
+    const [selected, setSelected] = useState<Set<string>>(() => new Set(baseline));
+    const [filter, setFilter] = useState('');
+    const [saving, setSaving] = useState(false);
+
+    useEffect(() => {
+        setSelected(new Set(baseline));
+    }, [baseline]);
+
+    const dirty = useMemo(() => {
+        if (selected.size !== baseline.size) return true;
+        for (const key of selected) {
+            if (!baseline.has(key)) return true;
+        }
+        return false;
+    }, [selected, baseline]);
+
+    const labelsByKey = useMemo(() => new Map(modules.map((mod) => [mod.key, mod.label])), [modules]);
+    const filtered = useMemo(() => {
+        const needle = filter.trim().toLowerCase();
+        if (!needle) return modules;
+        return modules.filter(
+            (mod) =>
+                mod.label.toLowerCase().includes(needle) ||
+                mod.description.toLowerCase().includes(needle) ||
+                mod.group.toLowerCase().includes(needle),
+        );
+    }, [modules, filter]);
+    const groups = useMemo(() => groupModules(filtered), [filtered]);
+
+    const save = () => {
+        setSaving(true);
+        router.put(
+            '/features',
+            { enabled: Array.from(selected) },
+            {
+                preserveScroll: true,
+                onFinish: () => setSaving(false),
+            },
+        );
+    };
+
     return (
-        <Panel title="Features" note="Turn on what this workspace uses; turning one off deletes nothing">
-            <label className="flex items-start gap-3 text-sm">
-                <input
-                    type="checkbox"
-                    className="mt-0.5"
-                    checked={partners}
-                    disabled={!canManage}
-                    onChange={(event) =>
-                        router.put('/features', { partners: event.target.checked }, { preserveScroll: true })
-                    }
-                />
-                <span>
-                    <span className="font-medium">Partners and commission</span>
-                    <span className="block text-xs text-muted-foreground">
-                        For businesses that sell through agents, resellers or referrers: partners on deals, commission
-                        on wins, and a partner portal.
-                    </span>
-                </span>
-            </label>
+        <Panel title="Modules" note="Choose only what this workspace uses; turning a module off deletes nothing">
+            <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/30 p-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                        <p className="figure text-sm font-medium">
+                            {selected.size} of {modules.length} modules enabled
+                        </p>
+                        <div className="w-48">
+                            <Input
+                                aria-label="Search modules"
+                                placeholder="Search modules..."
+                                value={filter}
+                                onChange={(event) => setFilter(event.target.value)}
+                            />
+                        </div>
+                    </div>
+                    {canManage && (
+                        <div className="flex flex-wrap gap-2">
+                            <Button
+                                size="sm"
+                                tone="secondary"
+                                onClick={() => setSelected(new Set(modules.map((mod) => mod.key)))}
+                            >
+                                Enable all
+                            </Button>
+                            <Button size="sm" tone="secondary" onClick={() => setSelected(new Set())}>
+                                Core only
+                            </Button>
+                        </div>
+                    )}
+                </div>
+
+                {groups.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No modules match your search.</p>
+                ) : (
+                    groups.map((group) => (
+                        <div key={group.title} className="space-y-2.5">
+                            <p className="eyebrow">{group.title}</p>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                {group.items.map((mod) => {
+                                    const reqs = (mod.requires ?? [])
+                                        .map((key) => labelsByKey.get(key) ?? key)
+                                        .join(', ');
+                                    return (
+                                        <label
+                                            key={mod.key}
+                                            className="flex items-start gap-3 rounded-md border bg-card p-3 text-sm"
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                className="mt-0.5"
+                                                checked={selected.has(mod.key)}
+                                                disabled={!canManage}
+                                                onChange={(event) =>
+                                                    setSelected((current) =>
+                                                        toggleModuleSelection(
+                                                            modules,
+                                                            current,
+                                                            mod.key,
+                                                            event.target.checked,
+                                                        ),
+                                                    )
+                                                }
+                                            />
+                                            <span>
+                                                <span className="font-medium">{mod.label}</span>
+                                                <span className="block text-xs text-muted-foreground">
+                                                    {mod.description}
+                                                </span>
+                                                {reqs && (
+                                                    <span className="mt-1 block text-[11px] text-muted-foreground">
+                                                        Requires {reqs}
+                                                    </span>
+                                                )}
+                                            </span>
+                                        </label>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    ))
+                )}
+
+                {canManage && (
+                    <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+                        <Button
+                            size="sm"
+                            tone="ghost"
+                            disabled={!dirty || saving}
+                            onClick={() => setSelected(new Set(baseline))}
+                        >
+                            Reset
+                        </Button>
+                        <Button
+                            size="sm"
+                            tone="primary"
+                            icon={<Check />}
+                            loading={saving}
+                            disabled={!dirty}
+                            onClick={save}
+                        >
+                            Save modules
+                        </Button>
+                    </div>
+                )}
+            </div>
         </Panel>
     );
 }

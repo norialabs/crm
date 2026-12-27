@@ -19,15 +19,16 @@ import (
 )
 
 type Tenant struct {
-	WorkspaceID uuid.UUID         `json:"workspace_id"`
-	Slug        string            `json:"slug"`
-	Name        string            `json:"name"`
-	Currency    string            `json:"currency"`
-	Timezone    string            `json:"timezone"`
-	UserID      uuid.UUID         `json:"user_id"`
-	Role        models.Role       `json:"role"`
-	Visibility  models.Visibility `json:"visibility"`
-	Partners    bool              `json:"partners"`
+	WorkspaceID uuid.UUID                `json:"workspace_id"`
+	Slug        string                   `json:"slug"`
+	Name        string                   `json:"name"`
+	Currency    string                   `json:"currency"`
+	Timezone    string                   `json:"timezone"`
+	UserID      uuid.UUID                `json:"user_id"`
+	Role        models.Role              `json:"role"`
+	Visibility  models.Visibility        `json:"visibility"`
+	Partners    bool                     `json:"partners"`
+	Features    models.WorkspaceFeatures `json:"features"`
 }
 
 func (t Tenant) ViewScope() models.Visibility {
@@ -39,7 +40,17 @@ func (t Tenant) ViewScope() models.Visibility {
 }
 
 func (t Tenant) Offers(entity models.Entity) bool {
-	return entity != models.EntityPartner || t.Partners
+	switch entity {
+	case models.EntityPartner:
+		return t.Partners
+	case models.EntityCompany:
+		return t.Features.Has(models.ModuleCompanies)
+	case models.EntityDeal:
+		return t.Features.Has(models.ModuleDeals)
+	case models.EntityObject:
+		return t.Features.Has(models.ModuleRecords)
+	}
+	return true
 }
 
 func RequirePartners(r *web.Request, next web.Next) *web.Response {
@@ -49,6 +60,17 @@ func RequirePartners(r *web.Request, next web.Next) *web.Response {
 	}
 
 	return next(r)
+}
+
+func RequireFeature(feature string) web.MiddlewareFunc {
+	return func(r *web.Request, next web.Next) *web.Response {
+		tenant, err := Current(r)
+		if err != nil || !tenant.Features.Has(feature) {
+			return web.Abort(http.StatusNotFound)
+		}
+
+		return next(r)
+	}
 }
 
 func With(ctx context.Context, tenant Tenant) context.Context {
@@ -127,6 +149,7 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 		Role:        membership.Role,
 		Visibility:  workspace.Visibility,
 		Partners:    workspace.PartnersEnabled,
+		Features:    workspace.Features(),
 	}
 
 	inertia.Share(r, "tenant", tenant)
@@ -352,6 +375,7 @@ func Member(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, models.
 		Role:        membership.Role,
 		Visibility:  workspace.Visibility,
 		Partners:    workspace.PartnersEnabled,
+		Features:    workspace.Features(),
 	}, *membership.User, nil
 }
 

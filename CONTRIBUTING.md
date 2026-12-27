@@ -14,10 +14,10 @@ Thank you for your interest in contributing to Noria CRM.
 2. Run the full verification suite locally:
 
    ```shell
-   npm run verify
+   pnpm run verify
    ```
 
-   This checks `gofmt`, `go vet`, the full Go test suite, TypeScript types, ESLint/Prettier and the
+   This checks `gofmt`, `go vet`, the full Go test suite, TypeScript types, Vite Plus checks and the
    production frontend build. To run it automatically before every push, configure git hooks once:
 
    ```shell

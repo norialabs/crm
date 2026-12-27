@@ -262,6 +262,13 @@ func EraseContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UU
 			{workspaceID, contactID},
 			{workspaceID, contactID},
 		}
+		if contact.Phone != nil && strings.TrimSpace(*contact.Phone) != "" {
+			statements = append(statements, `DELETE FROM whatsapp_threads WHERE workspace_id = ? AND (contact_id = ? OR (contact_id IS NULL AND contact_phone = ?))`)
+			arguments = append(arguments, []any{workspaceID, contactID, *contact.Phone})
+		} else {
+			statements = append(statements, `DELETE FROM whatsapp_threads WHERE workspace_id = ? AND contact_id = ?`)
+			arguments = append(arguments, []any{workspaceID, contactID})
+		}
 		statements = append(statements, `UPDATE agent_actions SET arguments = '{}'::jsonb, summary = 'Erased', previous_value = NULL,
                 applied_value = NULL, error = NULL, decided_at = coalesce(decided_at, ?), updated_at = ?,
                 status = CASE WHEN status = 'proposed' THEN 'dismissed' ELSE status END

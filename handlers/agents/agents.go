@@ -148,6 +148,7 @@ type AgentForm struct {
 	ChangeMode     *models.ApprovalMode `json:"change_mode"`
 	MessageMode    *models.ApprovalMode `json:"message_mode"`
 	EventTrigger   *string              `json:"event_trigger"`
+	Config         models.JSONObject    `json:"config"`
 	Kind           models.AgentKind     `json:"kind"`
 	Name           string               `json:"name"`
 	Instructions   string               `json:"instructions"`
@@ -161,11 +162,11 @@ type AgentForm struct {
 }
 
 func (f *AgentForm) Rules() validation.Rules {
-	kinds := append([]models.AgentKind{models.AgentCustom}, models.BuiltInAgents...)
+	kinds := append([]models.AgentKind{models.AgentCustom, models.AgentWhatsApp}, models.BuiltInAgents...)
 	fields := []validation.FieldRules{
 		rule.Field(&f.Kind, rule.Required, rule.In(kinds...)),
 		rule.Field(&f.Name, rule.Required, rule.Max(128)),
-		rule.Field(&f.Instructions, rule.Max(8000)),
+		rule.Field(&f.Instructions, rule.Max(20000)),
 		rule.Field(&f.Cadence, rule.Required, rule.In(models.Cadences...)),
 		rule.Field(&f.RunHour, rule.Min(0), rule.Max(23)),
 		rule.Field(&f.RunWeekday, rule.Min(1), rule.Max(7)),
@@ -201,9 +202,13 @@ func Agents(r *web.Request) *web.Response {
 	}
 
 	type loaded struct {
-		agents  []models.Agent
-		runs    []models.AgentRun
-		members []lookups.Choice
+		agents              []models.Agent
+		runs                []models.AgentRun
+		members             []lookups.Choice
+		whatsappConnections []models.ChannelConnection
+		pipelines           []models.Pipeline
+		customFields        []models.CustomField
+		knowledgeCount      int
 	}
 	found, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (loaded, error) {
 		agents, err := model.Query[models.Agent]().With("owner").WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveAgents).
@@ -217,7 +222,35 @@ func Agents(r *web.Request) *web.Response {
 			return loaded{}, err
 		}
 		members, err := lookups.Members(ctx, tenant)
-		return loaded{agents: agents, runs: runs, members: members}, err
+		if err != nil {
+			return loaded{}, err
+		}
+		waConnections, err := model.Query[models.ChannelConnection]().
+			WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("channel", models.ChannelWhatsApp).
+			OrderByDesc("is_default").OrderBy("created_at").Get(ctx)
+		if err != nil {
+			return loaded{}, err
+		}
+		pipelines, err := model.Query[models.Pipeline]().With("stages").
+			WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.ActivePipelines).
+			OrderBy("position").Get(ctx)
+		if err != nil {
+			return loaded{}, err
+		}
+		customFields, err := model.Query[models.CustomField]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereIn("entity", []models.Entity{models.EntityContact, models.EntityDeal}).
+			Scope(models.ActiveFields).OrderBy("entity").OrderBy("position").Get(ctx)
+		if err != nil {
+			return loaded{}, err
+		}
+		kbCount, err := model.Query[models.KnowledgeSource]().
+			WhereEq("workspace_id", tenant.WorkspaceID).Scope(models.LiveKnowledge).Count(ctx)
+		return loaded{
+			agents: agents, runs: runs, members: members,
+			whatsappConnections: waConnections, pipelines: pipelines,
+			customFields: customFields, knowledgeCount: kbCount,
+		}, err
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -248,12 +281,16 @@ func Agents(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("agents/Index", inertia.Props{
-		"agents":         views,
-		"available":      available,
-		"runs":           found.runs,
-		"members":        found.members,
-		"cadences":       models.Cadences,
-		"event_triggers": models.AgentEventTriggers,
+		"agents":               views,
+		"available":            available,
+		"runs":                 found.runs,
+		"members":              found.members,
+		"cadences":             models.Cadences,
+		"event_triggers":       models.AgentEventTriggers,
+		"whatsapp_connections": found.whatsappConnections,
+		"pipelines":            found.pipelines,
+		"custom_fields":        found.customFields,
+		"knowledge_count":      found.knowledgeCount,
 		"ai": map[string]any{
 			"enabled": workspace.AIEnabled, "configured": ai.Connected(r, workspace), "spent": spent,
 			"budget_minor": workspace.AIBudgetMinor, "currency": workspace.AIBudgetCurrency,
@@ -276,7 +313,7 @@ func StoreAgent(r *web.Request) *web.Response {
 	}
 
 	err = tenant.Scope(r, func(ctx context.Context) error {
-		values, err := agentValues(ctx, tenant, form)
+		values, err := agentValues(ctx, tenant, form, nil)
 		if err != nil {
 			return err
 		}
@@ -323,7 +360,7 @@ func UpdateAgent(r *web.Request) *web.Response {
 		if form.Kind != found.Kind {
 			return lookups.Invalid("kind", "An agent's kind cannot change.")
 		}
-		values, err := agentValues(ctx, tenant, form)
+		values, err := agentValues(ctx, tenant, form, &found.ID)
 		if err != nil {
 			return err
 		}
@@ -405,7 +442,7 @@ func findAgent(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (models
 	return model.Query[models.Agent]().WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", id).Scope(models.LiveAgents).First(ctx)
 }
 
-func agentValues(ctx context.Context, tenant tenancy.Tenant, form AgentForm) (db.Values, error) {
+func agentValues(ctx context.Context, tenant tenancy.Tenant, form AgentForm, excludeID *uuid.UUID) (db.Values, error) {
 	if form.OwnerID != nil {
 		if err := lookups.EnsureMember(ctx, tenant, form.OwnerID, "owner_id"); err != nil {
 			return nil, err
@@ -431,8 +468,115 @@ func agentValues(ctx context.Context, tenant tenancy.Tenant, form AgentForm) (db
 		}
 		values["budget_minor"] = budget.Minor
 	}
+	if form.Kind == models.AgentWhatsApp {
+		raw, err := json.Marshal(form.Config)
+		if err != nil {
+			return nil, lookups.Invalid("config", "Invalid WhatsApp responder settings.")
+		}
+		var cfg models.WhatsAppConfig
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return nil, lookups.Invalid("config", "Invalid WhatsApp responder settings.")
+		}
+		if cfg.ChannelConnectionID != "" {
+			connID, err := uuid.Parse(cfg.ChannelConnectionID)
+			if err != nil {
+				return nil, lookups.Invalid("config", "Pick a valid WhatsApp number.")
+			}
+			if _, err := model.Query[models.ChannelConnection]().
+				WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", connID).
+				WhereEq("channel", models.ChannelWhatsApp).First(ctx); err != nil {
+				return nil, lookups.Invalid("config", "That WhatsApp number does not belong to this workspace.")
+			}
+		}
+		existing, err := model.Query[models.Agent]().
+			WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("kind", models.AgentWhatsApp).
+			Scope(models.LiveAgents).
+			Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, other := range existing {
+			if excludeID != nil && other.ID == *excludeID {
+				continue
+			}
+			if other.WhatsApp().ChannelConnectionID == cfg.ChannelConnectionID {
+				return nil, lookups.Invalid("config", "This WhatsApp number already has an AI responder.")
+			}
+		}
+		for _, stageRaw := range []string{cfg.EntryStageID, cfg.QualifiedStageID, cfg.DisqualifiedStageID} {
+			if stageRaw == "" {
+				continue
+			}
+			stageID, err := uuid.Parse(stageRaw)
+			if err != nil {
+				return nil, lookups.Invalid("config", "Pick a valid pipeline stage.")
+			}
+			if _, err := model.Query[models.PipelineStage]().
+				WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("id", stageID).
+				Scope(models.ActiveStages).First(ctx); err != nil {
+				return nil, lookups.Invalid("config", "Pick a stage that belongs to this workspace.")
+			}
+		}
+		if cfg.AlertOwnerID != "" {
+			ownerID, err := uuid.Parse(cfg.AlertOwnerID)
+			if err != nil {
+				return nil, lookups.Invalid("config", "Pick a valid team member for alerts.")
+			}
+			if err := lookups.EnsureMember(ctx, tenant, &ownerID, "config"); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if form.Config != nil {
+		values["config"] = db.NewJSON(form.Config)
+	}
 
 	return values, nil
+}
+
+type SimulateRequest struct {
+	Message string    `json:"message"`
+	History []ai.Turn `json:"history"`
+}
+
+func (f *SimulateRequest) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Message, rule.Required, rule.Max(4000)),
+		rule.Field(&f.History, rule.Max(30)),
+	)
+}
+
+func Simulate(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	id, err := lookups.RouteID(r, "agent")
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[SimulateRequest]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	found, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.Agent, error) {
+		return findAgent(ctx, tenant, id)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	if found.Kind != models.AgentWhatsApp {
+		return web.Fail(lookups.Invalid("agent", "Test chat is available for WhatsApp AI responders."))
+	}
+	result, err := agent.SimulateWhatsApp(r, tenant, found, form.History, form.Message)
+	if err != nil {
+		return web.Fail(assistant.Explain(err))
+	}
+	return web.JSON(result)
 }
 
 type assistantEvent struct {

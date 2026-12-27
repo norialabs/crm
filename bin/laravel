@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -eq 1 ] && [ "$1" = dev ]; then
+    project=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+    exec pnpm --dir "$project" run dev
+fi
+
+exec "${LARAVEL_CLI:-$HOME/.laravel/bin/laravel}" "$@"

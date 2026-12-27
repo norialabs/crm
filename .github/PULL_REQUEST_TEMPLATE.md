@@ -10,6 +10,6 @@
 
 ## Verification
 
-- [ ] `npm run verify` passes locally (`gofmt`, `go vet`, `go test ./...`, `types:check`, `check`, `build`)
+- [ ] `pnpm run verify` passes locally (`gofmt`, `go vet`, `go test ./...`, `types:check`, `check`, `build`)
 - [ ] Added or updated feature tests under `tests/feature/` for backend changes
 - [ ] Updated `NEXT.md` if applicable

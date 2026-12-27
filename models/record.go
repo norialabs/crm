@@ -408,12 +408,112 @@ const (
 	AgentHygiene  AgentKind = "hygiene"
 	AgentFollowUp AgentKind = "followup"
 	AgentCapture  AgentKind = "capture"
+	AgentWhatsApp AgentKind = "whatsapp"
 )
 
 var BuiltInAgents = []AgentKind{AgentCapture, AgentBrief, AgentHygiene, AgentFollowUp}
 
 func (k AgentKind) Scheduled() bool {
-	return k != AgentFollowUp && k != AgentCapture
+	return k != AgentFollowUp && k != AgentCapture && k != AgentWhatsApp
+}
+
+type WhatsAppConfig struct {
+	ChannelConnectionID  string   `json:"channel_connection_id,omitempty"`
+	BusinessName         string   `json:"business_name,omitempty"`
+	Tone                 string   `json:"tone,omitempty"`
+	Languages            string   `json:"languages,omitempty"`
+	Guardrails           string   `json:"guardrails,omitempty"`
+	PipelineID           string   `json:"pipeline_id,omitempty"`
+	EntryStageID         string   `json:"entry_stage_id,omitempty"`
+	QualifiedStageID     string   `json:"qualified_stage_id,omitempty"`
+	DisqualifiedStageID  string   `json:"disqualified_stage_id,omitempty"`
+	AutoCreateDeal       bool     `json:"auto_create_deal,omitempty"`
+	QualificationFields  []string `json:"qualification_fields,omitempty"`
+	QualificationRules   string   `json:"qualification_rules,omitempty"`
+	HandoffRules         string   `json:"handoff_rules,omitempty"`
+	HandoffKeywords      []string `json:"handoff_keywords,omitempty"`
+	HandoffOnQualified   bool     `json:"handoff_on_qualified,omitempty"`
+	HandoffPauseAI       *bool    `json:"handoff_pause_ai,omitempty"`
+	AlertOwnerID         string   `json:"alert_owner_id,omitempty"`
+	DebounceSeconds      int      `json:"debounce_seconds,omitempty"`
+	HumanTakeoverMinutes int      `json:"human_takeover_minutes,omitempty"`
+	HistoryMessages      int      `json:"history_messages,omitempty"`
+	MaxReplyCharacters   int      `json:"max_reply_characters,omitempty"`
+	UseKnowledge         *bool    `json:"use_knowledge,omitempty"`
+	UseProducts          *bool    `json:"use_products,omitempty"`
+	UseBookingLinks      *bool    `json:"use_booking_links,omitempty"`
+}
+
+func (c WhatsAppConfig) KnowledgeEnabled() bool {
+	return c.UseKnowledge == nil || *c.UseKnowledge
+}
+
+func (c WhatsAppConfig) ProductsEnabled() bool {
+	return c.UseProducts == nil || *c.UseProducts
+}
+
+func (c WhatsAppConfig) BookingLinksEnabled() bool {
+	return c.UseBookingLinks != nil && *c.UseBookingLinks
+}
+
+func (c WhatsAppConfig) PauseOnHandoff() bool {
+	return c.HandoffPauseAI == nil || *c.HandoffPauseAI
+}
+
+func (c WhatsAppConfig) Debounce() int {
+	if c.DebounceSeconds < 0 {
+		return 0
+	}
+	if c.DebounceSeconds > 60 {
+		return 60
+	}
+	return c.DebounceSeconds
+}
+
+func (c WhatsAppConfig) TakeoverMinutes() int {
+	if c.HumanTakeoverMinutes <= 0 {
+		return 30
+	}
+	if c.HumanTakeoverMinutes > 10080 {
+		return 10080
+	}
+	return c.HumanTakeoverMinutes
+}
+
+func (c WhatsAppConfig) History() int {
+	if c.HistoryMessages <= 0 {
+		return 24
+	}
+	if c.HistoryMessages > 80 {
+		return 80
+	}
+	return c.HistoryMessages
+}
+
+func (c WhatsAppConfig) MaxReply() int {
+	if c.MaxReplyCharacters <= 0 {
+		return 900
+	}
+	if c.MaxReplyCharacters < 100 {
+		return 100
+	}
+	if c.MaxReplyCharacters > 4096 {
+		return 4096
+	}
+	return c.MaxReplyCharacters
+}
+
+func (a Agent) WhatsApp() WhatsAppConfig {
+	var cfg WhatsAppConfig
+	if len(a.Config.V) == 0 {
+		return cfg
+	}
+	raw, err := json.Marshal(a.Config.V)
+	if err != nil {
+		return cfg
+	}
+	_ = json.Unmarshal(raw, &cfg)
+	return cfg
 }
 
 type Cadence string

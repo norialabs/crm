@@ -1,6 +1,17 @@
 import { Head, Link } from '@inertiajs/react';
-import { ExternalLink, Inbox as InboxIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import {
+    Bot,
+    Clock,
+    ExternalLink,
+    Hand,
+    Inbox as InboxIcon,
+    MessageCircle,
+    Pause,
+    Play,
+    Send,
+    UserRound,
+} from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     MessageComposer,
     MessageRow,
@@ -11,37 +22,98 @@ import {
 } from '@/components/messages';
 import {
     Badge,
+    Button,
     ButtonLink,
     ClearFilters,
     Dialog,
     Empty,
+    Input,
     PageHeader,
     Pagination,
     SearchInput,
     Segmented,
     Select,
+    Textarea,
     cx,
     useListQuery,
 } from '@/components/ui';
 import { dateTime, fullName } from '@/lib/format';
+import { postJSON, workspaceHeader } from '@/lib/http';
 import { useTenant } from '@/layouts';
-import type { Channel, Entity, MailboxConnection, Message, Paginated } from '@/types';
+import type {
+    Channel,
+    Entity,
+    MailboxConnection,
+    Message,
+    Paginated,
+    QualificationStatus,
+    ThreadAIState,
+    WhatsAppConnectionSummary,
+    WhatsAppThread,
+} from '@/types';
 
 interface Props {
     messages: Paginated<Message>;
-    filters: { channel: Channel | null; direction: 'inbound' | 'outbound' | null; q: string | null };
+    filters: {
+        channel: Channel | null;
+        direction: 'inbound' | 'outbound' | null;
+        q: string | null;
+        ai_state: ThreadAIState | null;
+        qualification_status: QualificationStatus | null;
+        thread_status: 'open' | 'closed' | null;
+    };
     mailboxes: MailboxConnection[];
+    threads?: WhatsAppThread[];
+    whatsapp_connections?: WhatsAppConnectionSummary[];
+    enabled_channels?: Channel[];
 }
 
-export default function Inbox({ messages, filters, mailboxes }: Props) {
+interface ThreadDetail {
+    thread: WhatsAppThread;
+    messages: Message[];
+    window_open: boolean;
+    window_expires_at: string | null;
+    ai_live: boolean;
+}
+
+const pauseChoices = [
+    { label: '30m', minutes: 30 },
+    { label: '1h', minutes: 60 },
+    { label: '4h', minutes: 240 },
+    { label: '24h', minutes: 1440 },
+    { label: 'Until resumed', minutes: undefined },
+];
+
+export default function Inbox({
+    messages,
+    filters,
+    mailboxes,
+    threads = [],
+    enabled_channels = ['email', 'whatsapp', 'sms'],
+}: Props) {
     const tenant = useTenant();
     const { params, visit } = useListQuery();
     const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
+
+    const onlyWhatsApp = tenant.features.whatsapp && !tenant.features.email && !tenant.features.sms;
+    const requestedThread = params.get('thread');
+    const [view, setView] = useState<'conversations' | 'messages'>(() =>
+        tenant.features.whatsapp && (onlyWhatsApp || Boolean(requestedThread)) ? 'conversations' : 'messages',
+    );
+
     const [selectedId, setSelectedId] = useState<string | null>(() => messages.data[0]?.id ?? null);
     const [mobileReading, setMobileReading] = useState<Message | null>(null);
     const listRef = useRef<HTMLUListElement>(null);
     const oldest = params.get('dir') === 'asc';
     const active = messages.data.find((message) => message.id === selectedId) ?? messages.data[0] ?? null;
+
+    const channelOptions = useMemo(
+        () => [
+            { value: 'all', label: 'All' },
+            ...enabled_channels.map((ch) => ({ value: ch, label: channelLabels[ch] })),
+        ],
+        [enabled_channels],
+    );
 
     useEffect(() => {
         const media = window.matchMedia('(min-width: 1024px)');
@@ -53,6 +125,7 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
     }, []);
 
     useEffect(() => {
+        if (view !== 'messages') return;
         const onKey = (event: KeyboardEvent) => {
             if (event.metaKey || event.ctrlKey || event.altKey) return;
             const target = event.target as HTMLElement | null;
@@ -72,7 +145,7 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [messages.data, active]);
+    }, [messages.data, active, view]);
 
     const openMessage = (message: Message) => {
         setSelectedId(message.id);
@@ -84,71 +157,157 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
             <Head title="Inbox" />
             <PageHeader
                 collapsible
-                eyebrow="Conversations"
+                eyebrow={view === 'conversations' ? 'WhatsApp' : 'Conversations'}
                 title="Inbox"
                 controls={
-                    <Segmented
-                        value={filters.channel ?? 'all'}
-                        onChange={(channel) => navigate({ channel: channel === 'all' ? null : (channel as Channel) })}
-                        options={[
-                            { value: 'all', label: 'All' },
-                            { value: 'email', label: 'Email' },
-                            { value: 'whatsapp', label: 'WhatsApp' },
-                            { value: 'sms', label: 'SMS' },
-                        ]}
-                    />
+                    tenant.features.whatsapp ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                            {!onlyWhatsApp && (
+                                <Segmented
+                                    value={view}
+                                    onChange={(next) => setView(next as 'conversations' | 'messages')}
+                                    options={[
+                                        { value: 'conversations', label: 'Conversations' },
+                                        { value: 'messages', label: 'All messages' },
+                                    ]}
+                                />
+                            )}
+                            {view === 'messages' && channelOptions.length > 2 && (
+                                <Segmented
+                                    value={filters.channel ?? 'all'}
+                                    onChange={(channel) =>
+                                        navigate({ channel: channel === 'all' ? null : (channel as Channel) })
+                                    }
+                                    options={channelOptions}
+                                />
+                            )}
+                        </div>
+                    ) : channelOptions.length > 2 ? (
+                        <Segmented
+                            value={filters.channel ?? 'all'}
+                            onChange={(channel) =>
+                                navigate({ channel: channel === 'all' ? null : (channel as Channel) })
+                            }
+                            options={channelOptions}
+                        />
+                    ) : undefined
                 }
             >
-                <div className="flex flex-wrap items-center gap-2">
-                    <div className="w-36">
-                        <Select
-                            aria-label="Direction"
-                            value={filters.direction ?? ''}
-                            onChange={(event) =>
-                                navigate({
-                                    direction: (event.target.value || null) as 'inbound' | 'outbound' | null,
-                                })
-                            }
-                        >
-                            <option value="">Both ways</option>
-                            <option value="inbound">Received</option>
-                            <option value="outbound">Sent</option>
-                        </Select>
+                {view === 'conversations' ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="w-40">
+                            <Select
+                                aria-label="AI state"
+                                value={filters.ai_state ?? ''}
+                                onChange={(event) =>
+                                    navigate({
+                                        ai_state: (event.target.value || null) as ThreadAIState | null,
+                                    })
+                                }
+                            >
+                                <option value="">Any AI state</option>
+                                <option value="handoff">Needs a person</option>
+                                <option value="active">AI replying</option>
+                                <option value="paused">AI paused</option>
+                            </Select>
+                        </div>
+                        <div className="w-40">
+                            <Select
+                                aria-label="Qualification"
+                                value={filters.qualification_status ?? ''}
+                                onChange={(event) =>
+                                    navigate({
+                                        qualification_status: (event.target.value ||
+                                            null) as QualificationStatus | null,
+                                    })
+                                }
+                            >
+                                <option value="">Any lead status</option>
+                                <option value="new">New</option>
+                                <option value="qualifying">Qualifying</option>
+                                <option value="qualified">Qualified</option>
+                                <option value="disqualified">Disqualified</option>
+                            </Select>
+                        </div>
+                        <div className="w-32">
+                            <Select
+                                aria-label="Thread status"
+                                value={filters.thread_status ?? ''}
+                                onChange={(event) =>
+                                    navigate({
+                                        thread_status: (event.target.value || null) as 'open' | 'closed' | null,
+                                    })
+                                }
+                            >
+                                <option value="">Open and closed</option>
+                                <option value="open">Open</option>
+                                <option value="closed">Closed</option>
+                            </Select>
+                        </div>
+                        <SearchInput placeholder="Search conversations" />
+                        <ClearFilters keys={['q', 'ai_state', 'qualification_status', 'thread_status']} />
                     </div>
-                    <div className="w-32">
-                        <Select
-                            aria-label="Order"
-                            value={oldest ? 'oldest' : 'newest'}
-                            onChange={(event) =>
-                                visit({
-                                    sort: event.target.value === 'oldest' ? 'sent' : null,
-                                    dir: event.target.value === 'oldest' ? 'asc' : null,
-                                })
-                            }
-                        >
-                            <option value="newest">Newest</option>
-                            <option value="oldest">Oldest</option>
-                        </Select>
+                ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="w-36">
+                            <Select
+                                aria-label="Direction"
+                                value={filters.direction ?? ''}
+                                onChange={(event) =>
+                                    navigate({
+                                        direction: (event.target.value || null) as 'inbound' | 'outbound' | null,
+                                    })
+                                }
+                            >
+                                <option value="">Both ways</option>
+                                <option value="inbound">Received</option>
+                                <option value="outbound">Sent</option>
+                            </Select>
+                        </div>
+                        <div className="w-32">
+                            <Select
+                                aria-label="Order"
+                                value={oldest ? 'oldest' : 'newest'}
+                                onChange={(event) =>
+                                    visit({
+                                        sort: event.target.value === 'oldest' ? 'sent' : null,
+                                        dir: event.target.value === 'oldest' ? 'asc' : null,
+                                    })
+                                }
+                            >
+                                <option value="newest">Newest</option>
+                                <option value="oldest">Oldest</option>
+                            </Select>
+                        </div>
+                        <SearchInput placeholder="Search messages" />
+                        <ClearFilters keys={['q', 'channel', 'direction']} />
                     </div>
-                    <SearchInput placeholder="Search messages" />
-                    <ClearFilters keys={['q', 'channel', 'direction']} />
-                </div>
+                )}
             </PageHeader>
             <div className="p-4 sm:p-6">
-                {mailboxes.length === 0 && (
+                {tenant.features.email && mailboxes.length === 0 && view === 'messages' && (
                     <p className="mb-3 text-sm text-muted-foreground">
                         <InboxIcon className="mr-1 inline size-4" />
                         Connect your mailbox on{' '}
-                        <Link href={'/account'} className="text-primary hover:underline">
+                        <Link href="/account" className="text-primary hover:underline">
                             your account
                         </Link>{' '}
                         to bring in email and meetings with your contacts.
                     </p>
                 )}
-                {messages.data.length === 0 ? (
+                {view === 'conversations' ? (
+                    <WhatsAppConversations
+                        initialThreads={threads}
+                        initialThreadId={requestedThread}
+                        timezone={tenant.timezone}
+                        dealsEnabled={tenant.features.deals}
+                    />
+                ) : messages.data.length === 0 ? (
                     <div className="rounded-lg border bg-card">
                         <Empty title="No messages yet">
-                            Email with your contacts and WhatsApp or SMS replies collect here.
+                            {tenant.features.email
+                                ? 'Email with your contacts and WhatsApp or SMS replies collect here.'
+                                : 'Messages and replies on your enabled channels collect here.'}
                         </Empty>
                         <Pagination page={messages} />
                     </div>
@@ -188,6 +347,523 @@ export default function Inbox({ messages, filters, mailboxes }: Props) {
                 {mobileReading && <MessageDetail message={mobileReading} timezone={tenant.timezone} compact />}
             </Dialog>
         </>
+    );
+}
+
+function qualificationTone(status: QualificationStatus): 'neutral' | 'primary' | 'success' | 'destructive' {
+    switch (status) {
+        case 'qualified':
+            return 'success';
+        case 'qualifying':
+            return 'primary';
+        case 'disqualified':
+            return 'destructive';
+        default:
+            return 'neutral';
+    }
+}
+
+function ThreadAIStateBadge({ thread }: { thread: WhatsAppThread }) {
+    if (thread.ai_state === 'handoff') {
+        return (
+            <Badge tone="warning">
+                <Hand className="mr-1 inline size-3" />
+                Needs a person
+            </Badge>
+        );
+    }
+    if (thread.ai_state === 'paused' && (!thread.ai_paused_until || Date.parse(thread.ai_paused_until) > Date.now())) {
+        return (
+            <Badge tone="neutral">
+                <Pause className="mr-1 inline size-3" />
+                Paused
+            </Badge>
+        );
+    }
+    return (
+        <Badge tone="success">
+            <Bot className="mr-1 inline size-3" />
+            AI active
+        </Badge>
+    );
+}
+
+function WhatsAppConversations({
+    initialThreads,
+    initialThreadId,
+    timezone,
+    dealsEnabled,
+}: {
+    initialThreads: WhatsAppThread[];
+    initialThreadId: string | null;
+    timezone: string;
+    dealsEnabled: boolean;
+}) {
+    const [threads, setThreads] = useState<WhatsAppThread[]>(initialThreads);
+    const [activeId, setActiveId] = useState<string | null>(() => initialThreadId ?? initialThreads[0]?.id ?? null);
+    const [detail, setDetail] = useState<ThreadDetail | null>(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [reply, setReply] = useState('');
+    const [templateName, setTemplateName] = useState('');
+    const [templateLang, setTemplateLang] = useState('en');
+    const [templateParams, setTemplateParams] = useState('');
+    const [keepAI, setKeepAI] = useState(false);
+    const [sending, setSending] = useState(false);
+    const [pauseOpen, setPauseOpen] = useState(false);
+    const bottomRef = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        setThreads(initialThreads);
+    }, [initialThreads]);
+
+    const loadThread = useCallback(async (threadId: string) => {
+        setLoading(true);
+        setError(null);
+        try {
+            const response = await fetch(`/inbox/threads/${threadId}`, {
+                credentials: 'same-origin',
+                headers: { Accept: 'application/json', ...workspaceHeader() },
+            });
+            if (!response.ok) {
+                throw new Error('Could not load conversation.');
+            }
+            const data = (await response.json()) as ThreadDetail;
+            setDetail(data);
+            setThreads((current) =>
+                current.map((item) => (item.id === data.thread.id ? { ...data.thread, unread_count: 0 } : item)),
+            );
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Could not load conversation.');
+            setDetail(null);
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        if (activeId) {
+            void loadThread(activeId);
+        } else {
+            setDetail(null);
+        }
+    }, [activeId, loadThread]);
+
+    useEffect(() => {
+        bottomRef.current?.scrollIntoView({ block: 'end' });
+    }, [detail?.messages.length]);
+
+    const updateThreadInState = (updated: WhatsAppThread) => {
+        setThreads((current) => current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)));
+        setDetail((current) => (current ? { ...current, thread: updated } : current));
+    };
+
+    const pauseAI = async (minutes?: number) => {
+        if (!detail) return;
+        setError(null);
+        setPauseOpen(false);
+        try {
+            const data = await postJSON<{ thread: WhatsAppThread }>(
+                `/inbox/threads/${detail.thread.id}/ai/pause`,
+                minutes ? { minutes } : {},
+            );
+            updateThreadInState(data.thread);
+            setDetail((current) => (current ? { ...current, ai_live: false } : current));
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Could not pause AI.');
+        }
+    };
+
+    const resumeAI = async () => {
+        if (!detail) return;
+        setError(null);
+        try {
+            const data = await postJSON<{ thread: WhatsAppThread }>(`/inbox/threads/${detail.thread.id}/ai/resume`, {});
+            updateThreadInState(data.thread);
+            setDetail((current) => (current ? { ...current, ai_live: true } : current));
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Could not resume AI.');
+        }
+    };
+
+    const toggleStatus = async () => {
+        if (!detail) return;
+        const nextStatus = detail.thread.status === 'open' ? 'closed' : 'open';
+        setError(null);
+        try {
+            const data = await postJSON<{ thread: WhatsAppThread }>(
+                `/inbox/threads/${detail.thread.id}/status`,
+                { status: nextStatus },
+                'PUT',
+            );
+            updateThreadInState(data.thread);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Could not update conversation status.');
+        }
+    };
+
+    const sendReply = async () => {
+        if (!detail) return;
+        const useTemplate = !detail.window_open || templateName.trim() !== '';
+        if (!useTemplate && !reply.trim()) return;
+        if (useTemplate && !templateName.trim()) return;
+        setSending(true);
+        setError(null);
+        try {
+            const payload = useTemplate
+                ? {
+                      template: templateName.trim(),
+                      template_language: templateLang.trim() || 'en',
+                      template_parameters: templateParams
+                          .split('\n')
+                          .map((line) => line.trim())
+                          .filter(Boolean),
+                      body: reply.trim(),
+                      keep_ai: true,
+                  }
+                : { body: reply.trim(), keep_ai: keepAI };
+            await postJSON<{ message: Message }>(`/inbox/threads/${detail.thread.id}/reply`, payload);
+            setReply('');
+            setTemplateName('');
+            setTemplateParams('');
+            await loadThread(detail.thread.id);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Could not send WhatsApp reply.');
+        } finally {
+            setSending(false);
+        }
+    };
+
+    if (threads.length === 0 && !activeId) {
+        return (
+            <div className="rounded-lg border bg-card">
+                <Empty title="No WhatsApp conversations yet">
+                    Connect a WhatsApp Cloud API number in Workspace settings. Inbound messages appear here with AI
+                    qualification state and reply controls.
+                </Empty>
+            </div>
+        );
+    }
+
+    const thread = detail?.thread ?? threads.find((item) => item.id === activeId) ?? null;
+
+    return (
+        <div className="overflow-hidden rounded-lg border bg-card lg:grid lg:min-h-[calc(100dvh-14rem)] lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,21rem)_minmax(0,1fr)_18rem]">
+            <div className="flex max-h-[calc(100dvh-14rem)] flex-col border-b lg:border-r lg:border-b-0">
+                <ul className="flex-1 divide-y overflow-y-auto">
+                    {threads.map((item) => {
+                        const displayName = item.contact
+                            ? fullName(item.contact)
+                            : item.contact_name || item.contact_phone;
+                        const selected = activeId === item.id;
+                        return (
+                            <li key={item.id}>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveId(item.id)}
+                                    className={cx(
+                                        'flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/60',
+                                        selected && 'bg-secondary',
+                                    )}
+                                >
+                                    <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                                        <MessageCircle className="size-4" />
+                                    </span>
+                                    <span className="min-w-0 flex-1 space-y-1">
+                                        <span className="flex items-center justify-between gap-2">
+                                            <span className="truncate text-sm font-medium">{displayName}</span>
+                                            {item.unread_count > 0 && (
+                                                <span className="figure rounded-full bg-primary px-1.5 text-[10px] leading-4 font-semibold text-primary-foreground">
+                                                    {item.unread_count}
+                                                </span>
+                                            )}
+                                        </span>
+                                        <span className="figure block truncate text-xs text-muted-foreground">
+                                            {item.contact_phone}
+                                        </span>
+                                        <span className="flex flex-wrap items-center gap-1">
+                                            <ThreadAIStateBadge thread={item} />
+                                            <Badge tone={qualificationTone(item.qualification_status)}>
+                                                {item.qualification_status}
+                                                {item.qualification_score !== null
+                                                    ? ` ${item.qualification_score}`
+                                                    : ''}
+                                            </Badge>
+                                        </span>
+                                    </span>
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+            </div>
+
+            <div className="flex min-h-[28rem] min-w-0 flex-col lg:max-h-[calc(100dvh-14rem)]">
+                {loading && !detail ? (
+                    <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
+                        Loading conversation...
+                    </div>
+                ) : !thread || !detail ? (
+                    <Empty title="Pick a conversation">Select a WhatsApp chat to view messages and lead details.</Empty>
+                ) : (
+                    <>
+                        <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
+                            <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold">
+                                    {thread.contact
+                                        ? fullName(thread.contact)
+                                        : thread.contact_name || thread.contact_phone}
+                                </p>
+                                <p className="figure text-xs text-muted-foreground">{thread.contact_phone}</p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <ThreadAIStateBadge thread={thread} />
+                                {detail.ai_live ? (
+                                    <div className="relative">
+                                        <Button
+                                            size="sm"
+                                            icon={<Pause />}
+                                            onClick={() => setPauseOpen((open) => !open)}
+                                        >
+                                            Pause AI
+                                        </Button>
+                                        {pauseOpen && (
+                                            <div className="absolute right-0 z-20 mt-1 w-40 rounded-md border bg-card p-1 shadow-lg">
+                                                {pauseChoices.map((choice) => (
+                                                    <button
+                                                        key={choice.label}
+                                                        type="button"
+                                                        onClick={() => void pauseAI(choice.minutes)}
+                                                        className="block w-full rounded px-2.5 py-1.5 text-left text-xs hover:bg-accent"
+                                                    >
+                                                        {choice.minutes ? `For ${choice.label}` : choice.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <Button size="sm" icon={<Play />} onClick={() => void resumeAI()}>
+                                        Resume AI
+                                    </Button>
+                                )}
+                                <Button size="sm" tone="ghost" onClick={() => void toggleStatus()}>
+                                    {thread.status === 'open' ? 'Close' : 'Reopen'}
+                                </Button>
+                            </div>
+                        </header>
+
+                        {thread.ai_state === 'handoff' && thread.ai_note && (
+                            <div className="flex items-start gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-xs">
+                                <Hand className="mt-0.5 size-4 shrink-0 text-warning" />
+                                <span>
+                                    <span className="font-medium">
+                                        Handed to a person
+                                        {thread.handoff_urgency ? ` (${thread.handoff_urgency})` : ''}:
+                                    </span>{' '}
+                                    {thread.ai_note}
+                                </span>
+                            </div>
+                        )}
+
+                        {error && (
+                            <div className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
+                                {error}
+                            </div>
+                        )}
+
+                        <div className="flex-1 space-y-3 overflow-y-auto bg-secondary/20 p-4">
+                            {detail.messages.length === 0 ? (
+                                <p className="text-center text-xs text-muted-foreground">No messages yet.</p>
+                            ) : (
+                                detail.messages.map((message) => {
+                                    const inbound = message.direction === 'inbound';
+                                    const byAI = message.metadata?.author === 'ai';
+                                    return (
+                                        <div
+                                            key={message.id}
+                                            className={cx('flex', inbound ? 'justify-start' : 'justify-end')}
+                                        >
+                                            <div
+                                                className={cx(
+                                                    'max-w-[78%] rounded-xl px-3.5 py-2 text-sm shadow-xs',
+                                                    inbound
+                                                        ? 'rounded-bl-xs border bg-card'
+                                                        : 'rounded-br-xs bg-primary/12 text-foreground',
+                                                )}
+                                            >
+                                                {byAI && (
+                                                    <p className="mb-1 flex items-center gap-1 text-[10px] font-medium tracking-wide text-primary uppercase">
+                                                        <Bot className="size-3" />
+                                                        AI reply
+                                                    </p>
+                                                )}
+                                                <p className="whitespace-pre-wrap break-words">
+                                                    {message.body_text || message.snippet || 'No text.'}
+                                                </p>
+                                                {typeof message.metadata?.whatsapp_media_id === 'string' &&
+                                                    message.metadata.whatsapp_media_id && (
+                                                        <a
+                                                            className="mt-1.5 block text-xs text-primary hover:underline"
+                                                            href={`/messages/${message.id}/attachment`}
+                                                        >
+                                                            Download attachment
+                                                        </a>
+                                                    )}
+                                                <p className="figure mt-1 flex items-center justify-end gap-1.5 text-[10px] text-muted-foreground">
+                                                    <span>{dateTime(message.sent_at, timezone)}</span>
+                                                    {!inbound && <span>{message.status}</span>}
+                                                </p>
+                                                {message.error && (
+                                                    <p className="mt-1 text-xs text-destructive">{message.error}</p>
+                                                )}
+                                            </div>
+                                        </div>
+                                    );
+                                })
+                            )}
+                            <div ref={bottomRef} />
+                        </div>
+
+                        <div className="space-y-2 border-t bg-card p-3">
+                            {!detail.window_open ? (
+                                <div className="space-y-2">
+                                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                        <Clock className="size-3.5" />
+                                        The 24-hour reply window closed. Send an approved template to reopen the chat.
+                                    </p>
+                                    <div className="grid gap-2 sm:grid-cols-2">
+                                        <Input
+                                            placeholder="Template name (e.g. hello_world)"
+                                            value={templateName}
+                                            onChange={(event) => setTemplateName(event.target.value)}
+                                        />
+                                        <Input
+                                            placeholder="Language (e.g. en)"
+                                            value={templateLang}
+                                            onChange={(event) => setTemplateLang(event.target.value)}
+                                        />
+                                    </div>
+                                    <Textarea
+                                        rows={2}
+                                        placeholder="Template body parameters, one per line (optional)"
+                                        value={templateParams}
+                                        onChange={(event) => setTemplateParams(event.target.value)}
+                                    />
+                                </div>
+                            ) : (
+                                <>
+                                    {detail.window_expires_at && (
+                                        <p className="text-[11px] text-muted-foreground">
+                                            Free replies until {dateTime(detail.window_expires_at, timezone)}
+                                        </p>
+                                    )}
+                                    <Textarea
+                                        rows={2}
+                                        placeholder="Write a WhatsApp reply"
+                                        value={reply}
+                                        onChange={(event) => setReply(event.target.value)}
+                                        onKeyDown={(event) => {
+                                            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                                                event.preventDefault();
+                                                void sendReply();
+                                            }
+                                        }}
+                                    />
+                                </>
+                            )}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                {detail.window_open ? (
+                                    <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                                        <input
+                                            type="checkbox"
+                                            checked={keepAI}
+                                            onChange={(event) => setKeepAI(event.target.checked)}
+                                        />
+                                        Let AI keep replying after this
+                                    </label>
+                                ) : (
+                                    <span />
+                                )}
+                                <Button
+                                    size="sm"
+                                    tone="primary"
+                                    icon={<Send />}
+                                    loading={sending}
+                                    disabled={sending || (!detail.window_open ? !templateName.trim() : !reply.trim())}
+                                    onClick={() => void sendReply()}
+                                >
+                                    Send
+                                </Button>
+                            </div>
+                        </div>
+                    </>
+                )}
+            </div>
+
+            <aside className="hidden border-l bg-card p-4 xl:block">
+                <p className="eyebrow mb-3">Lead inspector</p>
+                {thread ? (
+                    <div className="space-y-4 text-sm">
+                        <div className="flex items-start gap-2.5">
+                            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-secondary text-muted-foreground">
+                                <UserRound className="size-4" />
+                            </span>
+                            <div className="min-w-0">
+                                <p className="truncate font-medium">
+                                    {thread.contact
+                                        ? fullName(thread.contact)
+                                        : thread.contact_name || thread.contact_phone}
+                                </p>
+                                <p className="figure truncate text-xs text-muted-foreground">{thread.contact_phone}</p>
+                                {thread.contact?.email && (
+                                    <p className="truncate text-xs text-muted-foreground">{thread.contact.email}</p>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="space-y-1.5 rounded-md border bg-secondary/20 p-3">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs text-muted-foreground">Qualification</span>
+                                <Badge tone={qualificationTone(thread.qualification_status)}>
+                                    {thread.qualification_status}
+                                </Badge>
+                            </div>
+                            {thread.qualification_score !== null && (
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs text-muted-foreground">Score</span>
+                                    <span className="figure text-xs font-medium">{thread.qualification_score}/100</span>
+                                </div>
+                            )}
+                            {thread.qualification_summary && (
+                                <p className="pt-1 text-xs leading-relaxed text-muted-foreground">
+                                    {thread.qualification_summary}
+                                </p>
+                            )}
+                        </div>
+
+                        <div className="flex flex-col gap-2">
+                            {thread.contact && (
+                                <ButtonLink
+                                    size="sm"
+                                    href={`/contacts/${thread.contact.id}`}
+                                    iconAfter={<ExternalLink />}
+                                >
+                                    Open contact
+                                </ButtonLink>
+                            )}
+                            {dealsEnabled && thread.deal && (
+                                <ButtonLink size="sm" href={`/deals/${thread.deal.id}`} iconAfter={<ExternalLink />}>
+                                    {thread.deal.title}
+                                </ButtonLink>
+                            )}
+                        </div>
+                    </div>
+                ) : (
+                    <p className="text-xs text-muted-foreground">Select a conversation to inspect lead details.</p>
+                )}
+            </aside>
+        </div>
     );
 }
 
@@ -253,7 +929,7 @@ function MessageDetail({ message, timezone, compact }: { message: Message; timez
                 )}
             >
                 {message.body_text || message.snippet || 'No text.'}
-                {message.metadata?.whatsapp_media_id && (
+                {typeof message.metadata?.whatsapp_media_id === 'string' && message.metadata.whatsapp_media_id && (
                     <a className="mt-2 block text-primary hover:underline" href={`/messages/${message.id}/attachment`}>
                         Download WhatsApp attachment
                     </a>

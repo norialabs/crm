@@ -339,7 +339,7 @@ func publicFields(questions []question) []PublicField {
 func publicTenant(ctx context.Context, form models.Form) (tenancy.Tenant, error) {
 	workspace, err := model.Find[models.Workspace](ctx, form.WorkspaceID)
 
-	return tenancy.Tenant{WorkspaceID: form.WorkspaceID, Currency: workspace.Currency, Timezone: workspace.Timezone, Partners: workspace.PartnersEnabled}, err
+	return tenancy.Tenant{WorkspaceID: form.WorkspaceID, Currency: workspace.Currency, Timezone: workspace.Timezone, Partners: workspace.PartnersEnabled, Features: workspace.Features()}, err
 }
 
 func Show(r *web.Request) *web.Response {

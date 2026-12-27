@@ -131,31 +131,34 @@ function SidebarAskButton({ compact }: { compact?: boolean }) {
     );
 }
 
-const navigation = [
+type NavItem = { label: string; path: string; icon: typeof LayoutDashboard; feature?: string };
+type NavSection = { group: string | null; partners?: boolean; items: NavItem[] };
+
+const navigation: NavSection[] = [
     {
         group: null,
         items: [
             { label: 'Dashboard', path: '', icon: LayoutDashboard },
             { label: 'Inbox', path: '/inbox', icon: Inbox },
             { label: 'Notifications', path: '/notifications', icon: Bell },
-            { label: 'Suggestions', path: '/suggestions', icon: Lightbulb },
-            { label: 'Tasks', path: '/tasks', icon: ListChecks },
+            { label: 'Suggestions', path: '/suggestions', icon: Lightbulb, feature: 'agents' },
+            { label: 'Tasks', path: '/tasks', icon: ListChecks, feature: 'tasks' },
         ],
     },
     {
         group: 'Sales',
         items: [
-            { label: 'Deals', path: '/deals', icon: KanbanSquare },
-            { label: 'Forecast', path: '/forecast', icon: Target },
-            { label: 'Reports', path: '/reports', icon: ChartColumn },
-            { label: 'Products', path: '/products', icon: Package },
+            { label: 'Deals', path: '/deals', icon: KanbanSquare, feature: 'deals' },
+            { label: 'Forecast', path: '/forecast', icon: Target, feature: 'forecast' },
+            { label: 'Reports', path: '/reports', icon: ChartColumn, feature: 'reports' },
+            { label: 'Products', path: '/products', icon: Package, feature: 'products' },
         ],
     },
     {
         group: 'Customers',
         items: [
-            { label: 'Companies', path: '/companies', icon: Building2 },
-            { label: 'Outreach', path: '/outreach', icon: Send },
+            { label: 'Companies', path: '/companies', icon: Building2, feature: 'companies' },
+            { label: 'Outreach', path: '/outreach', icon: Send, feature: 'outreach' },
             { label: 'Contacts', path: '/contacts', icon: Users },
         ],
     },
@@ -163,31 +166,46 @@ const navigation = [
         group: 'Partners',
         partners: true,
         items: [
-            { label: 'Partners', path: '/partners', icon: Handshake },
-            { label: 'Commissions', path: '/commissions', icon: BadgePercent },
+            { label: 'Partners', path: '/partners', icon: Handshake, feature: 'partners' },
+            { label: 'Commissions', path: '/commissions', icon: BadgePercent, feature: 'partners' },
         ],
     },
     {
         group: 'Admin',
         items: [
-            { label: 'Automations', path: '/automations', icon: Zap },
+            { label: 'Automations', path: '/automations', icon: Zap, feature: 'automations' },
             { label: 'Settings', path: '/settings/workspace', icon: Settings },
         ],
     },
 ];
 
 function useNavigation() {
-    const { object_types } = useShared();
+    const { object_types, tenant } = useShared();
     const kinds = object_types ?? [];
-    if (kinds.length === 0) return navigation;
-    const records = {
-        group: 'Records',
-        partners: false,
-        items: kinds.map((kind) => ({ label: kind.plural, path: `/records?type=${kind.key}`, icon: Boxes })),
-    };
-    const at = navigation.findIndex((section) => section.group === 'Customers') + 1;
-
-    return [...navigation.slice(0, at), records, ...navigation.slice(at)];
+    const features = tenant?.features;
+    const base =
+        kinds.length === 0 || (features && !features.records)
+            ? navigation
+            : (() => {
+                  const records: NavSection = {
+                      group: 'Records',
+                      partners: false,
+                      items: kinds.map((kind) => ({
+                          label: kind.plural,
+                          path: `/records?type=${kind.key}`,
+                          icon: Boxes,
+                      })),
+                  };
+                  const at = navigation.findIndex((section) => section.group === 'Customers') + 1;
+                  return [...navigation.slice(0, at), records, ...navigation.slice(at)];
+              })();
+    if (!features) return base;
+    return base
+        .map((section) => ({
+            ...section,
+            items: section.items.filter((item) => !item.feature || features[item.feature]),
+        }))
+        .filter((section) => section.items.length > 0);
 }
 
 export function useShared(): SharedProps {
@@ -204,11 +222,17 @@ export function useOpenOnNew(open: () => void) {
     }, []);
 }
 
-const quickAdds = [
-    { key: 'd', label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
+const quickAdds: Array<{
+    key: string;
+    label: string;
+    href: string;
+    icon: typeof LayoutDashboard;
+    feature?: string;
+}> = [
+    { key: 'd', label: 'Deal', href: '/deals?new=1', icon: KanbanSquare, feature: 'deals' },
     { key: 'p', label: 'Contact', href: '/contacts?new=1', icon: Users },
-    { key: 'o', label: 'Company', href: '/companies?new=1', icon: Building2 },
-    { key: 't', label: 'Task', href: '/tasks?new=1', icon: ListChecks },
+    { key: 'o', label: 'Company', href: '/companies?new=1', icon: Building2, feature: 'companies' },
+    { key: 't', label: 'Task', href: '/tasks?new=1', icon: ListChecks, feature: 'tasks' },
 ];
 
 function typing(target: EventTarget | null): boolean {
@@ -217,6 +241,10 @@ function typing(target: EventTarget | null): boolean {
 }
 
 function QuickAdd({ compact }: { compact?: boolean }) {
+    const { tenant } = useShared();
+    const allowedQuickAdds = quickAdds.filter(
+        (entry) => !entry.feature || !tenant?.features || tenant.features[entry.feature],
+    );
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
 
@@ -230,7 +258,7 @@ function QuickAdd({ compact }: { compact?: boolean }) {
                 return;
             }
             if (!open) return;
-            const choice = quickAdds.find((entry) => entry.key === event.key);
+            const choice = allowedQuickAdds.find((entry) => entry.key === event.key);
             if (choice) {
                 event.preventDefault();
                 setOpen(false);
@@ -244,7 +272,7 @@ function QuickAdd({ compact }: { compact?: boolean }) {
             document.removeEventListener('keydown', onKey);
             document.removeEventListener('mousedown', onClick);
         };
-    }, [open]);
+    }, [open, allowedQuickAdds]);
 
     return (
         <div ref={root} className="relative">
@@ -274,7 +302,7 @@ function QuickAdd({ compact }: { compact?: boolean }) {
                     )}
                 >
                     <MenuHeader title="Add" onClose={() => setOpen(false)} />
-                    {quickAdds.map(({ key, label, href, icon: Icon }) => (
+                    {allowedQuickAdds.map(({ key, label, href, icon: Icon }) => (
                         <Link
                             key={key}
                             href={href}
@@ -579,18 +607,28 @@ function WorkspaceSwitcher({
     );
 }
 
-const quickJumps = [
+const quickJumps: Array<{
+    label: string;
+    href: string;
+    icon: typeof LayoutDashboard;
+    feature?: string;
+}> = [
     { label: 'Inbox', href: '/inbox', icon: Inbox },
     { label: 'Contacts', href: '/contacts', icon: Users },
-    { label: 'Companies', href: '/companies', icon: Building2 },
-    { label: 'Suggestions', href: '/suggestions', icon: Lightbulb },
+    { label: 'Companies', href: '/companies', icon: Building2, feature: 'companies' },
+    { label: 'Suggestions', href: '/suggestions', icon: Lightbulb, feature: 'agents' },
 ];
 
-const quickCreates = [
-    { label: 'Deal', href: '/deals?new=1', icon: KanbanSquare },
+const quickCreates: Array<{
+    label: string;
+    href: string;
+    icon: typeof LayoutDashboard;
+    feature?: string;
+}> = [
+    { label: 'Deal', href: '/deals?new=1', icon: KanbanSquare, feature: 'deals' },
     { label: 'Contact', href: '/contacts?new=1', icon: Users },
-    { label: 'Company', href: '/companies?new=1', icon: Building2 },
-    { label: 'Task', href: '/tasks?new=1', icon: ListChecks },
+    { label: 'Company', href: '/companies?new=1', icon: Building2, feature: 'companies' },
+    { label: 'Task', href: '/tasks?new=1', icon: ListChecks, feature: 'tasks' },
 ];
 
 function BottomSheet({
@@ -898,17 +936,21 @@ function MobileNav({
                     <div>
                         <p className="eyebrow px-2 pb-1">Create</p>
                         <div className="grid grid-cols-4 gap-1">
-                            {quickCreates.map((entry) => (
-                                <SheetTile key={entry.label} {...entry} />
-                            ))}
+                            {quickCreates
+                                .filter((entry) => !entry.feature || !tenant.features || tenant.features[entry.feature])
+                                .map((entry) => (
+                                    <SheetTile key={entry.label} {...entry} />
+                                ))}
                         </div>
                     </div>
                     <div className="border-t pt-3">
                         <p className="eyebrow px-2 pb-1">Jump to</p>
                         <div className="grid grid-cols-4 gap-1">
-                            {quickJumps.map((entry) => (
-                                <SheetTile key={entry.label} {...entry} badge={counts[entry.href]} />
-                            ))}
+                            {quickJumps
+                                .filter((entry) => !entry.feature || !tenant.features || tenant.features[entry.feature])
+                                .map((entry) => (
+                                    <SheetTile key={entry.label} {...entry} badge={counts[entry.href]} />
+                                ))}
                         </div>
                     </div>
                 </div>
@@ -1721,20 +1763,37 @@ export function PortalGuestLayout({ children }: { children: ReactNode }) {
 }
 
 export function SettingsTabs({ current }: { current: string }) {
+    const { tenant } = useShared();
+    const features = tenant?.features;
     const nav = useRef<HTMLElement>(null);
     const tabs = [
-        { key: 'workspace', label: 'Workspace', href: '/settings/workspace' },
-        { key: 'pipelines', label: 'Pipelines', href: '/settings/pipelines' },
-        { key: 'fields', label: 'Fields', href: '/settings/fields' },
-        { key: 'objects', label: 'Records', href: '/settings/records' },
-        { key: 'access', label: 'Access', href: '/settings/access' },
-        { key: 'templates', label: 'Templates', href: '/settings/templates' },
-        { key: 'forms', label: 'Forms', href: '/settings/forms' },
-        { key: 'agents', label: 'Agents', href: '/settings/agents' },
-        { key: 'knowledge', label: 'Knowledge', href: '/settings/knowledge' },
-        { key: 'imports', label: 'Imports', href: '/settings/imports' },
-        { key: 'trash', label: 'Deleted', href: '/settings/deleted' },
-    ];
+        { key: 'workspace', label: 'Workspace', href: '/settings/workspace', show: true },
+        {
+            key: 'pipelines',
+            label: 'Pipelines',
+            href: '/settings/pipelines',
+            show: !features || Boolean(features.deals),
+        },
+        { key: 'fields', label: 'Fields', href: '/settings/fields', show: true },
+        { key: 'objects', label: 'Records', href: '/settings/records', show: !features || Boolean(features.records) },
+        { key: 'access', label: 'Access', href: '/settings/access', show: true },
+        {
+            key: 'templates',
+            label: 'Templates',
+            href: '/settings/templates',
+            show: !features || Boolean(features.email || features.whatsapp || features.sms),
+        },
+        { key: 'forms', label: 'Forms', href: '/settings/forms', show: !features || Boolean(features.forms) },
+        { key: 'agents', label: 'Agents', href: '/settings/agents', show: !features || Boolean(features.agents) },
+        {
+            key: 'knowledge',
+            label: 'Knowledge',
+            href: '/settings/knowledge',
+            show: !features || Boolean(features.knowledge),
+        },
+        { key: 'imports', label: 'Imports', href: '/settings/imports', show: true },
+        { key: 'trash', label: 'Deleted', href: '/settings/deleted', show: true },
+    ].filter((tab) => tab.show);
 
     useEffect(() => {
         nav.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({

@@ -60,12 +60,13 @@ func ProvidersFor(channel models.Channel) []string {
 }
 
 type Message struct {
-	Channel   string
-	To        string
-	Key       string
-	Text      string
-	Reference string
-	Template  *Template
+	Channel     string
+	To          string
+	Key         string
+	Text        string
+	Reference   string
+	Template    *Template
+	Interactive *WhatsAppInteractive
 }
 
 type Template struct {
@@ -165,6 +166,26 @@ func RouteFromConnection(ctx context.Context, connection models.ChannelConnectio
 func stringConfig(values models.JSONObject, key string) string {
 	value, _ := values[key].(string)
 	return strings.TrimSpace(value)
+}
+
+func ConnectionRoute(ctx context.Context, workspaceID uuid.UUID, connectionID *uuid.UUID, channel models.Channel) (Route, error) {
+	if connectionID == nil {
+		return Workspace(ctx, workspaceID, channel)
+	}
+	connection, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.ChannelConnection, error) {
+		return model.Query[models.ChannelConnection]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("id", *connectionID).
+			WhereEq("channel", channel).
+			First(ctx)
+	})
+	if err != nil {
+		return Route{}, err
+	}
+	if !connection.Enabled {
+		return Route{Provider: "disabled"}, nil
+	}
+	return RouteFromConnection(ctx, connection), nil
 }
 
 func Workspace(ctx context.Context, workspaceID uuid.UUID, channel models.Channel) (Route, error) {
