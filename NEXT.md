@@ -452,7 +452,7 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 
 - Laravel for Go is on v0.5.0. Offline capture uses the CSRF mismatch header to prompt for sign-in
   when its session token expires.
-- `npm run verify` runs every check. Run `git config core.hooksPath .githooks` once per clone so it
+- `pnpm run verify` runs every check. Run `git config core.hooksPath .githooks` once per clone so it
   runs before each push. GitHub Actions runs the full Go, carry-over, typecheck, lint and build suite.
 - Migrations build tables, columns, constraints and indexes with the Laravel schema builder and keep
   SQL for row-level security, partial indexes, triggers and functions. The framework's feature flag

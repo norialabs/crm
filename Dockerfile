@@ -1,14 +1,14 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29.0
 
 FROM node:26-slim AS assets
 WORKDIR /app
-RUN --mount=type=cache,target=/root/.npm npm install --global npm@12.2.3
-COPY package.json package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY --from=ghcr.io/pnpm/pnpm:12.31.0 /opt/pnpm/pnpm /usr/local/bin/pnpm
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN --mount=type=cache,target=/pnpm/store pnpm install --frozen-lockfile --store-dir=/pnpm/store
 COPY vite.config.ts tsconfig.json ./
 COPY resources ./resources
 COPY public ./public
-RUN npm run build
+RUN pnpm run build
 
 FROM golang:1.27-trixie AS binary
 WORKDIR /app

@@ -10,6 +10,6 @@ fi
 
 go vet ./...
 go test ./...
-npm run types:check
-npm run check
-npm run build
+pnpm run types:check
+pnpm run check
+pnpm run build

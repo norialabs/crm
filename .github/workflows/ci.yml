@@ -19,7 +19,7 @@ jobs:
         timeout-minutes: 15
         services:
             postgres:
-                image: pgvector/pgvector:pg18
+                image: pgvector/pgvector:pg19
                 env:
                     POSTGRES_PASSWORD: postgres
                 ports:
@@ -33,7 +33,7 @@ jobs:
             DATABASE_URL: postgres://crm_test:crm_test@127.0.0.1:5432/crm_test?sslmode=disable
             PGPASSWORD: postgres
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@v7.0.1
 
             - name: Example files carry no secrets
               run: "! grep -nE '^[A-Z_]*(PASSWORD|SECRET|TOKEN|KEY|DATABASE_URL)=[^[:space:]]+' .env.example"
@@ -41,7 +41,7 @@ jobs:
             - name: Check shell scripts
               run: bash -n deploy ci-deploy rebuild-db
 
-            - uses: actions/setup-go@v7
+            - uses: actions/setup-go@v7.1.0
               with:
                   go-version: '1.27'
                   cache: true
@@ -55,7 +55,7 @@ jobs:
             - name: Prepare PostgreSQL
               run: |
                   set -euo pipefail
-                  pg() { docker run --rm -i --network host -e PGPASSWORD=postgres pgvector/pgvector:pg18 "$@"; }
+                  pg() { docker run --rm -i --network host -e PGPASSWORD=postgres pgvector/pgvector:pg19 "$@"; }
                   pg psql -h 127.0.0.1 -U postgres -d template1 -v ON_ERROR_STOP=1 -c "
                     CREATE EXTENSION IF NOT EXISTS vector;
                     CREATE EXTENSION IF NOT EXISTS pg_trgm;
@@ -71,7 +71,7 @@ jobs:
             - name: Migrate, seed and verify carry_over
               run: |
                   set -euo pipefail
-                  pg() { docker run --rm -i --network host -e PGPASSWORD=postgres pgvector/pgvector:pg18 "$@"; }
+                  pg() { docker run --rm -i --network host -e PGPASSWORD=postgres pgvector/pgvector:pg19 "$@"; }
                   go run . migrate --force
                   go run . demo:seed
 
@@ -111,21 +111,23 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 10
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@v7.0.1
 
-            - uses: actions/setup-node@v7
+            - uses: pnpm/action-setup@v6.1.1
+
+            - uses: actions/setup-node@v7.2.0
               with:
                   node-version: 26
-                  cache: npm
+                  cache: pnpm
 
             - name: Install dependencies
-              run: npm ci
+              run: pnpm install --frozen-lockfile
 
             - name: Typecheck
-              run: npm run types:check
+              run: pnpm run types:check
 
             - name: Lint and format
-              run: npm run check
+              run: pnpm run check
 
             - name: Build assets
-              run: npm run build
+              run: pnpm run build

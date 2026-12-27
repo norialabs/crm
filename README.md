@@ -20,15 +20,22 @@ The PHP version this replaces is archived at `norialabs/crm-legacy`.
 
 ## Running it locally
 
-You need Go 1.27 (latest patch), Node 26, Postgres 18 or later, and the Laravel CLI 0.4 or later from
-`curl -fsSL https://laravel.com/install.sh | sh`. The Composer-installed `laravel` command has the
-same name, so put `~/.laravel/bin` first on your `PATH` or call it by its full path.
+You need Go 1.27 (latest patch), Node 26, [pnpm](https://pnpm.io/installation) 12.31.0, Postgres 18 or later, and the Laravel CLI 0.5.5 or later from `curl -fsSL https://laravel.com/install.sh | sh`.
 
-1. Copy `.env.example` to `.env`, set `DATABASE_URL` and `REDIS_URL`, and run `laravel key:generate`.
+1. From the repo root, put the project's Laravel launcher first on your PATH:
+
+   ```shell
+   export PATH="$PWD/bin:$PATH"
+   ```
+
+   The launcher runs `laravel dev` with pnpm and forwards other commands to the official CLI at
+   `~/.laravel/bin/laravel`. Set `LARAVEL_CLI` to its absolute path if you installed it elsewhere. You
+   can also invoke `./bin/laravel` directly from the repo root.
+2. Copy `.env.example` to `.env`, set `DATABASE_URL` and `REDIS_URL`, and run `laravel key:generate`.
    The database role needs `CREATEDB`, because the test suite makes its own copies. The cache and
    its locks live in the Redis database `REDIS_DB`; `laravel cache:clear` empties that whole database.
-2. `npm install`, then `laravel migrate`.
-3. `laravel dev` starts the server on `:8600`, a queue worker and Vite.
+3. Run `pnpm install --frozen-lockfile`, then `laravel migrate`.
+4. `laravel dev` starts the server on `:8600`, a queue worker and Vite.
 
 `laravel demo:seed` builds a populated demo workspace. Sign in as `demo@noria.co.ke`, or as the
 admin `achieng@noria.co.ke`; every demo account's password is `Demo@2026!`. Running it again resets
@@ -157,7 +164,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and `schema-conventions.toml` for the ful
 Run the full verification suite locally before pushing:
 
 ```shell
-npm run verify
+pnpm run verify
 ```
 
 Or run each check individually:
@@ -166,10 +173,10 @@ Or run each check individually:
 test -z "$(gofmt -l .)"
 go vet ./...
 go test ./...
-npm run types:check && npm run check && npm run build
+pnpm run types:check && pnpm run check && pnpm run build
 ```
 
-Run `git config core.hooksPath .githooks` once per clone to run `npm run verify` automatically before
+Run `git config core.hooksPath .githooks` once per clone to run `pnpm run verify` automatically before
 every push. CI runs formatting, `go vet`, the full Go + PostgreSQL feature test suite, the
 `carry_over` rebuild check, TypeScript typechecking, lint/format checks, the production frontend
 build, and a check that `.env.example` carries no secret values.
