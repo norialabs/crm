@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-23.
+Last updated 2026-12-27.
 
 ## Current build
 
@@ -373,7 +373,8 @@ number and senders (see Messaging channels).
 
 - Inbound WhatsApp AI responder is built (knowledge base, catalog, booking links, lead qualification,
   handoff alerts, pause/resume, interactive replies, dry-run simulator). Live Meta webhook and
-  end-to-end provider checks wait on messaging rollout.
+  end-to-end provider checks wait on messaging rollout. Before enabling multiple numbers, verify each
+  sender's webhook delivery and replies. Conversations follow contact and deal visibility.
 - WhatsApp Flows: add structured exchanges to two-way WhatsApp conversations.
 - Broadcasts and newsletters: one feature for email newsletters, WhatsApp templates and SMS blasts,
   built on durable workflows (`go.laravel.com/workflow`) once workspaces send from their own verified

@@ -159,3 +159,25 @@ func TestWorkspaceModuleSelectionDependenciesAndGating(t *testing.T) {
 	client.ActingAs(&owner).Get("/settings/knowledge").AssertOK()
 	client.ActingAs(&owner).Get("/settings/agents").AssertOK()
 }
+
+func TestWorkspaceModuleGatingAppliesToTheRESTAPI(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Module API access")
+	token := apiToken(t, client, workspace, owner, models.AbilityWrite)
+
+	client.ActingAs(&owner).WithHeader("Referer", "/settings/workspace").
+		PutJSON("/features", map[string]any{"enabled": []string{}}).AssertOK()
+
+	api := client.WithToken(token)
+	for _, path := range []string{"/api/v1/deals", "/api/v1/pipelines", "/api/v1/companies", "/api/v1/records", "/api/v1/products", "/api/v1/quotes"} {
+		api.GetJSON(path).AssertNotFound()
+	}
+	api.PostJSON("/api/v1/deals", map[string]string{"title": "Should not be created"}).AssertNotFound()
+	api.GetJSON("/api/v1/contacts").AssertOK()
+
+	client.ActingAs(&owner).WithHeader("Referer", "/settings/workspace").
+		PutJSON("/features", map[string]any{"enabled": []string{"quotes"}}).AssertOK()
+	api.GetJSON("/api/v1/deals").AssertOK()
+	api.GetJSON("/api/v1/quotes").AssertOK()
+	api.GetJSON("/api/v1/companies").AssertNotFound()
+}

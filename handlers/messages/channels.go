@@ -349,11 +349,16 @@ func saveChannelConnection(r *web.Request, tenant tenancy.Tenant, targetID *uuid
 }
 
 func NativeWhatsAppVerify(r *web.Request) *web.Response {
-	_, route, response := nativeHook(r, models.ChannelWhatsApp)
+	_, routes, response := whatsappHookRoutes(r)
 	if response != nil {
 		return response
 	}
-	return WhatsAppChallenge(r, route.WhatsApp.VerifyToken)
+	for _, route := range routes {
+		if sharedSecret(route.WhatsApp.VerifyToken, r.URL.Query().Get("hub.verify_token")) {
+			return WhatsAppChallenge(r, route.WhatsApp.VerifyToken)
+		}
+	}
+	return web.Abort(http.StatusForbidden)
 }
 
 func WhatsAppChallenge(r *web.Request, secret string) *web.Response {
@@ -365,13 +370,19 @@ func WhatsAppChallenge(r *web.Request, secret string) *web.Response {
 }
 
 func ReadWhatsAppUpdate(r *web.Request, secret string) (channels.WhatsAppEvent, *web.Response) {
+	return readWhatsAppUpdate(r, func(body []byte, signature string) bool {
+		return channels.WhatsAppSignature(secret, signature, body)
+	})
+}
+
+func readWhatsAppUpdate(r *web.Request, verify func([]byte, string) bool) (channels.WhatsAppEvent, *web.Response) {
 	var event channels.WhatsAppEvent
 	const limit = 1 << 20
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil || len(body) > limit {
 		return event, web.Abort(http.StatusBadRequest)
 	}
-	if !channels.WhatsAppSignature(secret, r.Header.Get("X-Hub-Signature-256"), body) {
+	if !verify(body, r.Header.Get("X-Hub-Signature-256")) {
 		return event, web.Abort(http.StatusForbidden)
 	}
 	if err := json.Unmarshal(body, &event); err != nil || event.Object != "whatsapp_business_account" {
@@ -381,21 +392,27 @@ func ReadWhatsAppUpdate(r *web.Request, secret string) (channels.WhatsAppEvent, 
 }
 
 func NativeWhatsAppHook(r *web.Request) *web.Response {
-	workspaceID, route, response := nativeHook(r, models.ChannelWhatsApp)
+	workspaceID, routes, response := whatsappHookRoutes(r)
 	if response != nil {
 		return response
 	}
-	event, response := ReadWhatsAppUpdate(r, route.WhatsApp.AppSecret)
+	verified := map[string]channels.Route{}
+	event, response := readWhatsAppUpdate(r, func(body []byte, signature string) bool {
+		for _, route := range routes {
+			if channels.WhatsAppSignature(route.WhatsApp.AppSecret, signature, body) {
+				verified[route.WhatsApp.PhoneNumberID] = route
+			}
+		}
+		return len(verified) > 0
+	})
 	if response != nil {
 		return response
 	}
 	err := tenancy.Run(tenancy.Without(r), workspaceID, func(ctx context.Context) error {
 		for _, entry := range event.Entries {
-			if route.WhatsApp.BusinessAccountID != "" && entry.ID != route.WhatsApp.BusinessAccountID {
-				continue
-			}
 			for _, change := range entry.Changes {
-				if change.Field != "messages" || change.Value.Metadata.PhoneNumberID != route.WhatsApp.PhoneNumberID {
+				route, ok := verified[change.Value.Metadata.PhoneNumberID]
+				if !ok || change.Field != "messages" || (route.WhatsApp.BusinessAccountID != "" && entry.ID != route.WhatsApp.BusinessAccountID) {
 					continue
 				}
 				if err := recordWhatsAppChange(ctx, workspaceID, route.ConnectionID, change.Value); err != nil {
@@ -409,6 +426,36 @@ func NativeWhatsAppHook(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return web.JSON(map[string]bool{"ok": true})
+}
+
+func whatsappHookRoutes(r *web.Request) (uuid.UUID, []channels.Route, *web.Response) {
+	workspaceID, response := hookWorkspace(r)
+	if response != nil {
+		return workspaceID, nil, response
+	}
+	connections, err := channels.Connections(r, workspaceID, models.ChannelWhatsApp)
+	if err != nil {
+		return workspaceID, nil, web.Fail(err)
+	}
+	if len(connections) == 0 {
+		route, err := channels.NativeWorkspace(r, workspaceID, models.ChannelWhatsApp)
+		if err != nil {
+			return workspaceID, nil, web.Fail(err)
+		}
+		if route.Provider == channels.WhatsAppCloud {
+			return workspaceID, []channels.Route{route}, nil
+		}
+	}
+	var routes []channels.Route
+	for _, connection := range connections {
+		if route := channels.RouteFromConnection(r, connection); route.Provider == channels.WhatsAppCloud {
+			routes = append(routes, route)
+		}
+	}
+	if len(routes) == 0 {
+		return workspaceID, nil, web.Abort(http.StatusNotFound)
+	}
+	return workspaceID, routes, nil
 }
 
 func recordWhatsAppChange(ctx context.Context, workspaceID uuid.UUID, connectionID *uuid.UUID, change channels.WhatsAppChange) error {
@@ -494,16 +541,9 @@ func SMSHook(r *web.Request) *web.Response {
 }
 
 func nativeHook(r *web.Request, channel models.Channel) (uuid.UUID, channels.Route, *web.Response) {
-	workspaceID, err := uuid.Parse(r.PathValue("workspace"))
-	if err != nil {
-		return workspaceID, channels.Route{}, web.Abort(http.StatusNotFound)
-	}
-	workspace, err := model.Find[models.Workspace](r, workspaceID)
-	if db.IsNotFound(err) || (err == nil && !workspace.Available()) {
-		return workspaceID, channels.Route{}, web.Abort(http.StatusNotFound)
-	}
-	if err != nil {
-		return workspaceID, channels.Route{}, web.Fail(err)
+	workspaceID, response := hookWorkspace(r)
+	if response != nil {
+		return workspaceID, channels.Route{}, response
 	}
 	route, err := channels.NativeWorkspace(r, workspaceID, channel)
 	if err != nil {
@@ -513,6 +553,21 @@ func nativeHook(r *web.Request, channel models.Channel) (uuid.UUID, channels.Rou
 		return workspaceID, route, web.Abort(http.StatusNotFound)
 	}
 	return workspaceID, route, nil
+}
+
+func hookWorkspace(r *web.Request) (uuid.UUID, *web.Response) {
+	workspaceID, err := uuid.Parse(r.PathValue("workspace"))
+	if err != nil {
+		return workspaceID, web.Abort(http.StatusNotFound)
+	}
+	workspace, err := model.Find[models.Workspace](r, workspaceID)
+	if db.IsNotFound(err) || (err == nil && !workspace.Available()) {
+		return workspaceID, web.Abort(http.StatusNotFound)
+	}
+	if err != nil {
+		return workspaceID, web.Fail(err)
+	}
+	return workspaceID, nil
 }
 
 func sharedSecret(secret, offered string) bool {

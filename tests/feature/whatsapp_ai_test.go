@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/model"
 	"go.laravel.com/queuetest"
+	"go.laravel.com/webtest"
 
 	"app/actions"
 	"app/agents"
@@ -27,6 +28,68 @@ func signMeta(secret string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write(body)
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func TestWhatsAppWebhookRoutesEachNumberUsingItsOwnCredentials(t *testing.T) {
+	client, _ := withRouter(t, map[string]string{"MESSAGING_PRIMARY": "", "MESSAGING_REACH_FALLBACK": "false"})
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Two WhatsApp numbers")
+	const primary = "15551234567"
+	const secondary = "15551234568"
+	for _, sender := range []string{primary, secondary} {
+		client.ActingAs(&owner).WithHeader("Referer", "/settings/workspace").PostJSON("/messaging/connections", map[string]any{
+			"channel": "whatsapp", "provider": "whatsapp_cloud", "name": sender, "sender": sender,
+			"token": "wa_token", "app_secret": "secret_" + sender, "verify_token": "verify_" + sender,
+			"enabled": true, "is_default": sender == primary,
+		}).AssertOK()
+	}
+	path := "/hooks/whatsapp/" + workspace.ID.String()
+	for _, sender := range []string{primary, secondary} {
+		client.NewBrowser().Get(path + "?hub.mode=subscribe&hub.challenge=123&hub.verify_token=verify_" + sender).AssertOK()
+	}
+
+	payload := []byte(`{"object":"whatsapp_business_account","entry":[{"changes":[{"field":"messages","value":{"metadata":{"phone_number_id":"` + secondary + `"},"messages":[{"id":"wamid.second","from":"254712345678","type":"text","text":{"body":"Hello from line two"}}]}}]}]}`)
+	client.NewBrowser().WithHeader("X-Hub-Signature-256", signMeta("secret_"+primary, payload)).
+		PostBody(path, "application/json", payload).AssertOK()
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (int, error) {
+		count, err := model.Query[models.WhatsAppThread]().WhereEq("workspace_id", workspace.ID).Count(ctx)
+		if err == nil && count != 0 {
+			t.Errorf("wrong sender signature created %d threads", count)
+		}
+		return count, err
+	})
+	client.NewBrowser().WithHeader("X-Hub-Signature-256", signMeta("secret_"+secondary, payload)).
+		PostBody(path, "application/json", payload).AssertOK()
+	tests.Scoped(t, client, workspace, func(ctx context.Context) (models.WhatsAppThread, error) {
+		thread, err := model.Query[models.WhatsAppThread]().WhereEq("workspace_id", workspace.ID).First(ctx)
+		if err != nil {
+			return thread, err
+		}
+		connection, err := model.Query[models.ChannelConnection]().WhereEq("workspace_id", workspace.ID).WhereEq("sender", secondary).First(ctx)
+		if err == nil && (thread.ChannelConnectionID == nil || *thread.ChannelConnectionID != connection.ID) {
+			t.Errorf("thread connection = %v, want %s", thread.ChannelConnectionID, connection.ID)
+		}
+		return thread, err
+	})
+}
+
+func TestWhatsAppThreadsRespectDealVisibility(t *testing.T) {
+	client := tests.New(t)
+	owner, workspace := tests.OwnerWithWorkspace(t, client, "Private sales")
+	member := tests.MemberOf(t, client, workspace, models.RoleMember)
+	deal := tests.Deal(t, client, workspace, owner, "Owner's deal", 1000, nil)
+	setVisibility(t, client, workspace, models.VisibleToOwner)
+	thread := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.WhatsAppThread, error) {
+		name := "Private customer"
+		thread := models.WhatsAppThread{WorkspaceID: workspace.ID, DealID: &deal.ID, ContactPhone: "+254712345678", ContactName: &name}
+		return thread, model.Create(ctx, &thread)
+	})
+	path := "/inbox/threads/" + thread.ID.String()
+	client.ActingAs(&owner).GetJSON(path).AssertOK()
+	client.ActingAs(&member).Get("/inbox").AssertInertiaMatches(func(props *webtest.JSON) {
+		props.Count("threads", 0)
+	})
+	client.ActingAs(&member).GetJSON(path).AssertNotFound()
+	client.ActingAs(&member).PostJSON(path+"/ai/pause", map[string]any{"minutes": 15}).AssertNotFound()
 }
 
 func TestWhatsAppAIResponderQualifiesLeadsAndHandlesHandoffs(t *testing.T) {

@@ -371,6 +371,7 @@ func createMessagingAndSequenceTables(ctx context.Context) error {
 		workspaceForeignNullOnDelete("whatsapp_threads", "deal_id", "deals", "id"),
 		workspaceForeignNullOnDelete("whatsapp_threads", "assignee_id", "memberships", "user_id"),
 		`CREATE UNIQUE INDEX whatsapp_threads_workspace_connection_phone_unique ON whatsapp_threads (workspace_id, coalesce(channel_connection_id, '00000000-0000-0000-0000-000000000000'::uuid), contact_phone)`,
+		parentsVisible("whatsapp_threads", "contact", "deal"),
 	); err != nil {
 		return err
 	}
