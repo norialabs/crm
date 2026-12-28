@@ -24,17 +24,7 @@ import (
 	"app/transfer"
 )
 
-type AccountFilters struct {
-	Q             *string    `json:"q"`
-	Owner         *uuid.UUID `json:"owner"`
-	Tag           *uuid.UUID `json:"tag"`
-	Field         *uuid.UUID `json:"field"`
-	Value         *string    `json:"value"`
-	Hot           bool       `json:"hot"`
-	NoDeal        bool       `json:"no_deal"`
-	Page          int        `json:"page"`
-	lookups.Table `json:",inline"`
-}
+type AccountFilters records.AccountFilters
 
 var companiesorting = lookups.Sorting{
 	Table: "companies",
@@ -66,11 +56,7 @@ var contactSorting = lookups.Sorting{
 }
 
 func (f *AccountFilters) Rules() validation.Rules {
-	return validation.For(f,
-		rule.Field(&f.Q, rule.Max(128)),
-		rule.Field(&f.Value, rule.Max(128)),
-		rule.Field(&f.Page, rule.Min(1)),
-	)
+	return (*records.AccountFilters)(f).Rules()
 }
 
 func (f AccountFilters) appended() url.Values {
@@ -842,23 +828,7 @@ func companyListing(tenant tenancy.Tenant, filters AccountFilters) *model.Builde
 }
 
 func contactListing(tenant tenancy.Tenant, filters AccountFilters) *model.Builder[models.Contact] {
-	return model.Query[models.Contact]().
-		WhereEq("workspace_id", tenant.WorkspaceID).
-		Scope(models.LiveContacts).
-		When(filters.Q != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
-			return lookups.MatchingEveryWord[models.Contact](*filters.Q,
-				"contacts.first_name", "contacts.last_name", "contacts.email", "contacts.phone", "contacts.job_title",
-				"(SELECT o.name FROM companies o WHERE o.workspace_id = contacts.workspace_id AND o.id = contacts.company_id)")(q)
-		}).
-		When(filters.Owner != nil, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
-			return q.WhereEq("owner_id", *filters.Owner)
-		}).
-		When(filters.Hot, func(q *model.Builder[models.Contact]) *model.Builder[models.Contact] {
-			return q.WhereGe("score", 60)
-		}).
-		Scope(records.Narrowed[models.Contact](models.EntityContact, tenant.WorkspaceID, filters.Tag, filters.Field, filters.Value)).
-		OrderBy("first_name").
-		OrderBy("id")
+	return records.ContactListing(tenant, records.AccountFilters(filters))
 }
 
 func ensureContactReferences(ctx context.Context, tenant tenancy.Tenant, form ContactForm) error {

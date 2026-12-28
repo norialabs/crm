@@ -23,6 +23,7 @@ import {
     Th,
 } from '@/components/ui';
 import { ago, currencySymbol, date } from '@/lib/format';
+import { confirmFirst, postJSON, workspaceHeader } from '@/lib/http';
 import { SettingsTabs, useTenant } from '@/layouts';
 import type { ModuleDefinition, Role, Workspace, WorkspaceFeatures } from '@/types';
 import { phoneActions } from '@/components/messages';
@@ -1350,6 +1351,389 @@ function NativeMessaging({ channel, connection }: { channel: NativeChannel; conn
     );
 }
 
+function WhatsAppHealth({ connectionId }: { connectionId: string }) {
+    const [checking, setChecking] = useState(false);
+    const [result, setResult] = useState<{
+        meta_verified: boolean;
+        error?: string;
+        sender?: { quality_rating: string };
+        templates?: { name: string; language: string; status: string }[];
+        more_templates?: boolean;
+        template_error?: string;
+        template_events?: {
+            template_name: string;
+            template_language: string;
+            kind: string;
+            value: string;
+            reason: string | null;
+            reported_at: string;
+        }[];
+        activity?: {
+            last_inbound_at: string | null;
+            last_outbound_at: string | null;
+            last_delivered_message_at: string | null;
+        };
+    }>();
+
+    const check = async () => {
+        setChecking(true);
+        try {
+            const response = await fetch(`/messaging/connections/${connectionId}/health`, {
+                headers: { Accept: 'application/json', ...workspaceHeader() },
+            });
+            if (!response.ok) throw new Error('Could not check this sender.');
+            setResult(await response.json());
+        } catch {
+            setResult({ meta_verified: false, error: 'Could not check this sender.' });
+        } finally {
+            setChecking(false);
+        }
+    };
+
+    return (
+        <div className="space-y-1">
+            <Button size="sm" loading={checking} onClick={() => void check()}>
+                Check sender
+            </Button>
+            {result && (
+                <div className="text-xs text-muted-foreground" role="status">
+                    <p>
+                        {result.meta_verified
+                            ? `Verified with Meta${result.sender?.quality_rating ? ` · ${result.sender.quality_rating}` : ''}`
+                            : result.error}
+                    </p>
+                    {result.activity && (
+                        <p>
+                            Inbound:{' '}
+                            {result.activity.last_inbound_at ? ago(result.activity.last_inbound_at) : 'None observed'}
+                            {' · '}Sent:{' '}
+                            {result.activity.last_outbound_at ? ago(result.activity.last_outbound_at) : 'None observed'}
+                            {' · '}Delivered:{' '}
+                            {result.activity.last_delivered_message_at
+                                ? ago(result.activity.last_delivered_message_at)
+                                : 'None observed'}
+                        </p>
+                    )}
+                    {result.template_error && <p>{result.template_error}</p>}
+                    {result.templates && (
+                        <details>
+                            <summary>
+                                Meta templates ({result.templates.length}
+                                {result.more_templates ? '+' : ''})
+                            </summary>
+                            <ul>
+                                {result.templates.map((template) => (
+                                    <li key={`${template.name}:${template.language}`}>
+                                        {template.name} ({template.language}): {template.status.toLowerCase()}
+                                    </li>
+                                ))}
+                            </ul>
+                        </details>
+                    )}
+                    {!!result.template_events?.length && (
+                        <details>
+                            <summary>Template updates from Meta</summary>
+                            <ul>
+                                {result.template_events.map((event, index) => (
+                                    <li key={`${event.template_name}:${event.kind}:${event.reported_at}:${index}`}>
+                                        {event.template_name} ({event.template_language}): {event.kind}{' '}
+                                        {event.value.toLowerCase()}
+                                        {event.reason && ` - ${event.reason}`} · {ago(event.reported_at)}
+                                    </li>
+                                ))}
+                            </ul>
+                        </details>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+interface WhatsAppCampaignSummary {
+    id: string;
+    name: string;
+    template_name: string;
+    template_language: string;
+    template_body: string;
+    status: string;
+    excluded: number;
+}
+
+interface WhatsAppCampaignList {
+    page: number;
+    more: boolean;
+    campaigns: WhatsAppCampaignSummary[];
+    counts: { campaign_id: string; status: string; count: number }[];
+    tags: { id: string; name: string }[];
+    views: { id: string; name: string }[];
+}
+
+const whatsappCampaignURL = '/messaging/whatsapp/campaigns';
+
+function WhatsAppCampaigns({ senders }: { senders: ChannelConnectionItem[] }) {
+    const [data, setData] = useState<WhatsAppCampaignList>();
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [preview, setPreview] = useState<{ reachable: number; skipped: Record<string, number>; sample: string }>();
+    const [draft, setDraft] = useState({
+        name: '',
+        connection_id: '',
+        template: '',
+        language: '',
+        tag_id: '',
+        view_id: '',
+        parameters: '',
+    });
+
+    const load = async (page = data?.page ?? 1) => {
+        const response = await fetch(`${whatsappCampaignURL}?page=${page}`, {
+            headers: { Accept: 'application/json', ...workspaceHeader() },
+        });
+        if (!response.ok) throw new Error('Could not load WhatsApp campaigns.');
+        setData(await response.json());
+    };
+    const act = async (work: () => Promise<void>) => {
+        setBusy(true);
+        setError('');
+        try {
+            await work();
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Campaign update failed.');
+        } finally {
+            setBusy(false);
+        }
+    };
+    const decide = (campaign: WhatsAppCampaignSummary, action: string) => {
+        confirmFirst(
+            {
+                title: `${action[0]?.toUpperCase() ?? ''}${action.slice(1)} ${campaign.name}?`,
+                description:
+                    action === 'cancel'
+                        ? 'Recipients not yet submitted will not be sent this campaign.'
+                        : 'This sends the displayed Meta template to eligible recipients in the saved audience during workspace business hours.',
+                confirmLabel: `${action[0]?.toUpperCase() ?? ''}${action.slice(1)} campaign`,
+            },
+            () =>
+                void act(async () => {
+                    await postJSON(`${whatsappCampaignURL}/${campaign.id}`, { action, confirm: true }, 'PUT');
+                    await load();
+                }),
+        );
+    };
+
+    return (
+        <div className="mt-5 space-y-3 border-t border-rule pt-3 text-sm">
+            <div className="flex items-center justify-between gap-3">
+                <h3 className="font-medium">WhatsApp campaigns</h3>
+                <Button size="sm" loading={busy} onClick={() => void act(load)}>
+                    {data ? 'Refresh' : 'Open campaigns'}
+                </Button>
+            </div>
+            {error && (
+                <p role="alert" className="text-danger">
+                    {error}
+                </p>
+            )}
+            {data && (
+                <>
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <Field label="Campaign name">
+                            <Input
+                                placeholder="Name"
+                                value={draft.name}
+                                maxLength={128}
+                                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                            />
+                        </Field>
+                        <Field label="Sender">
+                            <Select
+                                value={draft.connection_id}
+                                onChange={(event) => setDraft({ ...draft, connection_id: event.target.value })}
+                            >
+                                <option value="">Select a sender</option>
+                                {senders.map((sender) => (
+                                    <option key={sender.id} value={sender.id}>
+                                        {sender.name || sender.sender}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                        <Field label="Audience">
+                            <Select
+                                value={
+                                    draft.tag_id ? `tag:${draft.tag_id}` : draft.view_id ? `view:${draft.view_id}` : ''
+                                }
+                                onChange={(event) => {
+                                    const [kind, id = ''] = event.target.value.split(':');
+                                    setDraft({
+                                        ...draft,
+                                        tag_id: kind === 'tag' ? id : '',
+                                        view_id: kind === 'view' ? id : '',
+                                    });
+                                }}
+                            >
+                                <option value="">All opted-in contacts</option>
+                                {data.tags.map((tag) => (
+                                    <option key={tag.id} value={`tag:${tag.id}`}>
+                                        Tag: {tag.name}
+                                    </option>
+                                ))}
+                                {data.views.map((view) => (
+                                    <option key={view.id} value={`view:${view.id}`}>
+                                        Saved view: {view.name}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                        <Field label="Approved Meta template">
+                            <Input
+                                placeholder="template_name"
+                                value={draft.template}
+                                onChange={(event) => setDraft({ ...draft, template: event.target.value })}
+                            />
+                        </Field>
+                        <Field label="Template language">
+                            <Input
+                                placeholder="en_US"
+                                value={draft.language}
+                                onChange={(event) => setDraft({ ...draft, language: event.target.value })}
+                            />
+                        </Field>
+                        <Field
+                            label="Template variables"
+                            hint="One value per numbered variable. Use {{first_name}}, {{last_name}}, {{full_name}}, {{company}}, or {{workspace}}. Add a fallback like {{company|your team}}."
+                        >
+                            <Textarea
+                                placeholder="{{first_name}}"
+                                value={draft.parameters}
+                                rows={2}
+                                onChange={(event) => setDraft({ ...draft, parameters: event.target.value })}
+                            />
+                        </Field>
+                    </div>
+                    <Button
+                        size="sm"
+                        disabled={
+                            busy ||
+                            !draft.name.trim() ||
+                            !draft.connection_id ||
+                            !draft.template.trim() ||
+                            !draft.language.trim()
+                        }
+                        onClick={() =>
+                            void act(async () => {
+                                const result = await postJSON<{
+                                    reachable: number;
+                                    skipped: Record<string, number>;
+                                    sample: string;
+                                }>(whatsappCampaignURL, {
+                                    ...draft,
+                                    tag_id: draft.tag_id || null,
+                                    view_id: draft.view_id || null,
+                                    parameters:
+                                        draft.parameters.trim() === '' ? [] : draft.parameters.trim().split('\n'),
+                                });
+                                setPreview(result);
+                                await load(1);
+                            })
+                        }
+                    >
+                        Save audience preview
+                    </Button>
+                    {preview && (
+                        <div role="status">
+                            <p>
+                                {preview.reachable} reachable · {preview.skipped.no_current_consent ?? 0} without
+                                current consent · {preview.skipped.invalid_phone ?? 0} invalid phone ·{' '}
+                                {preview.skipped.duplicate_phone ?? 0} duplicate phone ·{' '}
+                                {preview.skipped.missing_variables ?? 0} missing variables
+                            </p>
+                            <p>Example: {preview.sample}</p>
+                        </div>
+                    )}
+                    {data.campaigns.map((campaign) => {
+                        const counts = data.counts.filter((count) => count.campaign_id === campaign.id);
+                        return (
+                            <div key={campaign.id} className="space-y-2 rounded-md border border-rule p-3">
+                                <p className="font-medium">
+                                    {campaign.name} · {campaign.status}
+                                </p>
+                                <p className="text-muted-foreground">
+                                    {campaign.template_name} ({campaign.template_language}): {campaign.template_body}
+                                </p>
+                                <p>
+                                    {counts
+                                        .map((count) => `${count.count} ${count.status.replaceAll('_', ' ')}`)
+                                        .join(' · ')}{' '}
+                                    · {campaign.excluded} excluded
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                    {campaign.status === 'draft' &&
+                                        counts.some((count) => count.status === 'pending') && (
+                                            <Button
+                                                size="sm"
+                                                disabled={busy}
+                                                onClick={() => decide(campaign, 'launch')}
+                                            >
+                                                Confirm and launch
+                                            </Button>
+                                        )}
+                                    {campaign.status === 'paused' &&
+                                        counts.some((count) => count.status === 'pending') && (
+                                            <Button
+                                                size="sm"
+                                                disabled={busy}
+                                                onClick={() => decide(campaign, 'resume')}
+                                            >
+                                                Resume pending
+                                            </Button>
+                                        )}
+                                    {['complete', 'paused'].includes(campaign.status) &&
+                                        counts.some((count) => count.status === 'failed') && (
+                                            <Button size="sm" disabled={busy} onClick={() => decide(campaign, 'retry')}>
+                                                Retry rejected
+                                            </Button>
+                                        )}
+                                    {['draft', 'running', 'paused'].includes(campaign.status) && (
+                                        <Button
+                                            size="sm"
+                                            tone="ghost"
+                                            disabled={busy}
+                                            onClick={() => decide(campaign, 'cancel')}
+                                        >
+                                            Cancel
+                                        </Button>
+                                    )}
+                                </div>
+                            </div>
+                        );
+                    })}
+                    {(data.page > 1 || data.more) && (
+                        <nav aria-label="Campaign pages" className="flex items-center justify-between gap-3">
+                            <Button
+                                size="sm"
+                                disabled={busy || data.page === 1}
+                                onClick={() => void act(() => load(data.page - 1))}
+                            >
+                                Newer campaigns
+                            </Button>
+                            <span>Page {data.page}</span>
+                            <Button
+                                size="sm"
+                                disabled={busy || !data.more}
+                                onClick={() => void act(() => load(data.page + 1))}
+                            >
+                                Older campaigns
+                            </Button>
+                        </nav>
+                    )}
+                </>
+            )}
+        </div>
+    );
+}
+
 function Messaging({
     messaging,
     connections,
@@ -1357,6 +1741,7 @@ function Messaging({
     messaging: Props['messaging'];
     connections: ChannelConnectionItem[];
 }) {
+    const tenant = useTenant();
     const form = useForm({ reach_signing_secret: '' });
     const [adding, setAdding] = useState(false);
     const addForm = useForm({
@@ -1495,6 +1880,9 @@ function Messaging({
                                 <p className="figure text-xs text-muted-foreground">{item.sender}</p>
                             </div>
                             <div className="flex items-center gap-1.5">
+                                {item.provider === 'whatsapp_cloud' && item.enabled && (
+                                    <WhatsAppHealth connectionId={item.id} />
+                                )}
                                 {!item.is_default && (
                                     <Button
                                         size="sm"
@@ -1535,6 +1923,16 @@ function Messaging({
                 <NativeMessaging channel="sms" connection={messaging.native.sms} />
                 <NativeMessaging channel="whatsapp" connection={messaging.native.whatsapp} />
             </div>
+            {tenant.features.whatsapp &&
+                connections.some(
+                    (item) => item.channel === 'whatsapp' && item.provider === 'whatsapp_cloud' && item.enabled,
+                ) && (
+                    <WhatsAppCampaigns
+                        senders={connections.filter(
+                            (item) => item.channel === 'whatsapp' && item.provider === 'whatsapp_cloud' && item.enabled,
+                        )}
+                    />
+                )}
             <details className="mt-5 space-y-3 border-t border-rule pt-3 text-sm">
                 <summary className="cursor-pointer font-medium">Reach fallback</summary>
                 <p className="text-muted-foreground">

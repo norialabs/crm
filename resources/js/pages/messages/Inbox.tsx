@@ -1,4 +1,4 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import {
     Bot,
     Clock,
@@ -11,7 +11,7 @@ import {
     Send,
     UserRound,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
     MessageComposer,
     MessageRow,
@@ -42,6 +42,7 @@ import { postJSON, workspaceHeader } from '@/lib/http';
 import { useTenant } from '@/layouts';
 import type {
     Channel,
+    Choice,
     Entity,
     MailboxConnection,
     Message,
@@ -61,9 +62,14 @@ interface Props {
         ai_state: ThreadAIState | null;
         qualification_status: QualificationStatus | null;
         thread_status: 'open' | 'closed' | null;
+        thread_queue: string | null;
     };
     mailboxes: MailboxConnection[];
     threads?: WhatsAppThread[];
+    thread_members?: Choice[];
+    thread_viewer_id: string;
+    thread_page: number;
+    more_threads: boolean;
     whatsapp_connections?: WhatsAppConnectionSummary[];
     enabled_channels?: Channel[];
 }
@@ -74,6 +80,7 @@ interface ThreadDetail {
     window_open: boolean;
     window_expires_at: string | null;
     ai_live: boolean;
+    older: string | null;
 }
 
 const pauseChoices = [
@@ -89,16 +96,24 @@ export default function Inbox({
     filters,
     mailboxes,
     threads = [],
+    thread_members = [],
+    thread_viewer_id,
+    thread_page,
+    more_threads,
     enabled_channels = ['email', 'whatsapp', 'sms'],
 }: Props) {
     const tenant = useTenant();
     const { params, visit } = useListQuery();
-    const navigate = (changes: Partial<Props['filters']>) => visit(changes, { replace: true });
+    const navigate = (changes: Partial<Props['filters']>) =>
+        visit({ ...changes, thread_page: null }, { replace: true });
 
     const onlyWhatsApp = tenant.features.whatsapp && !tenant.features.email && !tenant.features.sms;
     const requestedThread = params.get('thread');
     const [view, setView] = useState<'conversations' | 'messages'>(() =>
-        tenant.features.whatsapp && (onlyWhatsApp || Boolean(requestedThread)) ? 'conversations' : 'messages',
+        tenant.features.whatsapp &&
+        (onlyWhatsApp || Boolean(requestedThread) || Boolean(filters.thread_queue) || thread_page > 1)
+            ? 'conversations'
+            : 'messages',
     );
 
     const [selectedId, setSelectedId] = useState<string | null>(() => messages.data[0]?.id ?? null);
@@ -197,6 +212,21 @@ export default function Inbox({
                     <div className="flex flex-wrap items-center gap-2">
                         <div className="w-40">
                             <Select
+                                aria-label="Conversation queue"
+                                value={filters.thread_queue ?? ''}
+                                onChange={(event) =>
+                                    navigate({ thread_queue: event.target.value || null, thread_status: null })
+                                }
+                            >
+                                <option value="">All conversations</option>
+                                <option value="mine">Mine</option>
+                                <option value="unassigned">Unassigned</option>
+                                <option value="human">Needs human</option>
+                                <option value="expiring">Expiring</option>
+                            </Select>
+                        </div>
+                        <div className="w-40">
+                            <Select
                                 aria-label="AI state"
                                 value={filters.ai_state ?? ''}
                                 onChange={(event) =>
@@ -245,7 +275,19 @@ export default function Inbox({
                             </Select>
                         </div>
                         <SearchInput placeholder="Search conversations" />
-                        <ClearFilters keys={['q', 'ai_state', 'qualification_status', 'thread_status']} />
+                        <ClearFilters
+                            keys={[
+                                'q',
+                                'ai_state',
+                                'qualification_status',
+                                'thread_status',
+                                'thread_queue',
+                                'thread_page',
+                            ]}
+                        />
+                        <Button size="sm" tone="ghost" onClick={() => router.reload()}>
+                            Refresh queue
+                        </Button>
                     </div>
                 ) : (
                     <div className="flex flex-wrap items-center gap-2">
@@ -296,12 +338,35 @@ export default function Inbox({
                     </p>
                 )}
                 {view === 'conversations' ? (
-                    <WhatsAppConversations
-                        initialThreads={threads}
-                        initialThreadId={requestedThread}
-                        timezone={tenant.timezone}
-                        dealsEnabled={tenant.features.deals}
-                    />
+                    <>
+                        <WhatsAppConversations
+                            key={`${filters.thread_queue ?? ''}:${thread_page}`}
+                            initialThreads={threads}
+                            initialThreadId={requestedThread}
+                            timezone={tenant.timezone}
+                            dealsEnabled={tenant.features.deals}
+                            members={thread_members}
+                            viewerId={thread_viewer_id}
+                        />
+                        {(thread_page > 1 || more_threads) && (
+                            <nav aria-label="Conversation pages" className="flex justify-end gap-2">
+                                <Button
+                                    size="sm"
+                                    disabled={thread_page <= 1}
+                                    onClick={() => visit({ thread_page: thread_page - 1, thread: null })}
+                                >
+                                    Previous
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    disabled={!more_threads}
+                                    onClick={() => visit({ thread_page: thread_page + 1, thread: null })}
+                                >
+                                    Next
+                                </Button>
+                            </nav>
+                        )}
+                    </>
                 ) : messages.data.length === 0 ? (
                     <div className="rounded-lg border bg-card">
                         <Empty title="No messages yet">
@@ -393,16 +458,22 @@ function WhatsAppConversations({
     initialThreadId,
     timezone,
     dealsEnabled,
+    members,
+    viewerId,
 }: {
     initialThreads: WhatsAppThread[];
     initialThreadId: string | null;
     timezone: string;
     dealsEnabled: boolean;
+    members: Choice[];
+    viewerId: string;
 }) {
     const [threads, setThreads] = useState<WhatsAppThread[]>(initialThreads);
     const [activeId, setActiveId] = useState<string | null>(() => initialThreadId ?? initialThreads[0]?.id ?? null);
+    const selectedThread = useRef(activeId);
     const [detail, setDetail] = useState<ThreadDetail | null>(null);
     const [loading, setLoading] = useState(false);
+    const [loadingOlder, setLoadingOlder] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [reply, setReply] = useState('');
     const [templateName, setTemplateName] = useState('');
@@ -410,34 +481,47 @@ function WhatsAppConversations({
     const [templateParams, setTemplateParams] = useState('');
     const [keepAI, setKeepAI] = useState(false);
     const [sending, setSending] = useState(false);
+    const [assigning, setAssigning] = useState(false);
     const [pauseOpen, setPauseOpen] = useState(false);
     const bottomRef = useRef<HTMLDivElement>(null);
+    const historyRef = useRef<HTMLDivElement>(null);
+    const historyAnchor = useRef<{ thread: string; top: number; height: number } | null>(null);
+    const historyRequest = useRef<AbortController>(null);
 
     useEffect(() => {
         setThreads(initialThreads);
     }, [initialThreads]);
 
     const loadThread = useCallback(async (threadId: string) => {
+        if (selectedThread.current !== threadId) return;
+        historyRequest.current?.abort();
+        const request = new AbortController();
+        historyRequest.current = request;
+        historyAnchor.current = null;
         setLoading(true);
+        setLoadingOlder(false);
         setError(null);
         try {
             const response = await fetch(`/inbox/threads/${threadId}`, {
                 credentials: 'same-origin',
                 headers: { Accept: 'application/json', ...workspaceHeader() },
+                signal: request.signal,
             });
             if (!response.ok) {
                 throw new Error('Could not load conversation.');
             }
             const data = (await response.json()) as ThreadDetail;
+            if (request.signal.aborted) return;
             setDetail(data);
             setThreads((current) =>
                 current.map((item) => (item.id === data.thread.id ? { ...data.thread, unread_count: 0 } : item)),
             );
         } catch (err) {
+            if (request.signal.aborted) return;
             setError(err instanceof Error ? err.message : 'Could not load conversation.');
             setDetail(null);
         } finally {
-            setLoading(false);
+            if (!request.signal.aborted) setLoading(false);
         }
     }, []);
 
@@ -447,15 +531,81 @@ function WhatsAppConversations({
         } else {
             setDetail(null);
         }
+        return () => historyRequest.current?.abort();
     }, [activeId, loadThread]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
+        const anchor = historyAnchor.current;
+        const panel = historyRef.current;
+        if (anchor && panel && anchor.thread === detail?.thread.id) {
+            historyAnchor.current = null;
+            panel.scrollTop = anchor.top + panel.scrollHeight - anchor.height;
+            return;
+        }
         bottomRef.current?.scrollIntoView({ block: 'end' });
-    }, [detail?.messages.length]);
+    }, [detail?.thread.id, detail?.messages.length]);
+
+    const loadOlder = async () => {
+        const current = detail;
+        if (!current?.older || loadingOlder) return;
+        const request = historyRequest.current;
+        setLoadingOlder(true);
+        setError(null);
+        try {
+            const response = await fetch(
+                `/inbox/threads/${current.thread.id}?before=${encodeURIComponent(current.older)}`,
+                {
+                    headers: { Accept: 'application/json', ...workspaceHeader() },
+                    signal: request?.signal,
+                },
+            );
+            if (!response.ok) throw new Error('Could not load earlier messages.');
+            const page = (await response.json()) as ThreadDetail;
+            if (request?.signal.aborted) return;
+            const panel = historyRef.current;
+            if (panel && page.messages.length > 0) {
+                historyAnchor.current = { thread: current.thread.id, top: panel.scrollTop, height: panel.scrollHeight };
+            }
+            setDetail((active) =>
+                active?.thread.id === current.thread.id && active.older === current.older
+                    ? { ...active, older: page.older, messages: [...page.messages, ...active.messages] }
+                    : active,
+            );
+        } catch (err) {
+            if (!request?.signal.aborted)
+                setError(err instanceof Error ? err.message : 'Could not load earlier messages.');
+        } finally {
+            if (!request?.signal.aborted) setLoadingOlder(false);
+        }
+    };
 
     const updateThreadInState = (updated: WhatsAppThread) => {
-        setThreads((current) => current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)));
-        setDetail((current) => (current ? { ...current, thread: updated } : current));
+        setThreads((current) =>
+            current.map((item) =>
+                item.id === updated.id ? { ...item, ...updated, unread_count: item.unread_count } : item,
+            ),
+        );
+        setDetail((current) =>
+            current?.thread.id === updated.id ? { ...current, thread: { ...current.thread, ...updated } } : current,
+        );
+    };
+
+    const assign = async (assignee: string | null) => {
+        if (!detail || assigning) return;
+        setAssigning(true);
+        setError(null);
+        try {
+            const data = await postJSON<{ thread: WhatsAppThread }>(
+                `/inbox/threads/${detail.thread.id}/assignment`,
+                { assignee_id: assignee, previous_id: detail.thread.assignee_id },
+                'PUT',
+            );
+            updateThreadInState(data.thread);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : 'Could not change the assignee.');
+        } finally {
+            setAssigning(false);
+        }
     };
 
     const pauseAI = async (minutes?: number) => {
@@ -537,9 +687,9 @@ function WhatsAppConversations({
     if (threads.length === 0 && !activeId) {
         return (
             <div className="rounded-lg border bg-card">
-                <Empty title="No WhatsApp conversations yet">
-                    Connect a WhatsApp Cloud API number in Workspace settings. Inbound messages appear here with AI
-                    qualification state and reply controls.
+                <Empty title="No conversations match">
+                    Try a different queue or clear the filters. New conversations appear here when your WhatsApp sender
+                    receives messages.
                 </Empty>
             </div>
         );
@@ -556,11 +706,19 @@ function WhatsAppConversations({
                             ? fullName(item.contact)
                             : item.contact_name || item.contact_phone;
                         const selected = activeId === item.id;
+                        const person = members.find((member) => member.id === item.assignee_id);
+                        const expiry = item.last_inbound_at && Date.parse(item.last_inbound_at) + 24 * 60 * 60 * 1000;
                         return (
                             <li key={item.id}>
                                 <button
                                     type="button"
-                                    onClick={() => setActiveId(item.id)}
+                                    onClick={() => {
+                                        if (item.id !== activeId) {
+                                            selectedThread.current = item.id;
+                                            setDetail(null);
+                                            setActiveId(item.id);
+                                        }
+                                    }}
                                     className={cx(
                                         'flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-accent/60',
                                         selected && 'bg-secondary',
@@ -579,8 +737,20 @@ function WhatsAppConversations({
                                             )}
                                         </span>
                                         <span className="figure block truncate text-xs text-muted-foreground">
-                                            {item.contact_phone}
+                                            {item.contact_phone} · {person?.label ?? 'Unassigned'}
                                         </span>
+                                        {item.status === 'open' && expiry && (
+                                            <span className="block text-xs text-muted-foreground">
+                                                {expiry > Date.now()
+                                                    ? `Reply window ends ${dateTime(new Date(expiry).toISOString(), timezone)}`
+                                                    : 'Reply window closed'}
+                                            </span>
+                                        )}
+                                        {item.handoff_at && item.handoff_urgency && (
+                                            <span className="block text-xs text-muted-foreground">
+                                                Waiting for a person since {dateTime(item.handoff_at, timezone)}
+                                            </span>
+                                        )}
                                         <span className="flex flex-wrap items-center gap-1">
                                             <ThreadAIStateBadge thread={item} />
                                             <Badge tone={qualificationTone(item.qualification_status)}>
@@ -647,13 +817,31 @@ function WhatsAppConversations({
                                         Resume AI
                                     </Button>
                                 )}
+                                {!thread.assignee_id && (
+                                    <Button size="sm" disabled={assigning} onClick={() => void assign(viewerId)}>
+                                        Claim
+                                    </Button>
+                                )}
+                                <Select
+                                    aria-label="Assigned to"
+                                    value={thread.assignee_id ?? ''}
+                                    disabled={assigning}
+                                    onChange={(event) => void assign(event.target.value || null)}
+                                >
+                                    <option value="">Unassigned</option>
+                                    {members.map((member) => (
+                                        <option key={member.id} value={member.id}>
+                                            {member.label}
+                                        </option>
+                                    ))}
+                                </Select>
                                 <Button size="sm" tone="ghost" onClick={() => void toggleStatus()}>
                                     {thread.status === 'open' ? 'Close' : 'Reopen'}
                                 </Button>
                             </div>
                         </header>
 
-                        {thread.ai_state === 'handoff' && thread.ai_note && (
+                        {thread.handoff_urgency && thread.ai_note && (
                             <div className="flex items-start gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-xs">
                                 <Hand className="mt-0.5 size-4 shrink-0 text-warning" />
                                 <span>
@@ -662,6 +850,14 @@ function WhatsAppConversations({
                                         {thread.handoff_urgency ? ` (${thread.handoff_urgency})` : ''}:
                                     </span>{' '}
                                     {thread.ai_note}
+                                    {thread.qualification_summary && (
+                                        <span className="mt-1 block">{thread.qualification_summary}</span>
+                                    )}
+                                    <span className="mt-1 block">
+                                        {detail.window_open
+                                            ? 'Next: reply to the customer.'
+                                            : 'Next: reach out with an approved template.'}
+                                    </span>
                                 </span>
                             </div>
                         )}
@@ -672,7 +868,12 @@ function WhatsAppConversations({
                             </div>
                         )}
 
-                        <div className="flex-1 space-y-3 overflow-y-auto bg-secondary/20 p-4">
+                        <div ref={historyRef} className="flex-1 space-y-3 overflow-y-auto bg-secondary/20 p-4">
+                            {detail.older && (
+                                <Button size="sm" loading={loadingOlder} onClick={() => void loadOlder()}>
+                                    Load earlier messages
+                                </Button>
+                            )}
                             {detail.messages.length === 0 ? (
                                 <p className="text-center text-xs text-muted-foreground">No messages yet.</p>
                             ) : (
@@ -730,7 +931,7 @@ function WhatsAppConversations({
                                 <div className="space-y-2">
                                     <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                                         <Clock className="size-3.5" />
-                                        The 24-hour reply window closed. Send an approved template to reopen the chat.
+                                        The 24-hour reply window closed. Use an approved template to reach out.
                                     </p>
                                     <div className="grid gap-2 sm:grid-cols-2">
                                         <Input

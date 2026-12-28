@@ -26,6 +26,7 @@ import (
 	"go.laravel.com/queuetest"
 	"go.laravel.com/webtest"
 
+	"app/actions"
 	"app/jobs"
 	"app/mails"
 	"app/models"
@@ -543,6 +544,18 @@ func TestCalcomConnectsAndItsBookingsLandOnTheRightContact(t *testing.T) {
 	if connection.Username == nil || *connection.Username != "achieng" || connection.WebhookID == nil || *connection.WebhookID != "42" || connection.Status != "active" {
 		t.Fatalf("connection = %+v", connection)
 	}
+	bookingLink, _ := url.Parse("https://cal.com/achieng/30min")
+	referral := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Message, error) {
+		message := models.Message{
+			WorkspaceID: workspace.ID, ContactID: &existing.ID, Channel: models.ChannelWhatsApp, Direction: "inbound",
+			Provider: "whatsapp_cloud", Status: models.MessageDelivered, SentAt: client.Now(),
+			Metadata: db.NewJSON(models.JSONObject{"whatsapp_source_id": "123456", "whatsapp_source_type": "ad"}),
+		}
+		if err := model.Create(ctx, &message); err != nil {
+			return message, err
+		}
+		return message, actions.TrackWhatsAppBookingLink(ctx, connection, message, bookingLink)
+	})
 	hook := "https://crm.example.com/hooks/calcom/" + workspace.ID.String() + "/" + connection.ID.String()
 	cal.AssertSent(func(req *httpclienttest.Request) bool {
 		var body map[string]any
@@ -586,7 +599,9 @@ func TestCalcomConnectsAndItsBookingsLandOnTheRightContact(t *testing.T) {
 	if status := deliver("BOOKING_CREATED", booking("bk-1", "baraka@client.co.ke", "Baraka", start), "forged"); status != http.StatusUnauthorized {
 		t.Fatalf("a forged signature got %d", status)
 	}
-	if status := deliver("BOOKING_CREATED", booking("bk-1", "baraka@client.co.ke", "Baraka", start), ""); status != http.StatusOK {
+	attributed := booking("bk-1", "baraka@client.co.ke", "Baraka", start)
+	attributed["metadata"].(map[string]any)["noria_booking"] = bookingLink.Query().Get("metadata[noria_booking]")
+	if status := deliver("BOOKING_CREATED", attributed, ""); status != http.StatusOK {
 		t.Fatalf("a signed booking got %d", status)
 	}
 	deliver("BOOKING_CREATED", booking("bk-1", "baraka@client.co.ke", "Baraka", start), "")
@@ -601,6 +616,15 @@ func TestCalcomConnectsAndItsBookingsLandOnTheRightContact(t *testing.T) {
 		first.DueAt == nil || !first.DueAt.Equal(start) || first.EndsAt == nil || first.Body == nil ||
 		!strings.Contains(*first.Body, "https://meet.example.com/abc") || first.AssigneeID == nil || *first.AssigneeID != owner.ID {
 		t.Errorf("the booking did not land on Baraka's deal: %+v", first)
+	}
+	if first.Metadata.V["whatsapp_source_message"] != referral.ID.String() {
+		t.Fatalf("expected the booking link to identify the original inquiry, got %+v", first.Metadata.V)
+	}
+	direct := client.ActingAs(&owner).PostJSON("/reports/preview", map[string]any{"spec": map[string]any{
+		"object": "whatsapp_inquiries", "measure": "direct_bookings", "group_by": "whatsapp_source",
+	}}).AssertOK().JSON[reportResult]()
+	if direct.Total != 1 || len(direct.Rows) != 1 || direct.Rows[0].Label != "123456" {
+		t.Fatalf("expected a confirmed direct booking attributed to the ad, got %+v", direct)
 	}
 	newcomer := tests.Scoped(t, client, workspace, func(ctx context.Context) (models.Contact, error) {
 		return model.Query[models.Contact]().WhereEq("workspace_id", workspace.ID).WhereEq("email", "amina@newco.co.ke").First(ctx)

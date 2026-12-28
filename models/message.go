@@ -138,34 +138,48 @@ var HandoffUrgencies = []string{"low", "normal", "high", "urgent"}
 type WhatsAppThread struct {
 	model.Model
 
-	ID                   uuid.UUID  `json:"id"`
-	WorkspaceID          uuid.UUID  `json:"workspace_id"`
-	ChannelConnectionID  *uuid.UUID `json:"channel_connection_id"`
-	ContactID            *uuid.UUID `json:"contact_id"`
-	DealID               *uuid.UUID `json:"deal_id"`
-	ContactPhone         string     `json:"contact_phone"`
-	ContactName          *string    `json:"contact_name"`
-	Status               string     `json:"status" db:",default"`
-	AIState              string     `json:"ai_state" db:"ai_state,default"`
-	AIPausedUntil        *time.Time `json:"ai_paused_until" db:"ai_paused_until"`
-	AINote               *string    `json:"ai_note" db:"ai_note"`
-	HandoffUrgency       *string    `json:"handoff_urgency"`
-	QualificationStatus  string     `json:"qualification_status" db:",default"`
-	QualificationScore   *int32     `json:"qualification_score"`
-	QualificationSummary *string    `json:"qualification_summary"`
-	AssigneeID           *uuid.UUID `json:"assignee_id"`
-	LastInboundAt        *time.Time `json:"last_inbound_at"`
-	LastOutboundAt       *time.Time `json:"last_outbound_at"`
-	LastMessageAt        *time.Time `json:"last_message_at"`
-	UnreadCount          int32      `json:"unread_count" db:",default"`
-	CreatedAt            time.Time  `json:"created_at"`
-	UpdatedAt            time.Time  `json:"updated_at"`
+	ID                   uuid.UUID               `json:"id"`
+	WorkspaceID          uuid.UUID               `json:"workspace_id"`
+	ChannelConnectionID  *uuid.UUID              `json:"channel_connection_id"`
+	ContactID            *uuid.UUID              `json:"contact_id"`
+	DealID               *uuid.UUID              `json:"deal_id"`
+	ContactPhone         string                  `json:"contact_phone"`
+	ContactName          *string                 `json:"contact_name"`
+	Status               string                  `json:"status" db:",default"`
+	AIState              string                  `json:"ai_state" db:"ai_state,default"`
+	AIPausedUntil        *time.Time              `json:"ai_paused_until" db:"ai_paused_until"`
+	AINote               *string                 `json:"ai_note" db:"ai_note"`
+	HandoffUrgency       *string                 `json:"handoff_urgency"`
+	HandoffAt            *time.Time              `json:"handoff_at"`
+	Intake               db.JSON[WhatsAppIntake] `json:"-" db:",default"`
+	QualificationStatus  string                  `json:"qualification_status" db:",default"`
+	QualificationScore   *int32                  `json:"qualification_score"`
+	QualificationSummary *string                 `json:"qualification_summary"`
+	AssigneeID           *uuid.UUID              `json:"assignee_id"`
+	LastInboundAt        *time.Time              `json:"last_inbound_at"`
+	LastOutboundAt       *time.Time              `json:"last_outbound_at"`
+	LastMessageAt        *time.Time              `json:"last_message_at"`
+	UnreadCount          int32                   `json:"unread_count" db:",default"`
+	CreatedAt            time.Time               `json:"created_at"`
+	UpdatedAt            time.Time               `json:"updated_at"`
 
 	Contact *Contact `json:"contact,omitzero" model:"belongs_to"`
 	Deal    *Deal    `json:"deal,omitzero" model:"belongs_to"`
 }
 
 func (WhatsAppThread) TableName() string { return "whatsapp_threads" }
+
+type WhatsAppIntake struct {
+	Token     string                 `json:"token,omitempty"`
+	StartedAt time.Time              `json:"started_at,omitempty"`
+	Accept    string                 `json:"accept,omitempty"`
+	Decline   string                 `json:"decline,omitempty"`
+	Steps     []WhatsAppPlaybookStep `json:"steps,omitempty"`
+	Step      int                    `json:"step,omitempty"`
+	AskedAt   *time.Time             `json:"asked_at,omitempty"`
+	Attempts  int                    `json:"attempts,omitempty"`
+	Answers   []string               `json:"answers,omitempty"`
+}
 
 func (t WhatsAppThread) WindowOpen(now time.Time) bool {
 	return t.LastInboundAt != nil && now.Sub(*t.LastInboundAt) < 24*time.Hour
@@ -181,6 +195,49 @@ func (t WhatsAppThread) AIActive(now time.Time) bool {
 		return false
 	}
 }
+
+type WhatsAppCampaign struct {
+	model.Model
+
+	ID                  uuid.UUID  `json:"id"`
+	WorkspaceID         uuid.UUID  `json:"workspace_id"`
+	ChannelConnectionID *uuid.UUID `json:"channel_connection_id"`
+	CreatorID           *uuid.UUID `json:"creator_id"`
+	SenderPhoneID       string     `json:"-"`
+	SenderBusinessID    string     `json:"-"`
+	Name                string     `json:"name"`
+	TemplateName        string     `json:"template_name"`
+	TemplateLanguage    string     `json:"template_language"`
+	TemplateBody        string     `json:"template_body"`
+	TemplateFingerprint string     `json:"-"`
+	ParameterCount      int        `json:"parameter_count" db:",default"`
+	Status              string     `json:"status" db:",default"`
+	Revision            int        `json:"revision" db:",default"`
+	Excluded            int        `json:"excluded" db:",default"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+}
+
+type WhatsAppCampaignRecipient struct {
+	model.Model
+
+	ID          uuid.UUID         `json:"id"`
+	WorkspaceID uuid.UUID         `json:"workspace_id"`
+	CampaignID  uuid.UUID         `json:"campaign_id"`
+	ContactID   uuid.UUID         `json:"contact_id"`
+	MessageID   *uuid.UUID        `json:"message_id"`
+	Phone       *string           `json:"-"`
+	Parameters  db.JSON[[]string] `json:"-" db:",default"`
+	Status      string            `json:"status" db:",default"`
+	Attempts    int               `json:"attempts" db:",default"`
+	RepliedAt   *time.Time        `json:"replied_at"`
+	CreatedAt   time.Time         `json:"created_at"`
+	UpdatedAt   time.Time         `json:"updated_at"`
+}
+
+func (WhatsAppCampaign) TableName() string { return "whatsapp_campaigns" }
+
+func (WhatsAppCampaignRecipient) TableName() string { return "whatsapp_campaign_recipients" }
 
 type MailboxConnection struct {
 	model.Model

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"go.laravel.com/db"
 	"go.laravel.com/schema"
 )
 
@@ -348,6 +349,8 @@ func createMessagingAndSequenceTables(ctx context.Context) error {
 		table.TimestampTZ("ai_paused_until").Nullable()
 		table.String("ai_note").Length(512).Nullable()
 		table.String("handoff_urgency").Length(16).Nullable()
+		table.TimestampTZ("handoff_at").Nullable()
+		jsonbObject(table, "whatsapp_threads", "intake")
 		table.String("qualification_status").Length(32).Default("new")
 		table.Integer("qualification_score").Nullable()
 		table.Text("qualification_summary").Nullable()
@@ -373,6 +376,94 @@ func createMessagingAndSequenceTables(ctx context.Context) error {
 		`CREATE UNIQUE INDEX whatsapp_threads_workspace_connection_phone_unique ON whatsapp_threads (workspace_id, coalesce(channel_connection_id, '00000000-0000-0000-0000-000000000000'::uuid), contact_phone)`,
 		parentsVisible("whatsapp_threads", "contact", "deal"),
 	); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "whatsapp_template_events", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "whatsapp_template_events")
+		table.String("business_account_id").Length(64)
+		table.String("template_id").Length(64)
+		table.String("template_name").Length(128)
+		table.String("template_language").Length(16)
+		table.String("kind").Length(32)
+		table.String("value").Length(64)
+		table.String("reason").Length(512).Nullable()
+		table.String("event_key").Length(64)
+		table.TimestampTZ("reported_at")
+		workspaceKey(table)
+		table.Unique("workspace_id", "event_key")
+		table.Index("workspace_id", "business_account_id", "reported_at")
+	}); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "whatsapp_thread_reads", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "whatsapp_thread_reads")
+		table.UUID("thread_id")
+		table.UUID("user_id")
+		table.Integer("read_count")
+		requiredTimestamps(table)
+		workspaceKey(table)
+		table.Unique("workspace_id", "thread_id", "user_id")
+		table.Foreign("workspace_id", "thread_id").References("whatsapp_threads", "workspace_id", "id").CascadeOnDelete().Name("whatsapp_thread_reads_thread_id_foreign")
+		table.Foreign("workspace_id", "user_id").References("memberships", "workspace_id", "user_id").CascadeOnDelete().Name("whatsapp_thread_reads_user_id_foreign")
+	},
+		`CREATE POLICY whatsapp_thread_reads_viewer ON whatsapp_thread_reads AS RESTRICTIVE
+			USING (app_viewer_id() IS NULL OR user_id = app_viewer_id())
+			WITH CHECK (app_viewer_id() IS NULL OR user_id = app_viewer_id())`,
+	); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "whatsapp_campaigns", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "whatsapp_campaigns")
+		table.UUID("channel_connection_id").Nullable()
+		table.UUID("creator_id").Nullable()
+		table.String("sender_phone_id").Length(64)
+		table.String("sender_business_id").Length(64)
+		table.String("name").Length(128)
+		table.String("template_name").Length(128)
+		table.String("template_language").Length(16)
+		table.Text("template_body")
+		table.String("template_fingerprint").Length(64)
+		table.Integer("parameter_count").Default(0)
+		table.String("status").Length(16).Default("draft")
+		table.Integer("revision").Default(0)
+		table.Integer("excluded").Default(0)
+		requiredTimestamps(table)
+		workspaceKey(table)
+		table.Index("workspace_id", "created_at")
+	},
+		workspaceForeignNullOnDelete("whatsapp_campaigns", "channel_connection_id", "channel_connections", "id"),
+		`ALTER TABLE whatsapp_campaigns ADD CONSTRAINT whatsapp_campaigns_creator_id_fkey
+			FOREIGN KEY (creator_id) REFERENCES users (id) ON DELETE SET NULL`,
+	); err != nil {
+		return err
+	}
+	if err := createTable(ctx, "whatsapp_campaign_recipients", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "whatsapp_campaign_recipients")
+		table.UUID("campaign_id")
+		table.UUID("contact_id")
+		table.UUID("message_id").Nullable()
+		table.String("phone").Length(16).Nullable()
+		table.JSONB("parameters").Default(db.Raw("'[]'::jsonb"))
+		table.Check("whatsapp_campaign_recipients_parameters_array", "jsonb_typeof(parameters) = 'array'")
+		table.String("status").Length(16).Default("pending")
+		table.Integer("attempts").Default(0)
+		table.TimestampTZ("replied_at").Nullable()
+		requiredTimestamps(table)
+		workspaceKey(table)
+		table.Foreign("workspace_id", "campaign_id").References("whatsapp_campaigns", "workspace_id", "id").CascadeOnDelete().Name("whatsapp_campaign_recipients_campaign_id_foreign")
+		table.Foreign("workspace_id", "contact_id").References("contacts", "workspace_id", "id").CascadeOnDelete().Name("whatsapp_campaign_recipients_contact_id_foreign")
+		table.Unique("workspace_id", "campaign_id", "contact_id")
+		table.Index("workspace_id", "campaign_id", "status", "id")
+		table.Index("workspace_id", "contact_id")
+		table.Index("workspace_id", "message_id")
+	}, workspaceForeignNullOnDelete("whatsapp_campaign_recipients", "message_id", "messages", "id")); err != nil {
 		return err
 	}
 

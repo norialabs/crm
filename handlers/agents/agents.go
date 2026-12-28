@@ -527,12 +527,93 @@ func agentValues(ctx context.Context, tenant tenancy.Tenant, form AgentForm, exc
 				return nil, err
 			}
 		}
+		if len(strings.TrimSpace(cfg.BookingKeyword)) > 64 {
+			return nil, lookups.Invalid("config", "Use a booking keyword or phrase of at most 64 bytes.")
+		}
+		if keyword := strings.TrimSpace(cfg.IntakeKeyword); keyword != "" && len(cfg.IntakeSteps) == 0 {
+			question, accept, decline := strings.TrimSpace(cfg.IntakeQuestion), strings.TrimSpace(cfg.IntakeAccept), strings.TrimSpace(cfg.IntakeDecline)
+			if len(keyword) > 64 || question == "" || len(question) > 1000 || accept == "" || decline == "" ||
+				len([]rune(accept)) > 20 || len([]rune(decline)) > 20 || strings.EqualFold(accept, decline) ||
+				strings.EqualFold(keyword, strings.TrimSpace(cfg.BookingKeyword)) {
+				return nil, lookups.Invalid("config", "The qualification playbook needs a distinct keyword, a question, and two different button labels of up to 20 characters.")
+			}
+		}
+		if err := validateWhatsAppPlaybook(ctx, tenant, cfg); err != nil {
+			return nil, err
+		}
 	}
 	if form.Config != nil {
 		values["config"] = db.NewJSON(form.Config)
 	}
 
 	return values, nil
+}
+
+func validateWhatsAppPlaybook(ctx context.Context, tenant tenancy.Tenant, cfg models.WhatsAppConfig) error {
+	steps := cfg.IntakeSteps
+	if len(steps) == 0 {
+		return nil
+	}
+	keyword := strings.TrimSpace(cfg.IntakeKeyword)
+	if keyword == "" || len(keyword) > 64 || len(steps) > 8 || strings.EqualFold(keyword, strings.TrimSpace(cfg.BookingKeyword)) {
+		return lookups.Invalid("config", "Use a distinct playbook keyword and one to eight steps.")
+	}
+	reachable := map[int]bool{0: true}
+	for index, step := range steps {
+		if !reachable[index] || strings.TrimSpace(step.Question) == "" || len(step.Question) > 1000 {
+			return lookups.Invalid("config", "Every playbook step needs a reachable question of up to 1,000 bytes.")
+		}
+		next := []string{step.Next}
+		switch step.Kind {
+		case "choice":
+			if len(step.Choices) < 2 || len(step.Choices) > 3 || step.FieldID != nil {
+				return lookups.Invalid("config", "A choice question needs two or three buttons.")
+			}
+			next = nil
+			labels := map[string]bool{}
+			for _, choice := range step.Choices {
+				label := strings.ToLower(strings.TrimSpace(choice.Label))
+				if label == "" || len([]rune(label)) > 20 || labels[label] {
+					return lookups.Invalid("config", "Use distinct button labels of up to 20 characters.")
+				}
+				labels[label] = true
+				next = append(next, choice.Next)
+			}
+		case "text":
+			if step.Validate != "" && step.Validate != "text" && step.Validate != "email" && step.Validate != "phone" {
+				return lookups.Invalid("config", "Choose text, email, or phone validation.")
+			}
+			if step.FieldID != nil {
+				field, err := model.Query[models.CustomField]().WhereEq("workspace_id", tenant.WorkspaceID).
+					WhereEq("entity", models.EntityContact).WhereEq("id", *step.FieldID).Scope(models.ActiveFields).First(ctx)
+				if db.IsNotFound(err) {
+					return lookups.Invalid("config", "Choose an active contact field for this answer.")
+				}
+				if err != nil {
+					return err
+				}
+				if !field.AcceptsWhatsAppText(step.Validate) {
+					return lookups.Invalid("config", "Choose a contact field that matches the answer type.")
+				}
+			}
+		case "document":
+			if step.FieldID != nil {
+				return lookups.Invalid("config", "Documents are kept on the conversation.")
+			}
+		default:
+			return lookups.Invalid("config", "Choose a supported playbook step type.")
+		}
+		for _, target := range next {
+			following, terminal, valid := models.WhatsAppPlaybookTarget(steps, index, target)
+			if !valid {
+				return lookups.Invalid("config", "Playbook branches must go to a later step, booking, handoff, or end.")
+			}
+			if terminal == "" {
+				reachable[following] = true
+			}
+		}
+	}
+	return nil
 }
 
 type SimulateRequest struct {

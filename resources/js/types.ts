@@ -649,6 +649,7 @@ export interface WhatsAppThread {
     ai_paused_until: Instant | null;
     ai_note: string | null;
     handoff_urgency: 'low' | 'normal' | 'high' | 'urgent' | null;
+    handoff_at: Instant | null;
     qualification_status: QualificationStatus;
     qualification_score: number | null;
     qualification_summary: string | null;
@@ -664,6 +665,12 @@ export interface WhatsAppThread {
 }
 
 export interface WhatsAppConfig {
+    booking_keyword?: string;
+    intake_keyword?: string;
+    intake_question?: string;
+    intake_accept?: string;
+    intake_decline?: string;
+    intake_steps?: WhatsAppPlaybookStep[];
     channel_connection_id?: string;
     business_name?: string;
     tone?: string;
@@ -689,6 +696,15 @@ export interface WhatsAppConfig {
     use_products?: boolean;
     use_booking_links?: boolean;
 }
+
+export type WhatsAppPlaybookStep = {
+    kind: 'choice' | 'text' | 'document';
+    question: string;
+    validate?: 'text' | 'email' | 'phone';
+    field_id?: string | null;
+    next?: string;
+    choices?: { label: string; next: string }[];
+};
 
 export interface WhatsAppButton {
     id: string;

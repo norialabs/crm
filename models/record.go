@@ -3,6 +3,8 @@ package models
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 	"uuid"
 
@@ -418,30 +420,77 @@ func (k AgentKind) Scheduled() bool {
 }
 
 type WhatsAppConfig struct {
-	ChannelConnectionID  string   `json:"channel_connection_id,omitempty"`
-	BusinessName         string   `json:"business_name,omitempty"`
-	Tone                 string   `json:"tone,omitempty"`
-	Languages            string   `json:"languages,omitempty"`
-	Guardrails           string   `json:"guardrails,omitempty"`
-	PipelineID           string   `json:"pipeline_id,omitempty"`
-	EntryStageID         string   `json:"entry_stage_id,omitempty"`
-	QualifiedStageID     string   `json:"qualified_stage_id,omitempty"`
-	DisqualifiedStageID  string   `json:"disqualified_stage_id,omitempty"`
-	AutoCreateDeal       bool     `json:"auto_create_deal,omitempty"`
-	QualificationFields  []string `json:"qualification_fields,omitempty"`
-	QualificationRules   string   `json:"qualification_rules,omitempty"`
-	HandoffRules         string   `json:"handoff_rules,omitempty"`
-	HandoffKeywords      []string `json:"handoff_keywords,omitempty"`
-	HandoffOnQualified   bool     `json:"handoff_on_qualified,omitempty"`
-	HandoffPauseAI       *bool    `json:"handoff_pause_ai,omitempty"`
-	AlertOwnerID         string   `json:"alert_owner_id,omitempty"`
-	DebounceSeconds      int      `json:"debounce_seconds,omitempty"`
-	HumanTakeoverMinutes int      `json:"human_takeover_minutes,omitempty"`
-	HistoryMessages      int      `json:"history_messages,omitempty"`
-	MaxReplyCharacters   int      `json:"max_reply_characters,omitempty"`
-	UseKnowledge         *bool    `json:"use_knowledge,omitempty"`
-	UseProducts          *bool    `json:"use_products,omitempty"`
-	UseBookingLinks      *bool    `json:"use_booking_links,omitempty"`
+	ChannelConnectionID  string                 `json:"channel_connection_id,omitempty"`
+	BusinessName         string                 `json:"business_name,omitempty"`
+	Tone                 string                 `json:"tone,omitempty"`
+	Languages            string                 `json:"languages,omitempty"`
+	Guardrails           string                 `json:"guardrails,omitempty"`
+	PipelineID           string                 `json:"pipeline_id,omitempty"`
+	EntryStageID         string                 `json:"entry_stage_id,omitempty"`
+	QualifiedStageID     string                 `json:"qualified_stage_id,omitempty"`
+	DisqualifiedStageID  string                 `json:"disqualified_stage_id,omitempty"`
+	AutoCreateDeal       bool                   `json:"auto_create_deal,omitempty"`
+	QualificationFields  []string               `json:"qualification_fields,omitempty"`
+	QualificationRules   string                 `json:"qualification_rules,omitempty"`
+	HandoffRules         string                 `json:"handoff_rules,omitempty"`
+	HandoffKeywords      []string               `json:"handoff_keywords,omitempty"`
+	HandoffOnQualified   bool                   `json:"handoff_on_qualified,omitempty"`
+	HandoffPauseAI       *bool                  `json:"handoff_pause_ai,omitempty"`
+	AlertOwnerID         string                 `json:"alert_owner_id,omitempty"`
+	DebounceSeconds      int                    `json:"debounce_seconds,omitempty"`
+	HumanTakeoverMinutes int                    `json:"human_takeover_minutes,omitempty"`
+	HistoryMessages      int                    `json:"history_messages,omitempty"`
+	MaxReplyCharacters   int                    `json:"max_reply_characters,omitempty"`
+	UseKnowledge         *bool                  `json:"use_knowledge,omitempty"`
+	UseProducts          *bool                  `json:"use_products,omitempty"`
+	UseBookingLinks      *bool                  `json:"use_booking_links,omitempty"`
+	BookingKeyword       string                 `json:"booking_keyword,omitempty"`
+	IntakeKeyword        string                 `json:"intake_keyword,omitempty"`
+	IntakeQuestion       string                 `json:"intake_question,omitempty"`
+	IntakeAccept         string                 `json:"intake_accept,omitempty"`
+	IntakeDecline        string                 `json:"intake_decline,omitempty"`
+	IntakeSteps          []WhatsAppPlaybookStep `json:"intake_steps,omitempty"`
+}
+
+type WhatsAppPlaybookStep struct {
+	Kind     string                   `json:"kind"`
+	Question string                   `json:"question"`
+	Validate string                   `json:"validate,omitempty"`
+	FieldID  *uuid.UUID               `json:"field_id,omitempty"`
+	Next     string                   `json:"next,omitempty"`
+	Choices  []WhatsAppPlaybookChoice `json:"choices,omitempty"`
+}
+
+type WhatsAppPlaybookChoice struct {
+	Label string `json:"label"`
+	Next  string `json:"next"`
+}
+
+func WhatsAppPlaybookTarget(steps []WhatsAppPlaybookStep, current int, target string) (int, string, bool) {
+	switch target {
+	case "", "next":
+		if current+1 == len(steps) {
+			return 0, "book", true
+		}
+		return current + 1, "", true
+	case "book", "human", "end":
+		return 0, target, true
+	default:
+		raw, ok := strings.CutPrefix(target, "step:")
+		step, err := strconv.Atoi(raw)
+		return step, "", ok && err == nil && step > current && step < len(steps)
+	}
+}
+
+func (f CustomField) AcceptsWhatsAppText(validation string) bool {
+	switch validation {
+	case "email":
+		return f.Kind == FieldEmail
+	case "phone":
+		return f.Kind == FieldPhone
+	default:
+		return f.Kind == FieldText || f.Kind == FieldLongText
+	}
 }
 
 func (c WhatsAppConfig) KnowledgeEnabled() bool {
@@ -705,9 +754,9 @@ type Report struct {
 }
 
 type ReportSpec struct {
-	Object     string `json:"object" ai:"enum=deals|contacts|companies|activities|messages"`
-	Measure    string `json:"measure" description:"value and the ones after it are for deals only" ai:"enum=count|value|average_value|weighted_value|win_rate"`
-	GroupBy    string `json:"group_by" ai:"enum=none|stage|pipeline|owner|status|reason|month|week|company|forecast|kind|channel|direction|city|country"`
+	Object     string `json:"object" ai:"enum=deals|contacts|companies|activities|messages|whatsapp_inquiries"`
+	Measure    string `json:"measure" description:"value, average_value, weighted_value and win_rate are for deals; qualified, booked, direct_bookings, won and won_revenue are for whatsapp_inquiries" ai:"enum=count|value|average_value|weighted_value|win_rate|qualified|booked|direct_bookings|won|won_revenue"`
+	GroupBy    string `json:"group_by" ai:"enum=none|stage|pipeline|owner|status|reason|month|week|company|forecast|kind|channel|direction|city|country|website_status|whatsapp_source|whatsapp_first_touch"`
 	DateField  string `json:"date_field" description:"Which date the period and month or week grouping use" ai:"enum=created|closed|expected_close|due|completed|sent"`
 	Period     string `json:"period" ai:"enum=all|this_month|last_month|this_quarter|last_quarter|this_year|last_year|last_30_days|last_90_days|last_12_months"`
 	Status     string `json:"status" description:"Deals only" ai:"enum=any|open|won|lost"`
