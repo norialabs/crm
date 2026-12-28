@@ -3,6 +3,7 @@ package messages
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -411,8 +412,19 @@ func NativeWhatsAppHook(r *web.Request) *web.Response {
 	err := tenancy.Run(tenancy.Without(r), workspaceID, func(ctx context.Context) error {
 		for _, entry := range event.Entries {
 			for _, change := range entry.Changes {
+				if change.Field != "messages" {
+					for _, route := range verified {
+						if entry.ID != "" && entry.ID == route.WhatsApp.BusinessAccountID {
+							if err := recordWhatsAppTemplateEvent(ctx, workspaceID, entry.ID, entry.Time, change.Field, change.Value); err != nil {
+								return err
+							}
+							break
+						}
+					}
+					continue
+				}
 				route, ok := verified[change.Value.Metadata.PhoneNumberID]
-				if !ok || change.Field != "messages" || (route.WhatsApp.BusinessAccountID != "" && entry.ID != route.WhatsApp.BusinessAccountID) {
+				if !ok || (route.WhatsApp.BusinessAccountID != "" && entry.ID != route.WhatsApp.BusinessAccountID) {
 					continue
 				}
 				if err := recordWhatsAppChange(ctx, workspaceID, route.ConnectionID, change.Value); err != nil {
@@ -426,6 +438,52 @@ func NativeWhatsAppHook(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return web.JSON(map[string]bool{"ok": true})
+}
+
+type whatsappTemplateEvent struct {
+	TemplateName string    `json:"template_name"`
+	Language     string    `json:"template_language"`
+	Kind         string    `json:"kind"`
+	Value        string    `json:"value"`
+	Reason       *string   `json:"reason"`
+	ReportedAt   time.Time `json:"reported_at"`
+}
+
+func recordWhatsAppTemplateEvent(ctx context.Context, workspaceID uuid.UUID, businessID string, unix int64, field string, change channels.WhatsAppChange) error {
+	var kind, value string
+	switch field {
+	case "message_template_status_update":
+		kind, value = "status", change.TemplateEvent
+	case "message_template_quality_update":
+		kind, value = "quality", change.TemplateQuality
+	case "message_template_components_update":
+		kind, value = "components", "UPDATED"
+	default:
+		return nil
+	}
+	templateID := strings.Trim(string(change.TemplateID), `"`)
+	if !channels.ValidWhatsAppID(businessID) || !channels.ValidWhatsAppID(templateID) ||
+		change.TemplateName == "" || len(change.TemplateName) > 128 || len(change.TemplateLanguage) > 16 ||
+		value == "" || len(value) > 64 {
+		return nil
+	}
+	now := date.Now(ctx)
+	reportedAt := now
+	if unix > 0 && unix <= now.Add(time.Hour).Unix() {
+		reportedAt = time.Unix(unix, 0)
+	}
+	reason := clipString(strings.TrimSpace(change.TemplateReason), 512)
+	if unix <= 0 {
+		unix = now.Truncate(5 * time.Minute).Unix()
+	}
+	key := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s|%s|%d|%s|%s|%s", businessID, templateID, unix, kind, value, reason)))
+	_, err := db.Exec(ctx, `INSERT INTO whatsapp_template_events
+		(id, workspace_id, business_account_id, template_id, template_name, template_language, kind, value, reason,
+		 event_key, reported_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, nullif(?, ''), ?, ?) ON CONFLICT (workspace_id, event_key) DO NOTHING`,
+		uuid.NewV7(), workspaceID, businessID, templateID, change.TemplateName, change.TemplateLanguage, kind, value,
+		reason, key, reportedAt)
+	return err
 }
 
 func whatsappHookRoutes(r *web.Request) (uuid.UUID, []channels.Route, *web.Response) {
@@ -469,13 +527,26 @@ func recordWhatsAppChange(ctx context.Context, workspaceID uuid.UUID, connection
 			continue
 		}
 		text, media := inbound.Content()
-		var metadata models.JSONObject
+		metadata := models.JSONObject{"whatsapp_phone_number_id": change.Metadata.PhoneNumberID}
 		if channels.ValidWhatsAppID(media.ID) {
-			metadata = models.JSONObject{"whatsapp_media_id": media.ID, "whatsapp_media_type": inbound.Type,
-				"whatsapp_media_name": media.Name, "whatsapp_phone_number_id": change.Metadata.PhoneNumberID}
+			metadata["whatsapp_media_id"] = media.ID
+			metadata["whatsapp_media_type"] = inbound.Type
+			metadata["whatsapp_media_name"] = media.Name
 			if text == "" {
 				text = "WhatsApp " + inbound.Type
 			}
+		}
+		referral := inbound.Referral
+		if (referral.SourceType == "ad" || referral.SourceType == "post") && channels.ValidWhatsAppID(referral.SourceID) {
+			metadata["whatsapp_source_id"] = referral.SourceID
+			metadata["whatsapp_source_type"] = referral.SourceType
+			if headline := strings.TrimSpace(referral.Headline); headline != "" {
+				metadata["whatsapp_source_headline"] = clipString(headline, 256)
+			}
+		}
+		replyID := cmp.Or(inbound.Interactive.ButtonReply.ID, inbound.Interactive.ListReply.ID)
+		if inbound.Type == "interactive" && replyID != "" && len(replyID) <= 200 {
+			metadata["whatsapp_reply_id"] = replyID
 		}
 		if text == "" {
 			continue
@@ -483,6 +554,15 @@ func recordWhatsAppChange(ctx context.Context, workspaceID uuid.UUID, connection
 		sentAt := date.Now(ctx)
 		if unix, err := strconv.ParseInt(inbound.Timestamp, 10, 64); err == nil && unix > 0 && unix <= sentAt.Add(time.Hour).Unix() {
 			sentAt = time.Unix(unix, 0)
+		}
+		if metadata["whatsapp_source_id"] == nil {
+			referral, err := campaignReply(ctx, workspaceID, connectionID, phone, inbound.Context.ID, sentAt)
+			if err != nil {
+				return err
+			}
+			if len(referral) > 0 {
+				maps.Copy(metadata, referral)
+			}
 		}
 		if _, err := actions.RecordInbound(ctx, workspaceID, actions.Inbound{
 			Provider: channels.WhatsAppCloud, Channel: models.ChannelWhatsApp, ChannelConnectionID: connectionID, From: phone, FromName: names[inbound.From],
@@ -572,6 +652,82 @@ func hookWorkspace(r *web.Request) (uuid.UUID, *web.Response) {
 
 func sharedSecret(secret, offered string) bool {
 	return secret != "" && subtle.ConstantTimeCompare([]byte(secret), []byte(offered)) == 1
+}
+
+type senderActivity struct {
+	LastInboundAt   *time.Time `json:"last_inbound_at"`
+	LastOutboundAt  *time.Time `json:"last_outbound_at"`
+	LastDeliveredAt *time.Time `json:"last_delivered_message_at"`
+}
+
+func whatsappSenderActivity(ctx context.Context, workspaceID, connectionID uuid.UUID, phoneID string) (senderActivity, error) {
+	return db.SelectOne[senderActivity](ctx, `SELECT
+			max(sent_at) FILTER (WHERE direction = 'inbound') AS last_inbound_at,
+			max(sent_at) FILTER (WHERE direction = 'outbound' AND status IN ('sent', 'delivered', 'read')) AS last_outbound_at,
+			max(sent_at) FILTER (WHERE direction = 'outbound' AND status IN ('delivered', 'read')) AS last_delivered_at
+			FROM messages WHERE workspace_id = ? AND channel_connection_id = ? AND deleted_at IS NULL
+            AND provider = ? AND metadata ->> 'whatsapp_phone_number_id' = ?`, workspaceID, connectionID, channels.WhatsAppCloud, phoneID)
+}
+
+func WhatsAppSenderHealth(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := tenant.RequireManager(); err != nil {
+		return web.Fail(err)
+	}
+	id, err := lookups.RouteID(r, "connection")
+	if err != nil {
+		return web.Fail(err)
+	}
+	connection, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.ChannelConnection, error) {
+		return model.Query[models.ChannelConnection]().WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("id", id).WhereEq("channel", models.ChannelWhatsApp).WhereEq("provider", channels.WhatsAppCloud).
+			WhereEq("enabled", true).First(ctx)
+	})
+	if db.IsNotFound(err) {
+		return web.Abort(http.StatusNotFound)
+	}
+	if err != nil {
+		return web.Fail(err)
+	}
+	settings := channels.RouteFromConnection(r, connection).WhatsApp
+	recent, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (senderActivity, error) {
+		return whatsappSenderActivity(ctx, tenant.WorkspaceID, id, settings.PhoneNumberID)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	resultEvents := []whatsappTemplateEvent{}
+	if settings.BusinessAccountID != "" {
+		updates, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) ([]whatsappTemplateEvent, error) {
+			return db.Select[whatsappTemplateEvent](ctx, `SELECT template_name, template_language, kind, value, reason, reported_at
+				FROM whatsapp_template_events WHERE workspace_id = ? AND business_account_id = ?
+				ORDER BY reported_at DESC, id DESC LIMIT 20`, tenant.WorkspaceID, settings.BusinessAccountID)
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+		resultEvents = updates
+	}
+	info, err := channels.CheckWhatsAppSender(r, settings)
+	result := map[string]any{"activity": recent, "meta_verified": err == nil, "template_events": resultEvents}
+	if err == nil {
+		result["sender"] = info
+		if settings.BusinessAccountID != "" {
+			templates, more, err := channels.WhatsAppTemplateStatuses(r, settings)
+			if err != nil {
+				result["template_error"] = "Meta could not list templates for this sender."
+			} else {
+				result["templates"] = templates
+				result["more_templates"] = more
+			}
+		}
+	} else {
+		result["error"] = "Meta could not verify this sender. Check its credentials and phone number ID."
+	}
+	return web.JSON(result)
 }
 
 func WhatsAppTemplates(r *web.Request) *web.Response {

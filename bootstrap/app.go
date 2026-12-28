@@ -29,6 +29,7 @@ import (
 	"app/database/schema"
 	"app/database/seeders"
 	"app/handlers/assistant"
+	"app/handlers/messages"
 	"app/jobs"
 	"app/listeners"
 	"app/logging"
@@ -93,7 +94,7 @@ func Options() laravel.Options {
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
 		Jobs:      slices.Concat(jobs.All, ai.Jobs, agents.Jobs, []any{calls.FollowUpCall{}, prospecting.DiscoveryJob{}, prospecting.DiscoveryOutreachJob{}}),
-		Workflows: slices.Concat(calls.Workflows, ai.Workflows, automations.Workflows, prospecting.Workflows),
+		Workflows: slices.Concat(calls.Workflows, ai.Workflows, automations.Workflows, prospecting.Workflows, messages.Workflows),
 
 		Services: laravel.BuildServices(services.New),
 	}

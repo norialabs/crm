@@ -184,14 +184,26 @@ const objects: Record<string, { label: string; measures: string[]; groups: strin
         deals: {
             label: 'Deals',
             measures: ['count', 'value', 'average_value', 'weighted_value', 'win_rate'],
-            groups: ['none', 'stage', 'pipeline', 'owner', 'status', 'reason', 'month', 'week', 'company', 'forecast'],
+            groups: [
+                'none',
+                'stage',
+                'pipeline',
+                'owner',
+                'status',
+                'reason',
+                'month',
+                'week',
+                'company',
+                'forecast',
+                'whatsapp_source',
+            ],
             dates: ['created', 'closed', 'expected_close'],
             owner: 'Owner',
         },
         contacts: {
             label: 'Contacts',
             measures: ['count'],
-            groups: ['none', 'owner', 'company', 'month', 'week'],
+            groups: ['none', 'owner', 'company', 'month', 'week', 'whatsapp_first_touch'],
             dates: ['created'],
             owner: 'Owner',
         },
@@ -216,6 +228,13 @@ const objects: Record<string, { label: string; measures: string[]; groups: strin
             dates: ['sent'],
             owner: 'Sent by',
         },
+        whatsapp_inquiries: {
+            label: 'WhatsApp inquiries',
+            measures: ['count', 'qualified', 'booked', 'direct_bookings', 'won', 'won_revenue'],
+            groups: ['none', 'whatsapp_source', 'month', 'week'],
+            dates: ['sent'],
+            owner: '',
+        },
     };
 
 const words: Record<string, string> = {
@@ -233,6 +252,12 @@ const words: Record<string, string> = {
     week: 'Week',
     company: 'Company',
     forecast: 'Forecast category',
+    whatsapp_source: 'WhatsApp ad or post',
+    whatsapp_first_touch: 'First WhatsApp referral',
+    qualified: 'Qualified inquiries',
+    booked: 'Inquiries with bookings',
+    direct_bookings: 'Inquiries booked through a tracked link',
+    won_revenue: 'Won revenue',
     reason: 'Win or loss reason',
     kind: 'Kind',
     channel: 'Channel',
@@ -324,16 +349,18 @@ export function ReportBuilder({
             )}
             {choose('date_field', 'By date', shape.dates)}
             {spec.object === 'deals' && choose('status', 'Status', ['any', 'open', 'won', 'lost'])}
-            <Field label={shape.owner}>
-                <Select value={spec.owner_id} onChange={(event) => set('owner_id', event.target.value)}>
-                    <option value="">Everyone</option>
-                    {members.map((member) => (
-                        <option key={member.id} value={member.id}>
-                            {member.label}
-                        </option>
-                    ))}
-                </Select>
-            </Field>
+            {shape.owner && (
+                <Field label={shape.owner}>
+                    <Select value={spec.owner_id} onChange={(event) => set('owner_id', event.target.value)}>
+                        <option value="">Everyone</option>
+                        {members.map((member) => (
+                            <option key={member.id} value={member.id}>
+                                {member.label}
+                            </option>
+                        ))}
+                    </Select>
+                </Field>
+            )}
             {spec.object === 'deals' && pipelines.length > 1 && (
                 <Field label="Pipeline">
                     <Select value={spec.pipeline_id} onChange={(event) => set('pipeline_id', event.target.value)}>

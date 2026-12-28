@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/mail"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -196,9 +198,12 @@ func QueueWhatsAppReply(ctx context.Context, e events.Happened) error {
 		normalized := strings.ToLower(strings.TrimSpace(valueOf(msg.BodyText)))
 		if normalized != "" && slices.Contains(handoffWords(cfg), normalized) {
 			note := "The customer asked for a person"
-			updates := db.Values{"ai_state": models.AIStateHandoff, "ai_paused_until": nil, "ai_note": note, "handoff_urgency": "normal"}
+			updates := db.Values{"ai_state": models.AIStateHandoff, "ai_paused_until": nil, "ai_note": note, "handoff_urgency": "normal", "handoff_at": now,
+				"intake": db.NewJSON(models.WhatsAppIntake{})}
 			var alertUser *uuid.UUID
-			if id, parseErr := uuid.Parse(cfg.AlertOwnerID); parseErr == nil {
+			if thread.AssigneeID != nil {
+				alertUser = thread.AssigneeID
+			} else if id, parseErr := uuid.Parse(cfg.AlertOwnerID); parseErr == nil {
 				alertUser = &id
 				updates["assignee_id"] = id
 			} else if responder.OwnerID != nil {
@@ -338,6 +343,10 @@ func runWhatsAppReply(ctx context.Context, j WhatsAppReplyJob) error {
 			WhereGt("sent_at", trigger.SentAt).
 			WhereNotIn("status", []models.MessageStatus{models.MessageFailed}).
 			Scope(models.LiveMessages)
+		if token := thread.Intake.V.Token; token != "" {
+			answeredQuery = answeredQuery.WhereRaw("coalesce(metadata ->> 'whatsapp_playbook_token', '') <> ?", token).
+				WhereRaw("coalesce(metadata #>> '{interactive,action,buttons,0,reply,id}', '') <> ?", "noria-intake:"+token+":yes")
+		}
 		if thread.ChannelConnectionID == nil {
 			answeredQuery = answeredQuery.WhereNull("channel_connection_id")
 		} else {
@@ -407,16 +416,30 @@ func runWhatsAppReply(ctx context.Context, j WhatsAppReplyJob) error {
 	if state.skipNote != "" {
 		return nil
 	}
-	if err := ai.Ready(ctx, workspace.ID); err != nil {
-		return finish(ctx, workspace, state.responder, state.responder.OwnerID, models.RunSkipped, "", err, 0, 0, started)
-	}
-
 	route, err := channels.ConnectionRoute(ctx, workspace.ID, state.thread.ChannelConnectionID, models.ChannelWhatsApp)
 	if err != nil {
 		return err
 	}
 	if route.Provider == "" || route.Provider == "disabled" {
 		return finish(ctx, workspace, state.responder, state.responder.OwnerID, models.RunSkipped, "", errors.New("WhatsApp provider is not configured"), 0, 0, started)
+	}
+	cfg := state.responder.WhatsApp()
+	keyword := strings.TrimSpace(cfg.IntakeKeyword)
+	replyID, _ := state.trigger.Metadata.V["whatsapp_reply_id"].(string)
+	startIntake := keyword != "" && strings.EqualFold(strings.TrimSpace(valueOf(state.trigger.BodyText)), keyword)
+	if route.Provider == channels.WhatsAppCloud && ((startIntake && len(cfg.IntakeSteps) != 0) ||
+		len(state.thread.Intake.V.Steps) != 0 || strings.HasPrefix(replyID, "noria-playbook:")) {
+		return runWhatsAppPlaybook(ctx, workspace, state.responder, cfg, state.thread, state.trigger, state.contact, state.deal, route, startIntake, replyID, started)
+	}
+	if route.Provider == channels.WhatsAppCloud && (startIntake || state.thread.Intake.V.Token != "" || strings.HasPrefix(replyID, "noria-intake:")) {
+		return runWhatsAppIntake(ctx, workspace, state.responder, cfg, state.thread, state.trigger, state.contact, state.deal, route, startIntake, replyID, started)
+	}
+	if keyword := strings.TrimSpace(cfg.BookingKeyword); cfg.BookingLinksEnabled() && keyword != "" &&
+		strings.EqualFold(strings.TrimSpace(valueOf(state.trigger.BodyText)), keyword) {
+		return runWhatsAppBooking(ctx, workspace, state.responder, cfg, state.thread, state.contact, state.deal, route, started)
+	}
+	if err := ai.Ready(ctx, workspace.ID); err != nil {
+		return finish(ctx, workspace, state.responder, state.responder.OwnerID, models.RunSkipped, "", err, 0, 0, started)
 	}
 
 	if route.Provider == channels.WhatsAppCloud && state.trigger.ExternalID != nil {
@@ -435,7 +458,6 @@ func runWhatsAppReply(ctx context.Context, j WhatsAppReplyJob) error {
 		}
 	}
 
-	cfg := state.responder.WhatsApp()
 	turnResult, err := runWhatsAppTurn(ctx, workspace, state.responder, cfg, &state.thread, state.contact, state.deal, state.history, state.prompt, false)
 	if err != nil {
 		return finish(ctx, workspace, state.responder, state.responder.OwnerID, models.RunFailed, "", err, 0, 0, started)
@@ -471,7 +493,380 @@ func runWhatsAppReply(ctx context.Context, j WhatsAppReplyJob) error {
 	return finish(ctx, workspace, state.responder, state.responder.OwnerID, models.RunDone, summary, nil, 0, sentCount, started)
 }
 
+func runWhatsAppPlaybook(ctx context.Context, workspace models.Workspace, responder models.Agent, cfg models.WhatsAppConfig, thread models.WhatsAppThread, trigger models.Message, contact *models.Contact, deal *models.Deal, route channels.Route, start bool, replyID string, now time.Time) error {
+	ownerID := thread.AssigneeID
+	if ownerID == nil {
+		ownerID = whatsappOwner(ctx, workspace, responder, cfg)
+	}
+	var prompt models.WhatsAppIntake
+	var terminal, summary string
+	current, err := tenancy.RunValue(ctx, workspace.ID, func(ctx context.Context) (models.WhatsAppThread, error) {
+		current, err := whatsappPlaybookThread(ctx, thread, now)
+		if err != nil || current.ID == uuid.Nil() {
+			return current, err
+		}
+		state := current.Intake.V
+		if start && (state.Token == "" || now.Sub(state.StartedAt) >= 24*time.Hour) {
+			if len(cfg.IntakeSteps) == 0 {
+				return current, nil
+			}
+			state = models.WhatsAppIntake{Token: trigger.ID.String(), StartedAt: now, AskedAt: &now, Steps: cfg.IntakeSteps}
+			prompt = state
+			updates := db.Values{"intake": db.NewJSON(state)}
+			if current.QualificationStatus == models.QualNew {
+				updates["qualification_status"] = models.QualQualifying
+			}
+			return current, model.Update(ctx, &current, updates)
+		}
+		if state.Token == "" || len(state.Steps) == 0 || state.Step >= len(state.Steps) || state.Step < 0 ||
+			(state.AskedAt != nil && trigger.SentAt.Before(state.AskedAt.Truncate(time.Second))) {
+			return current, nil
+		}
+		if now.Sub(state.StartedAt) >= 24*time.Hour {
+			terminal = "human"
+			return current, model.Update(ctx, &current, db.Values{"intake": db.NewJSON(models.WhatsAppIntake{})})
+		}
+		step := state.Steps[state.Step]
+		if strings.HasPrefix(replyID, "noria-playbook:") &&
+			!strings.HasPrefix(replyID, fmt.Sprintf("noria-playbook:%s:%d:", state.Token, state.Step)) {
+			return current, nil
+		}
+		answer, target, valid := whatsappPlaybookAnswer(state, step, trigger, replyID)
+		if !valid {
+			if state.Attempts > 0 {
+				terminal = "human"
+				return current, model.Update(ctx, &current, db.Values{"intake": db.NewJSON(models.WhatsAppIntake{})})
+			}
+			state.Attempts++
+			state.AskedAt = &now
+			prompt = state
+			return current, model.Update(ctx, &current, db.Values{"intake": db.NewJSON(state)})
+		}
+		if step.FieldID != nil {
+			if ownerID == nil || contact == nil {
+				terminal = "human"
+				return current, model.Update(ctx, &current, db.Values{"intake": db.NewJSON(models.WhatsAppIntake{})})
+			}
+			field, err := model.Query[models.CustomField]().WhereEq("workspace_id", workspace.ID).WhereEq("entity", models.EntityContact).
+				WhereEq("id", *step.FieldID).Scope(models.ActiveFields).First(ctx)
+			if db.IsNotFound(err) || (err == nil && !field.AcceptsWhatsAppText(step.Validate)) {
+				terminal = "human"
+				return current, model.Update(ctx, &current, db.Values{"intake": db.NewJSON(models.WhatsAppIntake{})})
+			}
+			if err != nil {
+				return current, err
+			}
+			actor, err := tenancy.System(ctx, workspace.ID, *ownerID)
+			if err != nil {
+				return current, err
+			}
+			if err := records.SaveValues(ctx, actor, models.EntityContact, contact.ID, map[string][]string{field.ID.String(): {answer}}); err != nil {
+				return current, err
+			}
+		}
+		state.Answers = append(state.Answers, clip(step.Question, 160)+": "+clip(answer, 240))
+		next, end, valid := models.WhatsAppPlaybookTarget(state.Steps, state.Step, target)
+		if !valid {
+			end = "human"
+		}
+		if end == "" {
+			state.Step, state.AskedAt, state.Attempts = next, &now, 0
+			prompt = state
+			return current, model.Update(ctx, &current, db.Values{"intake": db.NewJSON(state)})
+		}
+		terminal, summary = end, clip(strings.Join(state.Answers, "\n"), 4000)
+		if end == "book" && ownerID != nil {
+			actor, err := tenancy.System(ctx, workspace.ID, *ownerID)
+			if err != nil {
+				return current, err
+			}
+			deal, _, err = applyLeadUpdate(ctx, workspace, actor, responder, cfg, &current, contact, deal, nil,
+				WhatsAppLeadSnapshot{QualificationStatus: models.QualQualified, Summary: summary}, ownerID)
+			if err != nil {
+				return current, err
+			}
+		}
+		if err := model.Update(ctx, &current, db.Values{"intake": db.NewJSON(models.WhatsAppIntake{}), "qualification_summary": summary}); err != nil {
+			return current, err
+		}
+		return current, nil
+	})
+	if err != nil || current.ID == uuid.Nil() {
+		return err
+	}
+	if prompt.Token != "" {
+		step := prompt.Steps[prompt.Step]
+		text := strings.TrimSpace(step.Question)
+		var interactive *channels.WhatsAppInteractive
+		if step.Kind == "choice" {
+			interactive = &channels.WhatsAppInteractive{Body: text}
+			for index, choice := range step.Choices {
+				interactive.Buttons = append(interactive.Buttons, channels.WhatsAppButton{
+					ID: fmt.Sprintf("noria-playbook:%s:%d:%d", prompt.Token, prompt.Step, index), Title: strings.TrimSpace(choice.Label),
+				})
+			}
+		}
+		err := sendWhatsAppOutboundMetadata(ctx, workspace, responder, current, route, text, interactive,
+			models.JSONObject{"whatsapp_playbook_token": prompt.Token})
+		if err != nil {
+			return finish(ctx, workspace, responder, ownerID, models.RunFailed, "Playbook question", err, 0, 0, now)
+		}
+		return finish(ctx, workspace, responder, ownerID, models.RunDone, "Sent playbook question", nil, 0, 1, now)
+	}
+	switch terminal {
+	case "book":
+		if cfg.HandoffOnQualified && ownerID != nil {
+			return nil
+		}
+		if cfg.BookingLinksEnabled() && ownerID != nil {
+			return runWhatsAppBooking(ctx, workspace, responder, cfg, current, contact, deal, route, now)
+		}
+		fallthrough
+	case "human":
+		return applyHandoff(ctx, workspace, cfg, &current, contact, deal, "The qualification playbook needs a human follow-up", "normal", summary, ownerID)
+	default:
+		return nil
+	}
+}
+
+func whatsappPlaybookThread(ctx context.Context, thread models.WhatsAppThread, now time.Time) (models.WhatsAppThread, error) {
+	current, err := model.Query[models.WhatsAppThread]().WhereEq("workspace_id", thread.WorkspaceID).WhereEq("id", thread.ID).LockForUpdate().First(ctx)
+	if err != nil {
+		return current, err
+	}
+	if current.Status != models.ThreadOpen || !current.AIActive(now) || !current.WindowOpen(now) ||
+		!sameMessageTime(current.LastInboundAt, thread.LastInboundAt) || !sameMessageTime(current.LastOutboundAt, thread.LastOutboundAt) ||
+		current.Intake.V.Token != thread.Intake.V.Token || current.Intake.V.Step != thread.Intake.V.Step ||
+		current.Intake.V.Attempts != thread.Intake.V.Attempts {
+		return models.WhatsAppThread{}, nil
+	}
+	return current, nil
+}
+
+func whatsappPlaybookAnswer(state models.WhatsAppIntake, step models.WhatsAppPlaybookStep, trigger models.Message, replyID string) (string, string, bool) {
+	switch step.Kind {
+	case "choice":
+		for index, choice := range step.Choices {
+			if replyID == fmt.Sprintf("noria-playbook:%s:%d:%d", state.Token, state.Step, index) {
+				return strings.TrimSpace(choice.Label), choice.Next, true
+			}
+		}
+	case "document":
+		kind, _ := trigger.Metadata.V["whatsapp_media_type"].(string)
+		if kind == "document" || kind == "image" {
+			return "Attachment received", step.Next, true
+		}
+	case "text":
+		value := strings.TrimSpace(valueOf(trigger.BodyText))
+		if value == "" || len(value) > 1000 || trigger.Metadata.V["whatsapp_media_type"] != nil || replyID != "" {
+			break
+		}
+		switch step.Validate {
+		case "email":
+			address, err := mail.ParseAddress(value)
+			if err != nil || address.Address != value {
+				break
+			}
+			return strings.ToLower(value), step.Next, true
+		case "phone":
+			phone, ok := models.NormalizePhone(value)
+			return phone, step.Next, ok
+		default:
+			return value, step.Next, true
+		}
+	}
+	return "", "", false
+}
+
+func runWhatsAppIntake(ctx context.Context, workspace models.Workspace, responder models.Agent, cfg models.WhatsAppConfig, thread models.WhatsAppThread, trigger models.Message, contact *models.Contact, deal *models.Deal, route channels.Route, start bool, replyID string, now time.Time) error {
+	var question *channels.WhatsAppInteractive
+	var next string
+	var answer string
+	ownerID := thread.AssigneeID
+	if ownerID == nil {
+		ownerID = whatsappOwner(ctx, workspace, responder, cfg)
+	}
+	current, err := tenancy.RunValue(ctx, workspace.ID, func(ctx context.Context) (models.WhatsAppThread, error) {
+		current, err := model.Query[models.WhatsAppThread]().WhereEq("workspace_id", workspace.ID).WhereEq("id", thread.ID).LockForUpdate().First(ctx)
+		if err != nil || current.Status != models.ThreadOpen || !current.AIActive(now) || !current.WindowOpen(now) ||
+			!sameMessageTime(current.LastInboundAt, thread.LastInboundAt) || !sameMessageTime(current.LastOutboundAt, thread.LastOutboundAt) {
+			return current, err
+		}
+		state := current.Intake.V
+		if start {
+			if state.Token != "" && now.Sub(state.StartedAt) < 24*time.Hour {
+				return current, nil
+			}
+			state = models.WhatsAppIntake{
+				Token: trigger.ID.String(), StartedAt: now,
+				Accept: strings.TrimSpace(cfg.IntakeAccept), Decline: strings.TrimSpace(cfg.IntakeDecline),
+			}
+			question = &channels.WhatsAppInteractive{
+				Body: strings.TrimSpace(cfg.IntakeQuestion),
+				Buttons: []channels.WhatsAppButton{
+					{ID: "noria-intake:" + state.Token + ":yes", Title: state.Accept},
+					{ID: "noria-intake:" + state.Token + ":human", Title: state.Decline},
+				},
+			}
+			return current, model.Update(ctx, &current, db.Values{"intake": db.NewJSON(state)})
+		}
+		if state.Token == "" || trigger.SentAt.Before(state.StartedAt.Truncate(time.Second)) || now.Sub(state.StartedAt) >= 24*time.Hour {
+			if state.Token != "" && now.Sub(state.StartedAt) >= 24*time.Hour {
+				next = "expired"
+				return current, model.Update(ctx, &current, db.Values{"intake": db.NewJSON(models.WhatsAppIntake{})})
+			}
+			return current, nil
+		}
+		switch replyID {
+		case "noria-intake:" + state.Token + ":yes":
+			next, answer = "book", state.Accept
+		case "noria-intake:" + state.Token + ":human":
+			next, answer = "human", state.Decline
+		default:
+			if strings.HasPrefix(replyID, "noria-intake:") {
+				return current, nil
+			}
+			next = "human"
+		}
+		if next == "book" && ownerID != nil {
+			actor, err := tenancy.System(ctx, workspace.ID, *ownerID)
+			if err != nil {
+				return current, err
+			}
+			deal, _, err = applyLeadUpdate(ctx, workspace, actor, responder, cfg, &current, contact, deal, nil,
+				WhatsAppLeadSnapshot{QualificationStatus: models.QualQualified, Summary: answer}, ownerID)
+			if err != nil {
+				return current, err
+			}
+		}
+		if err := model.Update(ctx, &current, db.Values{"intake": db.NewJSON(models.WhatsAppIntake{})}); err != nil {
+			return current, err
+		}
+		return current, nil
+	})
+	if err != nil {
+		return err
+	}
+	if question != nil {
+		err := sendWhatsAppOutbound(ctx, workspace, responder, current, route, question.Body, question)
+		if err != nil {
+			return finish(ctx, workspace, responder, responder.OwnerID, models.RunFailed, "Qualification question", err, 0, 0, now)
+		}
+		return finish(ctx, workspace, responder, responder.OwnerID, models.RunDone, "Sent qualification question", nil, 0, 1, now)
+	}
+	switch next {
+	case "book":
+		if cfg.BookingLinksEnabled() && !cfg.HandoffOnQualified && ownerID != nil {
+			return runWhatsAppBooking(ctx, workspace, responder, cfg, current, contact, deal, route, now)
+		}
+		if cfg.HandoffOnQualified && ownerID != nil {
+			return nil
+		}
+		return applyHandoff(ctx, workspace, cfg, &current, contact, deal, "The customer completed the qualification question", "normal", answer, ownerID)
+	case "human", "expired":
+		return applyHandoff(ctx, workspace, cfg, &current, contact, deal, "The qualification playbook needs a human follow-up", "normal", answer, ownerID)
+	default:
+		return nil
+	}
+}
+
+func runWhatsAppBooking(ctx context.Context, workspace models.Workspace, responder models.Agent, cfg models.WhatsAppConfig, thread models.WhatsAppThread, contact *models.Contact, deal *models.Deal, route channels.Route, started time.Time) error {
+	ownerID := thread.AssigneeID
+	if ownerID == nil {
+		ownerID = whatsappOwner(ctx, workspace, responder, cfg)
+	}
+	var links []string
+	eventTypes, err := whatsappBookingLinks(ctx, workspace.ID, ownerID, thread, false)
+	if err != nil {
+		return err
+	}
+	size := len("Choose a time that works for you:\n")
+	for _, eventType := range eventTypes[:min(len(eventTypes), 3)] {
+		line := clip(eventType.Title, 120) + ": " + eventType.BookingURL
+		if size+len(line)+1 > 4096 {
+			break
+		}
+		links = append(links, line)
+		size += len(line) + 1
+	}
+
+	current, err := tenancy.RunValue(ctx, workspace.ID, func(ctx context.Context) (models.WhatsAppThread, error) {
+		return model.Query[models.WhatsAppThread]().WhereEq("workspace_id", workspace.ID).WhereEq("id", thread.ID).First(ctx)
+	})
+	if err != nil {
+		return err
+	}
+	now := date.Now(ctx)
+	if current.Status != models.ThreadOpen || !current.AIActive(now) || !current.WindowOpen(now) ||
+		!sameMessageTime(current.LastInboundAt, thread.LastInboundAt) || !sameMessageTime(current.LastOutboundAt, thread.LastOutboundAt) {
+		return nil
+	}
+	if len(links) == 0 {
+		return applyHandoff(ctx, workspace, cfg, &current, contact, deal, "The customer asked to book, but no booking link is available", "normal", "", ownerID)
+	}
+	err = sendWhatsAppOutbound(ctx, workspace, responder, current, route, "Choose a time that works for you:\n"+strings.Join(links, "\n"), nil)
+	if err != nil {
+		return finish(ctx, workspace, responder, ownerID, models.RunFailed, "Booking link", err, 0, 0, started)
+	}
+	return finish(ctx, workspace, responder, ownerID, models.RunDone, "Sent booking links", nil, 0, 1, started)
+}
+
+func whatsappBookingLinks(ctx context.Context, workspaceID uuid.UUID, ownerID *uuid.UUID, thread models.WhatsAppThread, dryRun bool) ([]calcom.EventType, error) {
+	conn, err := tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.BookingConnection, error) {
+		q := model.Query[models.BookingConnection]().WhereEq("workspace_id", workspaceID).Scope(models.LiveBookingConnections)
+		if ownerID != nil {
+			q = q.WhereEq("user_id", *ownerID)
+		}
+		return q.OrderBy("created_at").OrderBy("id").First(ctx)
+	})
+	if db.IsNotFound(err) || (err == nil && (conn.Username == nil || *conn.Username == "")) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	eventTypes, err := calcom.EventTypes(ctx, conn.BaseURL, conn.APIKey.Value, *conn.Username)
+	if err != nil {
+		return nil, nil
+	}
+	var source models.Message
+	if !dryRun {
+		source, err = tenancy.RunValue(ctx, workspaceID, func(ctx context.Context) (models.Message, error) {
+			return actions.FindWhatsAppSource(ctx, thread)
+		})
+		if err != nil && !db.IsNotFound(err) {
+			return nil, err
+		}
+	}
+	links := make([]calcom.EventType, 0, len(eventTypes))
+	for _, eventType := range eventTypes {
+		link, err := url.Parse(eventType.BookingURL)
+		if err != nil || eventType.Hidden || link.Scheme != "https" || link.Host == "" || link.User != nil || len(eventType.BookingURL) > 512 {
+			continue
+		}
+		if source.ID != uuid.Nil() {
+			if err := actions.TrackWhatsAppBookingLink(ctx, conn, source, link); err != nil {
+				return nil, err
+			}
+		}
+		eventType.BookingURL = link.String()
+		links = append(links, eventType)
+	}
+	return links, nil
+}
+
+func sameMessageTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
+}
+
 func sendWhatsAppOutbound(ctx context.Context, workspace models.Workspace, responder models.Agent, thread models.WhatsAppThread, route channels.Route, text string, interactive *channels.WhatsAppInteractive) error {
+	return sendWhatsAppOutboundMetadata(ctx, workspace, responder, thread, route, text, interactive, nil)
+}
+
+func sendWhatsAppOutboundMetadata(ctx context.Context, workspace models.Workspace, responder models.Agent, thread models.WhatsAppThread, route channels.Route, text string, interactive *channels.WhatsAppInteractive, metadata models.JSONObject) error {
 	now := date.Now(ctx)
 	threadKey := "wa:" + thread.ContactPhone
 	to := thread.ContactPhone
@@ -492,9 +887,13 @@ func sendWhatsAppOutbound(ctx context.Context, workspace models.Workspace, respo
 		DealID:              thread.DealID,
 		UserID:              responder.OwnerID,
 		Metadata: db.NewJSON(models.JSONObject{
-			"author":   "ai",
-			"agent_id": responder.ID.String(),
+			"whatsapp_phone_number_id": route.WhatsApp.PhoneNumberID,
+			"author":                   "ai",
+			"agent_id":                 responder.ID.String(),
 		}),
+	}
+	for key, value := range metadata {
+		msg.Metadata.V[key] = value
 	}
 	if interactive != nil {
 		msg.Metadata.V["interactive"] = interactive.Payload()
@@ -566,6 +965,22 @@ func SimulateWhatsApp(ctx context.Context, tenant tenancy.Tenant, responder mode
 	return runWhatsAppTurn(ctx, workspace, responder, cfg, &thread, nil, nil, history, message, true)
 }
 
+func whatsappOwner(ctx context.Context, workspace models.Workspace, responder models.Agent, cfg models.WhatsAppConfig) *uuid.UUID {
+	if id, err := uuid.Parse(cfg.AlertOwnerID); err == nil {
+		return &id
+	}
+	if responder.OwnerID != nil {
+		return responder.OwnerID
+	}
+	member, err := tenancy.RunValue(ctx, workspace.ID, func(ctx context.Context) (models.Membership, error) {
+		return model.Query[models.Membership]().WhereEq("workspace_id", workspace.ID).Scope(models.LiveMemberships).OrderBy("created_at").First(ctx)
+	})
+	if err != nil {
+		return nil
+	}
+	return &member.UserID
+}
+
 func runWhatsAppTurn(
 	ctx context.Context,
 	workspace models.Workspace,
@@ -579,17 +994,7 @@ func runWhatsAppTurn(
 	dryRun bool,
 ) (WhatsAppTurnResult, error) {
 	result := WhatsAppTurnResult{ToolCalls: []WhatsAppToolCall{}}
-	ownerID := responder.OwnerID
-	if id, err := uuid.Parse(cfg.AlertOwnerID); err == nil {
-		ownerID = &id
-	}
-	if ownerID == nil {
-		if m, err := tenancy.RunValue(ctx, workspace.ID, func(ctx context.Context) (models.Membership, error) {
-			return model.Query[models.Membership]().WhereEq("workspace_id", workspace.ID).Scope(models.LiveMemberships).OrderBy("created_at").First(ctx)
-		}); err == nil {
-			ownerID = &m.UserID
-		}
-	}
+	ownerID := whatsappOwner(ctx, workspace, responder, cfg)
 	tenant := tenancy.Tenant{
 		WorkspaceID: workspace.ID,
 		Slug:        workspace.Slug,
@@ -706,21 +1111,13 @@ func runWhatsAppTurn(
 			Description: "Fetch public calendar booking links so the customer can pick a meeting or appointment time.",
 			Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 			Run: func(ctx context.Context, raw json.RawMessage) (any, error) {
-				links := []calcom.EventType{}
-				_ = tenancy.Run(ctx, workspace.ID, func(ctx context.Context) error {
-					q := model.Query[models.BookingConnection]().WhereEq("workspace_id", workspace.ID).Scope(models.LiveBookingConnections)
-					if ownerID != nil {
-						q = q.WhereEq("user_id", *ownerID)
-					}
-					conn, err := q.OrderBy("created_at").First(ctx)
-					if err != nil || conn.Username == nil || *conn.Username == "" {
-						return nil
-					}
-					if fetched, err := calcom.EventTypes(ctx, conn.BaseURL, conn.APIKey.Value, *conn.Username); err == nil {
-						links = fetched
-					}
-					return nil
-				})
+				links, err := whatsappBookingLinks(ctx, workspace.ID, ownerID, *thread, dryRun)
+				if err != nil {
+					return nil, err
+				}
+				if links == nil {
+					links = []calcom.EventType{}
+				}
 				out := map[string]any{"links": links}
 				recordCall("get_booking_links", raw, out)
 				return out, nil
@@ -1068,6 +1465,18 @@ func applyLeadUpdate(
 					Status:          models.DealOpen,
 					StageEnteredAt:  date.Now(ctx),
 				}
+				source, err := actions.FindWhatsAppSource(ctx, *thread)
+				if err != nil && !db.IsNotFound(err) {
+					return err
+				}
+				if err == nil {
+					created.Metadata = db.NewJSON(models.JSONObject{
+						"whatsapp_source_id":       source.Metadata.V["whatsapp_source_id"],
+						"whatsapp_source_type":     source.Metadata.V["whatsapp_source_type"],
+						"whatsapp_source_headline": source.Metadata.V["whatsapp_source_headline"],
+						"whatsapp_source_message":  source.ID.String(),
+					})
+				}
 				if contact != nil {
 					created.ContactID = &contact.ID
 				}
@@ -1109,6 +1518,12 @@ func applyLeadUpdate(
 		}
 
 		if deal != nil && features.Has(models.ModuleDeals) {
+			if in.QualificationStatus == models.QualQualified && deal.Metadata.V["whatsapp_source_message"] != nil {
+				if _, err := db.Exec(ctx, `UPDATE deals SET metadata = metadata || '{"whatsapp_qualified": true}'::jsonb
+					WHERE workspace_id = ? AND id = ? AND metadata ->> 'whatsapp_qualified' IS DISTINCT FROM 'true'`, workspace.ID, deal.ID); err != nil {
+					return err
+				}
+			}
 			switch in.QualificationStatus {
 			case models.QualQualified:
 				if id, err := uuid.Parse(cfg.QualifiedStageID); err == nil && deal.PipelineStageID != id {
@@ -1181,18 +1596,31 @@ func applyHandoff(
 ) error {
 	note := clip(cmp.Or(strings.TrimSpace(reason), "Handed off to a person"), 512)
 	err := tenancy.Run(ctx, workspace.ID, func(ctx context.Context) error {
+		current, err := model.Query[models.WhatsAppThread]().WhereEq("workspace_id", workspace.ID).
+			WhereEq("id", thread.ID).LockForUpdate().First(ctx)
+		if err != nil {
+			return err
+		}
 		updates := db.Values{
 			"ai_note":         note,
 			"handoff_urgency": urgency,
+			"handoff_at":      date.Now(ctx),
+			"intake":          db.NewJSON(models.WhatsAppIntake{}),
 		}
 		if cfg.PauseOnHandoff() {
 			updates["ai_state"] = models.AIStateHandoff
 			updates["ai_paused_until"] = nil
 		}
-		if ownerID != nil {
+		if current.AssigneeID != nil {
+			ownerID = current.AssigneeID
+		} else if ownerID != nil {
 			updates["assignee_id"] = *ownerID
 		}
-		return model.Update(ctx, thread, updates)
+		if err := model.Update(ctx, &current, updates); err != nil {
+			return err
+		}
+		*thread = current
+		return nil
 	})
 	if err != nil {
 		return err

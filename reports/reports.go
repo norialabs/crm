@@ -47,6 +47,11 @@ type group struct {
 	timeline                bool
 }
 
+const directlyBooked = `EXISTS (
+	SELECT 1 FROM activities a WHERE a.workspace_id = t.workspace_id AND a.source = 'calcom'
+	AND a.deleted_at IS NULL AND a.metadata ->> 'whatsapp_source_message' = t.id::text
+)`
+
 var shapes = map[string]shape{
 	"deals": {
 		table: "deals", owner: "t.owner_id", label: "deals",
@@ -54,13 +59,14 @@ var shapes = map[string]shape{
 		defaultDate: "created",
 		measures:    []string{"count", "value", "average_value", "weighted_value", "win_rate"},
 		groups: map[string]group{
-			"stage":    {key: "s.id::text", label: "s.name", order: "min(p.position), min(s.position)"},
-			"pipeline": {key: "p.id::text", label: "p.name", order: "min(p.position)"},
-			"owner":    {key: "coalesce(u.id::text, '')", label: "coalesce(u.name, 'No owner')", join: "LEFT JOIN users u ON u.id = t.owner_id"},
-			"status":   {key: "t.status", label: "initcap(t.status)"},
-			"company":  {key: "coalesce(o.id::text, '')", label: "coalesce(o.name, 'No company')", join: "LEFT JOIN companies o ON o.workspace_id = t.workspace_id AND o.id = t.company_id"},
-			"reason":   {key: "coalesce(t.won_reason, t.lost_reason, '')", label: "coalesce(t.won_reason, t.lost_reason, 'No reason given')"},
-			"forecast": {key: "coalesce(t.forecast_category, '')", label: "coalesce(initcap(replace(t.forecast_category, '_', ' ')), 'From the stage')"},
+			"stage":           {key: "s.id::text", label: "s.name", order: "min(p.position), min(s.position)"},
+			"pipeline":        {key: "p.id::text", label: "p.name", order: "min(p.position)"},
+			"owner":           {key: "coalesce(u.id::text, '')", label: "coalesce(u.name, 'No owner')", join: "LEFT JOIN users u ON u.id = t.owner_id"},
+			"status":          {key: "t.status", label: "initcap(t.status)"},
+			"company":         {key: "coalesce(o.id::text, '')", label: "coalesce(o.name, 'No company')", join: "LEFT JOIN companies o ON o.workspace_id = t.workspace_id AND o.id = t.company_id"},
+			"reason":          {key: "coalesce(t.won_reason, t.lost_reason, '')", label: "coalesce(t.won_reason, t.lost_reason, 'No reason given')"},
+			"forecast":        {key: "coalesce(t.forecast_category, '')", label: "coalesce(initcap(replace(t.forecast_category, '_', ' ')), 'From the stage')"},
+			"whatsapp_source": {key: "coalesce(t.metadata ->> 'whatsapp_source_id', '')", label: "coalesce(t.metadata ->> 'whatsapp_source_id', 'No WhatsApp source')"},
 		},
 	},
 	"contacts": {
@@ -71,6 +77,16 @@ var shapes = map[string]shape{
 		groups: map[string]group{
 			"owner":   {key: "coalesce(u.id::text, '')", label: "coalesce(u.name, 'No owner')", join: "LEFT JOIN users u ON u.id = t.owner_id"},
 			"company": {key: "coalesce(o.id::text, '')", label: "coalesce(o.name, 'No company')", join: "LEFT JOIN companies o ON o.workspace_id = t.workspace_id AND o.id = t.company_id"},
+			"whatsapp_first_touch": {
+				key: "coalesce(first_touch.source_id, '')", label: "coalesce(first_touch.source_id, 'No WhatsApp referral')",
+				join: `LEFT JOIN LATERAL (
+					SELECT m.metadata ->> 'whatsapp_source_id' AS source_id
+					FROM messages m WHERE m.workspace_id = t.workspace_id AND m.contact_id = t.id
+					  AND m.channel = 'whatsapp' AND m.direction = 'inbound' AND m.deleted_at IS NULL
+					  AND m.metadata ->> 'whatsapp_source_id' IS NOT NULL
+					ORDER BY m.sent_at, m.id LIMIT 1
+				) first_touch ON true`,
+			},
 		},
 	},
 	"companies": {
@@ -106,6 +122,17 @@ var shapes = map[string]shape{
 			"direction": {key: "t.direction", label: "initcap(t.direction)"},
 		},
 	},
+	"whatsapp_inquiries": {
+		table: "messages", owner: "t.user_id", label: "WhatsApp inquiries",
+		dates: map[string]string{"sent": "t.sent_at"}, defaultDate: "sent",
+		measures: []string{"count", "qualified", "booked", "direct_bookings", "won", "won_revenue"},
+		groups: map[string]group{
+			"whatsapp_source": {
+				key:   "t.metadata ->> 'whatsapp_source_id'",
+				label: "coalesce(t.metadata ->> 'whatsapp_source_headline', t.metadata ->> 'whatsapp_source_id')",
+			},
+		},
+	},
 }
 
 var (
@@ -116,13 +143,13 @@ var (
 func Normalize(spec Spec) (Spec, error) {
 	object, ok := shapes[spec.Object]
 	if !ok {
-		return spec, fmt.Errorf("reports cover deals, contacts, companies, activities and messages, not %q", spec.Object)
+		return spec, fmt.Errorf("unknown report object %q", spec.Object)
 	}
 	if spec.Measure == "" {
 		spec.Measure = "count"
 	}
 	if !slices.Contains(object.measures, spec.Measure) {
-		return spec, fmt.Errorf("%s can only be counted", object.label)
+		return spec, fmt.Errorf("%s do not support the %s measure", object.label, spec.Measure)
 	}
 	if spec.DateField == "" {
 		spec.DateField = object.defaultDate
@@ -135,6 +162,9 @@ func Normalize(spec Spec) (Spec, error) {
 	}
 	if spec.GroupBy == "" {
 		spec.GroupBy = "none"
+		if spec.Object == "whatsapp_inquiries" {
+			spec.GroupBy = "whatsapp_source"
+		}
 	}
 	if _, ok := object.groups[spec.GroupBy]; !ok && !slices.Contains([]string{"none", "month", "week"}, spec.GroupBy) {
 		return spec, fmt.Errorf("%s cannot be grouped by %s", object.label, spec.GroupBy)
@@ -169,6 +199,9 @@ func Normalize(spec Spec) (Spec, error) {
 	if spec.Object != "deals" {
 		spec.PipelineID = ""
 	}
+	if spec.Object == "whatsapp_inquiries" {
+		spec.OwnerID = ""
+	}
 
 	return spec, nil
 }
@@ -193,6 +226,20 @@ func Run(ctx context.Context, tenant tenancy.Tenant, spec Spec) (Result, error) 
 	}
 	where := []string{"t.workspace_id = ?", "t.deleted_at IS NULL"}
 	args := []any{tenant.WorkspaceID}
+	if spec.Object == "whatsapp_inquiries" {
+		where = append(where, "t.channel = 'whatsapp'", "t.direction = 'inbound'", "t.metadata ->> 'whatsapp_source_id' IS NOT NULL")
+		if spec.Measure != "count" && spec.Measure != "direct_bookings" {
+			joins = append(joins, `LEFT JOIN LATERAL (
+				SELECT bool_or(d.metadata ->> 'whatsapp_qualified' = 'true') AS qualified,
+					bool_or(EXISTS(SELECT 1 FROM activities a WHERE a.workspace_id = d.workspace_id
+						AND a.deal_id = d.id AND a.source = 'calcom' AND a.deleted_at IS NULL)) AS booked,
+					bool_or(d.status = 'won') AS won,
+					sum(d.base_value_minor) FILTER (WHERE d.status = 'won') AS won_revenue
+				FROM deals d WHERE d.workspace_id = t.workspace_id AND d.deleted_at IS NULL
+					AND d.metadata ->> 'whatsapp_source_message' = t.id::text
+			) funnel ON true`)
+		}
+	}
 	if spec.Status != "any" {
 		where = append(where, "t.status = ?")
 		args = append(args, spec.Status)
@@ -211,11 +258,16 @@ func Run(ctx context.Context, tenant tenancy.Tenant, spec Spec) (Result, error) 
 	}
 
 	measure := map[string]string{
-		"count":          "count(*)::float8",
-		"value":          "coalesce(sum(t.base_value_minor), 0)::float8",
-		"average_value":  "coalesce(avg(t.base_value_minor), 0)::float8",
-		"weighted_value": "coalesce(sum(t.base_value_minor * s.probability / 100.0), 0)::float8",
-		"win_rate":       "coalesce(100.0 * count(*) FILTER (WHERE t.status = 'won') / nullif(count(*) FILTER (WHERE t.status IN ('won', 'lost')), 0), 0)::float8",
+		"count":           "count(*)::float8",
+		"value":           "coalesce(sum(t.base_value_minor), 0)::float8",
+		"average_value":   "coalesce(avg(t.base_value_minor), 0)::float8",
+		"weighted_value":  "coalesce(sum(t.base_value_minor * s.probability / 100.0), 0)::float8",
+		"win_rate":        "coalesce(100.0 * count(*) FILTER (WHERE t.status = 'won') / nullif(count(*) FILTER (WHERE t.status IN ('won', 'lost')), 0), 0)::float8",
+		"qualified":       "count(*) FILTER (WHERE funnel.qualified)::float8",
+		"booked":          "count(*) FILTER (WHERE funnel.booked OR " + directlyBooked + ")::float8",
+		"direct_bookings": "count(*) FILTER (WHERE " + directlyBooked + ")::float8",
+		"won":             "count(*) FILTER (WHERE funnel.won)::float8",
+		"won_revenue":     "coalesce(sum(funnel.won_revenue), 0)::float8",
 	}[spec.Measure]
 
 	var chosen group
@@ -273,7 +325,7 @@ func Run(ctx context.Context, tenant tenancy.Tenant, spec Spec) (Result, error) 
 
 	unit := "count"
 	switch spec.Measure {
-	case "value", "average_value", "weighted_value":
+	case "value", "average_value", "weighted_value", "won_revenue":
 		unit = "money"
 	case "win_rate":
 		unit = "percent"
@@ -286,13 +338,23 @@ func Describe(spec Spec) string {
 	measures := map[string]string{
 		"count": "Number of " + spec.Object, "value": "Value of deals", "average_value": "Average deal value",
 		"weighted_value": "Weighted value of deals", "win_rate": "Win rate",
+		"qualified": "Qualified WhatsApp inquiries", "booked": "WhatsApp inquiries with bookings",
+		"direct_bookings": "WhatsApp inquiries booked through a tracked link",
+		"won":             "WhatsApp inquiries with won deals", "won_revenue": "Won revenue from WhatsApp inquiries",
 	}
 	title := measures[spec.Measure]
 	if spec.Status != "any" && spec.Object == "deals" {
 		title += ", " + spec.Status
 	}
 	if spec.GroupBy != "none" {
-		title += " by " + spec.GroupBy
+		groupLabel := spec.GroupBy
+		switch groupLabel {
+		case "whatsapp_source":
+			groupLabel = "WhatsApp ad or post"
+		case "whatsapp_first_touch":
+			groupLabel = "first WhatsApp referral"
+		}
+		title += " by " + groupLabel
 	}
 	if spec.Period != "all" {
 		title += ", " + strings.ReplaceAll(spec.Period, "_", " ")

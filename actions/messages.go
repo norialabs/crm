@@ -4,11 +4,14 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"uuid"
 
+	"go.laravel.com/crypt"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -308,6 +311,10 @@ func RecordInbound(ctx context.Context, workspaceID uuid.UUID, inbound Inbound) 
 }
 
 func FindWhatsAppThread(ctx context.Context, workspaceID uuid.UUID, connectionID *uuid.UUID, phone string) (models.WhatsAppThread, error) {
+	return whatsappThreadQuery(workspaceID, connectionID, phone).First(ctx)
+}
+
+func whatsappThreadQuery(workspaceID uuid.UUID, connectionID *uuid.UUID, phone string) *model.Builder[models.WhatsAppThread] {
 	query := model.Query[models.WhatsAppThread]().
 		WhereEq("workspace_id", workspaceID).
 		WhereEq("contact_phone", phone)
@@ -316,11 +323,11 @@ func FindWhatsAppThread(ctx context.Context, workspaceID uuid.UUID, connectionID
 	} else {
 		query = query.WhereEq("channel_connection_id", *connectionID)
 	}
-	return query.First(ctx)
+	return query
 }
 
 func UpsertWhatsAppInboundThread(ctx context.Context, workspaceID uuid.UUID, connectionID *uuid.UUID, phone, name string, contactID, dealID *uuid.UUID, at time.Time) (models.WhatsAppThread, error) {
-	existing, err := FindWhatsAppThread(ctx, workspaceID, connectionID, phone)
+	existing, err := whatsappThreadQuery(workspaceID, connectionID, phone).LockForUpdate().First(ctx)
 	if db.IsNotFound(err) {
 		thread := models.WhatsAppThread{
 			ID:                  uuid.NewV7(),
@@ -358,6 +365,11 @@ func UpsertWhatsAppInboundThread(ctx context.Context, workspaceID uuid.UUID, con
 		"last_message_at": lastMessage,
 		"unread_count":    existing.UnreadCount + 1,
 		"status":          models.ThreadOpen,
+	}
+	if existing.AIState == models.AIStateHandoff && existing.HandoffUrgency == nil &&
+		(existing.LastInboundAt == nil || at.After(*existing.LastInboundAt)) {
+		updates["handoff_urgency"] = "normal"
+		updates["handoff_at"] = at
 	}
 	if trimmed := clipText(strings.TrimSpace(name), 256); trimmed != "" {
 		updates["contact_name"] = trimmed
@@ -422,6 +434,18 @@ func TouchWhatsAppOutbound(ctx context.Context, workspaceID uuid.UUID, connectio
 		updates["ai_note"] = optional(clipText(pauseNote, 512))
 	}
 	return model.Update(ctx, &existing, updates)
+}
+
+func FinishWhatsAppHumanReply(ctx context.Context, workspaceID uuid.UUID, connectionID *uuid.UUID, phone string, at time.Time) error {
+	phone, valid := models.NormalizePhone(phone)
+	if !valid {
+		return nil
+	}
+	_, err := db.Exec(ctx, `UPDATE whatsapp_threads SET handoff_urgency = NULL, handoff_at = NULL, intake = '{}'::jsonb
+		WHERE workspace_id = ? AND channel_connection_id IS NOT DISTINCT FROM ? AND contact_phone = ?
+		  AND last_inbound_at <= ? AND (handoff_at IS NULL OR handoff_at <= ?)`,
+		workspaceID, connectionID, phone, at, at)
+	return err
 }
 
 func RecordOutbound(ctx context.Context, message *models.Message) error {
@@ -594,6 +618,64 @@ func stopSequencesOnReply(ctx context.Context, workspaceID, contactID uuid.UUID)
 
 const BookingSource = "calcom"
 
+func FindWhatsAppSource(ctx context.Context, thread models.WhatsAppThread) (models.Message, error) {
+	return model.Query[models.Message]().
+		WhereEq("workspace_id", thread.WorkspaceID).WhereEq("channel", models.ChannelWhatsApp).
+		WhereEq("direction", "inbound").WhereEq("thread_key", "wa:"+thread.ContactPhone).
+		WhereRaw("channel_connection_id IS NOT DISTINCT FROM ?", thread.ChannelConnectionID).
+		WhereRaw("metadata ->> 'whatsapp_source_id' IS NOT NULL").
+		WhereRaw("sent_at >= ?", date.Now(ctx).Add(-24*time.Hour)).
+		Scope(models.LiveMessages).OrderByDesc("sent_at").OrderByDesc("id").First(ctx)
+}
+
+func TrackWhatsAppBookingLink(ctx context.Context, conn models.BookingConnection, source models.Message, bookingURL *url.URL) error {
+	expires := date.Now(ctx).AddDate(0, 0, 30).Unix()
+	token, err := crypt.EncryptString(ctx, conn.ID.String()+"|"+source.ID.String()+"|"+strconv.FormatInt(expires, 10))
+	if err != nil {
+		return err
+	}
+	params := bookingURL.Query()
+	params.Set("metadata[noria_booking]", token)
+	params.Set("noria_booking", token)
+	params.Set("utm_source", "noria")
+	params.Set("utm_medium", "whatsapp")
+	params.Set("utm_content", "noria:"+token)
+	bookingURL.RawQuery = params.Encode()
+	return nil
+}
+
+func bookingAttribution(ctx context.Context, conn models.BookingConnection, booking calcom.Booking) (models.JSONObject, error) {
+	token := booking.NoriaAttribution()
+	if token == "" || len(token) > 1024 {
+		return nil, nil
+	}
+	clear, err := crypt.DecryptString(ctx, token)
+	if err != nil {
+		return nil, nil
+	}
+	parts := strings.Split(clear, "|")
+	if len(parts) != 3 || parts[0] != conn.ID.String() {
+		return nil, nil
+	}
+	sourceID, idErr := uuid.Parse(parts[1])
+	expires, expiryErr := strconv.ParseInt(parts[2], 10, 64)
+	if idErr != nil || expiryErr != nil || date.Now(ctx).Unix() > expires {
+		return nil, nil
+	}
+	source, err := model.Query[models.Message]().WhereEq("workspace_id", conn.WorkspaceID).WhereEq("id", sourceID).
+		WhereEq("channel", models.ChannelWhatsApp).WhereEq("direction", "inbound").
+		WhereRaw("metadata ->> 'whatsapp_source_id' IS NOT NULL").Scope(models.LiveMessages).First(ctx)
+	if db.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return models.JSONObject{
+		"whatsapp_source_message": source.ID.String(), "whatsapp_source_id": source.Metadata.V["whatsapp_source_id"],
+	}, nil
+}
+
 type BookingOutcome struct {
 	Activity models.Activity
 	Contact  models.Contact
@@ -691,16 +773,31 @@ func RecordBooking(ctx context.Context, connection models.BookingConnection, eve
 		lines = append(lines, "Where: "+place)
 	}
 	body := optional(clipText(strings.Join(lines, "\n\n"), 10000))
+	attribution, err := bookingAttribution(ctx, connection, booking)
+	if err != nil {
+		return nil, err
+	}
 
 	if found {
 		kind := "rescheduled"
 		if event.Trigger == "BOOKING_CREATED" {
 			kind = ""
 		}
-		err := model.Update(ctx, &existing, db.Values{
+		updates := db.Values{
 			"subject": subject, "body": body, "due_at": start, "ends_at": ends, "completed_at": completed,
 			"external_id": booking.UID, "deleted_at": nil,
-		})
+		}
+		if len(attribution) != 0 && existing.Metadata.V["whatsapp_source_message"] == nil {
+			metadata := existing.Metadata.V
+			if metadata == nil {
+				metadata = models.JSONObject{}
+			}
+			for k, v := range attribution {
+				metadata[k] = v
+			}
+			updates["metadata"] = db.NewJSON(metadata)
+		}
+		err := model.Update(ctx, &existing, updates)
 		if kind == "" {
 			return nil, err
 		}
@@ -725,6 +822,9 @@ func RecordBooking(ctx context.Context, connection models.BookingConnection, eve
 		PartnerID:   linked.partnerID,
 		Source:      &source,
 		ExternalID:  &uid,
+	}
+	if len(attribution) != 0 {
+		activity.Metadata = db.NewJSON(attribution)
 	}
 	if err := model.Create(ctx, &activity); err != nil {
 		return nil, err

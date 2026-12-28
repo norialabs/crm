@@ -171,7 +171,32 @@ type Booking struct {
 	CancellationReason string    `json:"cancellationReason"`
 	Metadata           struct {
 		VideoCallURL string `json:"videoCallUrl"`
+		NoriaBooking string `json:"noria_booking"`
 	} `json:"metadata"`
+	Responses map[string]struct {
+		Value json.RawMessage `json:"value"`
+	} `json:"responses"`
+	UTMContent string `json:"utm_content"`
+	Tracking   struct {
+		UTMContent string `json:"utmContent"`
+		Content    string `json:"utm_content"`
+	} `json:"tracking"`
+}
+
+func (b Booking) NoriaAttribution() string {
+	if b.Metadata.NoriaBooking != "" {
+		return b.Metadata.NoriaBooking
+	}
+	var answer string
+	if json.Unmarshal(b.Responses["noria_booking"].Value, &answer) == nil && answer != "" {
+		return answer
+	}
+	for _, value := range []string{b.UTMContent, b.Tracking.UTMContent, b.Tracking.Content} {
+		if token, ok := strings.CutPrefix(value, "noria:"); ok {
+			return token
+		}
+	}
+	return ""
 }
 
 type Event struct {

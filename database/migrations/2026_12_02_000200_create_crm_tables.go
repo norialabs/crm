@@ -296,6 +296,8 @@ func createPipelineAndDealTables(ctx context.Context) error {
 		table.Index("workspace_id", "owner_id")
 	},
 		workspaceForeignNullOnDelete("deals", "import_id", "imports", "id"),
+		`CREATE INDEX deals_whatsapp_source_message ON deals (workspace_id, (metadata ->> 'whatsapp_source_message'))
+			WHERE deleted_at IS NULL AND metadata ->> 'whatsapp_source_message' IS NOT NULL`,
 		`CREATE TRIGGER deals_base_value BEFORE INSERT OR UPDATE ON deals FOR EACH ROW EXECUTE FUNCTION set_deal_base_value()`,
 		`CREATE POLICY deals_visible ON deals AS RESTRICTIVE FOR SELECT USING (app_can_see(owner_id))`,
 	); err != nil {
@@ -472,6 +474,8 @@ func createRecordAndOutreachTables(ctx context.Context) error {
 		workspaceForeignNullOnDelete("activities", "import_id", "imports", "id"),
 		`CREATE INDEX activities_workspace_id_assignee_id_due_at_index
         ON activities (workspace_id, assignee_id, due_at) WHERE completed_at IS NULL AND deleted_at IS NULL`,
+		`CREATE INDEX activities_whatsapp_booking_source ON activities (workspace_id, (metadata ->> 'whatsapp_source_message'))
+			WHERE deleted_at IS NULL AND source = 'calcom' AND metadata ->> 'whatsapp_source_message' IS NOT NULL`,
 		`CREATE UNIQUE INDEX activities_workspace_id_source_external_id_unique ON activities (workspace_id, source, external_id)
         WHERE external_id IS NOT NULL`,
 		`CREATE POLICY activities_visible ON activities AS RESTRICTIVE FOR SELECT

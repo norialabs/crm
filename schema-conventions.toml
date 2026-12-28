@@ -90,6 +90,7 @@ append_only = [
     "contact_consents",
     "data_requests",
     "agent_runs",
+    "whatsapp_template_events",
 ]
 retire = [
     "imports",
@@ -108,10 +109,13 @@ retire = [
     "object_types",
     "outreach_entries",
     "discoveries",
+    "whatsapp_campaigns",
 ]
 composed = [
     "channel_connections",
     "whatsapp_threads",
+    "whatsapp_thread_reads",
+    "whatsapp_campaign_recipients",
     "call_settings",
     "close_reasons",
     "form_fields",

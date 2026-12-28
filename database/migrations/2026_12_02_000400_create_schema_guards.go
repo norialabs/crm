@@ -25,7 +25,7 @@ var amountColumns = map[string][]string{
 }
 
 var appendOnlyTables = []string{
-	"deal_stage_changes", "record_events", "automation_runs", "ai_usage", "agent_runs", "contact_consents", "data_requests",
+	"deal_stage_changes", "record_events", "automation_runs", "ai_usage", "agent_runs", "contact_consents", "data_requests", "whatsapp_template_events",
 }
 
 var derivedColumns = map[string]string{

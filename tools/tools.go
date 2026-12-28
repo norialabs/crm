@@ -55,6 +55,7 @@ type Tool struct {
 	InputSchema map[string]any
 	Effect      Effect
 	Partners    bool
+	WhatsApp    bool
 }
 
 func (t Tool) Writes() bool {
@@ -64,7 +65,7 @@ func (t Tool) Writes() bool {
 func Catalog(tenant tenancy.Tenant) []Tool {
 	listed := make([]Tool, 0, len(all))
 	for _, entry := range all {
-		if entry.Partners && !tenant.Partners {
+		if entry.Partners && !tenant.Partners || entry.WhatsApp && !tenant.Features.Has(models.ModuleWhatsApp) {
 			continue
 		}
 		listed = append(listed, entry)
@@ -75,7 +76,7 @@ func Catalog(tenant tenancy.Tenant) []Tool {
 
 func Find(tenant tenancy.Tenant, name string) (Tool, bool) {
 	index := slices.IndexFunc(all, func(entry Tool) bool { return entry.Name == name })
-	if index < 0 || all[index].Partners && !tenant.Partners {
+	if index < 0 || all[index].Partners && !tenant.Partners || all[index].WhatsApp && !tenant.Features.Has(models.ModuleWhatsApp) {
 		return Tool{}, false
 	}
 
@@ -110,6 +111,12 @@ func choice(description string, values ...string) map[string]any {
 }
 
 var all = []Tool{
+	{Name: "list_whatsapp_queue", Title: "List WhatsApp conversations", WhatsApp: true, Description: "Read up to 25 WhatsApp conversations by queue and qualification without marking messages read.",
+		InputSchema: object(nil, map[string]any{"queue": choice("", "all", "mine", "unassigned", "human", "expiring"),
+			"qualification": choice("", models.QualificationStatuses...)})},
+	{Name: "read_whatsapp_conversation", Title: "Read a WhatsApp conversation", WhatsApp: true,
+		Description: "Read the latest 20 messages on a WhatsApp thread without marking it read.",
+		InputSchema: object([]string{"thread_id"}, map[string]any{"thread_id": text("Thread ID from list_whatsapp_queue")})},
 	{Name: "search_crm", Title: "Search the CRM", Description: "Find deals, companies, contacts, partners, products, notes and messages by words, and by meaning when the workspace is indexed.",
 		InputSchema: object([]string{"query"}, map[string]any{"query": text("Words to look for")})},
 	{Name: "list_deals", Title: "List deals", Description: "List deals with filters: status, owner, stage, close dates, minimum value, unhealthy only.",
@@ -187,9 +194,9 @@ var all = []Tool{
 		InputSchema: object([]string{"query"}, map[string]any{"query": text("What to look for")})},
 	{Name: "run_report", Title: "Run a report", Description: "Count or total deals, contacts, companies, activities or messages, grouped and over a period. Use it for questions like win rate by owner this quarter, or deals won by month.",
 		InputSchema: object([]string{"object"}, map[string]any{
-			"object":      choice("", "deals", "contacts", "companies", "activities", "messages"),
-			"measure":     choice("value and the ones after it are for deals only", "count", "value", "average_value", "weighted_value", "win_rate"),
-			"group_by":    choice("", "none", "stage", "pipeline", "owner", "status", "month", "week", "company", "forecast", "kind", "channel", "direction", "city", "country", "website_status"),
+			"object":      choice("", "deals", "contacts", "companies", "activities", "messages", "whatsapp_inquiries"),
+			"measure":     choice("Use qualified, booked, direct_bookings, won or won_revenue for WhatsApp inquiries", "count", "value", "average_value", "weighted_value", "win_rate", "qualified", "booked", "direct_bookings", "won", "won_revenue"),
+			"group_by":    choice("", "none", "stage", "pipeline", "owner", "status", "month", "week", "company", "forecast", "kind", "channel", "direction", "city", "country", "website_status", "whatsapp_source", "whatsapp_first_touch"),
 			"date_field":  choice("Which date the period and month or week grouping use", "created", "closed", "expected_close", "due", "completed", "sent"),
 			"period":      choice("", "all", "this_month", "last_month", "this_quarter", "last_quarter", "this_year", "last_year", "last_30_days", "last_90_days", "last_12_months"),
 			"status":      choice("Deals only", "any", "open", "won", "lost"),
@@ -258,6 +265,27 @@ func call(ctx context.Context, tenant tenancy.Tenant, name string, arguments jso
 	}
 
 	switch name {
+	case "list_whatsapp_queue":
+		var input struct {
+			Queue         string `json:"queue"`
+			Qualification string `json:"qualification"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		return messages.ReadWhatsAppQueue(ctx, tenant, input.Queue, input.Qualification)
+	case "read_whatsapp_conversation":
+		var input struct {
+			ThreadID string `json:"thread_id"`
+		}
+		if err := decode(&input); err != nil {
+			return nil, err
+		}
+		id, err := uuid.Parse(input.ThreadID)
+		if err != nil {
+			return nil, errors.New("give a valid WhatsApp thread ID")
+		}
+		return messages.ReadWhatsAppConversation(ctx, tenant, id)
 	case "search_crm":
 		var input struct {
 			Query string `json:"query"`

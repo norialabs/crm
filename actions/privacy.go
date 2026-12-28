@@ -239,6 +239,8 @@ func EraseContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UU
                 notes = NULL, metadata = '{}'::jsonb, deleted_at = coalesce(deleted_at, ?), updated_at = ? WHERE workspace_id = ? AND id = ?`,
 			`DELETE FROM custom_field_values WHERE workspace_id = ? AND contact_id = ?`,
 			`DELETE FROM taggings WHERE workspace_id = ? AND contact_id = ?`,
+			`UPDATE whatsapp_campaign_recipients SET phone = NULL, parameters = '[]'::jsonb, status = CASE WHEN status = 'pending' THEN 'skipped' ELSE status END
+				WHERE workspace_id = ? AND contact_id = ?`,
 			`UPDATE messages SET body_text = NULL, snippet = NULL, subject = NULL, from_address = NULL, from_name = NULL,
                 to_addresses = NULL, cc_addresses = NULL, ai_summary = NULL, metadata = '{}'::jsonb, deleted_at = coalesce(deleted_at, ?), updated_at = ?
                 WHERE workspace_id = ? AND contact_id = ?`,
@@ -253,6 +255,7 @@ func EraseContact(ctx context.Context, workspaceID, contactID, handlerID uuid.UU
 		}
 		arguments := [][]any{
 			{now, now, workspaceID, contactID},
+			{workspaceID, contactID},
 			{workspaceID, contactID},
 			{workspaceID, contactID},
 			{now, now, workspaceID, contactID},

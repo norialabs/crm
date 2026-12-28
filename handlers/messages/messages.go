@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,7 @@ type InboxQuery struct {
 	AIState             *string         `json:"ai_state"`
 	QualificationStatus *string         `json:"qualification_status"`
 	ThreadStatus        *string         `json:"thread_status"`
+	ThreadQueue         *string         `json:"thread_queue"`
 	lookups.Table       `json:",inline"`
 }
 
@@ -72,6 +74,7 @@ func (f *InboxQuery) Rules() validation.Rules {
 		rule.Field(&f.AIState, rule.In(models.AIStateActive, models.AIStatePaused, models.AIStateHandoff)),
 		rule.Field(&f.QualificationStatus, rule.In(models.QualificationStatuses...)),
 		rule.Field(&f.ThreadStatus, rule.In(models.ThreadOpen, models.ThreadClosed)),
+		rule.Field(&f.ThreadQueue, rule.In("mine", "unassigned", "human", "expiring")),
 		rule.Field(&f.Q, rule.Max(128)),
 	)
 }
@@ -99,6 +102,7 @@ func Inbox(r *web.Request) *web.Response {
 			With("contact", "deal", "user").
 			WhereEq("workspace_id", tenant.WorkspaceID).
 			Scope(models.LiveMessages).
+			WhereRaw("(direction = 'inbound' OR metadata ->> 'whatsapp_campaign_id' IS NULL)").
 			When(!tenant.Partners, models.WithoutPartnerOnlyMessages).
 			When(len(enabledChannels) > 0, func(q *model.Builder[models.Message]) *model.Builder[models.Message] {
 				return q.WhereIn("channel", enabledChannels)
@@ -137,9 +141,11 @@ func Inbox(r *web.Request) *web.Response {
 		}
 
 		threads := []models.WhatsAppThread{}
+		threadPage, moreThreads := 1, false
+		members := []lookups.Choice{}
 		waConnections := []models.ChannelConnection{}
 		if tenant.Features.Has(models.ModuleWhatsApp) {
-			threads, err = model.Query[models.WhatsAppThread]().
+			threadQuery := model.Query[models.WhatsAppThread]().
 				With("contact", "deal").
 				WhereEq("workspace_id", tenant.WorkspaceID).
 				When(query.AIState != nil, func(q *model.Builder[models.WhatsAppThread]) *model.Builder[models.WhatsAppThread] {
@@ -153,12 +159,28 @@ func Inbox(r *web.Request) *web.Response {
 				}).
 				When(query.Q != nil, func(q *model.Builder[models.WhatsAppThread]) *model.Builder[models.WhatsAppThread] {
 					return lookups.MatchingEveryWord[models.WhatsAppThread](*query.Q, "whatsapp_threads.contact_phone", "whatsapp_threads.contact_name", "whatsapp_threads.qualification_summary")(q)
-				}).
-				OrderByRaw("last_message_at DESC NULLS LAST, updated_at DESC").
-				Limit(100).
-				Get(ctx)
+				})
+			threadQuery = whatsappQueue(threadQuery, valueOr(query.ThreadQueue), tenant.UserID, date.Now(ctx))
+			threadPaging := r.PageNamed("thread_page", 50)
+			threadPage = threadPaging.Number
+			threads, err = threadQuery.OrderByRaw("last_message_at DESC NULLS LAST").OrderBy("id").
+				Offset((threadPage - 1) * 50).Limit(51).Get(ctx)
 			if err != nil {
 				return nil, err
+			}
+			moreThreads = len(threads) > 50
+			if moreThreads {
+				threads = threads[:50]
+			}
+			if err := applyThreadReadCounts(ctx, tenant, threads); err != nil {
+				return nil, err
+			}
+			members, err = lookups.Members(ctx, tenant)
+			if err != nil {
+				return nil, err
+			}
+			for i := range members {
+				members[i].Hint = nil
 			}
 			waConnections, err = model.Query[models.ChannelConnection]().
 				WhereEq("workspace_id", tenant.WorkspaceID).
@@ -174,6 +196,10 @@ func Inbox(r *web.Request) *web.Response {
 			"filters":              query,
 			"mailboxes":            mailboxes,
 			"threads":              threads,
+			"thread_page":          threadPage,
+			"more_threads":         moreThreads,
+			"thread_members":       members,
+			"thread_viewer_id":     tenant.UserID,
 			"whatsapp_connections": waConnections,
 			"enabled_channels":     enabledChannels,
 		}, nil
@@ -660,6 +686,9 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 		}
 		if form.Channel == models.ChannelWhatsApp {
 			message.ChannelConnectionID = route.ConnectionID
+			if route.Provider == channels.WhatsAppCloud {
+				message.Metadata = db.NewJSON(models.JSONObject{"whatsapp_phone_number_id": route.WhatsApp.PhoneNumberID})
+			}
 			if !tracked {
 				tk := "wa:" + to
 				message.ThreadKey = &tk
@@ -749,7 +778,13 @@ func Send(ctx context.Context, tenant tenancy.Tenant, entity models.Entity, id u
 				m := takeoverMinutes(ctx, tenant.WorkspaceID, route.ConnectionID)
 				pause = &m
 			}
-			return actions.TouchWhatsAppOutbound(ctx, tenant.WorkspaceID, route.ConnectionID, valueOr(message.ToAddresses), message.ContactID, message.DealID, message.SentAt, pause, "A team member replied")
+			phone := valueOr(message.ToAddresses)
+			if err := actions.TouchWhatsAppOutbound(ctx, tenant.WorkspaceID, route.ConnectionID, phone, message.ContactID, message.DealID, message.SentAt, pause, "A team member replied"); err != nil {
+				return err
+			}
+			if _, source := events.Actor(ctx); source == events.SourceWeb {
+				return actions.FinishWhatsAppHumanReply(ctx, tenant.WorkspaceID, route.ConnectionID, phone, message.SentAt)
+			}
 		}
 		return nil
 	})
@@ -1784,6 +1819,72 @@ func findThread(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (model
 	return thread, err
 }
 
+func whatsappQueue(query *model.Builder[models.WhatsAppThread], queue string, userID uuid.UUID, now time.Time) *model.Builder[models.WhatsAppThread] {
+	switch queue {
+	case "mine":
+		return query.WhereEq("status", models.ThreadOpen).WhereEq("assignee_id", userID)
+	case "unassigned":
+		return query.WhereEq("status", models.ThreadOpen).WhereNull("assignee_id")
+	case "human":
+		return query.WhereEq("status", models.ThreadOpen).WhereNotNull("handoff_urgency").
+			OrderByRaw("coalesce(handoff_at, last_inbound_at) ASC NULLS LAST")
+	case "expiring":
+		return query.WhereEq("status", models.ThreadOpen).
+			WhereRaw("last_inbound_at > ? AND last_inbound_at <= ? AND (handoff_urgency IS NOT NULL OR last_outbound_at IS NULL OR last_outbound_at < last_inbound_at)",
+				now.Add(-24*time.Hour), now.Add(-22*time.Hour)).
+			OrderBy("last_inbound_at")
+	default:
+		return query
+	}
+}
+
+func ReadWhatsAppQueue(ctx context.Context, tenant tenancy.Tenant, queue, qualification string) ([]models.WhatsAppThread, error) {
+	if !slices.Contains([]string{"", "all", "mine", "unassigned", "human", "expiring"}, queue) {
+		return nil, lookups.Invalid("queue", "Choose a conversation queue.")
+	}
+	if qualification != "" && !slices.Contains(models.QualificationStatuses, qualification) {
+		return nil, lookups.Invalid("qualification", "Choose an existing qualification status.")
+	}
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) ([]models.WhatsAppThread, error) {
+		query := model.Query[models.WhatsAppThread]().WhereEq("workspace_id", tenant.WorkspaceID).With("contact", "deal")
+		if qualification != "" {
+			query = query.WhereEq("qualification_status", qualification)
+		}
+		threads, err := whatsappQueue(query, queue, tenant.UserID, date.Now(ctx)).
+			OrderByRaw("last_message_at DESC NULLS LAST").OrderBy("id").Limit(25).Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return threads, applyThreadReadCounts(ctx, tenant, threads)
+	})
+}
+
+func whatsappThreadHistory(tenant tenancy.Tenant, thread models.WhatsAppThread) *model.Builder[models.Message] {
+	return filterThreadConnection(model.Query[models.Message]().
+		WhereEq("workspace_id", tenant.WorkspaceID).WhereEq("channel", models.ChannelWhatsApp).
+		WhereEq("thread_key", "wa:"+thread.ContactPhone), thread.ChannelConnectionID).Scope(models.LiveMessages)
+}
+
+func ReadWhatsAppConversation(ctx context.Context, tenant tenancy.Tenant, id uuid.UUID) (map[string]any, error) {
+	return tenancy.RunValue(ctx, tenant.WorkspaceID, func(ctx context.Context) (map[string]any, error) {
+		thread, err := findThread(ctx, tenant, id)
+		if err != nil {
+			return nil, err
+		}
+		messages, err := whatsappThreadHistory(tenant, thread).OrderByDesc("sent_at").OrderByDesc("id").Limit(20).Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		slices.Reverse(messages)
+		threads := []models.WhatsAppThread{thread}
+		if err := applyThreadReadCounts(ctx, tenant, threads); err != nil {
+			return nil, err
+		}
+		return map[string]any{"thread": threads[0], "messages": messages, "window_open": thread.WindowOpen(date.Now(ctx)),
+			"path": tenant.Path("/inbox?thread=" + id.String())}, nil
+	})
+}
+
 func ShowThread(r *web.Request) *web.Response {
 	tenant, err := tenancy.Current(r)
 	if err != nil {
@@ -1796,28 +1897,55 @@ func ShowThread(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	var before *uuid.UUID
+	if raw := r.URL.Query().Get("before"); raw != "" {
+		cursor, err := uuid.Parse(raw)
+		if err != nil {
+			return web.Abort(http.StatusBadRequest)
+		}
+		before = &cursor
+	}
 
 	payload, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (map[string]any, error) {
 		thread, err := findThread(ctx, tenant, id)
 		if err != nil {
 			return nil, err
 		}
-		msgs, err := filterThreadConnection(model.Query[models.Message]().
+		page := whatsappThreadHistory(tenant, thread).
 			With("user").
-			WhereEq("workspace_id", tenant.WorkspaceID).
-			WhereEq("channel", models.ChannelWhatsApp).
-			WhereEq("thread_key", "wa:"+thread.ContactPhone), thread.ChannelConnectionID).
-			Scope(models.LiveMessages).
-			OrderBy("sent_at").OrderBy("id").
-			Limit(200).
-			Get(ctx)
+			OrderByDesc("sent_at").OrderByDesc("id").Limit(51)
+		if before != nil {
+			cursor, err := whatsappThreadHistory(tenant, thread).WhereEq("id", *before).First(ctx)
+			if db.IsNotFound(err) {
+				return nil, web.Errorf(http.StatusNotFound, "That message no longer belongs to this conversation.")
+			}
+			if err != nil {
+				return nil, err
+			}
+			page = page.WhereRaw("(sent_at, id) < (?, ?)", cursor.SentAt, cursor.ID)
+		}
+		msgs, err := page.Get(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if thread.UnreadCount > 0 {
-			_ = model.Update(ctx, &thread, db.Values{"unread_count": 0})
+		var older *uuid.UUID
+		if len(msgs) > 50 {
+			msgs = msgs[:50]
+			cursor := msgs[len(msgs)-1].ID
+			older = &cursor
 		}
+		slices.Reverse(msgs)
 		now := date.Now(ctx)
+		if before == nil && thread.UnreadCount > 0 {
+			if _, err := db.Exec(ctx, `INSERT INTO whatsapp_thread_reads (id, workspace_id, thread_id, user_id, read_count, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (workspace_id, thread_id, user_id) DO UPDATE SET
+					read_count = greatest(whatsapp_thread_reads.read_count, excluded.read_count), updated_at = excluded.updated_at`,
+				uuid.NewV7(), tenant.WorkspaceID, id, tenant.UserID, thread.UnreadCount, now, now); err != nil {
+				return nil, err
+			}
+		}
+		thread.UnreadCount = 0
 		var windowExpires *time.Time
 		if thread.LastInboundAt != nil {
 			exp := thread.LastInboundAt.Add(24 * time.Hour)
@@ -1829,12 +1957,40 @@ func ShowThread(r *web.Request) *web.Response {
 			"window_open":       thread.WindowOpen(now),
 			"window_expires_at": windowExpires,
 			"ai_live":           thread.AIActive(now),
+			"older":             older,
 		}, nil
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
 	return web.JSON(payload)
+}
+
+func applyThreadReadCounts(ctx context.Context, tenant tenancy.Tenant, threads []models.WhatsAppThread) error {
+	if len(threads) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, len(threads))
+	for i, thread := range threads {
+		ids[i] = thread.ID
+	}
+	type cursor struct {
+		ThreadID  uuid.UUID
+		ReadCount int32
+	}
+	rows, err := db.Select[cursor](ctx, `SELECT thread_id, read_count FROM whatsapp_thread_reads
+		WHERE workspace_id = ? AND user_id = ? AND thread_id = ANY(?::uuid[])`, tenant.WorkspaceID, tenant.UserID, ids)
+	if err != nil {
+		return err
+	}
+	counts := make(map[uuid.UUID]int32, len(rows))
+	for _, row := range rows {
+		counts[row.ThreadID] = row.ReadCount
+	}
+	for i := range threads {
+		threads[i].UnreadCount = max(0, threads[i].UnreadCount-counts[threads[i].ID])
+	}
+	return nil
 }
 
 type ThreadReplyForm struct {
@@ -1879,7 +2035,7 @@ func ReplyThread(r *web.Request) *web.Response {
 	}
 	now := date.Now(r)
 	if form.Template == "" && !thread.WindowOpen(now) {
-		return web.Fail(lookups.Invalid("body", "The 24-hour WhatsApp reply window has closed. Send an approved template to reopen the conversation."))
+		return web.Fail(lookups.Invalid("body", "The 24-hour WhatsApp reply window has closed. Use an approved template to reach out."))
 	}
 	route, err := channels.ConnectionRoute(r, tenant.WorkspaceID, thread.ChannelConnectionID, models.ChannelWhatsApp)
 	if err != nil {
@@ -1900,6 +2056,7 @@ func ReplyThread(r *web.Request) *web.Response {
 		WorkspaceID:         tenant.WorkspaceID,
 		Channel:             models.ChannelWhatsApp,
 		ChannelConnectionID: thread.ChannelConnectionID,
+		Metadata:            db.NewJSON(models.JSONObject{"whatsapp_phone_number_id": route.WhatsApp.PhoneNumberID}),
 		Direction:           "outbound",
 		Provider:            route.Provider,
 		ThreadKey:           &threadKey,
@@ -1956,7 +2113,10 @@ func ReplyThread(r *web.Request) *web.Response {
 			return err
 		}
 		if sendErr == nil {
-			return actions.TouchWhatsAppOutbound(ctx, tenant.WorkspaceID, thread.ChannelConnectionID, thread.ContactPhone, thread.ContactID, thread.DealID, now, pauseMinutes, "A team member replied")
+			if err := actions.TouchWhatsAppOutbound(ctx, tenant.WorkspaceID, thread.ChannelConnectionID, thread.ContactPhone, thread.ContactID, thread.DealID, now, pauseMinutes, "A team member replied"); err != nil {
+				return err
+			}
+			return actions.FinishWhatsAppHumanReply(ctx, tenant.WorkspaceID, thread.ChannelConnectionID, thread.ContactPhone, now)
 		}
 		return nil
 	}); err != nil {
@@ -2009,7 +2169,8 @@ func PauseThreadAI(r *web.Request) *web.Response {
 		if form.Note != nil && strings.TrimSpace(*form.Note) != "" {
 			note = strings.TrimSpace(*form.Note)
 		}
-		if err := model.Update(ctx, &thread, db.Values{"ai_state": models.AIStatePaused, "ai_paused_until": until, "ai_note": note}); err != nil {
+		if err := model.Update(ctx, &thread, db.Values{"ai_state": models.AIStatePaused, "ai_paused_until": until, "ai_note": note,
+			"intake": db.NewJSON(models.WhatsAppIntake{})}); err != nil {
 			return thread, err
 		}
 		return thread, nil
@@ -2037,7 +2198,8 @@ func ResumeThreadAI(r *web.Request) *web.Response {
 		if err != nil {
 			return thread, err
 		}
-		if err := model.Update(ctx, &thread, db.Values{"ai_state": models.AIStateActive, "ai_paused_until": nil, "ai_note": nil, "handoff_urgency": nil}); err != nil {
+		if err := model.Update(ctx, &thread, db.Values{"ai_state": models.AIStateActive, "ai_paused_until": nil, "ai_note": nil, "handoff_urgency": nil, "handoff_at": nil,
+			"intake": db.NewJSON(models.WhatsAppIntake{})}); err != nil {
 			return thread, err
 		}
 		return thread, nil
@@ -2079,7 +2241,7 @@ func UpdateThreadStatus(r *web.Request) *web.Response {
 		if err != nil {
 			return thread, err
 		}
-		if err := model.Update(ctx, &thread, db.Values{"status": form.Status}); err != nil {
+		if err := model.Update(ctx, &thread, db.Values{"status": form.Status, "intake": db.NewJSON(models.WhatsAppIntake{})}); err != nil {
 			return thread, err
 		}
 		return thread, nil
@@ -2088,4 +2250,58 @@ func UpdateThreadStatus(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return web.JSON(map[string]any{"thread": thread})
+}
+
+type ThreadAssignmentForm struct {
+	AssigneeID *uuid.UUID `json:"assignee_id"`
+	PreviousID *uuid.UUID `json:"previous_id"`
+}
+
+func UpdateThreadAssignment(r *web.Request) *web.Response {
+	tenant, err := tenancy.Current(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !tenant.Features.Has(models.ModuleWhatsApp) {
+		return web.Abort(http.StatusNotFound)
+	}
+	id, err := lookups.RouteID(r, "thread")
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Bind[ThreadAssignmentForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	thread, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (models.WhatsAppThread, error) {
+		thread, err := model.Query[models.WhatsAppThread]().WhereEq("workspace_id", tenant.WorkspaceID).
+			WhereEq("id", id).LockForUpdate().First(ctx)
+		if db.IsNotFound(err) {
+			return thread, &web.Error{Status: http.StatusNotFound}
+		}
+		if err != nil {
+			return thread, err
+		}
+		if !equalAssignee(thread.AssigneeID, form.PreviousID) && !equalAssignee(thread.AssigneeID, form.AssigneeID) {
+			return thread, web.Errorf(http.StatusConflict, "The assignee changed. Refresh the conversation and try again.")
+		}
+		if err := lookups.EnsureOwner(ctx, tenant, form.AssigneeID, "assignee_id"); err != nil {
+			return thread, err
+		}
+		if err := model.Update(ctx, &thread, db.Values{"assignee_id": form.AssigneeID}); err != nil {
+			return thread, err
+		}
+		return thread, nil
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	return web.JSON(map[string]any{"thread": thread})
+}
+
+func equalAssignee(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }

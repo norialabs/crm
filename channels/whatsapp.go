@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -39,6 +40,10 @@ func graphURL(settings services.WhatsApp, id string) (string, error) {
 func graphClient(settings services.WhatsApp) *httpclient.Client {
 	return httpclient.Token(settings.Token).Timeout(10 * time.Second).ConnectTimeout(3 * time.Second).CheckRedirect(refuseRedirect)
 }
+
+type WhatsAppRejected struct{ Reason string }
+
+func (e WhatsAppRejected) Error() string { return e.Reason }
 
 func sendWhatsApp(ctx context.Context, settings services.WhatsApp, message Message) (string, error) {
 	base, err := graphURL(settings, settings.PhoneNumberID)
@@ -94,7 +99,7 @@ func sendWhatsApp(ctx context.Context, settings services.WhatsApp, message Messa
 	if response.Successful() || response.Status >= 500 {
 		return "", fmt.Errorf("Meta did not confirm WhatsApp acceptance (HTTP %d).", response.Status)
 	}
-	return "", fmt.Errorf("Meta rejected the WhatsApp message (HTTP %d, provider code %d).", response.Status, result.Error.Code)
+	return "", WhatsAppRejected{Reason: fmt.Sprintf("Meta rejected the WhatsApp message (HTTP %d, provider code %d).", response.Status, result.Error.Code)}
 }
 
 func WhatsAppSignature(secret, signature string, body []byte) bool {
@@ -110,6 +115,7 @@ type WhatsAppEvent struct {
 	Object  string `json:"object"`
 	Entries []struct {
 		ID      string `json:"id"`
+		Time    int64  `json:"time"`
 		Changes []struct {
 			Field string         `json:"field"`
 			Value WhatsAppChange `json:"value"`
@@ -118,7 +124,13 @@ type WhatsAppEvent struct {
 }
 
 type WhatsAppChange struct {
-	Metadata struct {
+	TemplateID       json.RawMessage `json:"message_template_id"`
+	TemplateName     string          `json:"message_template_name"`
+	TemplateLanguage string          `json:"message_template_language"`
+	TemplateEvent    string          `json:"event"`
+	TemplateReason   string          `json:"reason"`
+	TemplateQuality  string          `json:"new_quality_score"`
+	Metadata         struct {
 		PhoneNumberID string `json:"phone_number_id"`
 	} `json:"metadata"`
 	Contacts []struct {
@@ -163,6 +175,57 @@ type WhatsAppInbound struct {
 	Video    WhatsAppMedia `json:"video"`
 	Document WhatsAppMedia `json:"document"`
 	Sticker  WhatsAppMedia `json:"sticker"`
+	Context  struct {
+		ID string `json:"id"`
+	} `json:"context"`
+	Referral struct {
+		SourceID   string `json:"source_id"`
+		SourceType string `json:"source_type"`
+		Headline   string `json:"headline"`
+	} `json:"referral"`
+}
+
+type WhatsAppSenderInfo struct {
+	DisplayPhone string `json:"display_phone_number"`
+	VerifiedName string `json:"verified_name"`
+	Quality      string `json:"quality_rating"`
+}
+
+type WhatsAppTemplateStatus struct {
+	Name     string `json:"name"`
+	Language string `json:"language"`
+	Status   string `json:"status"`
+}
+
+func WhatsAppTemplateStatuses(ctx context.Context, settings services.WhatsApp) ([]WhatsAppTemplateStatus, bool, error) {
+	endpoint, err := graphURL(settings, settings.BusinessAccountID)
+	if err != nil {
+		return nil, false, err
+	}
+	response, err := graphClient(settings).QueryParam("fields", "name,language,status").QueryParam("limit", "50").
+		Get(ctx, endpoint+"/message_templates")
+	if err != nil || !response.Successful() {
+		return nil, false, errors.New("Meta could not list templates for this sender.")
+	}
+	result, err := response.JSON[struct {
+		Data   []WhatsAppTemplateStatus `json:"data"`
+		Paging struct {
+			Next string `json:"next"`
+		} `json:"paging"`
+	}]()
+	return result.Data, result.Paging.Next != "", err
+}
+
+func CheckWhatsAppSender(ctx context.Context, settings services.WhatsApp) (WhatsAppSenderInfo, error) {
+	endpoint, err := graphURL(settings, settings.PhoneNumberID)
+	if err != nil {
+		return WhatsAppSenderInfo{}, err
+	}
+	response, err := graphClient(settings).QueryParam("fields", "display_phone_number,verified_name,quality_rating").Get(ctx, endpoint)
+	if err != nil || !response.Successful() {
+		return WhatsAppSenderInfo{}, errors.New("Meta could not verify this WhatsApp sender.")
+	}
+	return response.JSON[WhatsAppSenderInfo]()
 }
 
 type WhatsAppReply struct {
@@ -330,10 +393,21 @@ func MarkWhatsAppRead(ctx context.Context, settings services.WhatsApp, messageID
 }
 
 type ApprovedTemplate struct {
-	Name       string `json:"name"`
-	Language   string `json:"language"`
-	Body       string `json:"body"`
-	Parameters int    `json:"parameters"`
+	Name        string `json:"name"`
+	Language    string `json:"language"`
+	Body        string `json:"body"`
+	Parameters  int    `json:"parameters"`
+	Fingerprint string `json:"-"`
+}
+
+func (t ApprovedTemplate) Fill(parameters []string) string {
+	return templateVariable.ReplaceAllStringFunc(t.Body, func(match string) string {
+		position, _ := strconv.Atoi(templateVariable.FindStringSubmatch(match)[1])
+		if position < 1 || position > len(parameters) {
+			return match
+		}
+		return parameters[position-1]
+	})
 }
 
 var templateVariable = regexp.MustCompile(`\{\{\s*([0-9]+)\s*\}\}`)
@@ -363,6 +437,7 @@ func ApprovedWhatsAppTemplates(ctx context.Context, settings services.WhatsApp, 
 				Text    string `json:"text"`
 				Buttons []struct {
 					Type string `json:"type"`
+					Text string `json:"text"`
 					URL  string `json:"url"`
 				} `json:"buttons"`
 			} `json:"components"`
@@ -401,6 +476,11 @@ func ApprovedWhatsAppTemplates(ctx context.Context, settings services.WhatsApp, 
 			}
 		}
 		if supported && template.Body != "" && template.Parameters <= 32 {
+			encoded, err := json.Marshal(row.Components)
+			if err != nil {
+				return nil, "", err
+			}
+			template.Fingerprint = fmt.Sprintf("%x", sha256.Sum256(encoded))
 			templates = append(templates, template)
 		}
 	}

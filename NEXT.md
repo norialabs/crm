@@ -375,6 +375,35 @@ number and senders (see Messaging channels).
   handoff alerts, pause/resume, interactive replies, dry-run simulator). Live Meta webhook and
   end-to-end provider checks wait on messaging rollout. Before enabling multiple numbers, verify each
   sender's webhook delivery and replies. Conversations follow contact and deal visibility.
+- Conversations has server-side Mine, Unassigned, Needs human, and Expiring queues. Reps can claim
+  and transfer threads independently of deal ownership. Opening a chat does not clear the handoff.
+  A successful manual reply clears it; a new inbound brings an AI-handed-off thread
+  back into the queue. Unread state is per person. Conversations open at the latest messages and
+  paginate backward with a stable cursor. Ask and MCP can read queues and conversation history
+  without marking anything read.
+- Native inbound captures Click-to-WhatsApp ad and post IDs on the source message. Deals created by
+  the WhatsApp responder keep the source message and ad or post from the current 24-hour window.
+  Reports group contacts by first recorded WhatsApp referral and count inquiries, qualified inquiries,
+  inquiries with linked Cal.com bookings, wins and won revenue by source or inquiry period.
+  A tracked Cal.com booking link identifies the source inquiry in the signed booking callback,
+  counted separately from bookings inferred through the deal link.
+- Workspace messaging settings can check each Meta sender, list its current template statuses,
+  and show observed traffic. This is not a live round-trip test. The responder's optional booking
+  keyword sends public Cal.com links without an AI call, or hands off if none are available.
+  A qualification keyword can start an eight-step playbook with buttons, validated text, and
+  attachments, branching to a later question, booking, handoff, or end. Active runs hold the
+  original questions and transitions. Human takeover cancels an outstanding intake.
+  The sender check reads current statuses from Meta and shows signed status, quality, and component events.
+- WhatsApp campaigns are in Workspace, Messaging: choose a native sender, an approved template
+  with optional numbered body variables, and all opted-in contacts, a tag, or a saved contact view.
+  Preview and freeze the audience and rendered values, confirm to launch, and see delivery and
+  replies. Managers can page through older campaigns to resume or cancel them. Launch requires
+  an inbound message and a delivery receipt tied to the current Meta phone number ID.
+  Historical messages without a recorded phone number ID cannot verify a sender. Sending runs
+  in paced workflow batches during workspace business hours. Each recipient's phone and consent
+  are rechecked. A rejected send
+  pauses the campaign and can be retried; an uncertain send is never replayed automatically.
+  Validate the full provider round trip before merchant rollout.
 - WhatsApp Flows: add structured exchanges to two-way WhatsApp conversations.
 - Broadcasts and newsletters: one feature for email newsletters, WhatsApp templates and SMS blasts,
   built on durable workflows (`go.laravel.com/workflow`) once workspaces send from their own verified

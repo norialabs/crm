@@ -23,6 +23,7 @@ import type {
     CustomField,
     PipelineWithStages,
     WhatsAppConfig,
+    WhatsAppPlaybookStep,
     WhatsAppConnectionSummary,
     WhatsAppSimulationResult,
 } from '@/types';
@@ -179,6 +180,12 @@ function agentPayload(agent: Agent, enabled: boolean) {
             use_knowledge: cfg.use_knowledge ?? true,
             use_products: cfg.use_products ?? true,
             use_booking_links: cfg.use_booking_links ?? false,
+            booking_keyword: cfg.booking_keyword ?? '',
+            intake_keyword: cfg.intake_keyword ?? '',
+            intake_question: cfg.intake_question ?? '',
+            intake_accept: cfg.intake_accept ?? '',
+            intake_decline: cfg.intake_decline ?? '',
+            intake_steps: cfg.intake_steps ?? [],
         },
     };
 }
@@ -643,6 +650,12 @@ function WhatsAppResponderForm({
         use_knowledge: cfg.use_knowledge ?? true,
         use_products: cfg.use_products ?? true,
         use_booking_links: cfg.use_booking_links ?? false,
+        booking_keyword: cfg.booking_keyword ?? '',
+        intake_keyword: cfg.intake_keyword ?? '',
+        intake_question: cfg.intake_question ?? '',
+        intake_accept: cfg.intake_accept ?? '',
+        intake_decline: cfg.intake_decline ?? '',
+        intake_steps: cfg.intake_steps ?? [],
     });
 
     const selectedPipeline = pipelines.find((item) => item.id === form.data.pipeline_id) ?? pipelines[0];
@@ -692,6 +705,12 @@ function WhatsAppResponderForm({
                 use_knowledge: data.use_knowledge,
                 use_products: data.use_products,
                 use_booking_links: data.use_booking_links,
+                booking_keyword: data.booking_keyword.trim(),
+                intake_keyword: data.intake_keyword.trim(),
+                intake_question: data.intake_question.trim(),
+                intake_accept: data.intake_accept.trim(),
+                intake_decline: data.intake_decline.trim(),
+                intake_steps: data.intake_keyword.trim() ? data.intake_steps : [],
             } satisfies WhatsAppConfig,
         }));
         const options = { preserveScroll: true, onSuccess: onClose };
@@ -805,10 +824,84 @@ function WhatsAppResponderForm({
                             Booking links (Cal.com)
                         </label>
                     </div>
+                    {form.data.use_booking_links && (
+                        <Field
+                            label="Booking keyword"
+                            hint="An exact match sends public booking links without AI. Leave blank to turn off."
+                        >
+                            <Input
+                                placeholder="book"
+                                maxLength={64}
+                                value={form.data.booking_keyword}
+                                onChange={(event) => form.setData('booking_keyword', event.target.value)}
+                            />
+                        </Field>
+                    )}
                 </div>
 
                 <div className="space-y-3 rounded-md border bg-secondary/20 p-3">
                     <p className="eyebrow">Lead qualification</p>
+                    <Field
+                        label="Qualification playbook keyword"
+                        hint="An exact match starts the saved questions instead of asking AI to reply."
+                    >
+                        <Input
+                            placeholder="get started"
+                            maxLength={64}
+                            value={form.data.intake_keyword}
+                            onChange={(event) => form.setData('intake_keyword', event.target.value)}
+                        />
+                    </Field>
+                    {form.data.intake_keyword.trim() !== '' && form.data.intake_steps.length === 0 && (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <div className="sm:col-span-2">
+                                <Field label="Question">
+                                    <Input
+                                        placeholder="Are you ready for a consultation?"
+                                        maxLength={1000}
+                                        value={form.data.intake_question}
+                                        onChange={(event) => form.setData('intake_question', event.target.value)}
+                                    />
+                                </Field>
+                            </div>
+                            <Field label="Qualify and book button">
+                                <Input
+                                    placeholder="Yes, book a time"
+                                    maxLength={20}
+                                    value={form.data.intake_accept}
+                                    onChange={(event) => form.setData('intake_accept', event.target.value)}
+                                />
+                            </Field>
+                            <Field label="Hand off button">
+                                <Input
+                                    placeholder="I need help"
+                                    maxLength={20}
+                                    value={form.data.intake_decline}
+                                    onChange={(event) => form.setData('intake_decline', event.target.value)}
+                                />
+                            </Field>
+                        </div>
+                    )}
+                    {form.data.intake_keyword.trim() !== '' && (
+                        <WhatsAppPlaybookEditor
+                            steps={form.data.intake_steps}
+                            onChange={(steps) => form.setData('intake_steps', steps)}
+                            fields={customFields}
+                            legacy={{
+                                kind: 'choice',
+                                question: form.data.intake_question,
+                                choices: [
+                                    { label: form.data.intake_accept, next: 'next' },
+                                    { label: form.data.intake_decline, next: 'human' },
+                                ],
+                            }}
+                        />
+                    )}
+                    {'config' in form.errors && (
+                        <p role="alert" className="text-danger">
+                            {String(form.errors.config)}
+                        </p>
+                    )}
                     <label className="flex items-center gap-2 text-sm">
                         <input
                             type="checkbox"
@@ -1041,6 +1134,217 @@ interface SimTurn {
     role: 'user' | 'assistant';
     content: string;
     result?: WhatsAppSimulationResult;
+}
+
+function WhatsAppPlaybookEditor({
+    steps,
+    onChange,
+    fields,
+    legacy,
+}: {
+    steps: WhatsAppPlaybookStep[];
+    onChange: (steps: WhatsAppPlaybookStep[]) => void;
+    fields: CustomField[];
+    legacy: WhatsAppPlaybookStep;
+}) {
+    const edit = (index: number, changes: Partial<WhatsAppPlaybookStep>) =>
+        onChange(steps.map((step, position) => (position === index ? { ...step, ...changes } : step)));
+    const remove = (index: number) => {
+        const target = (value: string) => {
+            if (!value.startsWith('step:')) return value;
+            const position = Number(value.slice(5));
+            if (position === index) return 'human';
+            return position > index ? `step:${position - 1}` : value;
+        };
+        onChange(
+            steps
+                .filter((_, position) => position !== index)
+                .map((step) => ({
+                    ...step,
+                    next: target(step.next ?? 'next'),
+                    choices: step.choices?.map((choice) => ({ ...choice, next: target(choice.next) })),
+                })),
+        );
+    };
+    const branch = (index: number, value: string | undefined, change: (value: string) => void) => (
+        <Select aria-label="Next step" value={value ?? 'next'} onChange={(event) => change(event.target.value)}>
+            <option value="next">{index + 1 === steps.length ? 'Qualify and book' : 'Next question'}</option>
+            <option value="book">Qualify and book now</option>
+            <option value="human">Hand off to a person</option>
+            <option value="end">End playbook</option>
+            {steps.map(
+                (_, position) =>
+                    position > index + 1 && (
+                        <option key={position} value={`step:${position}`}>
+                            Go to question {position + 1}
+                        </option>
+                    ),
+            )}
+        </Select>
+    );
+
+    return (
+        <div className="space-y-3">
+            {steps.map((step, index) => (
+                <div key={index} className="space-y-3 rounded-md border border-rule bg-card p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-medium">Question {index + 1}</span>
+                        <Button size="sm" tone="ghost" onClick={() => remove(index)}>
+                            Remove
+                        </Button>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <Field label="Question">
+                            <Input
+                                placeholder="Ask the customer a question"
+                                maxLength={1000}
+                                value={step.question}
+                                onChange={(event) => edit(index, { question: event.target.value })}
+                            />
+                        </Field>
+                        <Field label="Answer type">
+                            <Select
+                                value={step.kind}
+                                onChange={(event) => {
+                                    const kind = event.target.value as WhatsAppPlaybookStep['kind'];
+                                    edit(index, {
+                                        kind,
+                                        field_id: null,
+                                        next: 'next',
+                                        validate: 'text',
+                                        choices:
+                                            kind === 'choice'
+                                                ? [
+                                                      { label: '', next: 'next' },
+                                                      { label: '', next: 'human' },
+                                                  ]
+                                                : [],
+                                    });
+                                }}
+                            >
+                                <option value="choice">Buttons</option>
+                                <option value="text">Text, email, or phone</option>
+                                <option value="document">Attachment</option>
+                            </Select>
+                        </Field>
+                    </div>
+                    {step.kind === 'choice' ? (
+                        <>
+                            {step.choices?.map((choice, position) => (
+                                <div key={position} className="grid gap-3 sm:grid-cols-2">
+                                    <Field label={`Button ${position + 1}`}>
+                                        <Input
+                                            placeholder="Button label"
+                                            maxLength={20}
+                                            value={choice.label}
+                                            onChange={(event) =>
+                                                edit(index, {
+                                                    choices: step.choices?.map((item, i) =>
+                                                        i === position ? { ...item, label: event.target.value } : item,
+                                                    ),
+                                                })
+                                            }
+                                        />
+                                    </Field>
+                                    <Field label="Then">
+                                        {branch(index, choice.next, (next) =>
+                                            edit(index, {
+                                                choices: step.choices?.map((item, i) =>
+                                                    i === position ? { ...item, next } : item,
+                                                ),
+                                            }),
+                                        )}
+                                    </Field>
+                                </div>
+                            ))}
+                            {step.choices?.length === 2 ? (
+                                <Button
+                                    size="sm"
+                                    onClick={() =>
+                                        edit(index, {
+                                            choices: [...(step.choices ?? []), { label: '', next: 'human' }],
+                                        })
+                                    }
+                                >
+                                    Add third button
+                                </Button>
+                            ) : (
+                                <Button
+                                    size="sm"
+                                    tone="ghost"
+                                    onClick={() => edit(index, { choices: step.choices?.slice(0, 2) })}
+                                >
+                                    Remove third button
+                                </Button>
+                            )}
+                        </>
+                    ) : (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            {step.kind === 'text' && (
+                                <>
+                                    <Field label="Validate as">
+                                        <Select
+                                            value={step.validate ?? 'text'}
+                                            onChange={(event) =>
+                                                edit(index, {
+                                                    validate: event.target.value as WhatsAppPlaybookStep['validate'],
+                                                    field_id: null,
+                                                })
+                                            }
+                                        >
+                                            <option value="text">Text</option>
+                                            <option value="email">Email address</option>
+                                            <option value="phone">International phone</option>
+                                        </Select>
+                                    </Field>
+                                    <Field label="Save to contact field">
+                                        <Select
+                                            value={step.field_id ?? ''}
+                                            onChange={(event) => edit(index, { field_id: event.target.value || null })}
+                                        >
+                                            <option value="">Keep answer in the playbook summary only</option>
+                                            {fields
+                                                .filter(
+                                                    (field) =>
+                                                        field.entity === 'contact' &&
+                                                        (step.validate === 'email' || step.validate === 'phone'
+                                                            ? field.kind === step.validate
+                                                            : ['text', 'long_text'].includes(field.kind)),
+                                                )
+                                                .map((field) => (
+                                                    <option key={field.id} value={field.id}>
+                                                        {field.label}
+                                                    </option>
+                                                ))}
+                                        </Select>
+                                    </Field>
+                                </>
+                            )}
+                            <Field label="Then">{branch(index, step.next, (next) => edit(index, { next }))}</Field>
+                        </div>
+                    )}
+                </div>
+            ))}
+            {steps.length < 8 && (
+                <Button
+                    size="sm"
+                    onClick={() => {
+                        const first =
+                            legacy.question && legacy.choices?.every((choice) => choice.label)
+                                ? legacy
+                                : { kind: 'text' as const, question: '', validate: 'text' as const, next: 'next' };
+                        onChange(
+                            steps.length === 0
+                                ? [first]
+                                : [...steps, { kind: 'text', question: '', validate: 'text', next: 'next' }],
+                        );
+                    }}
+                >
+                    {steps.length === 0 ? 'Build a multi-step playbook' : 'Add question'}
+                </Button>
+            )}
+        </div>
+    );
 }
 
 function WhatsAppSimulator({ agent, onClose }: { agent: Agent; onClose: () => void }) {
