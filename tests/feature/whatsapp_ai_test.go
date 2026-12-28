@@ -645,6 +645,12 @@ func TestWhatsAppAIResponderQualifiesLeadsAndHandlesHandoffs(t *testing.T) {
 	if firstTouch.Total != 1 || len(firstTouch.Rows) != 1 || firstTouch.Rows[0].Label != "78901234" {
 		t.Fatalf("expected first WhatsApp referral on the contact report, got %+v", firstTouch)
 	}
+	router.replies = []any{router.text(map[string]any{
+		"object": "whatsapp_inquiries", "measure": "qualified", "group_by": "whatsapp_source",
+		"date_field": "sent", "period": "all", "status": "any", "chart": "bar", "owner_id": "", "pipeline_id": "",
+	})}
+	client.ActingAs(&owner).PostJSON("/reports/plan", map[string]any{"question": "Qualified WhatsApp inquiries by ad or post"}).
+		AssertOK().AssertJSONPath("spec.object", "whatsapp_inquiries").AssertJSONPath("result.total", float64(1))
 
 	client.ActingAs(&owner).Get("/inbox/threads/" + thread.ID.String()).AssertOK()
 	client.ActingAs(&otherOwner).Get("/inbox/threads/" + thread.ID.String()).AssertNotFound()
@@ -896,7 +902,8 @@ func TestWhatsAppAIResponderQualifiesLeadsAndHandlesHandoffs(t *testing.T) {
 		return 1, nil
 	})
 
-	// Disabling WhatsApp feature returns 404 on thread endpoints
+	// Disabling WhatsApp feature returns 404 on thread and campaign endpoints
 	client.ActingAs(&owner).WithHeader("Referer", tests.Path(workspace, "/settings/workspace")).PutJSON("/features", map[string]any{"features": map[string]bool{"whatsapp": false}}).AssertOK()
 	client.ActingAs(&owner).Get("/inbox/threads/" + thread.ID.String()).AssertNotFound()
+	client.ActingAs(&owner).GetJSON("/messaging/whatsapp/campaigns").AssertNotFound()
 }

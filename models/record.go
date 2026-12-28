@@ -754,9 +754,9 @@ type Report struct {
 }
 
 type ReportSpec struct {
-	Object     string `json:"object" ai:"enum=deals|contacts|companies|activities|messages"`
-	Measure    string `json:"measure" description:"value and the ones after it are for deals only" ai:"enum=count|value|average_value|weighted_value|win_rate"`
-	GroupBy    string `json:"group_by" ai:"enum=none|stage|pipeline|owner|status|reason|month|week|company|forecast|kind|channel|direction|city|country"`
+	Object     string `json:"object" ai:"enum=deals|contacts|companies|activities|messages|whatsapp_inquiries"`
+	Measure    string `json:"measure" description:"value, average_value, weighted_value and win_rate are for deals; qualified, booked, direct_bookings, won and won_revenue are for whatsapp_inquiries" ai:"enum=count|value|average_value|weighted_value|win_rate|qualified|booked|direct_bookings|won|won_revenue"`
+	GroupBy    string `json:"group_by" ai:"enum=none|stage|pipeline|owner|status|reason|month|week|company|forecast|kind|channel|direction|city|country|website_status|whatsapp_source|whatsapp_first_touch"`
 	DateField  string `json:"date_field" description:"Which date the period and month or week grouping use" ai:"enum=created|closed|expected_close|due|completed|sent"`
 	Period     string `json:"period" ai:"enum=all|this_month|last_month|this_quarter|last_quarter|this_year|last_year|last_30_days|last_90_days|last_12_months"`
 	Status     string `json:"status" description:"Deals only" ai:"enum=any|open|won|lost"`

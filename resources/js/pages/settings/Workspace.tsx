@@ -1438,7 +1438,7 @@ function WhatsAppHealth({ connectionId }: { connectionId: string }) {
                                     <li key={`${event.template_name}:${event.kind}:${event.reported_at}:${index}`}>
                                         {event.template_name} ({event.template_language}): {event.kind}{' '}
                                         {event.value.toLowerCase()}
-                                        {event.reason && ` — ${event.reason}`} · {ago(event.reported_at)}
+                                        {event.reason && ` - ${event.reason}`} · {ago(event.reported_at)}
                                     </li>
                                 ))}
                             </ul>
@@ -1741,6 +1741,7 @@ function Messaging({
     messaging: Props['messaging'];
     connections: ChannelConnectionItem[];
 }) {
+    const tenant = useTenant();
     const form = useForm({ reach_signing_secret: '' });
     const [adding, setAdding] = useState(false);
     const addForm = useForm({
@@ -1922,15 +1923,16 @@ function Messaging({
                 <NativeMessaging channel="sms" connection={messaging.native.sms} />
                 <NativeMessaging channel="whatsapp" connection={messaging.native.whatsapp} />
             </div>
-            {connections.some(
-                (item) => item.channel === 'whatsapp' && item.provider === 'whatsapp_cloud' && item.enabled,
-            ) && (
-                <WhatsAppCampaigns
-                    senders={connections.filter(
-                        (item) => item.channel === 'whatsapp' && item.provider === 'whatsapp_cloud' && item.enabled,
-                    )}
-                />
-            )}
+            {tenant.features.whatsapp &&
+                connections.some(
+                    (item) => item.channel === 'whatsapp' && item.provider === 'whatsapp_cloud' && item.enabled,
+                ) && (
+                    <WhatsAppCampaigns
+                        senders={connections.filter(
+                            (item) => item.channel === 'whatsapp' && item.provider === 'whatsapp_cloud' && item.enabled,
+                        )}
+                    />
+                )}
             <details className="mt-5 space-y-3 border-t border-rule pt-3 text-sm">
                 <summary className="cursor-pointer font-medium">Reach fallback</summary>
                 <p className="text-muted-foreground">
