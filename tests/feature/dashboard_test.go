@@ -67,6 +67,7 @@ func TestEveryScreenRendersForAFreshWorkspace(t *testing.T) {
 		{"/products", "products/Index"},
 		{"/tasks", "tasks/Index"},
 		{"/settings/workspace", "settings/Workspace"},
+		{"/settings/billing", "settings/Billing"},
 		{"/settings/pipelines", "settings/Pipelines"},
 		{"/settings/access", "settings/Access"},
 		{"/settings/fields", "settings/Fields"},

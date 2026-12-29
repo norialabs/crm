@@ -438,6 +438,13 @@ func applyPipelines(ctx context.Context, tenant tenancy.Tenant, planned []ai.Pla
 					return made, err
 				}
 			} else {
+				workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+				if err != nil {
+					return made, err
+				}
+				if spec := workspace.PlanSpec(); spec.MaxPipelines > 0 && len(existing)+made >= spec.MaxPipelines {
+					return made, lookups.Invalid("plan", fmt.Sprintf("Your %s plan allows up to %d pipeline(s). Upgrade in Settings, Billing to add more.", spec.Name, spec.MaxPipelines))
+				}
 				pipeline = models.Pipeline{WorkspaceID: tenant.WorkspaceID, Name: name, Position: int32(len(existing) + made)}
 				if err := model.Create(ctx, &pipeline); err != nil {
 					return made, err
@@ -551,6 +558,20 @@ func StoreKnowledge(r *web.Request) *web.Response {
 	form, err := r.Validate[KnowledgeForm]()
 	if err != nil {
 		return web.Fail(err)
+	}
+
+	existingCount, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (int, error) {
+		return model.Query[models.KnowledgeSource]().WhereEq("workspace_id", tenant.WorkspaceID).WhereNull("deleted_at").Count(ctx)
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	workspace, err := model.Find[models.Workspace](r, tenant.WorkspaceID)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if spec := workspace.PlanSpec(); spec.MaxKBSources > 0 && existingCount >= spec.MaxKBSources {
+		return web.Fail(lookups.Invalid("title", fmt.Sprintf("Your %s plan allows up to %d knowledge base sources. Upgrade in Settings, Billing to add more.", spec.Name, spec.MaxKBSources)))
 	}
 
 	source := models.KnowledgeSource{ID: uuid.NewV7(), WorkspaceID: tenant.WorkspaceID, Title: strings.TrimSpace(form.Title), Kind: form.Kind, CreatorID: tenant.UserID}
@@ -869,6 +890,9 @@ func UpdateSettings(r *web.Request) *web.Response {
 			change["ai_budget_minor"] = nil
 			if typed := strings.TrimSpace(valueOr(form.Budget.Value)); typed != "" {
 				invalid := lookups.Invalid("budget", "Enter a monthly budget in dollars, such as 25.")
+				if workspace.AIBudgetCurrency == "KES" {
+					invalid = lookups.Invalid("budget", "Enter a monthly budget in KES, such as 500.")
+				}
 				var amount numeric.Decimal
 				if err := amount.UnmarshalText([]byte(strings.ReplaceAll(typed, ",", ""))); err != nil {
 					return invalid

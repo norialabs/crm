@@ -31,5 +31,6 @@ func Schedule(ctx context.Context, s *schedule.Schedule) {
 	s.Call("meetings:prep", agents.PrepareMeetings).EveryFiveMinutes().WithoutOverlapping()
 	s.Call("messages:retention", actions.PurgeMessages).DailyAt("03:30").WithoutOverlapping()
 	s.Call("workspaces:purge", actions.PurgeDueWorkspaces).DailyAt("02:30").WithoutOverlapping()
+	s.Call("billing:enforce", actions.EnforceBillingLifecycle).Hourly().WithoutOverlapping()
 	s.Call("notifications:prune", notifications.PruneNotifications).DailyAt("02:45").WithoutOverlapping()
 }

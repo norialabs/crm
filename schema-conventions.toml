@@ -91,6 +91,7 @@ append_only = [
     "data_requests",
     "agent_runs",
     "whatsapp_template_events",
+    "billing_events",
 ]
 retire = [
     "imports",

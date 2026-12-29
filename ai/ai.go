@@ -210,6 +210,11 @@ func (m Model) cost(input, output int64) float64 {
 	return (float64(input)*m.InputPrice + float64(output)*m.OutputPrice) / 1e6
 }
 
+const (
+	KESPerUSD                = 130.0
+	EstimatedKESPerFastReply = 0.50
+)
+
 func MonthSpend(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID) (float64, error) {
 	used, err := tenancy.RunValue(tenancy.Without(ctx), workspace.ID, func(ctx context.Context) ([]spend, error) {
 		return spends(ctx, workspace, agentID, false)
@@ -225,19 +230,51 @@ func MonthSpend(ctx context.Context, workspace models.Workspace, agentID *uuid.U
 	return costOf(priced, used), nil
 }
 
-type budget struct {
-	agentID *uuid.UUID
-	minor   int64
-	unit    int64
+func MonthSpendKES(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID) (float64, error) {
+	usd, err := MonthSpend(ctx, workspace, agentID)
+	return usd * KESPerUSD, err
 }
 
-func budgetsFor(workspace models.Workspace, agentID *uuid.UUID, agentMinor *int64, agentCurrency string) []budget {
+func UsingOwnKey(workspace models.Workspace) bool {
+	switch providerOf(workspace) {
+	case models.ProviderAnthropic:
+		_, ok := ownKey(workspace.AIAnthropicKey, "")
+		return ok
+	case models.ProviderOpenAI:
+		_, ok := ownKey(workspace.AIOpenAIKey, "")
+		return ok
+	default:
+		_, ok := ownKey(workspace.AIOpenRouterKey, "")
+		return ok
+	}
+}
+
+func usdToMinor(usd float64, currency string) float64 {
+	unit := float64(unitOf(currency))
+	if currency == "KES" {
+		return usd * KESPerUSD * unit
+	}
+	return usd * unit
+}
+
+type budget struct {
+	agentID  *uuid.UUID
+	minor    int64
+	currency string
+}
+
+func budgetsFor(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID, agentMinor *int64, agentCurrency string) []budget {
 	var limits []budget
+	if !UsingOwnKey(workspace) {
+		if planCap := workspace.TotalPlanAIBudgetMinor(date.Now(ctx)); planCap > 0 {
+			limits = append(limits, budget{minor: planCap, currency: "KES"})
+		}
+	}
 	if workspace.AIBudgetMinor != nil {
-		limits = append(limits, budget{minor: *workspace.AIBudgetMinor, unit: unitOf(workspace.AIBudgetCurrency)})
+		limits = append(limits, budget{minor: *workspace.AIBudgetMinor, currency: workspace.AIBudgetCurrency})
 	}
 	if agentID != nil && agentMinor != nil {
-		limits = append(limits, budget{agentID: agentID, minor: *agentMinor, unit: unitOf(agentCurrency)})
+		limits = append(limits, budget{agentID: agentID, minor: *agentMinor, currency: agentCurrency})
 	}
 
 	return limits
@@ -250,7 +287,7 @@ func withinBudgets(ctx context.Context, workspace models.Workspace, limits []bud
 			return err
 		}
 		spent := costOf(priced, used)
-		if spent*float64(limit.unit) >= float64(limit.minor) || (spent+extra)*float64(limit.unit) > float64(limit.minor) {
+		if usdToMinor(spent, limit.currency) >= float64(limit.minor) || usdToMinor(spent+extra, limit.currency) > float64(limit.minor) {
 			return ErrOverBudget
 		}
 	}
@@ -260,8 +297,10 @@ func withinBudgets(ctx context.Context, workspace models.Workspace, limits []bud
 
 func overBudget(ctx context.Context, workspace models.Workspace, agentID *uuid.UUID, budgetMinor *int64, currency string) error {
 	var limits []budget
-	if budgetMinor != nil {
-		limits = []budget{{agentID: agentID, minor: *budgetMinor, unit: unitOf(currency)}}
+	if agentID == nil {
+		limits = budgetsFor(ctx, workspace, nil, nil, "")
+	} else if budgetMinor != nil {
+		limits = []budget{{agentID: agentID, minor: *budgetMinor, currency: currency}}
 	}
 	if len(limits) == 0 {
 		return nil
@@ -296,7 +335,7 @@ func reserve(ctx context.Context, call Call, provider models.AIProvider, route [
 	if !workspace.AIEnabled {
 		return estimate, ErrDisabled
 	}
-	limits := budgetsFor(workspace, call.AgentID, call.AgentBudgetMinor, call.AgentBudgetCurrency)
+	limits := budgetsFor(ctx, workspace, call.AgentID, call.AgentBudgetMinor, call.AgentBudgetCurrency)
 	if len(limits) == 0 {
 		return estimate, nil
 	}

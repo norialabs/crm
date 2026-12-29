@@ -157,6 +157,22 @@ func CreateForm(ctx context.Context, tenant tenancy.Tenant, form FormInput) (mod
 
 	var created models.Form
 	err := tenant.Scope(ctx, func(ctx context.Context) error {
+		workspace, err := model.Query[models.Workspace]().WhereEq("id", tenant.WorkspaceID).LockForUpdate().First(ctx)
+		if err != nil {
+			return err
+		}
+		if spec := workspace.PlanSpec(); spec.MaxForms > 0 {
+			existing, err := model.Query[models.Form]().
+				WhereEq("workspace_id", tenant.WorkspaceID).
+				Scope(models.LiveForms).
+				Count(ctx)
+			if err != nil {
+				return err
+			}
+			if existing >= spec.MaxForms {
+				return lookups.Invalid("name", fmt.Sprintf("Your %s plan allows up to %d lead form(s). Upgrade in Settings, Billing to add more.", spec.Name, spec.MaxForms))
+			}
+		}
 		values, err := formValues(ctx, tenant, form)
 		if err != nil {
 			return err

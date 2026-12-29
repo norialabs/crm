@@ -346,16 +346,11 @@ directly in the `jsonb` columns already added (`form_submissions.payload`, `cont
 
 ---
 
-## Commercial packaging idea (for pitching the first ICP)
+## Commercial packaging (aligned with `PRICING.md`)
 
-Keep pricing simple and value-anchored (easy to sell in KES or USD):
+All plans are workspace-based in **KES (VAT-exclusive)** (2 months free on annual billing -- pay for 10 months; no free tier; 14-day trial capped at KES 200 in AI spend). See `PRICING.md` for the full plan matrix, limits, and module entitlements.
 
-1. **Core CRM:** Pipelines, contacts/companies, custom objects, quotes, tasks, Gmail/calendar,
-   forms, reports.
-2. **Marketing & WhatsApp Automation add-on (or Growth tier):** Broadcasts (Email/WhatsApp/SMS),
-   date-based & behavioral automations, UTM attribution, prebuilt recipes, and the 24/7 AI WhatsApp
-   qualification agent -- with transparent pass-through or bundled usage caps for AI (`ai_usage`)
-   and WhatsApp/SMS sends.
-3. **White-glove onboarding for ICP #1:** Configure their custom objects (Properties & Units),
-   pipelines, forms, knowledge brochures and 5 core recipes in one session using the workspace setup
-   tools -- then turn that exact setup into a reusable onboarding blueprint for the next client.
+1. **Micro (KES 4,500/mo):** Entry WhatsApp AI tier for small teams (3 users, 1 WABA number, KB, built-in agents, reports, quotes, forms).
+2. **Growth (KES 11,500/mo) -- primary fit for ICP #1:** Adds automations, multi-step sequences, custom objects (Properties & Units), forecast & quotas, multi-currency & quote approvals, outreach, teams/RLS, custom agents, and broadcasts (as rolled out).
+3. **Scale (KES 27,500/mo):** Adds Partners & Commission portal (for external sub-agents/referral brokers), REST API, webhooks, and OAuth 2.1 MCP connector.
+4. **Full SME Rollout add-on (KES 20,000 - 35,000 one-time):** Configure custom objects (Properties & Units), pipelines, forms, knowledge brochures, and 5 core recipes in one session -- then turn that exact setup into a reusable onboarding blueprint for the next client.

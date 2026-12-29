@@ -1,4 +1,4 @@
-import { Head, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     ChevronDown,
     ChevronRight,
@@ -147,8 +147,20 @@ function Reveal({ title, value, note }: { title: string; value: string; note: st
 }
 
 function VisibilityPanel({ current }: { current: Visibility }) {
+    const tenant = useTenant();
+    const allowed = tenant.capabilities.teams_and_visibility;
     return (
-        <Panel title="Who sees what" note="Owners and admins always see everything">
+        <Panel
+            title="Who sees what"
+            note="Owners and admins always see everything"
+            actions={
+                !allowed ? (
+                    <Link href="/settings/billing" className="text-xs font-medium text-primary hover:underline">
+                        Growth+ plan
+                    </Link>
+                ) : undefined
+            }
+        >
             <div className="grid gap-2 sm:grid-cols-3">
                 {visibilities.map((option) => (
                     <button
@@ -172,6 +184,8 @@ function VisibilityPanel({ current }: { current: Visibility }) {
 }
 
 function TeamsPanel({ teams, members }: { teams: TeamView[]; members: Choice[] }) {
+    const tenant = useTenant();
+    const allowed = tenant.capabilities.teams_and_visibility;
     const [editing, setEditing] = useState<TeamView | 'new' | null>(null);
     const names = new Map(members.map((member) => [member.id, member.label]));
 
@@ -180,9 +194,15 @@ function TeamsPanel({ teams, members }: { teams: TeamView[]; members: Choice[] }
             title="Teams"
             flush
             actions={
-                <Button size="sm" icon={<Plus />} onClick={() => setEditing('new')}>
-                    Add team
-                </Button>
+                !allowed ? (
+                    <Link href="/settings/billing" className="text-xs font-medium text-primary hover:underline">
+                        Growth+ plan
+                    </Link>
+                ) : (
+                    <Button size="sm" icon={<Plus />} onClick={() => setEditing('new')}>
+                        Add team
+                    </Button>
+                )
             }
         >
             {teams.length === 0 ? (
@@ -311,7 +331,18 @@ function TokensPanel({
     const form = useForm({ name: '', ability: 'read', expires_in_days: '' });
 
     return (
-        <Panel title="API tokens" flush note="For scripts, integrations and AI assistants">
+        <Panel
+            title="API tokens"
+            flush
+            note="For scripts, integrations and AI assistants"
+            actions={
+                !useTenant().capabilities.rest_api ? (
+                    <Link href="/settings/billing" className="text-xs font-medium text-primary hover:underline">
+                        Scale+ plan
+                    </Link>
+                ) : undefined
+            }
+        >
             <div className="space-y-1 border-b px-4 py-3 text-sm text-muted-foreground">
                 <p>
                     REST API: <code className="figure text-foreground">{apiUrl}</code>
@@ -441,9 +472,15 @@ function WebhooksPanel({ webhooks, eventTypes }: { webhooks: WebhookView[]; even
             flush
             note="Signed POSTs to your systems when records change"
             actions={
-                <Button size="sm" icon={<Plus />} onClick={() => setEditing('new')}>
-                    Add endpoint
-                </Button>
+                !useTenant().capabilities.webhooks ? (
+                    <Link href="/settings/billing" className="text-xs font-medium text-primary hover:underline">
+                        Scale+ plan
+                    </Link>
+                ) : (
+                    <Button size="sm" icon={<Plus />} onClick={() => setEditing('new')}>
+                        Add endpoint
+                    </Button>
+                )
             }
         >
             {webhooks.length === 0 ? (

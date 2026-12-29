@@ -3,6 +3,7 @@ package models
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -41,6 +42,17 @@ type Workspace struct {
 	AISendsMessages      bool                     `json:"ai_sends_messages" db:"ai_sends_messages,default"`
 	AIBudgetMinor        *int64                   `json:"ai_budget_minor" db:"ai_budget_minor"`
 	AIBudgetCurrency     string                   `json:"ai_budget_currency" db:"ai_budget_currency,default"`
+	Plan                 Plan                     `json:"plan" db:"plan,default"`
+	BillingCycle         BillingCycle             `json:"billing_cycle" db:"billing_cycle,default"`
+	SubscriptionStatus   SubscriptionStatus       `json:"subscription_status" db:"subscription_status,default"`
+	TrialEndsAt          *time.Time               `json:"trial_ends_at" db:"trial_ends_at"`
+	CurrentPeriodEndsAt  *time.Time               `json:"current_period_ends_at" db:"current_period_ends_at"`
+	GraceEndsAt          *time.Time               `json:"grace_ends_at" db:"grace_ends_at"`
+	ExtraSeats           int32                    `json:"extra_seats" db:"extra_seats,default"`
+	AITopUpMinor         int64                    `json:"ai_topup_minor" db:"ai_topup_minor,default"`
+	AITopUpExpiresAt     *time.Time               `json:"ai_topup_expires_at" db:"ai_topup_expires_at"`
+	PendingPlan          *Plan                    `json:"pending_plan" db:"pending_plan"`
+	PendingBillingCycle  *BillingCycle            `json:"pending_billing_cycle" db:"pending_billing_cycle"`
 	PlacesMonthlyLimit   *int32                   `json:"places_monthly_limit"`
 	PlacesUsed           int32                    `json:"places_used" db:",default"`
 	PlacesMonth          *string                  `json:"places_month"`
@@ -251,7 +263,436 @@ func (f WorkspaceFeatures) Map() map[string]any {
 	return out
 }
 
+type Plan string
+
+const (
+	PlanSolo       Plan = "solo"
+	PlanMicro      Plan = "micro"
+	PlanGrowth     Plan = "growth"
+	PlanScale      Plan = "scale"
+	PlanEnterprise Plan = "enterprise"
+)
+
+var (
+	Plans          = []Plan{PlanSolo, PlanMicro, PlanGrowth, PlanScale, PlanEnterprise}
+	SelfServePlans = []Plan{PlanSolo, PlanMicro, PlanGrowth, PlanScale}
+)
+
+type BillingCycle string
+
+const (
+	BillingCycleMonthly BillingCycle = "monthly"
+	BillingCycleAnnual  BillingCycle = "annual"
+)
+
+var BillingCycles = []BillingCycle{BillingCycleMonthly, BillingCycleAnnual}
+
+type SubscriptionStatus string
+
+const (
+	SubscriptionTrial     SubscriptionStatus = "trial"
+	SubscriptionActive    SubscriptionStatus = "active"
+	SubscriptionGrace     SubscriptionStatus = "grace"
+	SubscriptionSuspended SubscriptionStatus = "suspended"
+)
+
+var SubscriptionStatuses = []SubscriptionStatus{
+	SubscriptionTrial, SubscriptionActive, SubscriptionGrace, SubscriptionSuspended,
+}
+
+const (
+	TrialDays                     = 14
+	BillingGraceDays              = 5
+	TrialAIBudgetMinor      int64 = 200
+	TopUpPriceMinor         int64 = 1000
+	TopUpCreditMinor        int64 = 750
+	QuickWhatsAppSetupMinor int64 = 5000
+)
+
+type BillingEventKind string
+
+const (
+	BillingTrialStarted       BillingEventKind = "trial_started"
+	BillingActivated          BillingEventKind = "activated"
+	BillingPlanChanged        BillingEventKind = "plan_changed"
+	BillingDowngradeScheduled BillingEventKind = "downgrade_scheduled"
+	BillingDowngradeCanceled  BillingEventKind = "downgrade_canceled"
+	BillingExtraSeatsUpdated  BillingEventKind = "extra_seats_updated"
+	BillingTopUpAdded         BillingEventKind = "topup_added"
+	BillingGraceEntered       BillingEventKind = "grace_entered"
+	BillingSuspended          BillingEventKind = "suspended"
+	BillingRestored           BillingEventKind = "restored"
+	BillingPlatformUpdated    BillingEventKind = "platform_updated"
+)
+
+type BillingEvent struct {
+	model.Model
+
+	ID           uuid.UUID        `json:"id"`
+	WorkspaceID  uuid.UUID        `json:"workspace_id"`
+	Kind         BillingEventKind `json:"kind"`
+	Plan         *Plan            `json:"plan"`
+	BillingCycle *BillingCycle    `json:"billing_cycle"`
+	AmountMinor  int64            `json:"amount_minor" db:",default"`
+	Currency     string           `json:"currency" db:",default"`
+	Reference    *string          `json:"reference"`
+	Note         *string          `json:"note"`
+	ActorID      *uuid.UUID       `json:"actor_id"`
+	CreatedAt    time.Time        `json:"created_at"`
+}
+
+func (BillingEvent) TableName() string {
+	return "billing_events"
+}
+
+type PlanCapabilities struct {
+	CustomAgents       bool `json:"custom_agents"`
+	TeamsAndVisibility bool `json:"teams_and_visibility"`
+	MultiCurrency      bool `json:"multi_currency"`
+	QuoteApprovals     bool `json:"quote_approvals"`
+	WhatsAppCampaigns  bool `json:"whatsapp_campaigns"`
+	RESTAPI            bool `json:"rest_api"`
+	Webhooks           bool `json:"webhooks"`
+	MCPConnector       bool `json:"mcp_connector"`
+	PrioritySupport    bool `json:"priority_support"`
+}
+
+type PlanSpec struct {
+	Key                Plan             `json:"key"`
+	Name               string           `json:"name"`
+	Tagline            string           `json:"tagline"`
+	MonthlyMinor       int64            `json:"monthly_minor"`
+	AnnualMonthlyMinor int64            `json:"annual_monthly_minor"`
+	AnnualTotalMinor   int64            `json:"annual_total_minor"`
+	IncludedSeats      int              `json:"included_seats"`
+	AllowsExtraSeats   bool             `json:"allows_extra_seats"`
+	ExtraSeatMinor     int64            `json:"extra_seat_minor"`
+	MaxWhatsAppNumbers int              `json:"max_whatsapp_numbers"`
+	IncludedAIMinor    int64            `json:"included_ai_minor"`
+	IncludedAIReplies  string           `json:"included_ai_replies"`
+	MaxKBSources       int              `json:"max_kb_sources"`
+	MaxPipelines       int              `json:"max_pipelines"`
+	MaxForms           int              `json:"max_forms"`
+	Modules            []string         `json:"modules"`
+	Capabilities       PlanCapabilities `json:"capabilities"`
+	Highlights         []string         `json:"highlights"`
+	SelfServe          bool             `json:"self_serve"`
+	Recommended        bool             `json:"recommended"`
+}
+
+var soloModules = []string{
+	ModuleDeals, ModuleCompanies, ModuleProducts, ModuleQuotes,
+	ModuleTasks, ModuleEmail, ModuleForms, ModuleKnowledge,
+}
+
+var microModules = []string{
+	ModuleDeals, ModuleCompanies, ModuleProducts, ModuleQuotes,
+	ModuleTasks, ModuleEmail, ModuleForms, ModuleKnowledge,
+	ModuleWhatsApp, ModuleSMS, ModuleAgents, ModuleReports,
+}
+
+var growthModules = []string{
+	ModuleDeals, ModuleCompanies, ModuleProducts, ModuleQuotes,
+	ModuleTasks, ModuleEmail, ModuleForms, ModuleKnowledge,
+	ModuleWhatsApp, ModuleSMS, ModuleAgents, ModuleReports,
+	ModuleAutomations, ModuleRecords, ModuleForecast, ModuleOutreach,
+}
+
+var scaleModules = []string{
+	ModuleDeals, ModuleCompanies, ModuleProducts, ModuleQuotes,
+	ModuleTasks, ModuleEmail, ModuleForms, ModuleKnowledge,
+	ModuleWhatsApp, ModuleSMS, ModuleAgents, ModuleReports,
+	ModuleAutomations, ModuleRecords, ModuleForecast, ModuleOutreach,
+	ModulePartners,
+}
+
+var PlanCatalog = []PlanSpec{
+	{
+		Key:                PlanSolo,
+		Name:               "Solo",
+		Tagline:            "For solopreneurs, freelancers, and solo brokers.",
+		MonthlyMinor:       1500,
+		AnnualMonthlyMinor: 1250,
+		AnnualTotalMinor:   15000,
+		IncludedSeats:      1,
+		AllowsExtraSeats:   false,
+		ExtraSeatMinor:     0,
+		MaxWhatsAppNumbers: 0,
+		IncludedAIMinor:    150,
+		IncludedAIReplies:  "~250 actions",
+		MaxKBSources:       5,
+		MaxPipelines:       1,
+		MaxForms:           1,
+		Modules:            soloModules,
+		Capabilities:       PlanCapabilities{},
+		Highlights: []string{
+			"1 user, 1 pipeline, 1 lead capture form",
+			"Contacts, companies, deals, tasks, products and branded PDF quotes",
+			"Gmail sync, Google Calendar, Cal.com links and email click tracking",
+			"Click-to-WhatsApp and click-to-SMS links (no Meta setup)",
+			"AI assistant within KES 150/mo or BYO key, 5 KB sources",
+		},
+		SelfServe: true,
+	},
+	{
+		Key:                PlanMicro,
+		Name:               "Micro",
+		Tagline:            "For micro-enterprises ready for a 24/7 WhatsApp front desk.",
+		MonthlyMinor:       4500,
+		AnnualMonthlyMinor: 3750,
+		AnnualTotalMinor:   45000,
+		IncludedSeats:      3,
+		AllowsExtraSeats:   true,
+		ExtraSeatMinor:     1200,
+		MaxWhatsAppNumbers: 1,
+		IncludedAIMinor:    600,
+		IncludedAIReplies:  "~1,000 replies",
+		MaxKBSources:       25,
+		MaxPipelines:       3,
+		MaxForms:           5,
+		Modules:            microModules,
+		Capabilities:       PlanCapabilities{},
+		Highlights: []string{
+			"3 users (+KES 1,200/extra), 3 pipelines, 5 lead forms",
+			"1 Meta WhatsApp Cloud API number with 24/7 AI responder and inbox",
+			"Direct Noria SMS with delivery receipts and message templates",
+			"Built-in agents (Morning Brief, Meeting Prep, Capture, Hygiene)",
+			"Lead scoring, saved reports and dashboard pins, 25 KB sources",
+		},
+		SelfServe:   true,
+		Recommended: true,
+	},
+	{
+		Key:                PlanGrowth,
+		Name:               "Growth",
+		Tagline:            "For SMEs, B2B sales teams, and property firms.",
+		MonthlyMinor:       11500,
+		AnnualMonthlyMinor: 9583,
+		AnnualTotalMinor:   115000,
+		IncludedSeats:      10,
+		AllowsExtraSeats:   true,
+		ExtraSeatMinor:     1000,
+		MaxWhatsAppNumbers: 3,
+		IncludedAIMinor:    1800,
+		IncludedAIReplies:  "~3,500 replies",
+		MaxKBSources:       100,
+		MaxPipelines:       -1,
+		MaxForms:           -1,
+		Modules:            growthModules,
+		Capabilities: PlanCapabilities{
+			CustomAgents:       true,
+			TeamsAndVisibility: true,
+			MultiCurrency:      true,
+			QuoteApprovals:     true,
+			WhatsAppCampaigns:  true,
+		},
+		Highlights: []string{
+			"10 users (+KES 1,000/extra), 3 WhatsApp numbers, unlimited pipelines and forms",
+			"Automations, multi-step sequences and WhatsApp campaigns",
+			"Custom objects, custom fields, forecast and quotas",
+			"Multi-currency deals, quote approvals, win/loss AI reviews",
+			"Prospecting/outreach, teams and visibility (RLS), custom agents, 100 KB sources",
+		},
+		SelfServe: true,
+	},
+	{
+		Key:                PlanScale,
+		Name:               "Scale",
+		Tagline:            "For distributors, resellers, and multi-branch SMEs.",
+		MonthlyMinor:       27500,
+		AnnualMonthlyMinor: 22917,
+		AnnualTotalMinor:   275000,
+		IncludedSeats:      25,
+		AllowsExtraSeats:   true,
+		ExtraSeatMinor:     800,
+		MaxWhatsAppNumbers: 10,
+		IncludedAIMinor:    4500,
+		IncludedAIReplies:  "~10,000 replies",
+		MaxKBSources:       500,
+		MaxPipelines:       -1,
+		MaxForms:           -1,
+		Modules:            scaleModules,
+		Capabilities: PlanCapabilities{
+			CustomAgents:       true,
+			TeamsAndVisibility: true,
+			MultiCurrency:      true,
+			QuoteApprovals:     true,
+			WhatsAppCampaigns:  true,
+			RESTAPI:            true,
+			Webhooks:           true,
+			MCPConnector:       true,
+			PrioritySupport:    true,
+		},
+		Highlights: []string{
+			"25 users (+KES 800/extra), 10 WhatsApp numbers, 500 KB sources",
+			"Partners and commission portal (/p/{slug})",
+			"REST API (/api/v1) and signed webhooks",
+			"OAuth 2.1 MCP connector for Claude and ChatGPT",
+			"Priority support",
+		},
+		SelfServe: true,
+	},
+	{
+		Key:                PlanEnterprise,
+		Name:               "Enterprise",
+		Tagline:            "For corporates, SACCOs, hospitals, and franchises.",
+		MonthlyMinor:       65000,
+		AnnualMonthlyMinor: 0,
+		AnnualTotalMinor:   0,
+		IncludedSeats:      0,
+		AllowsExtraSeats:   true,
+		ExtraSeatMinor:     0,
+		MaxWhatsAppNumbers: -1,
+		IncludedAIMinor:    0,
+		IncludedAIReplies:  "Custom",
+		MaxKBSources:       -1,
+		MaxPipelines:       -1,
+		MaxForms:           -1,
+		Modules:            scaleModules,
+		Capabilities: PlanCapabilities{
+			CustomAgents:       true,
+			TeamsAndVisibility: true,
+			MultiCurrency:      true,
+			QuoteApprovals:     true,
+			WhatsAppCampaigns:  true,
+			RESTAPI:            true,
+			Webhooks:           true,
+			MCPConnector:       true,
+			PrioritySupport:    true,
+		},
+		Highlights: []string{
+			"Custom seats, WhatsApp numbers and AI budget",
+			"Unlimited knowledge base sources, pipelines and forms",
+			"Custom data retention policies and SLAs",
+			"Dedicated onboarding",
+			"Custom eTIMS, NoriaBooks and ERP integration support",
+		},
+		SelfServe: false,
+	},
+}
+
+func SelfServePlanCatalog() []PlanSpec {
+	out := make([]PlanSpec, 0, len(PlanCatalog))
+	for _, spec := range PlanCatalog {
+		if spec.SelfServe {
+			out = append(out, spec)
+		}
+	}
+	return out
+}
+
+func PlanSpecFor(plan Plan) PlanSpec {
+	for _, spec := range PlanCatalog {
+		if spec.Key == plan {
+			return spec
+		}
+	}
+	return PlanCatalog[len(PlanCatalog)-1]
+}
+
+func PlanRank(plan Plan) int {
+	for i, spec := range PlanCatalog {
+		if spec.Key == plan {
+			return i
+		}
+	}
+	return len(PlanCatalog) - 1
+}
+
+func (s PlanSpec) AllowsModule(key string) bool {
+	return slices.Contains(s.Modules, key)
+}
+
+func LowestPlanForModule(key string) Plan {
+	for _, spec := range PlanCatalog {
+		if spec.AllowsModule(key) {
+			return spec.Key
+		}
+	}
+	return PlanEnterprise
+}
+
+func ModulePlans() map[string]Plan {
+	out := make(map[string]Plan, len(Modules))
+	for _, mod := range Modules {
+		out[mod.Key] = LowestPlanForModule(mod.Key)
+	}
+	return out
+}
+
+func (w Workspace) PlanSpec() PlanSpec {
+	return PlanSpecFor(w.Plan)
+}
+
+func (w Workspace) AllowsModule(key string) bool {
+	return w.PlanSpec().AllowsModule(key)
+}
+
+func (w Workspace) SeatLimit() int {
+	spec := w.PlanSpec()
+	if spec.IncludedSeats == 0 {
+		return 0
+	}
+	return spec.IncludedSeats + int(max(w.ExtraSeats, 0))
+}
+
+func (w Workspace) ActiveTopUpMinor(now time.Time) int64 {
+	if w.AITopUpMinor <= 0 {
+		return 0
+	}
+	if w.AITopUpExpiresAt != nil && !w.AITopUpExpiresAt.After(now) {
+		return 0
+	}
+	return w.AITopUpMinor
+}
+
+func (w Workspace) IncludedAIBudgetMinor(_ time.Time) int64 {
+	if w.SubscriptionStatus == SubscriptionTrial {
+		return TrialAIBudgetMinor
+	}
+	return w.PlanSpec().IncludedAIMinor
+}
+
+func (w Workspace) TotalPlanAIBudgetMinor(now time.Time) int64 {
+	included := w.IncludedAIBudgetMinor(now)
+	if included == 0 {
+		return 0
+	}
+	return included + w.ActiveTopUpMinor(now)
+}
+
+func (w Workspace) MonthlyRecurringMinor() int64 {
+	spec := w.PlanSpec()
+	if w.BillingCycle == BillingCycleAnnual {
+		return (w.BillingPeriodAmountMinor() + 6) / 12
+	}
+	return spec.MonthlyMinor + int64(max(w.ExtraSeats, 0))*spec.ExtraSeatMinor
+}
+
+func (w Workspace) BillingPeriodAmountMinor() int64 {
+	spec := w.PlanSpec()
+	extra := int64(max(w.ExtraSeats, 0)) * spec.ExtraSeatMinor
+	if w.BillingCycle == BillingCycleAnnual {
+		if spec.AnnualTotalMinor > 0 {
+			return spec.AnnualTotalMinor + extra*10
+		}
+		return (spec.MonthlyMinor + extra) * 10
+	}
+	return spec.MonthlyMinor + extra
+}
+
+func (w Workspace) DefaultFeaturesForPlan() WorkspaceFeatures {
+	spec := w.PlanSpec()
+	features := make(WorkspaceFeatures, len(Modules))
+	for _, mod := range Modules {
+		features[mod.Key] = mod.Default && spec.AllowsModule(mod.Key)
+	}
+	features[ModulePartners] = false
+	return features
+}
+
 func (w Workspace) Features() WorkspaceFeatures {
+	spec := w.PlanSpec()
 	features := DefaultFeatures(w.PartnersEnabled)
 	if raw, ok := w.Settings.V["features"].(map[string]any); ok {
 		for _, mod := range Modules {
@@ -261,6 +702,11 @@ func (w Workspace) Features() WorkspaceFeatures {
 		}
 	}
 	features[ModulePartners] = w.PartnersEnabled
+	for _, mod := range Modules {
+		if !spec.AllowsModule(mod.Key) {
+			features[mod.Key] = false
+		}
+	}
 	changed := true
 	for changed {
 		changed = false

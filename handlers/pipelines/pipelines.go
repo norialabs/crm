@@ -253,6 +253,13 @@ func Store(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
+		workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if spec := workspace.PlanSpec(); spec.MaxPipelines > 0 && count >= spec.MaxPipelines {
+			return lookups.Invalid("name", fmt.Sprintf("Your %s plan allows up to %d pipeline(s). Upgrade in Settings, Billing to add more.", spec.Name, spec.MaxPipelines))
+		}
 
 		pipeline, err := actions.SeedDefaultPipeline(ctx, tenant.WorkspaceID)
 		if err != nil {

@@ -459,7 +459,7 @@ The following Reach-managed options remain follow-up work for customers using Re
 - Reach lets a customer bring their own AWS credentials and their verified identities to send
   through their own SES account, or verify a domain through Noria's SES account and send there.
 - WhatsApp connects through Meta Embedded Signup, which needs Noria approved as a Tech Provider.
-- Pricing for all of it is open.
+- Official workspace plans, entitlements, KES AI budgets, trial/grace/suspension lifecycle, Settings -> Billing, and `/platform` subscription management are implemented per `PRICING.md`; self-serve Noria Pay M-Pesa/card checkout webhooks and eTIMS receipts wait on Noria Pay keys.
 
 ## Sign-in
 

@@ -87,6 +87,9 @@ func Authenticate(source events.Source, abilities ...models.TokenAbility) web.Mi
 		if err != nil {
 			return unauthorized(r, source)
 		}
+		if (source == events.SourceAPI && !tenant.Capabilities.RESTAPI) || (source == events.SourceMCP && !tenant.Capabilities.MCPConnector) {
+			return web.JSON(map[string]string{"message": "This workspace's plan does not include API or MCP access. Upgrade to Scale or Enterprise."}).WithStatus(http.StatusForbidden)
+		}
 
 		if token.LastUsedAt == nil || token.LastUsedAt.Before(date.Now(r).Add(-time.Minute)) {
 			_ = tenancy.Run(r, token.WorkspaceID, func(ctx context.Context) error {

@@ -17,7 +17,7 @@ func createWorkspaceTables(ctx context.Context) error {
 		}
 	}
 
-	return protectWorkspaceTables(ctx, "memberships", "invitations", "teams", "team_members", "api_tokens", "webhook_endpoints", "imports", "oauth_codes")
+	return protectWorkspaceTables(ctx, "memberships", "invitations", "teams", "team_members", "api_tokens", "webhook_endpoints", "imports", "oauth_codes", "billing_events")
 }
 
 func createWorkspaceContextFunctions(ctx context.Context) error {
@@ -67,7 +67,18 @@ func createIdentityTables(ctx context.Context) error {
 		table.Boolean("ai_applies_changes").Default(false)
 		table.Boolean("ai_sends_messages").Default(false)
 		table.BigInteger("ai_budget_minor").Nullable()
-		table.String("ai_budget_currency").Length(3).Default("USD")
+		table.String("ai_budget_currency").Length(3).Default("KES")
+		table.String("plan").Length(16).Default("enterprise")
+		table.String("billing_cycle").Length(16).Default("monthly")
+		table.String("subscription_status").Length(16).Default("active")
+		table.TimestampTZ("trial_ends_at").Nullable()
+		table.TimestampTZ("current_period_ends_at").Nullable()
+		table.TimestampTZ("grace_ends_at").Nullable()
+		table.Integer("extra_seats").Default(0)
+		table.BigInteger("ai_topup_minor").Default(0)
+		table.TimestampTZ("ai_topup_expires_at").Nullable()
+		table.String("pending_plan").Length(16).Nullable()
+		table.String("pending_billing_cycle").Length(16).Nullable()
 		table.Integer("places_monthly_limit").Nullable()
 		table.Integer("places_used").Default(0)
 		table.String("places_month").Length(8).Nullable()
@@ -89,6 +100,7 @@ func createIdentityTables(ctx context.Context) error {
 		table.TimestampTZ("suspended_at").Nullable()
 		requiredTimestamps(table)
 
+		table.Check("workspaces_extra_seats_range", "extra_seats BETWEEN 0 AND 10000")
 		table.Check("workspaces_quote_approval_bps_check", "quote_approval_bps BETWEEN 0 AND 10000")
 		table.Check("workspaces_tax_bps_range", "tax_bps BETWEEN 0 AND 10000")
 		table.Check("workspaces_message_retention_days_range", "message_retention_days BETWEEN 30 AND 3650")
@@ -333,6 +345,25 @@ func createWorkspaceAccessTables(ctx context.Context) error {
 
 		workspaceKey(table)
 		table.Index("workspace_id", "creator_id")
+	}); err != nil {
+		return err
+	}
+
+	if err := createTable(ctx, "billing_events", func(table *schema.Blueprint) {
+		uuidID(table)
+		workspaceID(table, "billing_events")
+		table.String("kind").Length(32)
+		table.String("plan").Length(16).Nullable()
+		table.String("billing_cycle").Length(16).Nullable()
+		table.BigInteger("amount_minor").Default(0)
+		table.String("currency").Length(3).Default("KES")
+		table.String("reference").Length(128).Nullable()
+		table.Text("note").Nullable()
+		table.ForeignUUID("actor_id").Nullable().References("users").NullOnDelete().Name("billing_events_actor_id_fkey")
+		table.TimestampTZ("created_at").UseCurrent()
+
+		workspaceKey(table)
+		table.Index("workspace_id", "created_at")
 	}); err != nil {
 		return err
 	}

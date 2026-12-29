@@ -20,6 +20,7 @@ import (
 	"app/handlers/assistant"
 	authhandlers "app/handlers/auth"
 	automationhandlers "app/handlers/automations"
+	"app/handlers/billing"
 	"app/handlers/dashboard"
 	"app/handlers/deals"
 	"app/handlers/forecast"
@@ -126,6 +127,8 @@ func platformRoutes(route *routing.Router) {
 	route.Post("/platform/workspaces/{workspace}/deletion", platform.StoreDeletion)
 	route.Delete("/platform/workspaces/{workspace}/deletion", platform.DestroyDeletion)
 	route.Post("/platform/workspaces/{workspace}/owners", platform.StoreOwner)
+	route.Put("/platform/workspaces/{workspace}/subscription", platform.UpdateSubscription)
+	route.Post("/platform/workspaces/{workspace}/topup", platform.StoreTopUp)
 	route.Put("/platform/people/{user}/role", platform.UpdateRole)
 }
 
@@ -271,6 +274,10 @@ func workspaceRoutes(route *routing.Router) {
 	route.Delete("/account/sessions/{session}", authhandlers.DestroySession)
 
 	route.Get("/settings/workspace", workspaces.ShowSettings)
+	route.Get("/settings/billing", billing.Show)
+	route.Put("/settings/billing/plan", billing.UpdatePlan)
+	route.Delete("/settings/billing/plan", billing.CancelPendingPlan)
+	route.Put("/settings/billing/seats", billing.UpdateExtraSeats)
 	route.Put("/settings/workspace", workspaces.UpdateSettings)
 	route.Put("/exchange-rates", workspaces.UpdateRate)
 	route.Post("/settings/brand", workspaces.UpdateBrand)

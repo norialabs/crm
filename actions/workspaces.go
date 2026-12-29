@@ -36,13 +36,48 @@ var defaultStages = []struct {
 const InvitationDays = 14
 
 func CreateWorkspace(ctx context.Context, owner models.User, name, currency string) (models.Workspace, error) {
+	return CreateWorkspaceWithPlan(ctx, owner, name, currency, models.PlanEnterprise, models.BillingCycleMonthly, models.SubscriptionActive)
+}
+
+func CreateWorkspaceWithPlan(
+	ctx context.Context,
+	owner models.User,
+	name, currency string,
+	plan models.Plan,
+	cycle models.BillingCycle,
+	status models.SubscriptionStatus,
+) (models.Workspace, error) {
+	if plan == "" {
+		plan = models.PlanMicro
+	}
+	if cycle == "" {
+		cycle = models.BillingCycleMonthly
+	}
+	if status == "" {
+		status = models.SubscriptionTrial
+	}
+	now := date.Now(ctx)
+	var trialEndsAt *time.Time
+	if status == models.SubscriptionTrial {
+		end := now.AddDate(0, 0, models.TrialDays)
+		trialEndsAt = &end
+	}
+
 	return db.TransactionValue(ctx, func(ctx context.Context) (models.Workspace, error) {
-		workspace, err := insertWithFreeSlug(ctx, name, currency)
+		workspace, err := insertWithFreeSlug(ctx, name, currency, plan, cycle, status, trialEndsAt)
 		if err != nil {
 			return workspace, err
 		}
 
 		err = tenancy.Run(ctx, workspace.ID, func(ctx context.Context) error {
+			settings := models.JSONObject{"features": workspace.DefaultFeaturesForPlan().Map()}
+			if err := model.Update(ctx, &workspace, db.Values{
+				"partners_enabled": false,
+				"settings":         db.NewJSON(settings),
+			}); err != nil {
+				return err
+			}
+
 			membership := models.Membership{WorkspaceID: workspace.ID, UserID: owner.ID, Role: models.RoleOwner}
 			if err := model.Create(ctx, &membership); err != nil {
 				return err
@@ -52,7 +87,19 @@ func CreateWorkspace(ctx context.Context, owner models.User, name, currency stri
 				return err
 			}
 
-			return SeedCloseReasons(ctx, workspace.ID)
+			if err := SeedCloseReasons(ctx, workspace.ID); err != nil {
+				return err
+			}
+
+			kind := models.BillingActivated
+			if status == models.SubscriptionTrial {
+				kind = models.BillingTrialStarted
+			}
+			note := "Workspace created on " + workspace.PlanSpec().Name + " plan"
+			if status == models.SubscriptionTrial {
+				note += " (14-day trial)"
+			}
+			return RecordBillingEvent(ctx, workspace.ID, kind, &plan, &cycle, 0, "KES", nil, &note, &owner.ID)
 		})
 
 		return workspace, err
@@ -255,7 +302,14 @@ func RemoveMember(ctx context.Context, workspaceID uuid.UUID, member models.Memb
 	})
 }
 
-func insertWithFreeSlug(ctx context.Context, name, currency string) (models.Workspace, error) {
+func insertWithFreeSlug(
+	ctx context.Context,
+	name, currency string,
+	plan models.Plan,
+	cycle models.BillingCycle,
+	status models.SubscriptionStatus,
+	trialEndsAt *time.Time,
+) (models.Workspace, error) {
 	base := str.Slug(str.ASCII(name))
 	if runes := []rune(base); len(runes) > 48 {
 		base = string(runes[:48])
@@ -267,7 +321,16 @@ func insertWithFreeSlug(ctx context.Context, name, currency string) (models.Work
 	slug := base
 	for range 5 {
 		workspace, err := db.TransactionValue(ctx, func(ctx context.Context) (models.Workspace, error) {
-			workspace := models.Workspace{Name: name, Slug: slug, Currency: currency}
+			workspace := models.Workspace{
+				Name:               name,
+				Slug:               slug,
+				Currency:           currency,
+				AIBudgetCurrency:   "KES",
+				Plan:               plan,
+				BillingCycle:       cycle,
+				SubscriptionStatus: status,
+				TrialEndsAt:        trialEndsAt,
+			}
 
 			return workspace, model.Create(ctx, &workspace)
 		})

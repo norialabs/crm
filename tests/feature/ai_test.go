@@ -787,7 +787,7 @@ func TestTheBudgetIsCheckedBeforeEveryRoundAndFailsClosedWithoutPrices(t *testin
 	owner, workspace := tests.OwnerWithWorkspace(t, client, "Acme")
 	enableAI(t, client, workspace)
 	settings := tests.Path(workspace, "/settings/workspace")
-	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "1"}).AssertRedirectBack()
+	client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"budget": "130"}).AssertRedirectBack()
 
 	expensive := fake.reply("", fake.call("call_1", "search_crm", map[string]any{"query": "fleet"}))
 	expensive["usage"] = map[string]any{"prompt_tokens": 1000, "completion_tokens": 20_000_000}
@@ -2378,7 +2378,7 @@ func TestAnthropicAnswersWithTheWorkspacesOwnKeyAndReplaysEachTurn(t *testing.T)
 	page := tests.Path(workspace, "/settings/workspace")
 	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"provider": "anthropic"}).AssertRedirect(page)
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Biggest deal?"}).AssertInvalid("ai")
-	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"anthropic_key": "sk-ant-workspace", "budget": "1"}).AssertRedirect(page)
+	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"anthropic_key": "sk-ant-workspace", "budget": "130"}).AssertRedirect(page)
 	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"model": "google/gemini-3.7-flash"}).AssertInvalid("model")
 	client.ActingAs(&owner).Get(page).AssertInertiaMatches(func(props *webtest.JSON) {
 		props.Equals("ai.provider", "anthropic").Equals("ai.configured", true).Equals("ai.providers.1.own_key", true).
@@ -2418,7 +2418,7 @@ func TestOpenAIAnswersWithTheServerKeyThroughToolCalls(t *testing.T) {
 	enableAI(t, client, workspace)
 	tests.Deal(t, client, workspace, owner, "Fleet tracking", 900_000, nil)
 	page := tests.Path(workspace, "/settings/workspace")
-	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"provider": "openai", "model": "openai/gpt-6.1-terra", "budget": "1"}).
+	client.ActingAs(&owner).From(page).PutJSON(tests.Path(workspace, "/ai"), map[string]any{"provider": "openai", "model": "openai/gpt-6.1-terra", "budget": "130"}).
 		AssertRedirect(page)
 
 	client.ActingAs(&owner).PostJSON(tests.Path(workspace, "/ask"), map[string]any{"question": "Biggest deal?"}).

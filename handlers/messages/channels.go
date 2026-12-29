@@ -195,11 +195,11 @@ func DestroyChannelConnection(r *web.Request) *web.Response {
 func saveChannelConnection(r *web.Request, tenant tenancy.Tenant, targetID *uuid.UUID, channel models.Channel, form ChannelSettings) *web.Response {
 	err := tenant.Scope(r, func(ctx context.Context) error {
 		// Lock the workspace row so concurrent saves cannot race defaults or clobber secrets.
-		if _, err := model.Query[models.Workspace]().WhereEq("id", tenant.WorkspaceID).LockForUpdate().First(ctx); err != nil {
+		workspace, err := model.Query[models.Workspace]().WhereEq("id", tenant.WorkspaceID).LockForUpdate().First(ctx)
+		if err != nil {
 			return err
 		}
 		var connection models.ChannelConnection
-		var err error
 		switch {
 		case targetID == nil:
 			connection, err = model.Query[models.ChannelConnection]().
@@ -221,6 +221,27 @@ func saveChannelConnection(r *web.Request, tenant tenancy.Tenant, targetID *uuid
 		}
 		if err != nil {
 			return err
+		}
+		if channel == models.ChannelWhatsApp && (connection.ID == (uuid.UUID{}) || (!connection.Enabled && form.Enabled)) {
+			spec := workspace.PlanSpec()
+			if spec.MaxWhatsAppNumbers == 0 {
+				return lookups.Invalid("sender", "Meta WhatsApp Cloud API numbers require the Micro plan or higher.")
+			}
+			if spec.MaxWhatsAppNumbers > 0 {
+				query := model.Query[models.ChannelConnection]().
+					WhereEq("workspace_id", tenant.WorkspaceID).
+					WhereEq("channel", models.ChannelWhatsApp)
+				if connection.ID != (uuid.UUID{}) {
+					query = query.WhereNe("id", connection.ID)
+				}
+				waCount, err := query.Count(ctx)
+				if err != nil {
+					return err
+				}
+				if waCount >= spec.MaxWhatsAppNumbers {
+					return lookups.Invalid("sender", fmt.Sprintf("Your %s plan allows up to %d WhatsApp number(s). Upgrade in Settings, Billing to add more.", spec.Name, spec.MaxWhatsAppNumbers))
+				}
+			}
 		}
 
 		provider := cmp.Or(strings.TrimSpace(form.Provider), connection.Provider, channels.DefaultProvider(channel))
