@@ -1510,7 +1510,7 @@ function BrandAside() {
             />
 
             <div className="relative z-10 flex h-full flex-col justify-between p-12 xl:p-16">
-                <Logo onDark className="h-9 self-start" />
+                <Logo onDark tagline className="h-14 self-start" />
 
                 <div className="relative my-10 h-72" aria-hidden>
                     <div className="absolute top-0 left-0 w-64 -rotate-3 xl:w-72">
