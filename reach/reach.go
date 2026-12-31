@@ -381,7 +381,7 @@ func retryAfter(response *httpclient.Response) *time.Duration {
 
 func Deliver(ctx context.Context, outgoing Outgoing) error {
 	if !Configured(ctx) {
-		logUnsent(ctx, outgoing)
+		logUnsent(outgoing)
 
 		return nil
 	}
@@ -396,7 +396,7 @@ func Deliver(ctx context.Context, outgoing Outgoing) error {
 
 func Queue(ctx context.Context, outgoing Outgoing) error {
 	if !Configured(ctx) {
-		logUnsent(ctx, outgoing)
+		logUnsent(outgoing)
 
 		return nil
 	}
@@ -429,14 +429,14 @@ func hold(ctx context.Context, outgoing Outgoing, failure *Unavailable) error {
 	return err
 }
 
-func logUnsent(ctx context.Context, outgoing Outgoing) {
+func logUnsent(outgoing Outgoing) {
 	if outgoing.isSensitive() {
-		slog.InfoContext(ctx, "Reach is not configured, so the sensitive message was not sent", "channel", outgoing.Channel, "to", outgoing.recipient())
+		slog.Info("Reach is not configured, so the sensitive message was not sent", "channel", outgoing.Channel, "to", outgoing.recipient())
 
 		return
 	}
 
-	slog.InfoContext(ctx, "Reach is not configured, so the message was logged", "channel", outgoing.Channel, "to", outgoing.recipient(), "body", outgoing.Body)
+	slog.Info("Reach is not configured, so the message was logged", "channel", outgoing.Channel, "to", outgoing.recipient(), "body", outgoing.Body)
 }
 
 type Outbox struct {

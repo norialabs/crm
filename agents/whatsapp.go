@@ -19,6 +19,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
+	"go.laravel.com/tracing"
 
 	"app/actions"
 	"app/ai"
@@ -44,6 +45,13 @@ type WhatsAppReplyJob struct {
 func (WhatsAppReplyJob) JobName() string { return "agents.whatsapp_reply" }
 
 func (j WhatsAppReplyJob) Handle(ctx context.Context) error {
+	ctx, span := tracing.Start(ctx, "agents.whatsapp_reply",
+		"workspace.id", j.WorkspaceID.String(),
+		"agent.id", j.AgentID.String(),
+		"thread.id", j.ThreadID.String(),
+	)
+	defer span.End()
+
 	return runWhatsAppReply(tenancy.Without(ctx), j)
 }
 

@@ -14,6 +14,8 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/web"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"app/events"
 	"app/models"
@@ -80,7 +82,17 @@ func RequireFeature(feature string) web.MiddlewareFunc {
 }
 
 func With(ctx context.Context, tenant Tenant) context.Context {
+	tagWorkspace(ctx, tenant.WorkspaceID)
 	return context.WithValue(ctx, contextKey{}, tenant)
+}
+
+func tagWorkspace(ctx context.Context, workspaceID uuid.UUID) {
+	if workspaceID == uuid.Nil() {
+		return
+	}
+	if span := trace.SpanFromContext(ctx); span.IsRecording() {
+		span.SetAttributes(attribute.String("workspace.id", workspaceID.String()))
+	}
 }
 
 func Without(ctx context.Context) context.Context {
@@ -279,6 +291,7 @@ func Run(ctx context.Context, workspaceID uuid.UUID, work func(ctx context.Conte
 }
 
 func RunValue[T any](ctx context.Context, workspaceID uuid.UUID, work func(ctx context.Context) (T, error)) (T, error) {
+	tagWorkspace(ctx, workspaceID)
 	return withSettingValue(ctx, "app.workspace_id", workspaceID.String(), func(ctx context.Context) (T, error) {
 		tenant, ok := ctx.Value(contextKey{}).(Tenant)
 		if !ok || tenant.WorkspaceID != workspaceID || tenant.ViewScope() == models.VisibleToEveryone {

@@ -210,6 +210,6 @@ func MakeOwner(ctx context.Context, actor models.User, workspaceID, membershipID
 }
 
 func logPlatform(ctx context.Context, actor models.User, action, kind string, target uuid.UUID, extra ...any) {
-	attributes := append([]any{"action", action, "actor", actor.ID, "actor_email", actor.Email, kind, target}, extra...)
+	attributes := append([]any{"action", action, "actor", actor.ID, kind, target}, extra...)
 	slog.InfoContext(ctx, "platform action", attributes...)
 }

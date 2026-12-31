@@ -19,7 +19,9 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
+	"go.laravel.com/tracing"
 	"go.laravel.com/web"
+	"go.opentelemetry.io/otel/attribute"
 
 	"app/actions"
 	"app/ai"
@@ -74,6 +76,9 @@ func View(action models.AgentAction) Action {
 }
 
 func Converse(ctx context.Context, tenant tenancy.Tenant, user models.User, question string, history []ai.Turn) (Reply, error) {
+	ctx, span := tracing.Start(ctx, "agents.converse", "workspace.id", tenant.WorkspaceID.String())
+	defer span.End()
+
 	workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
 	if err != nil {
 		return Reply{}, err
@@ -766,6 +771,9 @@ func RunDue(ctx context.Context) error {
 }
 
 func Run(ctx context.Context, workspaceID, agentID uuid.UUID) error {
+	ctx, span := tracing.Start(ctx, "agents.run", "workspace.id", workspaceID.String(), "agent.id", agentID.String())
+	defer span.End()
+
 	workspace, err := model.Find[models.Workspace](ctx, workspaceID)
 	if err != nil {
 		return err
@@ -776,6 +784,7 @@ func Run(ctx context.Context, workspaceID, agentID uuid.UUID) error {
 	if err != nil {
 		return err
 	}
+	span.SetAttributes(attribute.String("agent.kind", string(agent.Kind)))
 	if err := ai.Ready(ctx, workspaceID); err != nil {
 		return finish(ctx, workspace, agent, nil, models.RunSkipped, "", err, 0, 0)
 	}
