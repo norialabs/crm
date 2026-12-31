@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-27.
+Last updated 2026-12-31.
 
 ## Current build
 
@@ -103,6 +103,9 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   ends in the same actions menu, destructive actions confirmed.
 - Every route in `routes/web.go` is called by a feature test, and every page renders in
   `TestEveryScreenRendersForAFreshWorkspace`.
+- Public status page on `/up` and `/status` (HTML and JSON) with persistent 1-minute samples
+  (`status_samples`), 30-day retention, 1h default minute resolution, and `1h`/`24h`/`7d`/`30d`
+  range switcher.
 
 ## Roadmap details
 
@@ -480,7 +483,7 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 
 ## Working locally
 
-- Laravel for Go is on v0.5.0. Offline capture uses the CSRF mismatch header to prompt for sign-in
+- Laravel for Go is on v0.7.0. Offline capture uses the CSRF mismatch header to prompt for sign-in
   when its session token expires.
 - `pnpm run verify` runs every check. Run `git config core.hooksPath .githooks` once per clone so it
   runs before each push. GitHub Actions runs the full Go, carry-over, typecheck, lint and build suite.

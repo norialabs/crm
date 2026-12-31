@@ -7,11 +7,15 @@ import (
 	"testing"
 
 	"go.laravel.com/db"
+	"go.laravel.com/mail"
+	"go.laravel.com/mailtest"
 	"go.laravel.com/model"
 	"go.laravel.com/webtest"
 
 	"app/actions"
+	"app/mails"
 	"app/models"
+	"app/notifications"
 	"app/tests"
 )
 
@@ -300,8 +304,155 @@ func TestAISpendCapEnforcesTrialPlanTopUpAndBYOKeyBypass(t *testing.T) {
 	// Connecting a BYO OpenRouter key bypasses the plan cap.
 	client.ActingAs(&owner).From("/settings/workspace").PutJSON("/ai", map[string]any{"openrouter_key": "sk-or-byo-test"}).AssertRedirect("/settings/workspace")
 	fake.replies = []any{fake.reply("BYO works.")}
-	client.ActingAs(&owner).PostJSON("/ask", map[string]any{"question": "With BYO?"}).AssertOK()
-	if got := fake.requests[len(fake.requests)-1]; got == nil || !strings.Contains(strings.Join([]string{"BYO works."}, ""), "BYO") {
-		t.Fatal("expected BYO request to succeed")
+	res := client.ActingAs(&owner).PostJSON("/ask", map[string]any{"question": "With BYO?"}).AssertOK()
+	if !strings.Contains(res.Body, "BYO works.") {
+		t.Fatalf("expected BYO reply in response body, got %s", res.Body)
+	}
+	if len(fake.keys) == 0 || fake.keys[len(fake.keys)-1] != "Bearer sk-or-byo-test" {
+		t.Fatalf("OpenRouter was called with %v, want Bearer sk-or-byo-test", fake.keys)
+	}
+}
+
+func TestBillingLifecycleSendsAlertsAppliesScheduledDowngradeAndNoOpsSamePlan(t *testing.T) {
+	client := tests.New(t)
+	emails := mailtest.New(client)
+	operator := platformOwner(t, client)
+	owner, ws := tests.OwnerWithWorkspace(t, client, "Alerts Co")
+
+	// Trial lifecycle: alerts sent on grace and suspension.
+	if err := actions.UpdatePlatformSubscription(client.Context(), operator, ws.ID, actions.PlatformSubscriptionUpdate{
+		Plan:               models.PlanMicro,
+		BillingCycle:       models.BillingCycleMonthly,
+		SubscriptionStatus: models.SubscriptionTrial,
+		TrialDays:          new(14),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Travel(14*24*3600e9 + 1e9)
+	res, err := actions.EnforceBillingLifecycleNow(client.Context())
+	if err != nil || res.GraceEntered != 1 || res.Suspended != 0 {
+		t.Fatalf("after trial end: %+v, %v", res, err)
+	}
+
+	notifs := tests.Scoped(t, client, ws, func(ctx context.Context) ([]models.Notification, error) {
+		return model.Query[models.Notification]().WhereEq("workspace_id", ws.ID).WhereEq("kind", string(notifications.KindBillingAlert)).OrderBy("created_at").Get(ctx)
+	})
+	if len(notifs) != 1 || !strings.Contains(notifs[0].Title, "grace period") {
+		t.Fatalf("trial grace notifications = %+v, want 1 grace period alert", notifs)
+	}
+	emails.AssertQueued(func(m mails.NoticeEmail, email mail.QueuedEmail) bool {
+		return email.HasTo(owner.Email) && strings.Contains(email.Subject, "grace period")
+	})
+
+	client.Travel(5*24*3600e9 + 1e9)
+	res, err = actions.EnforceBillingLifecycleNow(client.Context())
+	if err != nil || res.Suspended != 1 {
+		t.Fatalf("after trial grace end: %+v, %v", res, err)
+	}
+	notifs = tests.Scoped(t, client, ws, func(ctx context.Context) ([]models.Notification, error) {
+		return model.Query[models.Notification]().WhereEq("workspace_id", ws.ID).WhereEq("kind", string(notifications.KindBillingAlert)).OrderBy("created_at").Get(ctx)
+	})
+	if len(notifs) != 2 || !strings.Contains(notifs[1].Title, "suspended") {
+		t.Fatalf("suspension notifications = %+v, want grace + suspended", notifs)
+	}
+	emails.AssertQueued(func(m mails.NoticeEmail, email mail.QueuedEmail) bool {
+		return email.HasTo(owner.Email) && strings.Contains(email.Subject, "suspended")
+	})
+
+	// Active workspace with scheduled downgrade and extra seats.
+	owner2, ws2 := tests.OwnerWithWorkspace(t, client, "Downgrade Co")
+	if err := actions.UpdatePlatformSubscription(client.Context(), operator, ws2.ID, actions.PlatformSubscriptionUpdate{
+		Plan:               models.PlanGrowth,
+		BillingCycle:       models.BillingCycleAnnual,
+		SubscriptionStatus: models.SubscriptionActive,
+		ExtraSeats:         2,
+		PeriodDays:         new(30),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Same plan and cycle with no pending downgrade is a no-op (no duplicate plan_changed event).
+	beforeEvents := tests.Scoped(t, client, ws2, func(ctx context.Context) ([]models.BillingEvent, error) {
+		return model.Query[models.BillingEvent]().WhereEq("workspace_id", ws2.ID).Get(ctx)
+	})
+	scheduled, err := actions.ChangePlan(client.Context(), ws2.ID, owner2.ID, models.PlanGrowth, models.BillingCycleAnnual, false)
+	if err != nil || scheduled {
+		t.Fatalf("same-plan ChangePlan = (%v, %v), want (false, nil)", scheduled, err)
+	}
+	afterEvents := tests.Scoped(t, client, ws2, func(ctx context.Context) ([]models.BillingEvent, error) {
+		return model.Query[models.BillingEvent]().WhereEq("workspace_id", ws2.ID).Get(ctx)
+	})
+	if len(afterEvents) != len(beforeEvents) {
+		t.Fatalf("same-plan ChangePlan added %d event(s), want 0", len(afterEvents)-len(beforeEvents))
+	}
+
+	// Schedule downgrade to Solo monthly.
+	scheduled, err = actions.ChangePlan(client.Context(), ws2.ID, owner2.ID, models.PlanSolo, models.BillingCycleMonthly, false)
+	if err != nil || !scheduled {
+		t.Fatalf("downgrade ChangePlan = (%v, %v), want (true, nil)", scheduled, err)
+	}
+
+	// At period end: downgrade applies, extra_seats reset to 0, pending cleared, events & alert recorded.
+	client.Travel(30*24*3600e9 + 1e9)
+	res, err = actions.EnforceBillingLifecycleNow(client.Context())
+	if err != nil || res.GraceEntered != 1 {
+		t.Fatalf("after active period end: %+v, %v", res, err)
+	}
+	ws2After, err := model.Find[models.Workspace](client.Context(), ws2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws2After.SubscriptionStatus != models.SubscriptionGrace ||
+		ws2After.Plan != models.PlanSolo ||
+		ws2After.BillingCycle != models.BillingCycleMonthly ||
+		ws2After.PendingPlan != nil ||
+		ws2After.PendingBillingCycle != nil ||
+		ws2After.ExtraSeats != 0 {
+		t.Fatalf("unexpected ws2 after lifecycle: %+v", ws2After)
+	}
+	events2 := tests.Scoped(t, client, ws2, func(ctx context.Context) ([]models.BillingEvent, error) {
+		return model.Query[models.BillingEvent]().WhereEq("workspace_id", ws2.ID).OrderBy("created_at").OrderBy("id").Get(ctx)
+	})
+	var sawPlanChanged, sawGraceEntered bool
+	for _, ev := range events2 {
+		if ev.Kind == models.BillingPlanChanged && ev.Plan != nil && *ev.Plan == models.PlanSolo && ev.Note != nil && strings.Contains(*ev.Note, "Scheduled downgrade") {
+			sawPlanChanged = true
+		}
+		if ev.Kind == models.BillingGraceEntered && ev.Plan != nil && *ev.Plan == models.PlanSolo {
+			sawGraceEntered = true
+		}
+	}
+	if !sawPlanChanged || !sawGraceEntered {
+		t.Fatalf("expected plan_changed and grace_entered for solo, got %+v", events2)
+	}
+	notifs2 := tests.Scoped(t, client, ws2, func(ctx context.Context) ([]models.Notification, error) {
+		return model.Query[models.Notification]().WhereEq("workspace_id", ws2.ID).WhereEq("kind", string(notifications.KindBillingAlert)).Get(ctx)
+	})
+	if len(notifs2) != 1 || !strings.Contains(notifs2[0].Title, "grace period") {
+		t.Fatalf("active grace notifications = %+v, want 1 grace period alert", notifs2)
+	}
+	emails.AssertQueued(func(m mails.NoticeEmail, email mail.QueuedEmail) bool {
+		return email.HasTo(owner2.Email) && strings.Contains(email.Subject, "grace period")
+	})
+
+	// Selecting current plan when a pending downgrade exists cancels the pending downgrade.
+	owner3, ws3 := tests.OwnerWithWorkspace(t, client, "CancelPending Co")
+	if err := actions.UpdatePlatformSubscription(client.Context(), operator, ws3.ID, actions.PlatformSubscriptionUpdate{
+		Plan:               models.PlanGrowth,
+		BillingCycle:       models.BillingCycleMonthly,
+		SubscriptionStatus: models.SubscriptionActive,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if scheduled, err := actions.ChangePlan(client.Context(), ws3.ID, owner3.ID, models.PlanMicro, models.BillingCycleMonthly, false); err != nil || !scheduled {
+		t.Fatalf("schedule downgrade failed: %v, %v", scheduled, err)
+	}
+	if scheduled, err := actions.ChangePlan(client.Context(), ws3.ID, owner3.ID, models.PlanGrowth, models.BillingCycleMonthly, false); err != nil || scheduled {
+		t.Fatalf("cancel pending via ChangePlan = (%v, %v), want (false, nil)", scheduled, err)
+	}
+	ws3After, _ := model.Find[models.Workspace](client.Context(), ws3.ID)
+	if ws3After.PendingPlan != nil || ws3After.PendingBillingCycle != nil {
+		t.Fatalf("expected pending plan cleared, got %+v", ws3After)
 	}
 }

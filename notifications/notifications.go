@@ -836,6 +836,7 @@ const (
 	KindQuoteApproval         Kind = "quote_approval"
 	KindWhatsAppHandoff       Kind = "whatsapp_handoff"
 	KindWhatsAppLeadQualified Kind = "whatsapp_lead_qualified"
+	KindBillingAlert          Kind = "billing_alert"
 )
 
 type KindInfo struct {
@@ -866,6 +867,7 @@ var Kinds = []KindInfo{
 	{Kind: KindAgentReport, Label: "An agent you run reports back", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true},
 	{Kind: KindWhatsAppHandoff, Label: "A WhatsApp chat needs a person", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
 	{Kind: KindWhatsAppLeadQualified, Label: "A WhatsApp lead is qualified", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
+	{Kind: KindBillingAlert, Label: "Subscription grace period or suspension", OffersInApp: true, OffersEmail: true, OffersText: true, inApp: true, email: true},
 }
 
 func Deliver(ctx context.Context, workspace models.Workspace, user models.User, kind Kind, notice Notice) error {
@@ -1400,5 +1402,43 @@ func QuoteApproval(ctx context.Context, workspaceID, quoteID uuid.UUID, recipien
 		}
 	}
 
+	return nil
+}
+
+func BillingGraceEntered(ctx context.Context, workspace models.Workspace, reason string, graceEndsAt time.Time) error {
+	ctx = tenancy.Without(ctx)
+	recipients, err := managers(ctx, workspace.ID)
+	if err != nil {
+		return err
+	}
+	until := day(graceEndsAt, workspace.Timezone)
+	body := strings.TrimSpace(reason) + " Renew by " + until + " to avoid suspension."
+	for _, user := range recipients {
+		if err := notify(ctx, workspace, user, KindBillingAlert, Notice{
+			Title: workspace.Name + " entered its 5-day grace period",
+			Body:  body,
+			Path:  "/settings/billing",
+		}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func BillingSuspended(ctx context.Context, workspace models.Workspace) error {
+	ctx = tenancy.Without(ctx)
+	recipients, err := managers(ctx, workspace.ID)
+	if err != nil {
+		return err
+	}
+	for _, user := range recipients {
+		if err := notify(ctx, workspace, user, KindBillingAlert, Notice{
+			Title: workspace.Name + " has been suspended",
+			Body:  "The 5-day grace period ended. Your workspace data is safe; renew your subscription to restore access.",
+			Path:  "/settings/billing",
+		}, nil); err != nil {
+			return err
+		}
+	}
 	return nil
 }

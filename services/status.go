@@ -613,17 +613,16 @@ func mergeBucketSample(current []statusTimeBucket, status StatusState, start, en
 }
 
 func mergeAndStoreFallback(ctx context.Context, now time.Time, status StatusState) statusFallbackState {
-	statusFallbackMu.Lock()
-	defer statusFallbackMu.Unlock()
+	cacheCtx, cancel := context.WithTimeout(ctx, statusProbeTimeout)
+	cached, found, err := cache.Get[statusFallbackState](cacheCtx, statusFallbackCacheKey)
+	cancel()
 
+	statusFallbackMu.Lock()
 	current := statusFallbackState{
 		Minutes: copyBuckets(statusFallback.Minutes),
 		Hours:   copyBuckets(statusFallback.Hours),
 	}
-
-	cacheCtx, cancel := context.WithTimeout(ctx, statusProbeTimeout)
-	defer cancel()
-	if cached, found, err := cache.Get[statusFallbackState](cacheCtx, statusFallbackCacheKey); err == nil && found && (len(cached.Minutes) > 0 || len(cached.Hours) > 0) {
+	if err == nil && found && (len(cached.Minutes) > 0 || len(cached.Hours) > 0) {
 		current = cached
 	}
 
@@ -638,14 +637,15 @@ func mergeAndStoreFallback(ctx context.Context, now time.Time, status StatusStat
 	}
 
 	statusFallback = next
-	if err := cache.Put(cacheCtx, statusFallbackCacheKey, next, statusFallbackCacheTTL); err != nil {
-		slog.WarnContext(ctx, "status fallback cache write failed", "error", err)
-	}
-
-	return statusFallbackState{
+	snapshot := statusFallbackState{
 		Minutes: copyBuckets(next.Minutes),
 		Hours:   copyBuckets(next.Hours),
 	}
+	statusFallbackMu.Unlock()
+
+	writeFallbackCache(ctx, snapshot)
+
+	return snapshot
 }
 
 func buildStatusHistory(now time.Time, r StatusRange, rawBuckets []statusTimeBucket) StatusHistory {

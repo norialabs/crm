@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/model"
 
 	"app/models"
+	"app/notifications"
 	"app/tenancy"
 )
 
@@ -88,6 +89,21 @@ func ChangePlan(
 		currentRank := models.PlanRank(workspace.Plan)
 		targetRank := models.PlanRank(plan)
 		spec := models.PlanSpecFor(plan)
+
+		if plan == workspace.Plan && cycle == workspace.BillingCycle {
+			if workspace.PendingPlan == nil {
+				return nil
+			}
+			oldPending := *workspace.PendingPlan
+			if err := model.Update(ctx, &workspace, db.Values{
+				"pending_plan":          nil,
+				"pending_billing_cycle": nil,
+			}); err != nil {
+				return err
+			}
+			note := "Canceled scheduled downgrade to " + models.PlanSpecFor(oldPending).Name + "."
+			return RecordBillingEvent(ctx, workspaceID, models.BillingDowngradeCanceled, &oldPending, workspace.PendingBillingCycle, 0, "KES", nil, &note, &actorID)
+		}
 
 		if !immediate && workspace.SubscriptionStatus == models.SubscriptionActive && targetRank < currentRank {
 			note := fmt.Sprintf("Downgrade to %s (%s) scheduled for next billing cycle.", spec.Name, cycle)
@@ -395,8 +411,8 @@ func EnforceBillingLifecycleNow(ctx context.Context) (LifecycleResult, error) {
 		return result, err
 	}
 	for _, workspace := range expiredTrials {
+		graceEnd := now.AddDate(0, 0, models.BillingGraceDays)
 		err := tenancy.Run(ctx, workspace.ID, func(ctx context.Context) error {
-			graceEnd := now.AddDate(0, 0, models.BillingGraceDays)
 			if err := model.Update(ctx, &workspace, db.Values{
 				"subscription_status": models.SubscriptionGrace,
 				"grace_ends_at":       graceEnd,
@@ -411,6 +427,7 @@ func EnforceBillingLifecycleNow(ctx context.Context) (LifecycleResult, error) {
 		if err != nil {
 			return result, err
 		}
+		notifications.Settle(ctx, notifications.BillingGraceEntered(ctx, workspace, "Your 14-day trial has ended.", graceEnd))
 		result.GraceEntered++
 	}
 
@@ -425,22 +442,46 @@ func EnforceBillingLifecycleNow(ctx context.Context) (LifecycleResult, error) {
 		return result, err
 	}
 	for _, workspace := range expiredActive {
+		graceEnd := now.AddDate(0, 0, models.BillingGraceDays)
 		err := tenancy.Run(ctx, workspace.ID, func(ctx context.Context) error {
-			graceEnd := now.AddDate(0, 0, models.BillingGraceDays)
-			if err := model.Update(ctx, &workspace, db.Values{
+			values := db.Values{
 				"subscription_status": models.SubscriptionGrace,
 				"grace_ends_at":       graceEnd,
-			}); err != nil {
-				return err
 			}
 			plan := workspace.Plan
 			cycle := workspace.BillingCycle
+			appliedDowngrade := false
+			if workspace.PendingPlan != nil {
+				plan = *workspace.PendingPlan
+				if workspace.PendingBillingCycle != nil {
+					cycle = *workspace.PendingBillingCycle
+				}
+				spec := models.PlanSpecFor(plan)
+				values["plan"] = plan
+				values["billing_cycle"] = cycle
+				values["pending_plan"] = nil
+				values["pending_billing_cycle"] = nil
+				if !spec.AllowsExtraSeats {
+					values["extra_seats"] = int32(0)
+				}
+				appliedDowngrade = true
+			}
+			if err := model.Update(ctx, &workspace, values); err != nil {
+				return err
+			}
+			if appliedDowngrade {
+				changeNote := fmt.Sprintf("Scheduled downgrade to %s (%s) applied at end of billing period.", models.PlanSpecFor(plan).Name, cycle)
+				if err := RecordBillingEvent(ctx, workspace.ID, models.BillingPlanChanged, &plan, &cycle, 0, "KES", nil, &changeNote, nil); err != nil {
+					return err
+				}
+			}
 			note := "Billing period ended; 5-day grace period started."
 			return RecordBillingEvent(ctx, workspace.ID, models.BillingGraceEntered, &plan, &cycle, 0, "KES", nil, &note, nil)
 		})
 		if err != nil {
 			return result, err
 		}
+		notifications.Settle(ctx, notifications.BillingGraceEntered(ctx, workspace, "Your billing period has ended.", graceEnd))
 		result.GraceEntered++
 	}
 
@@ -470,6 +511,7 @@ func EnforceBillingLifecycleNow(ctx context.Context) (LifecycleResult, error) {
 		if err != nil {
 			return result, err
 		}
+		notifications.Settle(ctx, notifications.BillingSuspended(ctx, workspace))
 		result.Suspended++
 	}
 
