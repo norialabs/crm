@@ -1,8 +1,9 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import { ArrowRight } from 'lucide-react';
 import { OrDivider, ProviderButtons, type SignInProvider } from '@/components/auth';
-import { Button, Field, Input, Select } from '@/components/ui';
+import { Badge, Button, Field, Input, Select, cx } from '@/components/ui';
 import { currencyCodes, currencySymbol } from '@/lib/format';
+import type { BillingCycle, Plan, PlanSpec } from '@/types';
 
 interface Props {
     currency: string;
@@ -10,6 +11,8 @@ interface Props {
     name: string | null;
     provider: string | null;
     providers: SignInProvider[];
+    plans: PlanSpec[];
+    default_plan: Plan;
 }
 
 const linkClass = 'font-medium text-primary underline-offset-4 hover:underline';
@@ -82,8 +85,14 @@ function Start({ providers }: { providers: SignInProvider[] }) {
     );
 }
 
-function Finish({ currency, email, name, provider }: Props & { email: string }) {
-    const form = useForm({ name: name ?? '', workspace: '', currency });
+function Finish({ currency, email, name, provider, plans, default_plan }: Props & { email: string }) {
+    const form = useForm({
+        name: name ?? '',
+        workspace: '',
+        currency,
+        plan: default_plan,
+        billing_cycle: 'monthly' as BillingCycle,
+    });
 
     return (
         <form
@@ -136,6 +145,63 @@ function Finish({ currency, email, name, provider }: Props & { email: string }) 
                     </Select>
                 </Field>
             </div>
+            <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-medium">Choose a plan</span>
+                    <div className="inline-flex rounded-md border bg-muted/30 p-0.5 text-[11px]">
+                        {(['monthly', 'annual'] as const).map((cycle) => (
+                            <button
+                                key={cycle}
+                                type="button"
+                                onClick={() => form.setData('billing_cycle', cycle)}
+                                className={cx(
+                                    'rounded px-2 py-0.5 font-medium capitalize',
+                                    form.data.billing_cycle === cycle
+                                        ? 'bg-card text-foreground shadow-sm'
+                                        : 'text-muted-foreground',
+                                )}
+                            >
+                                {cycle === 'annual' ? 'Annual (2 mo free)' : 'Monthly'}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                    {plans.map((spec) => {
+                        const selected = form.data.plan === spec.key;
+                        const price =
+                            form.data.billing_cycle === 'annual' && spec.annual_monthly_minor > 0
+                                ? spec.annual_monthly_minor
+                                : spec.monthly_minor;
+                        return (
+                            <button
+                                key={spec.key}
+                                type="button"
+                                onClick={() => form.setData('plan', spec.key)}
+                                className={cx(
+                                    'rounded-md border p-2.5 text-left transition-colors',
+                                    selected ? 'border-primary bg-primary/5' : 'bg-card hover:bg-accent',
+                                )}
+                            >
+                                <div className="flex items-center justify-between gap-1">
+                                    <span className="text-sm font-semibold">{spec.name}</span>
+                                    {spec.recommended && <Badge tone="success">Popular</Badge>}
+                                </div>
+                                <span className="figure mt-0.5 block text-xs font-medium">
+                                    Ksh {price.toLocaleString()}/mo
+                                </span>
+                                <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                                    {spec.included_seats} {spec.included_seats === 1 ? 'user' : 'users'} -{' '}
+                                    {spec.included_ai_replies}
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                    14-day trial capped at Ksh 200 in AI spend. No free tier. Prices are VAT-exclusive.
+                </p>
+            </div>
             <Button
                 type="submit"
                 tone="primary"
@@ -143,7 +209,7 @@ function Finish({ currency, email, name, provider }: Props & { email: string }) 
                 loading={form.processing}
                 iconAfter={<ArrowRight />}
             >
-                Create
+                Start 14-day trial
             </Button>
             <p className="text-xs text-muted-foreground">
                 You'll sign in with {provider ?? 'an OTP sent to this email'}. A password is optional; add one from your

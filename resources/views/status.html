@@ -38,7 +38,7 @@
                 --down-bar: oklch(0.6 0.22 25);
                 --down-bg: oklch(0.965 0.03 25);
                 --down-border: oklch(0.87 0.07 25);
-                --empty-bar: oklch(0.92 0.005 256);
+                --empty-bar: oklch(0.945 0.004 256);
                 --shadow: 0 1px 2px oklch(0.2 0.01 256 / 0.04);
             }
 
@@ -362,6 +362,42 @@
                 color: var(--muted-fg);
             }
 
+            .range-switcher {
+                display: inline-flex;
+                align-items: center;
+                gap: 2px;
+                padding: 2px;
+                border-radius: 7px;
+                background: var(--muted);
+                border: 1px solid var(--border);
+            }
+
+            .range-tab {
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+                font-size: 0.72rem;
+                font-weight: 500;
+                line-height: 1;
+                padding: 5px 9px;
+                border-radius: 5px;
+                color: var(--muted-fg);
+                text-decoration: none;
+                transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+                white-space: nowrap;
+            }
+
+            .range-tab:hover {
+                color: var(--fg);
+            }
+
+            .range-tab-active {
+                background: var(--card);
+                color: var(--fg);
+                box-shadow: var(--shadow);
+            }
+
             .history {
                 padding: 16px 20px 14px;
                 border-bottom: 1px solid var(--rule);
@@ -375,13 +411,33 @@
                 font-size: 0.76rem;
                 color: var(--muted-fg);
                 margin-bottom: 8px;
+                flex-wrap: wrap;
             }
 
             .bars {
                 display: grid;
-                grid-template-columns: repeat(48, minmax(0, 1fr));
                 gap: 3px;
                 height: 28px;
+            }
+
+            .bars-1h {
+                grid-template-columns: repeat(60, minmax(0, 1fr));
+                gap: 2px;
+            }
+
+            .bars-24h {
+                grid-template-columns: repeat(24, minmax(0, 1fr));
+                gap: 3px;
+            }
+
+            .bars-7d {
+                grid-template-columns: repeat(28, minmax(0, 1fr));
+                gap: 3px;
+            }
+
+            .bars-30d {
+                grid-template-columns: repeat(30, minmax(0, 1fr));
+                gap: 3px;
             }
 
             .bar {
@@ -577,6 +633,7 @@
                 .hero h1 { font-size: 1.25rem; }
                 .metrics { grid-template-columns: 1fr; gap: 8px; }
                 .bars { gap: 2px; height: 24px; }
+                .bars-1h { gap: 1px; }
                 .row { padding: 13px 16px; align-items: flex-start; flex-direction: column; gap: 10px; }
                 .row-right { width: 100%; justify-content: flex-start; }
             }
@@ -638,22 +695,26 @@
                 <div class="metric">
                     <div class="metric-label">Observed availability</div>
                     <div class="metric-value mono">{{.UptimePercent}}</div>
-                    <div class="metric-sub">Across {{.SampleCount}} {{if eq .SampleCount 1}}check{{else}}checks{{end}}</div>
+                    <div class="metric-sub">{{.RangeLabel}} - {{.SampleCount}} {{if eq .SampleCount 1}}check{{else}}checks{{end}}</div>
                 </div>
             </section>
 
             <section class="card" aria-label="Service status">
                 <div class="card-head">
                     <h2 class="card-title">Core services</h2>
-                    <span class="card-meta mono">{{.UptimePercent}} observed availability</span>
+                    <nav class="range-switcher" aria-label="History timeframe">
+                        {{range .RangeOptions}}
+                        <a class="range-tab{{if .Active}} range-tab-active{{end}}" href="?range={{.Key}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}</a>
+                        {{end}}
+                    </nav>
                 </div>
 
                 <div class="history">
                     <div class="history-top">
-                        <span>Recent checks (1 bar per minute, UTC)</span>
-                        <span class="mono">{{.SampleCount}} / 48 recorded</span>
+                        <span>{{.HistoryTitle}}</span>
+                        <span class="mono">{{.RecordedLabel}}</span>
                     </div>
-                    <div class="bars" role="img" aria-label="Recent service check history">
+                    <div class="bars bars-{{.Range}}" role="img" aria-label="Recent service check history">
                         {{range .History}}
                         <span class="bar{{if .Empty}}{{else}} bar-{{.Status}}{{end}}" title="{{.At}} - {{.Label}}"></span>
                         {{end}}
@@ -663,7 +724,9 @@
                             <span class="legend-item"><span class="swatch swatch-operational"></span>Operational</span>
                             <span class="legend-item"><span class="swatch swatch-degraded"></span>Degraded</span>
                             <span class="legend-item"><span class="swatch swatch-outage"></span>Disruption</span>
+                            {{if .HasEmptyBars}}
                             <span class="legend-item"><span class="swatch"></span>No data</span>
+                            {{end}}
                         </div>
                         <span>Latest check on the right</span>
                     </div>

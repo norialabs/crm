@@ -76,9 +76,11 @@ func (f *Credentials) Rules() validation.Rules {
 }
 
 type SignUp struct {
-	Name      string `json:"name"`
-	Workspace string `json:"workspace"`
-	Currency  string `json:"currency" transform:"uppercase"`
+	Name         string               `json:"name"`
+	Workspace    string               `json:"workspace"`
+	Currency     string               `json:"currency" transform:"uppercase"`
+	Plan         *models.Plan         `json:"plan"`
+	BillingCycle *models.BillingCycle `json:"billing_cycle"`
 }
 
 func (f *SignUp) Rules() validation.Rules {
@@ -86,6 +88,8 @@ func (f *SignUp) Rules() validation.Rules {
 		rule.Field(&f.Name, rule.Required, rule.Max(128)),
 		rule.Field(&f.Workspace, rule.Required, rule.Max(128)).Label("workspace name"),
 		rule.Field(&f.Currency, rule.Required, rule.In(money.Codes()...)),
+		rule.Field(&f.Plan, rule.In(models.SelfServePlans...)),
+		rule.Field(&f.BillingCycle, rule.In(models.BillingCycles...)),
 	)
 }
 
@@ -292,11 +296,13 @@ func SendFactorCode(r *web.Request) *web.Response {
 
 func ShowRegister(r *web.Request) *web.Response {
 	props := inertia.Props{
-		"currency":  "KES",
-		"email":     nil,
-		"name":      nil,
-		"provider":  nil,
-		"providers": signInProviders(r),
+		"currency":     "KES",
+		"email":        nil,
+		"name":         nil,
+		"provider":     nil,
+		"providers":    signInProviders(r),
+		"plans":        models.SelfServePlanCatalog(),
+		"default_plan": models.PlanMicro,
 	}
 
 	if pending, ok := r.Session().Value[pendingSignUp](pendingSignUpKey); ok {
@@ -343,7 +349,16 @@ func Register(r *web.Request) *web.Response {
 		}
 	}
 
-	workspace, err := actions.CreateWorkspace(r, user, form.Workspace, form.Currency)
+	plan := models.PlanMicro
+	if form.Plan != nil {
+		plan = *form.Plan
+	}
+	cycle := models.BillingCycleMonthly
+	if form.BillingCycle != nil {
+		cycle = *form.BillingCycle
+	}
+
+	workspace, err := actions.CreateWorkspaceWithPlan(r, user, form.Workspace, form.Currency, plan, cycle, models.SubscriptionTrial)
 	if err != nil {
 		return web.Fail(err)
 	}

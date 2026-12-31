@@ -47,15 +47,26 @@ type seat struct {
 }
 
 type workspaceRow struct {
-	ID          uuid.UUID  `json:"id"`
-	Name        string     `json:"name"`
-	Slug        string     `json:"slug"`
-	Currency    string     `json:"currency"`
-	Status      string     `json:"status"`
-	SuspendedAt *time.Time `json:"suspended_at"`
-	PurgeOn     *time.Time `json:"purge_on"`
-	Seats       []seat     `json:"seats"`
-	CreatedAt   time.Time  `json:"created_at"`
+	ID                  uuid.UUID                 `json:"id"`
+	Name                string                    `json:"name"`
+	Slug                string                    `json:"slug"`
+	Currency            string                    `json:"currency"`
+	Status              string                    `json:"status"`
+	Plan                models.Plan               `json:"plan"`
+	BillingCycle        models.BillingCycle       `json:"billing_cycle"`
+	SubscriptionStatus  models.SubscriptionStatus `json:"subscription_status"`
+	TrialEndsAt         *time.Time                `json:"trial_ends_at"`
+	CurrentPeriodEndsAt *time.Time                `json:"current_period_ends_at"`
+	GraceEndsAt         *time.Time                `json:"grace_ends_at"`
+	ExtraSeats          int32                     `json:"extra_seats"`
+	SeatLimit           int                       `json:"seat_limit"`
+	AITopUpMinor        int64                     `json:"ai_topup_minor"`
+	PendingPlan         *models.Plan              `json:"pending_plan"`
+	MRRMinor            int64                     `json:"mrr_minor"`
+	SuspendedAt         *time.Time                `json:"suspended_at"`
+	PurgeOn             *time.Time                `json:"purge_on"`
+	Seats               []seat                    `json:"seats"`
+	CreatedAt           time.Time                 `json:"created_at"`
 }
 
 type personRow struct {
@@ -71,12 +82,15 @@ type personRow struct {
 }
 
 type totals struct {
-	Workspaces int `json:"workspaces"`
-	Active     int `json:"active"`
-	Suspended  int `json:"suspended"`
-	Closing    int `json:"closing"`
-	People     int `json:"people"`
-	Seats      int `json:"seats"`
+	Workspaces int   `json:"workspaces"`
+	Active     int   `json:"active"`
+	Trial      int   `json:"trial"`
+	Grace      int   `json:"grace"`
+	Suspended  int   `json:"suspended"`
+	Closing    int   `json:"closing"`
+	People     int   `json:"people"`
+	Seats      int   `json:"seats"`
+	MRRMinor   int64 `json:"mrr_minor"`
 }
 
 func Workspaces(r *web.Request) *web.Response {
@@ -85,7 +99,11 @@ func Workspaces(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("platform/Workspaces", inertia.Props{"workspaces": rows, "totals": count(rows, people)})
+	return inertia.Render("platform/Workspaces", inertia.Props{
+		"workspaces": rows,
+		"totals":     count(rows, people),
+		"plans":      models.PlanCatalog,
+	})
 }
 
 func People(r *web.Request) *web.Response {
@@ -149,15 +167,26 @@ func overview(r *web.Request) ([]workspaceRow, []personRow, error) {
 			return cmp.Compare(rank(a.Role), rank(b.Role))
 		})
 		rows = append(rows, workspaceRow{
-			ID:          workspace.ID,
-			Name:        workspace.Name,
-			Slug:        workspace.Slug,
-			Currency:    workspace.Currency,
-			Status:      status(workspace),
-			SuspendedAt: workspace.SuspendedAt,
-			PurgeOn:     actions.PurgeOn(workspace),
-			Seats:       occupied,
-			CreatedAt:   workspace.CreatedAt,
+			ID:                  workspace.ID,
+			Name:                workspace.Name,
+			Slug:                workspace.Slug,
+			Currency:            workspace.Currency,
+			Status:              status(workspace),
+			Plan:                workspace.PlanSpec().Key,
+			BillingCycle:        workspace.BillingCycle,
+			SubscriptionStatus:  workspace.SubscriptionStatus,
+			TrialEndsAt:         workspace.TrialEndsAt,
+			CurrentPeriodEndsAt: workspace.CurrentPeriodEndsAt,
+			GraceEndsAt:         workspace.GraceEndsAt,
+			ExtraSeats:          workspace.ExtraSeats,
+			SeatLimit:           workspace.SeatLimit(),
+			AITopUpMinor:        workspace.AITopUpMinor,
+			PendingPlan:         workspace.PendingPlan,
+			MRRMinor:            workspace.MonthlyRecurringMinor(),
+			SuspendedAt:         workspace.SuspendedAt,
+			PurgeOn:             actions.PurgeOn(workspace),
+			Seats:               occupied,
+			CreatedAt:           workspace.CreatedAt,
 		})
 	}
 
@@ -210,6 +239,16 @@ func count(rows []workspaceRow, people []personRow) totals {
 			result.Suspended++
 		default:
 			result.Active++
+		}
+		if row.Status != "closing" && row.Status != "suspended" {
+			switch row.SubscriptionStatus {
+			case models.SubscriptionTrial:
+				result.Trial++
+			case models.SubscriptionGrace:
+				result.Grace++
+			case models.SubscriptionActive:
+				result.MRRMinor += row.MRRMinor
+			}
 		}
 	}
 
@@ -364,6 +403,89 @@ func UpdateRole(r *web.Request) *web.Response {
 		inertia.Flash(r, "toast", user.Name+" is now a platform owner.")
 	}
 
+	return web.Back()
+}
+
+type SubscriptionForm struct {
+	Plan               models.Plan               `json:"plan"`
+	BillingCycle       models.BillingCycle       `json:"billing_cycle"`
+	SubscriptionStatus models.SubscriptionStatus `json:"subscription_status"`
+	ExtraSeats         int32                     `json:"extra_seats"`
+	PeriodDays         *int                      `json:"period_days"`
+	TrialDays          *int                      `json:"trial_days"`
+	Reference          *string                   `json:"reference"`
+	Note               *string                   `json:"note"`
+}
+
+func (f *SubscriptionForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Plan, rule.Required, rule.In(models.Plans...)),
+		rule.Field(&f.BillingCycle, rule.Required, rule.In(models.BillingCycles...)),
+		rule.Field(&f.SubscriptionStatus, rule.Required, rule.In(models.SubscriptionStatuses...)),
+		rule.Field(&f.ExtraSeats, rule.Min(0), rule.Max(10000)),
+		rule.Field(&f.PeriodDays, rule.Min(1), rule.Max(3650)),
+		rule.Field(&f.TrialDays, rule.Min(1), rule.Max(365)),
+		rule.Field(&f.Reference, rule.Max(128)),
+		rule.Field(&f.Note, rule.Max(1024)),
+	)
+}
+
+func UpdateSubscription(r *web.Request) *web.Response {
+	workspace, err := routeWorkspace(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[SubscriptionForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	err = actions.UpdatePlatformSubscription(r, *models.CurrentUser(r), workspace.ID, actions.PlatformSubscriptionUpdate{
+		Plan:               form.Plan,
+		BillingCycle:       form.BillingCycle,
+		SubscriptionStatus: form.SubscriptionStatus,
+		ExtraSeats:         form.ExtraSeats,
+		PeriodDays:         form.PeriodDays,
+		TrialDays:          form.TrialDays,
+		Reference:          form.Reference,
+		Note:               form.Note,
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "toast", workspace.Name+" subscription updated.")
+	return web.Back()
+}
+
+type TopUpForm struct {
+	Packs     int    `json:"packs"`
+	Reference string `json:"reference"`
+	Note      string `json:"note"`
+}
+
+func (f *TopUpForm) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Packs, rule.Required, rule.Min(1), rule.Max(100)),
+		rule.Field(&f.Reference, rule.Max(128)),
+		rule.Field(&f.Note, rule.Max(1024)),
+	)
+}
+
+func StoreTopUp(r *web.Request) *web.Response {
+	workspace, err := routeWorkspace(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	form, err := r.Validate[TopUpForm]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	actor := *models.CurrentUser(r)
+	if _, err := actions.AddAITopUp(r, workspace.ID, &actor.ID, form.Packs, form.Reference, form.Note); err != nil {
+		return web.Fail(err)
+	}
+	inertia.Flash(r, "toast", fmt.Sprintf("Added %d AI top-up pack(s) to %s.", form.Packs, workspace.Name))
 	return web.Back()
 }
 

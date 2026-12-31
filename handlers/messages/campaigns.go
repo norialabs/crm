@@ -57,6 +57,9 @@ func campaignManager(r *web.Request) (tenancy.Tenant, error) {
 	if !tenant.Features.Has(models.ModuleWhatsApp) {
 		return tenant, web.Errorf(http.StatusNotFound, "WhatsApp is not enabled.")
 	}
+	if !tenant.Capabilities.WhatsAppCampaigns {
+		return tenant, web.Errorf(http.StatusForbidden, "WhatsApp campaigns require the Growth plan or higher.")
+	}
 	return tenant, tenant.RequireManager()
 }
 

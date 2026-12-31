@@ -25,7 +25,7 @@ import {
 import { ago, currencySymbol, date } from '@/lib/format';
 import { confirmFirst, postJSON, workspaceHeader } from '@/lib/http';
 import { SettingsTabs, useTenant } from '@/layouts';
-import type { ModuleDefinition, Role, Workspace, WorkspaceFeatures } from '@/types';
+import type { ModuleDefinition, Plan, PlanSpec, Role, Workspace, WorkspaceFeatures } from '@/types';
 import { phoneActions } from '@/components/messages';
 
 interface Member {
@@ -75,6 +75,9 @@ interface Props {
     channel_connections: ChannelConnectionItem[];
     workspace: Workspace;
     modules: ModuleDefinition[];
+    module_plans: Record<string, Plan>;
+    plan_spec: PlanSpec;
+    seat_limit: number;
     members: Member[];
     invitations: Invitation[];
     messaging: {
@@ -93,6 +96,11 @@ interface Props {
         applies_changes: boolean;
         sends_messages: boolean;
         budget_minor: number | null;
+        budget_currency: string;
+        plan_budget_minor: number;
+        topup_minor: number;
+        spent_kes: number;
+        using_own_key: boolean;
         models: AIModel[];
         usage: Array<{ feature: string; model: string; calls: number; input_tokens: number; output_tokens: number }>;
     };
@@ -150,6 +158,9 @@ export default function WorkspaceSettings({
     channel_connections,
     workspace,
     modules,
+    module_plans,
+    plan_spec,
+    seat_limit,
     members,
     invitations,
     messaging,
@@ -273,7 +284,13 @@ export default function WorkspaceSettings({
                             .
                         </p>
                     </Panel>
-                    <Features modules={modules} features={tenant.features} canManage={canManage} />
+                    <Features
+                        modules={modules}
+                        modulePlans={module_plans}
+                        planSpec={plan_spec}
+                        features={tenant.features}
+                        canManage={canManage}
+                    />
                 </div>
 
                 <div id="ws-alerts" className="scroll-mt-20 space-y-4">
@@ -376,7 +393,25 @@ export default function WorkspaceSettings({
                 )}
 
                 <div id="ws-team" className="scroll-mt-20 space-y-4">
-                    <Panel title="Team" note={`${members.length} members`} flush>
+                    <Panel
+                        title="Team"
+                        note={
+                            seat_limit > 0
+                                ? `${members.length} of ${seat_limit} seats used`
+                                : `${members.length} members`
+                        }
+                        actions={
+                            seat_limit > 0 && members.length >= seat_limit ? (
+                                <Link
+                                    href="/settings/billing"
+                                    className="text-xs font-medium text-primary hover:underline"
+                                >
+                                    Add seats or upgrade
+                                </Link>
+                            ) : undefined
+                        }
+                        flush
+                    >
                         <Table stack>
                             <thead>
                                 <tr>
@@ -675,16 +710,24 @@ function groupModules(modules: ModuleDefinition[]) {
 
 function Features({
     modules,
+    modulePlans,
+    planSpec,
     features,
     canManage,
 }: {
     modules: ModuleDefinition[];
+    modulePlans: Record<string, Plan>;
+    planSpec: PlanSpec;
     features: WorkspaceFeatures;
     canManage: boolean;
 }) {
+    const allowedKeys = useMemo(() => new Set(planSpec.modules), [planSpec.modules]);
     const baseline = useMemo(
-        () => new Set(modules.filter((mod) => Boolean(features[mod.key])).map((mod) => mod.key)),
-        [modules, features],
+        () =>
+            new Set(
+                modules.filter((mod) => allowedKeys.has(mod.key) && Boolean(features[mod.key])).map((mod) => mod.key),
+            ),
+        [modules, allowedKeys, features],
     );
     const [selected, setSelected] = useState<Set<string>>(() => new Set(baseline));
     const [filter, setFilter] = useState('');
@@ -749,7 +792,13 @@ function Features({
                             <Button
                                 size="sm"
                                 tone="secondary"
-                                onClick={() => setSelected(new Set(modules.map((mod) => mod.key)))}
+                                onClick={() =>
+                                    setSelected(
+                                        new Set(
+                                            modules.filter((mod) => allowedKeys.has(mod.key)).map((mod) => mod.key),
+                                        ),
+                                    )
+                                }
                             >
                                 Enable all
                             </Button>
@@ -768,19 +817,21 @@ function Features({
                             <p className="eyebrow">{group.title}</p>
                             <div className="grid gap-3 sm:grid-cols-2">
                                 {group.items.map((mod) => {
+                                    const allowed = allowedKeys.has(mod.key);
+                                    const requiredPlan = modulePlans[mod.key];
                                     const reqs = (mod.requires ?? [])
                                         .map((key) => labelsByKey.get(key) ?? key)
                                         .join(', ');
                                     return (
                                         <label
                                             key={mod.key}
-                                            className="flex items-start gap-3 rounded-md border bg-card p-3 text-sm"
+                                            className={`flex items-start gap-3 rounded-md border bg-card p-3 text-sm ${!allowed ? 'opacity-70' : ''}`}
                                         >
                                             <input
                                                 type="checkbox"
                                                 className="mt-0.5"
-                                                checked={selected.has(mod.key)}
-                                                disabled={!canManage}
+                                                checked={allowed && selected.has(mod.key)}
+                                                disabled={!canManage || !allowed}
                                                 onChange={(event) =>
                                                     setSelected((current) =>
                                                         toggleModuleSelection(
@@ -793,7 +844,17 @@ function Features({
                                                 }
                                             />
                                             <span>
-                                                <span className="font-medium">{mod.label}</span>
+                                                <span className="flex flex-wrap items-center gap-2 font-medium">
+                                                    <span>{mod.label}</span>
+                                                    {!allowed && requiredPlan && (
+                                                        <Link
+                                                            href="/settings/billing"
+                                                            className="rounded border px-1.5 py-0.5 text-[10px] font-medium capitalize text-primary hover:underline"
+                                                        >
+                                                            {requiredPlan}+
+                                                        </Link>
+                                                    )}
+                                                </span>
                                                 <span className="block text-xs text-muted-foreground">
                                                     {mod.description}
                                                 </span>
@@ -1056,13 +1117,25 @@ function ExchangeRates({
     rates: Rate[];
     currencies: string[];
 }) {
+    const tenant = useTenant();
+    const canMultiCurrency = tenant.capabilities.multi_currency;
     const open = currencies.filter(
         (code) => code !== workspace.currency && !rates.some((rate) => rate.currency === code),
     );
     const form = useForm({ currency: open[0] ?? '', rate: '' });
 
     return (
-        <Panel title="Currencies" note={`Deals in other currencies total in ${workspace.currency} at these rates`}>
+        <Panel
+            title="Currencies"
+            note={`Deals in other currencies total in ${workspace.currency} at these rates`}
+            actions={
+                !canMultiCurrency ? (
+                    <Link href="/settings/billing" className="text-xs font-medium text-primary hover:underline">
+                        Growth+ plan
+                    </Link>
+                ) : undefined
+            }
+        >
             <div className="space-y-3">
                 {rates.length > 0 && (
                     <ul className="divide-y rounded-md border">
@@ -1161,6 +1234,8 @@ function RateRow({ rate, base }: { rate: Rate; base: string }) {
 }
 
 function QuoteDefaults({ workspace }: { workspace: Workspace }) {
+    const tenant = useTenant();
+    const canApprove = tenant.capabilities.quote_approvals;
     const form = useForm({
         tax_percent: String((workspace.tax_bps ?? 0) / 100),
         quote_terms: workspace.quote_terms ?? '',
@@ -1192,10 +1267,15 @@ function QuoteDefaults({ workspace }: { workspace: Workspace }) {
                         onChange={(event) => form.setData('tax_percent', event.target.value)}
                     />
                 </Field>
-                <Field label="Approval above %" error={form.errors.quote_approval_percent} hint="Blank for no limit">
+                <Field
+                    label="Approval above %"
+                    error={form.errors.quote_approval_percent}
+                    hint={canApprove ? 'Blank for no limit' : 'Growth+ plan required'}
+                >
                     <Input
                         placeholder="15"
                         inputMode="decimal"
+                        disabled={!canApprove}
                         value={form.data.quote_approval_percent}
                         onChange={(event) => form.setData('quote_approval_percent', event.target.value)}
                     />
@@ -2069,7 +2149,7 @@ function Assistant({ ai }: { ai: Props['ai'] }) {
                     label="Let the assistant send messages and quotes without asking"
                     note="Email, WhatsApp, SMS and quotes reach your customers and cannot be taken back. Leave this off to confirm each one."
                 />
-                <Budget budget={ai.budget_minor} disabled={!ai.configured} />
+                <Budget ai={ai} disabled={!ai.configured} />
                 <p className="text-xs text-muted-foreground">
                     Agents that brief people each morning, tidy the data and run your own instructions are set up in{' '}
                     <Link href="/settings/agents" className="text-primary hover:underline">
@@ -2227,25 +2307,54 @@ function ModelChoice({
     );
 }
 
-function Budget({ budget, disabled }: { budget: number | null; disabled: boolean }) {
-    const form = useForm({ budget: budget === null ? '' : (budget / 100).toFixed(2) });
+function Budget({ ai, disabled }: { ai: Props['ai']; disabled: boolean }) {
+    const isKES = ai.budget_currency === 'KES';
+    const initial =
+        ai.budget_minor === null ? '' : isKES ? String(ai.budget_minor) : (ai.budget_minor / 100).toFixed(2);
+    const form = useForm({ budget: initial });
+    const remaining = Math.max(0, ai.plan_budget_minor - ai.spent_kes);
+    const approxReplies = Math.floor(remaining / 0.5);
 
     return (
         <form
-            className="space-y-1.5"
+            className="space-y-2"
             onSubmit={(event) => {
                 event.preventDefault();
                 form.transform((data) => ({ budget: data.budget || null }));
                 form.put('/ai', { preserveScroll: true });
             }}
         >
+            <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                {ai.using_own_key ? (
+                    <span>Using your own AI provider key: unlimited usage at Ksh 0 markup.</span>
+                ) : ai.plan_budget_minor > 0 ? (
+                    <span>
+                        Plan allowance:{' '}
+                        <strong className="figure text-foreground">Ksh {ai.spent_kes.toFixed(0)}</strong> of{' '}
+                        <strong className="figure text-foreground">Ksh {ai.plan_budget_minor.toLocaleString()}</strong>{' '}
+                        used this month (~{approxReplies.toLocaleString()} fast replies left)
+                        {ai.topup_minor > 0
+                            ? `, including Ksh ${ai.topup_minor.toLocaleString()} top-up credit`
+                            : ''}.{' '}
+                        <Link href="/settings/billing" className="font-medium text-primary hover:underline">
+                            Billing
+                        </Link>
+                    </span>
+                ) : (
+                    <span>Custom monthly AI budget.</span>
+                )}
+            </div>
             <div className="flex items-end gap-2">
-                <Field label="Monthly AI budget in dollars" error={form.errors.budget} className="w-48">
+                <Field
+                    label={`Monthly AI budget cap in ${ai.budget_currency}`}
+                    error={form.errors.budget}
+                    className="w-56"
+                >
                     <Input
                         inputMode="decimal"
                         disabled={disabled}
                         value={form.data.budget}
-                        placeholder="No cap"
+                        placeholder="No extra cap"
                         onChange={(event) => form.setData('budget', event.target.value)}
                     />
                 </Field>
@@ -2254,7 +2363,8 @@ function Budget({ budget, disabled }: { budget: number | null; disabled: boolean
                 </Button>
             </div>
             <p className="text-xs text-muted-foreground">
-                Every AI feature stops for the month once spending reaches this. Leave empty for no cap.
+                Every AI feature stops for the month once spending reaches this or your plan allowance. Leave empty for
+                no extra workspace cap.
             </p>
         </form>
     );

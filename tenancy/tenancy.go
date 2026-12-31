@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"time"
 	"uuid"
 
 	"go.laravel.com/auth"
@@ -19,16 +20,21 @@ import (
 )
 
 type Tenant struct {
-	WorkspaceID uuid.UUID                `json:"workspace_id"`
-	Slug        string                   `json:"slug"`
-	Name        string                   `json:"name"`
-	Currency    string                   `json:"currency"`
-	Timezone    string                   `json:"timezone"`
-	UserID      uuid.UUID                `json:"user_id"`
-	Role        models.Role              `json:"role"`
-	Visibility  models.Visibility        `json:"visibility"`
-	Partners    bool                     `json:"partners"`
-	Features    models.WorkspaceFeatures `json:"features"`
+	WorkspaceID        uuid.UUID                 `json:"workspace_id"`
+	Slug               string                    `json:"slug"`
+	Name               string                    `json:"name"`
+	Currency           string                    `json:"currency"`
+	Timezone           string                    `json:"timezone"`
+	UserID             uuid.UUID                 `json:"user_id"`
+	Role               models.Role               `json:"role"`
+	Visibility         models.Visibility         `json:"visibility"`
+	Partners           bool                      `json:"partners"`
+	Features           models.WorkspaceFeatures  `json:"features"`
+	Plan               models.Plan               `json:"plan"`
+	SubscriptionStatus models.SubscriptionStatus `json:"subscription_status"`
+	TrialEndsAt        *time.Time                `json:"trial_ends_at"`
+	GraceEndsAt        *time.Time                `json:"grace_ends_at"`
+	Capabilities       models.PlanCapabilities   `json:"capabilities"`
 }
 
 func (t Tenant) ViewScope() models.Visibility {
@@ -139,17 +145,23 @@ func Resolve(r *web.Request, next web.Next) *web.Response {
 		return elsewhere(r, workspace)
 	}
 
+	spec := workspace.PlanSpec()
 	tenant := Tenant{
-		WorkspaceID: workspace.ID,
-		Slug:        workspace.Slug,
-		Name:        workspace.Name,
-		Currency:    workspace.Currency,
-		Timezone:    workspace.Timezone,
-		UserID:      user.ID,
-		Role:        membership.Role,
-		Visibility:  workspace.Visibility,
-		Partners:    workspace.PartnersEnabled,
-		Features:    workspace.Features(),
+		WorkspaceID:        workspace.ID,
+		Slug:               workspace.Slug,
+		Name:               workspace.Name,
+		Currency:           workspace.Currency,
+		Timezone:           workspace.Timezone,
+		UserID:             user.ID,
+		Role:               membership.Role,
+		Visibility:         workspace.Visibility,
+		Partners:           workspace.PartnersEnabled && spec.AllowsModule(models.ModulePartners),
+		Features:           workspace.Features(),
+		Plan:               spec.Key,
+		SubscriptionStatus: workspace.SubscriptionStatus,
+		TrialEndsAt:        workspace.TrialEndsAt,
+		GraceEndsAt:        workspace.GraceEndsAt,
+		Capabilities:       spec.Capabilities,
 	}
 
 	inertia.Share(r, "tenant", tenant)
@@ -365,17 +377,23 @@ func Member(ctx context.Context, workspaceID, userID uuid.UUID) (Tenant, models.
 		return Tenant{}, models.User{}, err
 	}
 
+	spec := workspace.PlanSpec()
 	return Tenant{
-		WorkspaceID: workspace.ID,
-		Slug:        workspace.Slug,
-		Name:        workspace.Name,
-		Currency:    workspace.Currency,
-		Timezone:    workspace.Timezone,
-		UserID:      membership.UserID,
-		Role:        membership.Role,
-		Visibility:  workspace.Visibility,
-		Partners:    workspace.PartnersEnabled,
-		Features:    workspace.Features(),
+		WorkspaceID:        workspace.ID,
+		Slug:               workspace.Slug,
+		Name:               workspace.Name,
+		Currency:           workspace.Currency,
+		Timezone:           workspace.Timezone,
+		UserID:             membership.UserID,
+		Role:               membership.Role,
+		Visibility:         workspace.Visibility,
+		Partners:           workspace.PartnersEnabled && spec.AllowsModule(models.ModulePartners),
+		Features:           workspace.Features(),
+		Plan:               spec.Key,
+		SubscriptionStatus: workspace.SubscriptionStatus,
+		TrialEndsAt:        workspace.TrialEndsAt,
+		GraceEndsAt:        workspace.GraceEndsAt,
+		Capabilities:       spec.Capabilities,
 	}, *membership.User, nil
 }
 

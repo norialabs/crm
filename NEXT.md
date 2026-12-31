@@ -4,7 +4,7 @@ The working list for Noria CRM. Read it at the start of a session, take items fr
 update it in the same commit that finishes or changes an item. Rules for how to build live in
 `AGENTS.md`; this file only says what to build.
 
-Last updated 2026-12-27.
+Last updated 2026-12-31.
 
 ## Current build
 
@@ -103,6 +103,9 @@ Built, tested through HTTP feature tests and checked in Chrome against the seede
   ends in the same actions menu, destructive actions confirmed.
 - Every route in `routes/web.go` is called by a feature test, and every page renders in
   `TestEveryScreenRendersForAFreshWorkspace`.
+- Public status page on `/up` and `/status` (HTML and JSON) with persistent 1-minute samples
+  (`status_samples`), 30-day retention, 1h default minute resolution, and `1h`/`24h`/`7d`/`30d`
+  range switcher.
 
 ## Roadmap details
 
@@ -459,7 +462,7 @@ The following Reach-managed options remain follow-up work for customers using Re
 - Reach lets a customer bring their own AWS credentials and their verified identities to send
   through their own SES account, or verify a domain through Noria's SES account and send there.
 - WhatsApp connects through Meta Embedded Signup, which needs Noria approved as a Tech Provider.
-- Pricing for all of it is open.
+- Official workspace plans, entitlements, KES AI budgets, trial/grace/suspension lifecycle, Settings -> Billing, and `/platform` subscription management are implemented per `PRICING.md`; self-serve Noria Pay M-Pesa/card checkout webhooks and eTIMS receipts wait on Noria Pay keys.
 
 ## Sign-in
 
@@ -480,7 +483,7 @@ Restore them from commit `f7ab684`: the Microsoft provider in `handlers/auth`, t
 
 ## Working locally
 
-- Laravel for Go is on v0.5.0. Offline capture uses the CSRF mismatch header to prompt for sign-in
+- Laravel for Go is on v0.7.0. Offline capture uses the CSRF mismatch header to prompt for sign-in
   when its session token expires.
 - `pnpm run verify` runs every check. Run `git config core.hooksPath .githooks` once per clone so it
   runs before each push. GitHub Actions runs the full Go, carry-over, typecheck, lint and build suite.

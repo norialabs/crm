@@ -311,6 +311,9 @@ func StoreAgent(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if form.Kind == models.AgentCustom && !tenant.Capabilities.CustomAgents {
+		return web.Fail(lookups.Invalid("kind", "Custom AI agents require the Growth plan or higher."))
+	}
 
 	err = tenant.Scope(r, func(ctx context.Context) error {
 		values, err := agentValues(ctx, tenant, form, nil)

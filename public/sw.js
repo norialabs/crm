@@ -1,4 +1,4 @@
-const SHELL = 'noria-shell-v5';
+const SHELL = 'noria-shell-v6';
 const ASSETS = 'noria-assets-v1';
 const SHELL_FILES = ['/capture.html', '/brand/favicon.svg', '/brand/icon-192.png'];
 const DB = 'noria-capture';

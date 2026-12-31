@@ -1,14 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Noria CRM">
   <title>Noria CRM</title>
   <defs>
-  <mask id="cut"><rect width="512" height="512" fill="white"/>
-    <g fill="black" transform="translate(256 196) scale(1.18) translate(-256 -196)">
-      <circle cx="214" cy="172" r="15"/><circle cx="298" cy="172" r="15"/>
-      <path d="M186 226 V214 A28 26 0 0 1 242 214 V226 Z"/><path d="M270 226 V214 A28 26 0 0 1 326 214 V226 Z"/>
-      <circle cx="256" cy="160" r="24"/><path d="M217 235 V216 A39 37 0 0 1 295 216 V235 Z"/>
+    <mask id="people">
+      <rect width="276" height="276" fill="white"/>
+      <g fill="black">
+    <circle cx="106" cy="81" r="10.2"/>
+    <circle cx="138" cy="73" r="12.2"/>
+    <circle cx="170" cy="81" r="10.2"/>
+    <path d="M85 116v-3a21 20 0 0 1 30-17q-7 8-7 20zM191 116v-3a21 20 0 0 0-30-17q7 8 7 20zM114 116v-3a24 24 0 0 1 48 0v3z"/>
+      </g>
+    </mask>
+  </defs>
+  <g transform="scale(1.85507)" mask="url(#people)">
+    <path fill="#041a40" d="M50 85 126 40Q138 33 150 40L226 85Q237 94 226 103L150 147Q138 154 126 147L50 103Q39 94 50 85Z"/>
+    <g fill="none" stroke-width="21" stroke-linecap="round">
+      <path stroke="#041a40" d="M58 130 124 167Q138 175 152 167L218 130"/>
+      <path stroke="#041a40" d="M58 163 124 200Q138 208 152 200L218 163"/>
     </g>
-  </mask></defs>
-  <path d="M256 102 L400 188 L256 274 L112 188 Z" fill="#001443" stroke="#001443" stroke-width="36" stroke-linejoin="round" mask="url(#cut)"/>
-  <path d="M120 254 L256 334 L392 254" fill="none" stroke="#001443" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M120 324 L256 404 L392 324" fill="none" stroke="#001443" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+    <path fill="#041a40" d="M35 250Q138 184 241 250Q138 224 35 250Z"/>
+  </g>
 </svg>

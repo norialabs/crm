@@ -37,15 +37,19 @@ import (
 )
 
 type NewWorkspace struct {
-	Name     string    `json:"name"`
-	Currency string    `json:"currency" transform:"uppercase"`
-	Modules  *[]string `json:"modules"`
+	Name         string               `json:"name"`
+	Currency     string               `json:"currency" transform:"uppercase"`
+	Plan         *models.Plan         `json:"plan"`
+	BillingCycle *models.BillingCycle `json:"billing_cycle"`
+	Modules      *[]string            `json:"modules"`
 }
 
 func (f *NewWorkspace) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(128)),
 		rule.Field(&f.Currency, rule.Required, rule.In(money.Codes()...)),
+		rule.Field(&f.Plan, rule.In(models.SelfServePlans...)),
+		rule.Field(&f.BillingCycle, rule.In(models.BillingCycles...)),
 	)
 }
 
@@ -208,7 +212,12 @@ func Index(r *web.Request) *web.Response {
 		})
 	}
 
-	return inertia.Render("workspaces/Index", inertia.Props{"workspaces": workspaces, "modules": models.Modules})
+	return inertia.Render("workspaces/Index", inertia.Props{
+		"workspaces":   workspaces,
+		"modules":      models.Modules,
+		"plans":        models.SelfServePlanCatalog(),
+		"default_plan": models.PlanMicro,
+	})
 }
 
 func Store(r *web.Request) *web.Response {
@@ -219,15 +228,31 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	plan := models.PlanMicro
+	if form.Plan != nil {
+		plan = *form.Plan
+	}
+	cycle := models.BillingCycleMonthly
+	if form.BillingCycle != nil {
+		cycle = *form.BillingCycle
+	}
+	planSpec := models.PlanSpecFor(plan)
+
 	var selectedFeatures models.WorkspaceFeatures
 	if form.Modules != nil {
 		selectedFeatures, err = models.FeaturesFromSelection(*form.Modules)
 		if err != nil {
 			return web.Fail(lookups.Invalid("modules", err.Error()))
 		}
+		for _, mod := range models.Modules {
+			if selectedFeatures.Has(mod.Key) && !planSpec.AllowsModule(mod.Key) {
+				needed := models.PlanSpecFor(models.LowestPlanForModule(mod.Key)).Name
+				return web.Fail(lookups.Invalid("modules", fmt.Sprintf("%s requires the %s plan or higher.", mod.Label, needed)))
+			}
+		}
 	}
 
-	workspace, err := actions.CreateWorkspace(r, *user, form.Name, form.Currency)
+	workspace, err := actions.CreateWorkspaceWithPlan(r, *user, form.Name, form.Currency, plan, cycle, models.SubscriptionTrial)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -409,6 +434,14 @@ func ShowSettings(r *web.Request) *web.Response {
 			})
 		}
 	}
+	spentKES, err := ai.MonthSpendKES(r, workspace, nil)
+	if err != nil {
+		return web.Fail(err)
+	}
+	now := date.Now(r)
+	planBudget := workspace.TotalPlanAIBudgetMinor(now)
+	topupMinor := workspace.ActiveTopUpMinor(now)
+
 	return inertia.Render("settings/Workspace", inertia.Props{
 		"rates":               rates,
 		"currencies":          money.Codes(),
@@ -419,17 +452,22 @@ func ShowSettings(r *web.Request) *web.Response {
 			"requests":               requests,
 		},
 		"ai": map[string]any{
-			"configured":      ai.Connected(r, workspace),
-			"provider":        workspace.AIProvider,
-			"providers":       ai.Providers(r, workspace),
-			"enabled":         workspace.AIEnabled,
-			"model":           workspace.AIModel,
-			"quick_model":     workspace.AIQuickModel,
-			"applies_changes": workspace.AIAppliesChanges,
-			"sends_messages":  workspace.AISendsMessages,
-			"budget_minor":    workspace.AIBudgetMinor,
-			"models":          ai.CatalogFor(r, workspace, workspace.AIProvider),
-			"usage":           usage,
+			"configured":        ai.Connected(r, workspace),
+			"provider":          workspace.AIProvider,
+			"providers":         ai.Providers(r, workspace),
+			"enabled":           workspace.AIEnabled,
+			"model":             workspace.AIModel,
+			"quick_model":       workspace.AIQuickModel,
+			"applies_changes":   workspace.AIAppliesChanges,
+			"sends_messages":    workspace.AISendsMessages,
+			"budget_minor":      workspace.AIBudgetMinor,
+			"budget_currency":   workspace.AIBudgetCurrency,
+			"plan_budget_minor": planBudget,
+			"topup_minor":       topupMinor,
+			"spent_kes":         spentKES,
+			"using_own_key":     ai.UsingOwnKey(workspace),
+			"models":            ai.CatalogFor(r, workspace, workspace.AIProvider),
+			"usage":             usage,
 		},
 		"messaging": map[string]any{
 			"native":           nativeChannels,
@@ -437,11 +475,14 @@ func ShowSettings(r *web.Request) *web.Response {
 			"has_reach_secret": workspace.ReachSigningSecret != nil,
 			"whatsapp_ready":   notifications.WhatsAppReady(r),
 		},
-		"workspace":   workspace,
-		"modules":     models.Modules,
-		"brand":       workspace.Brand(),
-		"members":     members,
-		"invitations": invitations,
+		"workspace":    workspace,
+		"modules":      models.Modules,
+		"module_plans": models.ModulePlans(),
+		"plan_spec":    workspace.PlanSpec(),
+		"seat_limit":   workspace.SeatLimit(),
+		"brand":        workspace.Brand(),
+		"members":      members,
+		"invitations":  invitations,
 	})
 }
 
@@ -506,6 +547,9 @@ func UpdateSettings(r *web.Request) *web.Response {
 		if percent, sent := form.ApprovalPercent.Get(); sent {
 			change["quote_approval_bps"] = nil
 			if percent != nil {
+				if !workspace.PlanSpec().Capabilities.QuoteApprovals {
+					return lookups.Invalid("quote_approval_percent", "Quote discount approvals require the Growth plan or higher.")
+				}
 				bps, ok := money.BpsFromPercent(*percent)
 				if !ok {
 					return lookups.Invalid("quote_approval_percent", "Enter a discount between 0 and 100.")
@@ -703,6 +747,35 @@ func StoreInvitation(r *web.Request) *web.Response {
 			return lookups.Invalid("email", "This person is already a member.")
 		}
 
+		workspace, err := model.Query[models.Workspace]().WhereEq("id", tenant.WorkspaceID).LockForUpdate().First(ctx)
+		if err != nil {
+			return err
+		}
+		if limit := workspace.SeatLimit(); limit > 0 {
+			activeSeats, err := model.Query[models.Membership]().
+				WhereEq("workspace_id", tenant.WorkspaceID).
+				Scope(models.LiveMemberships).
+				Count(ctx)
+			if err != nil {
+				return err
+			}
+			pendingCount, err := model.Query[models.Invitation]().
+				WhereEq("workspace_id", tenant.WorkspaceID).
+				WhereNe("email", form.Email).
+				Scope(models.PendingInvitations).
+				Count(ctx)
+			if err != nil {
+				return err
+			}
+			if activeSeats+pendingCount >= limit {
+				spec := workspace.PlanSpec()
+				if !spec.AllowsExtraSeats {
+					return lookups.Invalid("email", "Your Solo plan is fixed at 1 user. Upgrade to Micro in Settings, Billing to invite your team.")
+				}
+				return lookups.Invalid("email", fmt.Sprintf("Your %s plan allows up to %d seat(s) including pending invitations. Add extra seats or upgrade in Settings, Billing.", spec.Name, limit))
+			}
+		}
+
 		invitation, token, err = actions.Invite(ctx, tenant.WorkspaceID, tenant.UserID, form.Email, form.Role)
 
 		return err
@@ -813,6 +886,39 @@ func AcceptInvitation(r *web.Request) *web.Response {
 	}
 
 	workspaceID, role, inviterID := invitation.WorkspaceID, invitation.Role, invitation.InviterID
+
+	seatErr := tenancy.Run(r, workspaceID, func(ctx context.Context) error {
+		workspace, err := model.Query[models.Workspace]().WhereEq("id", workspaceID).LockForUpdate().First(ctx)
+		if err != nil {
+			return err
+		}
+		limit := workspace.SeatLimit()
+		if limit <= 0 {
+			return nil
+		}
+		alreadySeated, err := model.Query[models.Membership]().
+			WhereEq("workspace_id", workspaceID).
+			WhereEq("user_id", user.ID).
+			Scope(models.LiveMemberships).
+			Exists(ctx)
+		if err != nil || alreadySeated {
+			return err
+		}
+		activeSeats, err := model.Query[models.Membership]().
+			WhereEq("workspace_id", workspaceID).
+			Scope(models.LiveMemberships).
+			Count(ctx)
+		if err != nil {
+			return err
+		}
+		if activeSeats >= limit {
+			return lookups.Invalid("signed_in", "This workspace has reached its plan seat limit. Ask an owner to add seats or upgrade.")
+		}
+		return nil
+	})
+	if seatErr != nil {
+		return web.Fail(seatErr)
+	}
 
 	if err := actions.AcceptInvitation(r, *invitation, user); err != nil {
 		return web.Fail(err)
@@ -1062,6 +1168,14 @@ func UpdateFeatures(r *web.Request) *web.Response {
 			}
 		}
 
+		spec := workspace.PlanSpec()
+		for _, mod := range models.Modules {
+			if features.Has(mod.Key) && !spec.AllowsModule(mod.Key) {
+				needed := models.PlanSpecFor(models.LowestPlanForModule(mod.Key)).Name
+				return lookups.Invalid("features", fmt.Sprintf("%s requires the %s plan or higher. Upgrade in Settings, Billing.", mod.Label, needed))
+			}
+		}
+
 		settings := maps.Clone(workspace.Settings.V)
 		if settings == nil {
 			settings = models.JSONObject{}
@@ -1148,6 +1262,9 @@ func UpdateRate(r *web.Request) *web.Response {
 	}
 	if err := tenant.RequireManager(); err != nil {
 		return web.Fail(err)
+	}
+	if !tenant.Capabilities.MultiCurrency {
+		return web.Fail(lookups.Invalid("currency", "Multiple currencies require the Growth plan or higher."))
 	}
 	form, err := r.Validate[RateForm]()
 	if err != nil {

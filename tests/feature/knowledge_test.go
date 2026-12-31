@@ -281,7 +281,7 @@ func TestKnowledgeScansPDFsThroughTheSelectedNativeProvider(t *testing.T) {
 			enableAI(t, client, workspace)
 			settings := tests.Path(workspace, "/settings/workspace")
 			client.ActingAs(&owner).From(settings).PutJSON(tests.Path(workspace, "/ai"),
-				map[string]any{"provider": provider.name, "budget": "1"}).AssertRedirect(settings)
+				map[string]any{"provider": provider.name, "budget": "130"}).AssertRedirect(settings)
 			doc := pdf.New()
 			doc.AddPage().Fill(20, 80, 100, 40, 0)
 			page := tests.Path(workspace, "/settings/knowledge")

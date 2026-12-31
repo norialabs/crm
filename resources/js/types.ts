@@ -3,6 +3,79 @@ export type Instant = string;
 export type CalendarDate = string;
 
 export type Role = 'owner' | 'admin' | 'member';
+export type Plan = 'solo' | 'micro' | 'growth' | 'scale' | 'enterprise';
+export type BillingCycle = 'monthly' | 'annual';
+export type SubscriptionStatus = 'trial' | 'active' | 'grace' | 'suspended';
+
+export interface PlanCapabilities {
+    custom_agents: boolean;
+    teams_and_visibility: boolean;
+    multi_currency: boolean;
+    quote_approvals: boolean;
+    whatsapp_campaigns: boolean;
+    rest_api: boolean;
+    webhooks: boolean;
+    mcp_connector: boolean;
+    priority_support: boolean;
+}
+
+export interface PlanSpec {
+    key: Plan;
+    name: string;
+    tagline: string;
+    monthly_minor: number;
+    annual_monthly_minor: number;
+    annual_total_minor: number;
+    included_seats: number;
+    allows_extra_seats: boolean;
+    extra_seat_minor: number;
+    max_whatsapp_numbers: number;
+    included_ai_minor: number;
+    included_ai_replies: string;
+    max_kb_sources: number;
+    max_pipelines: number;
+    max_forms: number;
+    modules: string[];
+    capabilities: PlanCapabilities;
+    highlights: string[];
+    self_serve: boolean;
+    recommended: boolean;
+}
+
+export interface BillingEvent {
+    id: Uuid;
+    workspace_id: Uuid;
+    kind: string;
+    plan: Plan | null;
+    billing_cycle: BillingCycle | null;
+    amount_minor: number;
+    currency: string;
+    reference: string | null;
+    note: string | null;
+    actor_id: Uuid | null;
+    created_at: Instant;
+}
+
+export interface BillingUsage {
+    seats_used: number;
+    pending_invitations: number;
+    seat_limit: number;
+    whatsapp_used: number;
+    whatsapp_limit: number;
+    pipelines_used: number;
+    pipelines_limit: number;
+    forms_used: number;
+    forms_limit: number;
+    kb_used: number;
+    kb_limit: number;
+    ai_spent_kes: number;
+    ai_included_minor: number;
+    ai_topup_minor: number;
+    ai_topup_expires_at: Instant | null;
+    ai_total_budget_minor: number;
+    ai_using_own_key: boolean;
+    ai_estimated_replies_left: number | null;
+}
 export type DealStatus = 'open' | 'won' | 'lost';
 export type PartnerStatus = 'prospect' | 'onboarding' | 'active' | 'paused' | 'ended';
 export type CommissionStatus = 'accrued' | 'approved' | 'paid' | 'void';
@@ -41,6 +114,11 @@ export interface Tenant {
     role: Role;
     partners: boolean;
     features: WorkspaceFeatures;
+    plan: Plan;
+    subscription_status: SubscriptionStatus;
+    trial_ends_at: Instant | null;
+    grace_ends_at: Instant | null;
+    capabilities: PlanCapabilities;
 }
 
 export interface Seat {
@@ -85,6 +163,16 @@ export interface Workspace {
     quote_approval_bps: number | null;
     sms_alerts?: boolean;
     whatsapp_alerts?: boolean;
+    plan?: Plan;
+    billing_cycle?: BillingCycle;
+    subscription_status?: SubscriptionStatus;
+    trial_ends_at?: Instant | null;
+    current_period_ends_at?: Instant | null;
+    grace_ends_at?: Instant | null;
+    extra_seats?: number;
+    ai_topup_minor?: number;
+    ai_topup_expires_at?: Instant | null;
+    ai_budget_currency?: string;
 }
 
 export interface PipelineStage {

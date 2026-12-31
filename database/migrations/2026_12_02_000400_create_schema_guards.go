@@ -20,12 +20,13 @@ var amountColumns = map[string][]string{
 	"quotas":              {"amount_minor"},
 	"deal_registrations":  {"estimated_value_minor"},
 	"custom_field_values": {"minor_value"},
-	"workspaces":          {"ai_budget_minor"},
+	"workspaces":          {"ai_budget_minor", "ai_topup_minor"},
 	"agents":              {"budget_minor"},
+	"billing_events":      {"amount_minor"},
 }
 
 var appendOnlyTables = []string{
-	"deal_stage_changes", "record_events", "automation_runs", "ai_usage", "agent_runs", "contact_consents", "data_requests", "whatsapp_template_events",
+	"deal_stage_changes", "record_events", "automation_runs", "ai_usage", "agent_runs", "contact_consents", "data_requests", "whatsapp_template_events", "billing_events",
 }
 
 var derivedColumns = map[string]string{

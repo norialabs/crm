@@ -506,6 +506,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                         </div>
                     </div>
                 </header>
+                <SubscriptionBanner tenant={tenant} />
                 <main className="flex-1 pb-[var(--bottom-inset)]">{children}</main>
                 <MobileNav current={current} partners={tenant.partners} unread={unread ?? 0} counts={counts} />
             </div>
@@ -1510,7 +1511,7 @@ function BrandAside() {
             />
 
             <div className="relative z-10 flex h-full flex-col justify-between p-12 xl:p-16">
-                <Logo onDark className="h-9 self-start" />
+                <Logo onDark tagline className="h-14 self-start" />
 
                 <div className="relative my-10 h-72" aria-hidden>
                     <div className="absolute top-0 left-0 w-64 -rotate-3 xl:w-72">
@@ -1762,12 +1763,53 @@ export function PortalGuestLayout({ children }: { children: ReactNode }) {
     );
 }
 
+function daysUntil(instant: string | null): number | null {
+    if (!instant) return null;
+    const ms = new Date(instant).getTime() - Date.now();
+    return Math.max(0, Math.ceil(ms / 86_400_000));
+}
+
+function SubscriptionBanner({ tenant }: { tenant: SharedProps['tenant'] }) {
+    if (!tenant) return null;
+    if (tenant.subscription_status === 'trial') {
+        const left = daysUntil(tenant.trial_ends_at);
+        return (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-primary/5 px-4 py-2 text-xs sm:px-6">
+                <span>
+                    You are on a <strong className="font-medium capitalize">{tenant.plan}</strong> 14-day trial
+                    {left !== null ? ` (${left} ${left === 1 ? 'day' : 'days'} left)` : ''}. AI usage is capped at Ksh
+                    200 unless you add your own key.
+                </span>
+                <Link href="/settings/billing" className="font-medium text-primary underline-offset-4 hover:underline">
+                    Manage billing
+                </Link>
+            </div>
+        );
+    }
+    if (tenant.subscription_status === 'grace') {
+        const left = daysUntil(tenant.grace_ends_at);
+        return (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/40 bg-warning/10 px-4 py-2 text-xs sm:px-6">
+                <span>
+                    Your billing period has ended. This workspace is in its 5-day grace period
+                    {left !== null ? ` (${left} ${left === 1 ? 'day' : 'days'} before suspension)` : ''}.
+                </span>
+                <Link href="/settings/billing" className="font-medium text-foreground underline underline-offset-4">
+                    Renew in Billing
+                </Link>
+            </div>
+        );
+    }
+    return null;
+}
+
 export function SettingsTabs({ current }: { current: string }) {
     const { tenant } = useShared();
     const features = tenant?.features;
     const nav = useRef<HTMLElement>(null);
     const tabs = [
         { key: 'workspace', label: 'Workspace', href: '/settings/workspace', show: true },
+        { key: 'billing', label: 'Billing', href: '/settings/billing', show: true },
         {
             key: 'pipelines',
             label: 'Pipelines',

@@ -1,10 +1,10 @@
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import { ArrowRight, ChevronDown, ChevronUp, Plus, ShieldCheck, Undo2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Badge, Button, ButtonLink, Field, Input, Select } from '@/components/ui';
+import { Badge, Button, ButtonLink, Field, Input, Select, cx } from '@/components/ui';
 import { useShared } from '@/layouts';
 import { currencyCodes, currencySymbol, date } from '@/lib/format';
-import type { ModuleDefinition, Role } from '@/types';
+import type { BillingCycle, ModuleDefinition, Plan, PlanSpec, Role } from '@/types';
 
 interface Props {
     workspaces: Array<{
@@ -17,6 +17,8 @@ interface Props {
         suspended: boolean;
     }>;
     modules: ModuleDefinition[];
+    plans: PlanSpec[];
+    default_plan: Plan;
 }
 
 function toggleModule(modules: ModuleDefinition[], current: string[], key: string, checked: boolean): string[] {
@@ -44,18 +46,31 @@ function toggleModule(modules: ModuleDefinition[], current: string[], key: strin
     return Array.from(next);
 }
 
-export default function Workspaces({ workspaces, modules }: Props) {
+export default function Workspaces({ workspaces, modules, plans, default_plan }: Props) {
+    const initialPlan = plans.find((spec) => spec.key === default_plan) ?? plans[0];
     const form = useForm({
         name: '',
         currency: 'KES',
-        modules: modules.filter((mod) => mod.default).map((mod) => mod.key),
+        plan: default_plan,
+        billing_cycle: 'monthly' as BillingCycle,
+        modules: modules
+            .filter((mod) => mod.default && (!initialPlan || initialPlan.modules.includes(mod.key)))
+            .map((mod) => mod.key),
     });
     const [showModules, setShowModules] = useState(false);
     const { auth } = useShared();
+    const selectedPlan = useMemo(
+        () => plans.find((spec) => spec.key === form.data.plan) ?? plans[0],
+        [plans, form.data.plan],
+    );
+    const planModules = useMemo(
+        () => modules.filter((mod) => !selectedPlan || selectedPlan.modules.includes(mod.key)),
+        [modules, selectedPlan],
+    );
     const labelsByKey = useMemo(() => new Map(modules.map((mod) => [mod.key, mod.label])), [modules]);
     const groups = useMemo(() => {
         const list: Array<{ title: string; items: ModuleDefinition[] }> = [];
-        for (const mod of modules) {
+        for (const mod of planModules) {
             let group = list.find((entry) => entry.title === mod.group);
             if (!group) {
                 group = { title: mod.group, items: [] };
@@ -64,7 +79,7 @@ export default function Workspaces({ workspaces, modules }: Props) {
             group.items.push(mod);
         }
         return list;
-    }, [modules]);
+    }, [planModules]);
 
     return (
         <>
@@ -164,7 +179,72 @@ export default function Workspaces({ workspaces, modules }: Props) {
                             </Select>
                         </Field>
                     </div>
-                    {modules.length > 0 && (
+                    <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-medium">Plan (14-day trial)</span>
+                            <div className="inline-flex rounded-md border bg-muted/30 p-0.5 text-[11px]">
+                                {(['monthly', 'annual'] as const).map((cycle) => (
+                                    <button
+                                        key={cycle}
+                                        type="button"
+                                        onClick={() => form.setData('billing_cycle', cycle)}
+                                        className={cx(
+                                            'rounded px-2 py-0.5 font-medium capitalize',
+                                            form.data.billing_cycle === cycle
+                                                ? 'bg-card text-foreground shadow-sm'
+                                                : 'text-muted-foreground',
+                                        )}
+                                    >
+                                        {cycle === 'annual' ? 'Annual (2 mo free)' : 'Monthly'}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                            {plans.map((spec) => {
+                                const selected = form.data.plan === spec.key;
+                                const price =
+                                    form.data.billing_cycle === 'annual' && spec.annual_monthly_minor > 0
+                                        ? spec.annual_monthly_minor
+                                        : spec.monthly_minor;
+                                return (
+                                    <button
+                                        key={spec.key}
+                                        type="button"
+                                        onClick={() => {
+                                            form.setData({
+                                                ...form.data,
+                                                plan: spec.key,
+                                                modules: modules
+                                                    .filter((mod) => mod.default && spec.modules.includes(mod.key))
+                                                    .map((mod) => mod.key),
+                                            });
+                                        }}
+                                        className={cx(
+                                            'rounded-md border p-2.5 text-left transition-colors',
+                                            selected ? 'border-primary bg-primary/5' : 'bg-card hover:bg-accent',
+                                        )}
+                                    >
+                                        <div className="flex items-center justify-between gap-1">
+                                            <span className="text-sm font-semibold">{spec.name}</span>
+                                            {spec.recommended && <Badge tone="success">Popular</Badge>}
+                                        </div>
+                                        <span className="figure mt-0.5 block text-xs font-medium">
+                                            Ksh {price.toLocaleString()}/mo
+                                        </span>
+                                        <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                                            {spec.included_seats} {spec.included_seats === 1 ? 'user' : 'users'} -{' '}
+                                            {spec.included_ai_replies}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                            14-day trial capped at Ksh 200 in AI spend. KES pricing (VAT-exclusive), no free tier.
+                        </p>
+                    </div>
+                    {planModules.length > 0 && (
                         <div className="space-y-3">
                             <button
                                 type="button"
@@ -178,8 +258,8 @@ export default function Workspaces({ workspaces, modules }: Props) {
                                 <div className="space-y-4 rounded-md border bg-secondary/15 p-3">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <p className="text-xs text-muted-foreground">
-                                            Pick only what this workspace needs. You can change modules later without
-                                            losing data.
+                                            Showing modules included in {selectedPlan?.name ?? 'this plan'}. You can
+                                            change modules later without losing data.
                                         </p>
                                         <div className="flex gap-2">
                                             <Button
@@ -189,7 +269,7 @@ export default function Workspaces({ workspaces, modules }: Props) {
                                                 onClick={() =>
                                                     form.setData(
                                                         'modules',
-                                                        modules.map((mod) => mod.key),
+                                                        planModules.map((mod) => mod.key),
                                                     )
                                                 }
                                             >
@@ -223,7 +303,7 @@ export default function Workspaces({ workspaces, modules }: Props) {
                                                                     form.setData(
                                                                         'modules',
                                                                         toggleModule(
-                                                                            modules,
+                                                                            planModules,
                                                                             form.data.modules,
                                                                             mod.key,
                                                                             event.target.checked,

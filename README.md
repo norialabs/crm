@@ -16,6 +16,7 @@ The PHP version this replaces is archived at `norialabs/crm-legacy`.
 - [Security Policy](SECURITY.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Roadmap](NEXT.md)
+- [Pricing](PRICING.md)
 - [License (AGPL-3.0)](LICENSE)
 
 ## Running it locally

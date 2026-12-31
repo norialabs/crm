@@ -175,6 +175,9 @@ func UpdateVisibility(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if form.Visibility != models.VisibleToEveryone && !tenant.Capabilities.TeamsAndVisibility {
+		return web.Fail(lookups.Invalid("visibility", "Record visibility controls require the Growth plan or higher."))
+	}
 
 	err = tenant.Scope(r, func(ctx context.Context) error {
 		workspace, err := model.Find[models.Workspace](ctx, tenant.WorkspaceID)
@@ -209,6 +212,9 @@ func StoreTeam(r *web.Request) *web.Response {
 	tenant, form, err := managerForm[TeamForm](r)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if !tenant.Capabilities.TeamsAndVisibility {
+		return web.Fail(lookups.Invalid("name", "Teams require the Growth plan or higher."))
 	}
 
 	err = tenant.Scope(r, func(ctx context.Context) error {
@@ -317,6 +323,9 @@ func StoreToken(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if !tenant.Capabilities.RESTAPI {
+		return web.Fail(lookups.Invalid("name", "API tokens require the Scale plan or higher."))
+	}
 
 	plain, err := tenancy.RunValue(r, tenant.WorkspaceID, func(ctx context.Context) (string, error) {
 		plain, token := IssueToken(tenant.WorkspaceID, tenant.UserID, form.Name, form.Ability)
@@ -414,6 +423,9 @@ func StoreWebhook(r *web.Request) *web.Response {
 	tenant, form, err := managerForm[WebhookForm](r)
 	if err != nil {
 		return web.Fail(err)
+	}
+	if !tenant.Capabilities.Webhooks {
+		return web.Fail(lookups.Invalid("url", "Webhooks require the Scale plan or higher."))
 	}
 	if err := checkTarget(r, form.URL); err != nil {
 		return web.Fail(err)
@@ -907,7 +919,7 @@ func Authorize(r *web.Request) *web.Response {
 	}
 	choices := make([]map[string]any, 0, len(memberships))
 	for _, membership := range memberships {
-		if membership.Workspace != nil && membership.Workspace.Available() {
+		if membership.Workspace != nil && membership.Workspace.Available() && membership.Workspace.PlanSpec().Capabilities.MCPConnector {
 			choices = append(choices, map[string]any{"id": membership.WorkspaceID, "name": membership.Workspace.Name})
 		}
 	}
@@ -996,8 +1008,12 @@ func Consented(r *web.Request) *web.Response {
 
 	user := models.CurrentUser(r)
 	if form.Allow {
-		if _, _, err := tenancy.Member(r, form.WorkspaceID, user.ID); err != nil {
+		tenant, _, err := tenancy.Member(r, form.WorkspaceID, user.ID)
+		if err != nil {
 			return web.Fail(lookups.Invalid("workspace_id", "Pick one of your workspaces."))
+		}
+		if !tenant.Capabilities.MCPConnector {
+			return web.Fail(lookups.Invalid("workspace_id", "The MCP connector requires the Scale plan or higher."))
 		}
 	}
 	fresh, err := cache.Add(r, key+":used", true, 10*time.Minute)
@@ -1078,8 +1094,12 @@ func exchangeCode(r *web.Request) *web.Response {
 	if grant.Resource == nil || *grant.Resource != MCPResource(r) || !boundTarget(r, form.Get("resource")) {
 		return oauthError(http.StatusBadRequest, "invalid_target", "This server only issues tokens for "+MCPResource(r)+".")
 	}
-	if _, _, err := tenancy.Member(r, grant.WorkspaceID, grant.UserID); err != nil {
+	grantTenant, _, err := tenancy.Member(r, grant.WorkspaceID, grant.UserID)
+	if err != nil {
 		return oauthError(http.StatusBadRequest, "invalid_grant", "The person who approved this is no longer in the workspace.")
+	}
+	if !grantTenant.Capabilities.MCPConnector {
+		return oauthError(http.StatusForbidden, "access_denied", "The MCP connector requires the Scale plan or higher.")
 	}
 
 	var plain, refreshToken string
@@ -1150,8 +1170,12 @@ func refresh(r *web.Request) *web.Response {
 	if !boundTarget(r, form.Get("resource")) || token.OAuthResource != nil && *token.OAuthResource != MCPResource(r) {
 		return oauthError(http.StatusBadRequest, "invalid_target", "This server only issues tokens for "+MCPResource(r)+".")
 	}
-	if _, _, err := tenancy.Member(r, token.WorkspaceID, token.UserID); err != nil {
+	tokenTenant, _, err := tenancy.Member(r, token.WorkspaceID, token.UserID)
+	if err != nil {
 		return oauthError(http.StatusBadRequest, "invalid_grant", "The person who approved this is no longer in the workspace.")
+	}
+	if !tokenTenant.Capabilities.MCPConnector {
+		return oauthError(http.StatusForbidden, "access_denied", "The MCP connector requires the Scale plan or higher.")
 	}
 
 	plain, fresh := IssueToken(token.WorkspaceID, token.UserID, token.Name, token.Ability)

@@ -14,12 +14,13 @@ import {
     Input,
     Panel,
     RowActions,
+    Select,
     Table,
     Td,
     Th,
 } from '@/components/ui';
 import { date } from '@/lib/format';
-import type { Role } from '@/types';
+import type { BillingCycle, Plan, PlanSpec, Role, SubscriptionStatus } from '@/types';
 
 type Status = 'active' | 'suspended' | 'closing';
 
@@ -35,6 +36,17 @@ interface WorkspaceRow {
     slug: string;
     currency: string;
     status: Status;
+    plan: Plan;
+    billing_cycle: BillingCycle;
+    subscription_status: SubscriptionStatus;
+    trial_ends_at: string | null;
+    current_period_ends_at: string | null;
+    grace_ends_at: string | null;
+    extra_seats: number;
+    seat_limit: number;
+    ai_topup_minor: number;
+    pending_plan: Plan | null;
+    mrr_minor: number;
     suspended_at: string | null;
     purge_on: string | null;
     seats: Seat[];
@@ -43,19 +55,35 @@ interface WorkspaceRow {
 
 interface Props {
     workspaces: WorkspaceRow[];
-    totals: { workspaces: number };
+    plans: PlanSpec[];
+    totals: {
+        workspaces: number;
+        trial: number;
+        grace: number;
+        mrr_minor: number;
+    };
 }
 
 const statusTone = { active: 'success', suspended: 'warning', closing: 'destructive' } as const;
+const subTone: Record<SubscriptionStatus, 'success' | 'primary' | 'warning' | 'destructive'> = {
+    active: 'success',
+    trial: 'primary',
+    grace: 'warning',
+    suspended: 'destructive',
+};
 
-export default function PlatformWorkspaces({ workspaces, totals }: Props) {
+export default function PlatformWorkspaces({ workspaces, plans, totals }: Props) {
     const [managing, setManaging] = useState<string | null>(null);
     const current = workspaces.find((workspace) => workspace.id === managing);
 
     return (
         <>
             <Head title="Platform workspaces" />
-            <Panel title="Workspaces" note={`${totals.workspaces} in total`} flush>
+            <Panel
+                title="Workspaces"
+                note={`${totals.workspaces} total - ${totals.trial} trial - ${totals.grace} grace - Ksh ${totals.mrr_minor.toLocaleString()} MRR`}
+                flush
+            >
                 {workspaces.length === 0 ? (
                     <Empty title="No workspaces yet" />
                 ) : (
@@ -63,9 +91,11 @@ export default function PlatformWorkspaces({ workspaces, totals }: Props) {
                         <thead>
                             <tr>
                                 <Th>Workspace</Th>
+                                <Th>Plan</Th>
                                 <Th>Status</Th>
                                 <Th>Owners</Th>
                                 <Th align="right">Seats</Th>
+                                <Th align="right">MRR</Th>
                                 <Th>Created</Th>
                                 <ActionsTh />
                             </tr>
@@ -80,7 +110,19 @@ export default function PlatformWorkspaces({ workspaces, totals }: Props) {
                                         </span>
                                     </Td>
                                     <Td>
-                                        <Badge tone={statusTone[workspace.status]}>{workspace.status}</Badge>
+                                        <span className="text-sm font-medium capitalize">{workspace.plan}</span>
+                                        <span className="block text-xs capitalize text-muted-foreground">
+                                            {workspace.billing_cycle}
+                                            {workspace.pending_plan ? ` -> ${workspace.pending_plan}` : ''}
+                                        </span>
+                                    </Td>
+                                    <Td>
+                                        <div className="flex flex-wrap gap-1">
+                                            <Badge tone={statusTone[workspace.status]}>{workspace.status}</Badge>
+                                            <Badge tone={subTone[workspace.subscription_status]}>
+                                                {workspace.subscription_status}
+                                            </Badge>
+                                        </div>
                                         {workspace.purge_on && (
                                             <span className="figure block text-xs text-destructive">
                                                 Erased {date(workspace.purge_on)}
@@ -102,6 +144,12 @@ export default function PlatformWorkspaces({ workspaces, totals }: Props) {
                                     </Td>
                                     <Td align="right" className="figure">
                                         {workspace.seats.length}
+                                        {workspace.seat_limit > 0 ? ` / ${workspace.seat_limit}` : ''}
+                                    </Td>
+                                    <Td align="right" className="figure text-xs">
+                                        {workspace.subscription_status === 'active'
+                                            ? `Ksh ${workspace.mrr_minor.toLocaleString()}`
+                                            : '-'}
                                     </Td>
                                     <Td className="figure text-xs text-muted-foreground">
                                         {date(workspace.created_at)}
@@ -168,18 +216,159 @@ export default function PlatformWorkspaces({ workspaces, totals }: Props) {
                 )}
             </Panel>
             <Dialog open={!!current} onClose={() => setManaging(null)} title={current?.name ?? ''} wide>
-                {current && <ManageWorkspace workspace={current} />}
+                {current && <ManageWorkspace workspace={current} plans={plans} />}
             </Dialog>
         </>
     );
 }
 
-function ManageWorkspace({ workspace }: { workspace: WorkspaceRow }) {
+function ManageWorkspace({ workspace, plans }: { workspace: WorkspaceRow; plans: PlanSpec[] }) {
     const base = `/platform/workspaces/${workspace.id}`;
     const options = { preserveScroll: true };
+    const subForm = useForm({
+        plan: workspace.plan,
+        billing_cycle: workspace.billing_cycle,
+        subscription_status: workspace.subscription_status,
+        extra_seats: String(workspace.extra_seats),
+        reference: '',
+        note: '',
+    });
+    const topUpForm = useForm({
+        packs: '1',
+        reference: '',
+        note: '',
+    });
 
     return (
         <div className="space-y-5">
+            <section className="space-y-3 rounded-md border p-3">
+                <h3 className="eyebrow">Subscription</h3>
+                <form
+                    className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        subForm.transform((data) => ({
+                            ...data,
+                            extra_seats: Number(data.extra_seats) || 0,
+                            reference: data.reference.trim() || null,
+                            note: data.note.trim() || null,
+                        }));
+                        subForm.put(`${base}/subscription`, options);
+                    }}
+                >
+                    <Field label="Plan" error={subForm.errors.plan}>
+                        <Select
+                            value={subForm.data.plan}
+                            onChange={(event) => subForm.setData('plan', event.target.value as Plan)}
+                        >
+                            {plans.map((spec) => (
+                                <option key={spec.key} value={spec.key}>
+                                    {spec.name}
+                                </option>
+                            ))}
+                        </Select>
+                    </Field>
+                    <Field label="Cycle" error={subForm.errors.billing_cycle}>
+                        <Select
+                            value={subForm.data.billing_cycle}
+                            onChange={(event) => subForm.setData('billing_cycle', event.target.value as BillingCycle)}
+                        >
+                            <option value="monthly">Monthly</option>
+                            <option value="annual">Annual (2 mo free)</option>
+                        </Select>
+                    </Field>
+                    <Field label="Status" error={subForm.errors.subscription_status}>
+                        <Select
+                            value={subForm.data.subscription_status}
+                            onChange={(event) =>
+                                subForm.setData('subscription_status', event.target.value as SubscriptionStatus)
+                            }
+                        >
+                            <option value="trial">Trial</option>
+                            <option value="active">Active</option>
+                            <option value="grace">Grace</option>
+                            <option value="suspended">Suspended</option>
+                        </Select>
+                    </Field>
+                    <Field label="Extra seats" error={subForm.errors.extra_seats}>
+                        <Input
+                            type="number"
+                            placeholder="0"
+                            min={0}
+                            max={10000}
+                            value={subForm.data.extra_seats}
+                            onChange={(event) => subForm.setData('extra_seats', event.target.value)}
+                        />
+                    </Field>
+                    <Field label="Payment ref" error={subForm.errors.reference}>
+                        <Input
+                            placeholder="M-Pesa / invoice ref"
+                            value={subForm.data.reference}
+                            onChange={(event) => subForm.setData('reference', event.target.value)}
+                        />
+                    </Field>
+                    <Field label="Note" error={subForm.errors.note} className="sm:col-span-2">
+                        <Input
+                            placeholder="Optional note"
+                            value={subForm.data.note}
+                            onChange={(event) => subForm.setData('note', event.target.value)}
+                        />
+                    </Field>
+                    <FieldAction>
+                        <Button type="submit" tone="primary" loading={subForm.processing}>
+                            Save plan
+                        </Button>
+                    </FieldAction>
+                </form>
+            </section>
+
+            <section className="space-y-3 rounded-md border p-3">
+                <div className="flex items-center justify-between gap-2">
+                    <h3 className="eyebrow">AI Credit Top-Up</h3>
+                    <span className="figure text-xs text-muted-foreground">
+                        Current top-up: Ksh {workspace.ai_topup_minor.toLocaleString()}
+                    </span>
+                </div>
+                <form
+                    className="grid gap-3 sm:grid-cols-[7rem_1fr_auto] sm:items-start"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        topUpForm.transform((data) => ({
+                            packs: Number(data.packs) || 1,
+                            reference: data.reference.trim(),
+                            note: data.note.trim(),
+                        }));
+                        topUpForm.post(`${base}/topup`, {
+                            ...options,
+                            onSuccess: () => topUpForm.reset('reference', 'note'),
+                        });
+                    }}
+                >
+                    <Field label="Packs" error={topUpForm.errors.packs} hint="Ksh 750/pack">
+                        <Input
+                            type="number"
+                            placeholder="1"
+                            min={1}
+                            max={100}
+                            value={topUpForm.data.packs}
+                            onChange={(event) => topUpForm.setData('packs', event.target.value)}
+                        />
+                    </Field>
+                    <Field label="Reference" error={topUpForm.errors.reference}>
+                        <Input
+                            placeholder="M-Pesa / receipt ref"
+                            value={topUpForm.data.reference}
+                            onChange={(event) => topUpForm.setData('reference', event.target.value)}
+                        />
+                    </Field>
+                    <FieldAction>
+                        <Button type="submit" loading={topUpForm.processing}>
+                            Add credit
+                        </Button>
+                    </FieldAction>
+                </form>
+            </section>
+
             <section className="space-y-2">
                 <h3 className="eyebrow">Seats</h3>
                 <ul className="divide-y rounded-md border">
