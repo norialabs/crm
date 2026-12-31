@@ -25,6 +25,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
 	"go.laravel.com/config"
+	"go.laravel.com/web"
 )
 
 const (
@@ -313,8 +314,7 @@ func Handler(next slog.Handler, env *config.Env) (slog.Handler, error) {
 		slog.New(next).Error("logging.cloudwatch.unavailable", "error", RedactError(err))
 		return sanitizingHandler{next: next}, nil
 	}
-	target := slog.NewJSONHandler(writer, &slog.HandlerOptions{Level: slog.LevelDebug})
-	combined := sanitizingHandler{next: slog.NewMultiHandler(next, gatedHandler{gate: next, target: target})}
+	combined := cloudWatchHandler(next, writer)
 	slog.New(combined).Info("logging.cloudwatch.ready", "log_group", group)
 	go func() {
 		signals := make(chan os.Signal, 1)
@@ -326,6 +326,11 @@ func Handler(next slog.Handler, env *config.Env) (slog.Handler, error) {
 		_ = writer.Close(ctx)
 	}()
 	return combined, nil
+}
+
+func cloudWatchHandler(next slog.Handler, writer io.Writer) slog.Handler {
+	target := web.LogHandler(slog.NewJSONHandler(writer, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return sanitizingHandler{next: slog.NewMultiHandler(next, gatedHandler{gate: next, target: target})}
 }
 
 type gatedHandler struct {

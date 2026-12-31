@@ -55,6 +55,7 @@ func Options() laravel.Options {
 		Configure: func(cfg *config.Config, env *config.Env) {
 			proxies = env.List("TRUSTED_PROXIES")
 			cfg.Cache.RedisConnection = "default"
+			cfg.Tracing.IgnoreIncomingTraces = true
 			configureMail(cfg, env)
 			configureStorage(cfg, env)
 		},

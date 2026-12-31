@@ -73,7 +73,7 @@ func DeliverDirect(ctx context.Context, chat string, message Message) error {
 	settings := services.From(ctx).Telegram
 
 	if settings.BotToken == "" {
-		slog.InfoContext(ctx, "Telegram is not configured, so the message was logged", "chat", chat, "text", message.HTML())
+		slog.Info("Telegram is not configured, so the message was logged", "chat", chat, "text", message.HTML())
 
 		return nil
 	}

@@ -1,15 +1,18 @@
 package tests
 
 import (
+	"context"
 	"testing"
 
 	"go.laravel.com/laraveltest"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"app/bootstrap"
 )
 
-func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
-	with = append([]laraveltest.Option{
+func defaultOptions(with ...laraveltest.Option) []laraveltest.Option {
+	return append([]laraveltest.Option{
 		laraveltest.Env(map[string]string{
 			"APP_ENV":                      "testing",
 			"APP_DEBUG":                    "true",
@@ -41,6 +44,19 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 		}),
 		laraveltest.RefreshDatabase,
 	}, with...)
+}
 
-	return laraveltest.New(t, bootstrap.Options(), with...)
+func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
+	return laraveltest.New(t, bootstrap.Options(), defaultOptions(with...)...)
+}
+
+func Traced(t testing.TB, with ...laraveltest.Option) (*laraveltest.Client, *tracetest.InMemoryExporter) {
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+
+	options := bootstrap.Options()
+	options.TracerProvider = provider
+
+	return laraveltest.New(t, options, defaultOptions(with...)...), exporter
 }

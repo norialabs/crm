@@ -12,6 +12,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"go.laravel.com/config"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 type fakeCloudWatch struct {
@@ -118,6 +120,33 @@ func TestLogHandlerValidatesCloudWatchAndRedacts(t *testing.T) {
 	for _, leaked := range []string{"agent@example.com", "secret-value", "0712345678"} {
 		if strings.Contains(logged, leaked) {
 			t.Fatalf("log leaked %q: %s", leaked, logged)
+		}
+	}
+}
+
+func TestCloudWatchHandlerIncludesTraceIDsAndRedacts(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+
+	ctx, span := provider.Tracer("test").Start(context.Background(), "request")
+	defer span.End()
+	sc := span.SpanContext()
+
+	var cwBuf bytes.Buffer
+	handler := cloudWatchHandler(slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelInfo}), &cwBuf)
+	slog.New(handler).InfoContext(ctx, "sign-in", "email", "agent@example.com", "phone", "0712345678")
+
+	logged := cwBuf.String()
+	if !strings.Contains(logged, sc.TraceID().String()) {
+		t.Fatalf("cloudwatch log missing trace_id %q: %s", sc.TraceID().String(), logged)
+	}
+	if !strings.Contains(logged, sc.SpanID().String()) {
+		t.Fatalf("cloudwatch log missing span_id %q: %s", sc.SpanID().String(), logged)
+	}
+	for _, leaked := range []string{"agent@example.com", "0712345678"} {
+		if strings.Contains(logged, leaked) {
+			t.Fatalf("cloudwatch log leaked %q: %s", leaked, logged)
 		}
 	}
 }

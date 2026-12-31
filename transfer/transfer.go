@@ -25,6 +25,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
+	"go.laravel.com/tracing"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -4555,6 +4556,13 @@ type Committed struct {
 }
 
 func Commit(ctx context.Context, kind models.TransferKind, fileName string, rows []Row, mode MatchMode, tenant tenancy.Tenant) (Committed, error) {
+	ctx, span := tracing.Start(ctx, "transfer.commit",
+		"workspace.id", tenant.WorkspaceID.String(),
+		"transfer.kind", string(kind),
+		"transfer.rows", len(rows),
+	)
+	defer span.End()
+
 	steps, err := plan(ctx, kind, rows, mode, tenant)
 	if err != nil {
 		return Committed{}, err
@@ -4847,6 +4855,13 @@ type Undone struct {
 }
 
 func Undo(ctx context.Context, imported models.Import, tenant tenancy.Tenant) (Undone, error) {
+	ctx, span := tracing.Start(ctx, "transfer.undo",
+		"workspace.id", tenant.WorkspaceID.String(),
+		"transfer.kind", string(imported.Kind),
+		"import.id", imported.ID.String(),
+	)
+	defer span.End()
+
 	workspaceID := tenant.WorkspaceID
 	var undone Undone
 	now := func() db.Values { return db.Values{"deleted_at": date.Now(ctx)} }
