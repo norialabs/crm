@@ -3,6 +3,7 @@ package migrations
 import (
 	"context"
 
+	"go.laravel.com/db"
 	"go.laravel.com/schema"
 )
 
@@ -169,7 +170,7 @@ func createIdentityTables(ctx context.Context) error {
 		return err
 	}
 
-	return createTable(ctx, "sessions", func(table *schema.Blueprint) {
+	if err := createTable(ctx, "sessions", func(table *schema.Blueprint) {
 		table.String("id").Length(128).Primary()
 		table.ForeignUUID("user_id").Nullable().Constrained().CascadeOnDelete().Name("sessions_user_id_fkey")
 		table.String("ip_address").Length(64).Nullable()
@@ -178,6 +179,17 @@ func createIdentityTables(ctx context.Context) error {
 		table.TimestampTZ("last_activity").Index()
 
 		table.Index("user_id")
+	}); err != nil {
+		return err
+	}
+
+	return createTable(ctx, "status_samples", func(table *schema.Blueprint) {
+		table.TimestampTZ("bucket_at").Primary()
+		table.String("status").Length(16)
+		table.JSONB("components").Default(db.Raw("'[]'::jsonb"))
+		table.TimestampTZ("checked_at")
+
+		table.Check("status_samples_components_array", "jsonb_typeof(components) = 'array'")
 	})
 }
 

@@ -12,6 +12,7 @@ import (
 	"app/jobs"
 	"app/notifications"
 	"app/prospecting"
+	"app/services"
 )
 
 func Schedule(ctx context.Context, s *schedule.Schedule) {
@@ -33,4 +34,6 @@ func Schedule(ctx context.Context, s *schedule.Schedule) {
 	s.Call("workspaces:purge", actions.PurgeDueWorkspaces).DailyAt("02:30").WithoutOverlapping()
 	s.Call("billing:enforce", actions.EnforceBillingLifecycle).Hourly().WithoutOverlapping()
 	s.Call("notifications:prune", notifications.PruneNotifications).DailyAt("02:45").WithoutOverlapping()
+	s.Call("status:probe", services.RecordStatusSample).EveryMinute()
+	s.Call("status:prune", services.PruneStatusSamples).DailyAt("02:50")
 }
