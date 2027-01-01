@@ -43,34 +43,22 @@ services:
         command: [migrate, --force]
         restart: 'no'
 
-    web-blue:
+    api:
         <<: *web
+        command: [serve]
         ports:
             - '127.0.0.1:${CRM_BLUE_PORT:-8700}:8000'
 
-    web-green:
-        <<: *web
-        ports:
-            - '127.0.0.1:${CRM_GREEN_PORT:-8710}:8000'
-
-    worker:
+    background:
         <<: *app
-        command: ['queue:work', '--concurrency', '4']
-        stop_grace_period: 60s
+        command: ['serve:background']
+        stop_grace_period: 90s
         healthcheck:
             disable: true
         deploy:
             resources:
-                limits: { cpus: '0.5', memory: 256M }
-
-    scheduler:
-        <<: *app
-        command: ['schedule:loop']
-        healthcheck:
-            disable: true
-        deploy:
-            resources:
-                limits: { cpus: '0.25', memory: 128M }
+                limits: { cpus: '0.75', memory: 384M }
+                reservations: { memory: 128M }
 
 networks:
     norialabs:

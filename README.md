@@ -196,13 +196,13 @@ Live at `https://crm.noria.co.ke` on `norialabs-vm1`. `~/docker/crm` holds:
   service reads it; default privileges give `crm_svc` read and write on every table `crm_ops`
   creates. Passwords come from `openssl rand -base64 24 | tr '+/' '-_' | tr -d '='`.
 
-`./deploy [tag]` pulls `ghcr.io/norialabs/crm:<tag>` (or the `CRM_IMAGE` already in `.env`), runs the
-migrations, records the image in `.env`, recreates `web-blue` then `web-green`, each waiting for
-healthy, then the worker and scheduler. Because `.env` names the image, a plain `docker compose up -d`
+`./deploy [tag]` pulls `ghcr.io/norialabs/crm:<tag>` for an explicit tag or reuses the installed
+`CRM_IMAGE` from `.env`. It runs migrations, waits for `api` to become healthy, starts `background` and records the image in `.env`.
+Because `.env` names the image, a plain `docker compose up -d`
 there starts what was last deployed. `vps.Caddyfile` is `/etc/caddy/sites-available/crm.Caddyfile`,
 built on the host's shared `edge` and `access_log` snippets.
 
-When the schema changes, ship with `./rebuild-db main-<sha>` in place of `./deploy`. Migrations are
+When the schema changes, ship with `./rebuild-db main-1.0.<build>` in place of `./deploy`. Migrations are
 edited in place, never added, so production is rebuilt rather than migrated: it stops the app, copies
 `crm_core` aside as `crm_core_pre_<time>`, counts every table, dumps the rows to `backups/`, runs
 `migrate:fresh` at the new release, loads the old rows into a `previous` schema and runs
@@ -219,7 +219,7 @@ forced-command key wired to `./ci-deploy`.
 
 `platform:owner` gives someone a verified account, the platform owner role that opens `/platform`,
 and ownership of the named workspace, creating either as needed; running it again changes nothing
-else. On the server: `docker compose run --rm --no-deps web-blue platform:owner --name "..." --email
+else. On the server: `docker compose run --rm --no-deps api platform:owner --name "..." --email
 ... --phone "+254 ..." --workspace "..."`.
 
 Every push to `main` runs the Release workflow: it reserves a build number (`build/main/N`), builds
@@ -235,9 +235,8 @@ plays every part, chosen by its command:
 | Service | Command | Does |
 | --- | --- | --- |
 | `migrate` | `migrate --force` | Runs once per deploy; everything else waits for it to succeed |
-| `web-blue`, `web-green` | (none) | Serve on `127.0.0.1:8700` and `:8710`, health-checked through `crm health` |
-| `worker` | `queue:work` | Sends queued email and Telegram messages |
-| `scheduler` | `schedule:loop` | Runs the schedule every minute (task digests, invitation pruning) |
+| `api` | `serve` | Serves HTTP on `127.0.0.1:8700`, health-checked through `crm health` |
+| `background` | `serve:background` | Runs the four-way queue worker and one `schedule:loop` |
 
 `compose.yaml` runs them on the shared `norialabs` network, read-only, with every capability
 dropped, a writable `storage` volume and capped logs. Put the settings in `.env` next to it (never

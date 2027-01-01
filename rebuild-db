@@ -10,7 +10,7 @@ db=crm_core
 stamp="$(date -u +%Y%m%d-%H%M%S)"
 pristine="${db}_pre_${stamp}"
 dump="backups/${db}-${stamp}.data"
-apps=(web-blue web-green worker scheduler)
+apps=(api background)
 
 sql() { docker exec -i postgres sh -c 'psql -U "$POSTGRES_USER" -d "$0" -Atq -v ON_ERROR_STOP=1 "$@"' "$@"; }
 start() {
