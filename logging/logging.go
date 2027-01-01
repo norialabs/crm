@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -118,12 +119,15 @@ func (w *Writer) ensureStream(ctx context.Context, stream string) error {
 
 func Stream(message string, timestamp int64) string {
 	var event struct {
-		Level string `json:"level"`
-		Msg   string `json:"msg"`
+		Domain string `json:"domain"`
+		Level  string `json:"level"`
+		Msg    string `json:"msg"`
 	}
 	_ = json.Unmarshal([]byte(message), &event)
 	category := "logger"
 	switch {
+	case event.Domain != "":
+		category = sanitizeLogDomain(event.Domain)
 	case strings.HasPrefix(event.Level, "ERROR"):
 		category = "errors"
 	case strings.HasPrefix(event.Msg, "transaction."):
@@ -134,17 +138,22 @@ func Stream(message string, timestamp int64) string {
 
 func (w *Writer) Write(p []byte) (int, error) {
 	message := strings.TrimSuffix(string(p), "\n")
+	now := time.Now().UnixMilli()
+	w.enqueue(Stream(message, now), now, message)
+	return len(p), nil
+}
+
+func (w *Writer) enqueue(stream string, timestamp int64, message string) {
 	if len(message) > maxEventBytes {
 		truncated, _ := json.Marshal(map[string]any{"level": "WARN", "msg": "oversized log event truncated", "original_bytes": len(message), "original": strings.ToValidUTF8(message[:8*1024], "")})
 		message = string(truncated)
 	}
-	now := time.Now().UnixMilli()
-	queued := queuedEvent{stream: Stream(message, now), event: types.InputLogEvent{Message: aws.String(message), Timestamp: aws.Int64(now)}}
+	queued := queuedEvent{stream: stream, event: types.InputLogEvent{Message: aws.String(message), Timestamp: aws.Int64(timestamp)}}
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	if w.closed {
 		w.backup("CloudWatch logger is closed", []types.InputLogEvent{queued.event})
-		return len(p), nil
+		return
 	}
 	select {
 	case w.events <- queued:
@@ -157,7 +166,6 @@ func (w *Writer) Write(p []byte) (int, error) {
 	default:
 		w.backup("CloudWatch log buffer is full", []types.InputLogEvent{queued.event})
 	}
-	return len(p), nil
 }
 
 func (w *Writer) backup(reason string, events []types.InputLogEvent) {
@@ -283,27 +291,29 @@ func Handler(next slog.Handler, env *config.Env) (slog.Handler, error) {
 	cloudwatch := false
 	for _, destination := range destinations {
 		switch strings.TrimSpace(destination) {
-		case "stdout", "stderr":
+		case "stdout", "stderr", "openobserve":
 		case "cloudwatch":
 			cloudwatch = true
 		default:
 			return nil, fmt.Errorf("unknown LOG_DESTINATIONS value %q", destination)
 		}
 	}
-	if !cloudwatch {
-		return sanitizingHandler{next: next}, nil
-	}
 	group := strings.TrimSpace(env.String("LOG_CLOUDWATCH_GROUP"))
-	if group == "" {
+	if cloudwatch && group == "" {
 		return nil, errors.New("LOG_CLOUDWATCH_GROUP is required for CloudWatch logs")
 	}
-	region := strings.TrimSpace(env.String("AWS_REGION"))
-	if region == "" {
-		region = strings.TrimSpace(env.String("AWS_DEFAULT_REGION"))
+	observe, err := newOpenObserveWriter(env)
+	if err != nil {
+		return nil, err
 	}
-	if region == "" {
-		region = "af-south-1"
+	format := CloudWatchLogFormat(env)
+	if !cloudwatch {
+		if observe != nil {
+			return cloudWatchHandler(next, format, observe.enqueue), nil
+		}
+		return sanitizingHandler{next: next}, nil
 	}
+	region := cmp.Or(strings.TrimSpace(env.String("AWS_REGION")), strings.TrimSpace(env.String("AWS_DEFAULT_REGION")), "af-south-1")
 	writer, err := NewWriter(context.Background(), WriterConfig{
 		Region:        region,
 		Group:         group,
@@ -311,10 +321,19 @@ func Handler(next slog.Handler, env *config.Env) (slog.Handler, error) {
 		Notices:       os.Stderr,
 	})
 	if err != nil {
-		slog.New(next).Error("logging.cloudwatch.unavailable", "error", RedactError(err))
-		return sanitizingHandler{next: next}, nil
+		sink := slog.Handler(sanitizingHandler{next: next})
+		if observe != nil {
+			sink = cloudWatchHandler(next, format, observe.enqueue)
+		}
+		slog.New(sink).Error("logging.cloudwatch.unavailable", "error", RedactError(err))
+		return sink, nil
 	}
-	combined := cloudWatchHandler(next, writer)
+	combined := cloudWatchHandler(next, format, func(stream string, timestamp int64, message string) {
+		writer.enqueue(stream, timestamp, message)
+		if observe != nil {
+			observe.enqueue(stream, timestamp, message)
+		}
+	})
 	slog.New(combined).Info("logging.cloudwatch.ready", "log_group", group)
 	go func() {
 		signals := make(chan os.Signal, 1)
@@ -328,33 +347,9 @@ func Handler(next slog.Handler, env *config.Env) (slog.Handler, error) {
 	return combined, nil
 }
 
-func cloudWatchHandler(next slog.Handler, writer io.Writer) slog.Handler {
-	target := web.LogHandler(slog.NewJSONHandler(writer, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	return sanitizingHandler{next: slog.NewMultiHandler(next, gatedHandler{gate: next, target: target})}
-}
-
-type gatedHandler struct {
-	gate   slog.Handler
-	target slog.Handler
-}
-
-func (h gatedHandler) Enabled(ctx context.Context, level slog.Level) bool {
-	return h.gate.Enabled(ctx, level)
-}
-
-func (h gatedHandler) Handle(ctx context.Context, record slog.Record) error {
-	if !h.gate.Enabled(ctx, record.Level) {
-		return nil
-	}
-	return h.target.Handle(ctx, record)
-}
-
-func (h gatedHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return gatedHandler{gate: h.gate.WithAttrs(attrs), target: h.target.WithAttrs(attrs)}
-}
-
-func (h gatedHandler) WithGroup(name string) slog.Handler {
-	return gatedHandler{gate: h.gate.WithGroup(name), target: h.target.WithGroup(name)}
+func cloudWatchHandler(next slog.Handler, format CloudWatchFormat, emit func(string, int64, string)) slog.Handler {
+	target := web.LogHandler(NewCloudWatchRecordHandler(format, emit))
+	return sanitizingHandler{next: slog.NewMultiHandler(next, target)}
 }
 
 type sanitizingHandler struct {
@@ -365,7 +360,40 @@ func (h sanitizingHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.next.Enabled(ctx, level)
 }
 
+func withErrorStack(record slog.Record) slog.Record {
+	if record.Level < slog.LevelError {
+		return record
+	}
+	hasStack := false
+	record.Attrs(func(attr slog.Attr) bool {
+		hasStack = attr.Key == "stack"
+		return !hasStack
+	})
+	if hasStack {
+		return record
+	}
+	var pcs [48]uintptr
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
+	var stack strings.Builder
+	for {
+		frame, more := frames.Next()
+		if strings.HasPrefix(frame.Function, "go.laravel.com/") || strings.HasPrefix(frame.Function, "app/") {
+			if !strings.Contains(frame.Function, "SafeLogHandler)") && !strings.Contains(frame.Function, "sanitizingHandler.") {
+				fmt.Fprintf(&stack, "%s\n\t%s:%d\n", frame.Function, frame.File, frame.Line)
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	if stack.Len() > 0 {
+		record.AddAttrs(slog.String("stack", stack.String()))
+	}
+	return record
+}
+
 func (h sanitizingHandler) Handle(ctx context.Context, record slog.Record) error {
+	record = withErrorStack(record)
 	clean := slog.NewRecord(record.Time, record.Level, RedactText(record.Message), record.PC)
 	record.Attrs(func(attr slog.Attr) bool {
 		clean.AddAttrs(redactAttr(attr))
@@ -396,7 +424,12 @@ var (
 	secretPattern = regexp.MustCompile(`[A-Za-z0-9+/_]{32,}={0,2}`)
 )
 
+var hookPath = regexp.MustCompile(`(/(?:hooks|webhooks)/(?:billing/)?[^/\s?"]+/)[^\s?"]+`)
+
 func RedactText(text string) string {
+	if strings.Contains(text, "hooks/") {
+		text = hookPath.ReplaceAllString(text, "${1}[redacted]")
+	}
 	text = phonePattern.ReplaceAllString(text, "[phone]")
 	return emailPattern.ReplaceAllString(text, "[email]")
 }

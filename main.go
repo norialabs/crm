@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/task"
 
 	"app/bootstrap"
+	"app/logging"
 )
 
 func main() {
@@ -29,10 +30,12 @@ func main() {
 		_ = os.Setenv("OTEL_SDK_DISABLED", "true")
 	}
 
+	defer logging.CloseOpenObserve()
 	laravel.Run(bootstrap.Options())
 }
 
 func runBackground(args []string) error {
+	defer logging.CloseOpenObserve()
 	flags := flag.NewFlagSet("serve:background", flag.ContinueOnError)
 	flags.Usage = func() {
 		fmt.Fprintln(flags.Output(), "serve:background runs the queue worker and scheduler")

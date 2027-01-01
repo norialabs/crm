@@ -134,7 +134,7 @@ func TestCloudWatchHandlerIncludesTraceIDsAndRedacts(t *testing.T) {
 	sc := span.SpanContext()
 
 	var cwBuf bytes.Buffer
-	handler := cloudWatchHandler(slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelInfo}), &cwBuf)
+	handler := cloudWatchHandler(slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelInfo}), CloudWatchFormat{}, func(_ string, _ int64, msg string) { cwBuf.WriteString(msg) })
 	slog.New(handler).InfoContext(ctx, "sign-in", "email", "agent@example.com", "phone", "0712345678")
 
 	logged := cwBuf.String()
