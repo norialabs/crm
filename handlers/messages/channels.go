@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"path"
@@ -430,6 +431,8 @@ func NativeWhatsAppHook(r *web.Request) *web.Response {
 	if response != nil {
 		return response
 	}
+	slog.InfoContext(r, "WhatsApp webhook received", "event", "webhook.received", "channel", "whatsapp",
+		"workspace_id", workspaceID, "entries", len(event.Entries))
 	err := tenancy.Run(tenancy.Without(r), workspaceID, func(ctx context.Context) error {
 		for _, entry := range event.Entries {
 			for _, change := range entry.Changes {
@@ -451,6 +454,8 @@ func NativeWhatsAppHook(r *web.Request) *web.Response {
 				if err := recordWhatsAppChange(ctx, workspaceID, route.ConnectionID, change.Value); err != nil {
 					return err
 				}
+				slog.InfoContext(ctx, "WhatsApp webhook processed", "event", "webhook.processed", "channel", "whatsapp",
+					"workspace_id", workspaceID, "messages", len(change.Value.Messages), "statuses", len(change.Value.Statuses))
 			}
 		}
 		return nil
