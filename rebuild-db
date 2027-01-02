@@ -1,44 +1,208 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")"
 export LC_ALL=C
 
-tag="${1:?usage: ./rebuild-db <tag>, such as main-1.0.12}"
+DRY_RUN=false
+tag=''
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY_RUN=true ;;
+    -h|--help) echo "usage: ./rebuild-db [--dry-run] <tag>, such as main-1.0.12" >&2; exit 0 ;;
+    -*) echo "unknown argument: $1" >&2; exit 2 ;;
+    *)
+      [ -z "$tag" ] || { echo "too many arguments" >&2; exit 2; }
+      tag="$1"
+      ;;
+  esac
+  shift
+done
+[ -n "$tag" ] || { echo "usage: ./rebuild-db [--dry-run] <tag>, such as main-1.0.12" >&2; exit 2; }
+
 image="ghcr.io/norialabs/crm:${tag}"
-serving="$(sed -n 's/^CRM_IMAGE=//p' .env)"
+serving="$(sed -n 's/^CRM_IMAGE=//p' .env | head -1)"
 db=crm_core
+next="${db}_rebuild"
 stamp="$(date -u +%Y%m%d-%H%M%S)"
 pristine="${db}_pre_${stamp}"
+failed="${db}_failed_${stamp}"
 dump="backups/${db}-${stamp}.data"
 apps=(api background)
+read_only_active=false
+next_created=false
+stack_down=false
+swapped=false
+work="$(mktemp -d "${TMPDIR:-/tmp}/crm-rebuild.XXXXXX")"
+
+read_env() {
+  [ -f "$1" ] || return 0
+  sed -n "s/^${2}=//p" "$1" | head -1 | tr -d '\r' | sed 's/^"\(.*\)"$/\1/; s/^'\''\(.*\)'\''$/\1/'
+}
+
+replace_url_db() {
+  local raw="$1" target="$2"
+  if [[ "$raw" =~ ^(postgres(ql)?://[^/?]+)/([^?]+)(\?.*)?$ ]]; then
+    printf '%s/%s%s' "${BASH_REMATCH[1]}" "$target" "${BASH_REMATCH[4]:-}"
+    return 0
+  fi
+  return 1
+}
 
 sql() { docker exec -i postgres sh -c 'psql -U "$POSTGRES_USER" -d "$0" -Atq -v ON_ERROR_STOP=1 "$@"' "$@"; }
+
+clear_sessions() {
+  local target="$1"
+  sql postgres -c "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '${target}' AND pid <> pg_backend_pid();" >/dev/null || return 1
+  local remaining=''
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    remaining="$(sql postgres -c "SELECT count(*) FROM pg_stat_activity WHERE datname = '${target}' AND pid <> pg_backend_pid()" | tr -d '[:space:]')"
+    [ "$remaining" = '0' ] && return 0
+    sleep 1
+  done
+  echo "!! ${remaining:-some} session(s) still hold ${target}" >&2
+  return 1
+}
+
+writes_to_live() {
+  sql "$db" -c 'SELECT coalesce(sum(n_tup_ins + n_tup_upd + n_tup_del), 0) FROM pg_stat_user_tables' | tr -d '[:space:]'
+}
+
 start() {
   CRM_IMAGE="$1" docker compose up -d --no-deps --no-build "${apps[@]}"
 }
-rollback() {
-  echo "!! $1" >&2
-  echo "!! putting ${pristine} back as ${db} and restarting ${serving}" >&2
-  docker compose stop "${apps[@]}" || true
-  sed -i "s#^CRM_IMAGE=.*#CRM_IMAGE=${serving}#" .env || echo "!! could not restore CRM_IMAGE in .env to ${serving}" >&2
-  sql postgres <<SQL
-SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();
-DROP DATABASE IF EXISTS "${db}";
+
+restore_read_write() {
+  if [ "$read_only_active" = 'true' ]; then
+    sql postgres -c "ALTER DATABASE \"${db}\" RESET default_transaction_read_only;" >/dev/null 2>&1 || true
+    sql postgres -c "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();" >/dev/null 2>&1 || true
+    read_only_active=false
+  fi
+}
+
+cleanup() {
+  local rc=$?
+  set +e
+  if [ "$rc" -ne 0 ]; then
+    if [ "$swapped" = 'true' ]; then
+      echo "!! putting ${pristine} back as ${db} and restarting ${serving}" >&2
+      docker compose stop "${apps[@]}" >/dev/null 2>&1 || true
+      clear_sessions "$db" || true
+      sed -i "s#^CRM_IMAGE=.*#CRM_IMAGE=${serving}#" .env || echo "!! could not restore CRM_IMAGE in .env to ${serving}" >&2
+      sql postgres <<SQL || echo "!! manual rollback required for ${db} from ${pristine}" >&2
+ALTER DATABASE "${db}" RENAME TO "${failed}";
 ALTER DATABASE "${pristine}" RENAME TO "${db}";
+ALTER DATABASE "${db}" CONNECTION LIMIT ${original_limit:--1};
+ALTER DATABASE "${db}" RESET default_transaction_read_only;
 SQL
-  start "$serving"
+      start "$serving" >/dev/null 2>&1 || true
+    else
+      if [ "$next_created" = 'true' ]; then
+        sql postgres -c "DROP DATABASE IF EXISTS \"${next}\" WITH (FORCE);" >/dev/null 2>&1 || true
+      fi
+      restore_read_write
+      if [ "$stack_down" = 'true' ]; then
+        start "$serving" >/dev/null 2>&1 || true
+      fi
+    fi
+  fi
+  rm -rf "$work"
+  exit "$rc"
+}
+trap cleanup EXIT
+
+fail() {
+  echo "!! $1" >&2
   exit 1
 }
+
+db_url="$(read_env .env.migrate DATABASE_URL)"
+[ -n "$db_url" ] || db_url="$(read_env .env DATABASE_URL)"
+[ -n "$db_url" ] || fail "could not determine DATABASE_URL from .env.migrate or .env"
+next_url="$(replace_url_db "$db_url" "$next")" || fail "DATABASE_URL must name a database"
 
 docker pull -q "$image"
 mkdir -p backups
 
-echo "== stopping ${apps[*]}"
-CRM_IMAGE="$serving" docker compose stop "${apps[@]}"
-sql postgres <<<"SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();" >/dev/null
+next_state="$(sql postgres -c "SELECT coalesce((SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = '${next}'), '-') || '|' || exists (SELECT 1 FROM pg_database WHERE datname = '${next}')")"
+next_note="${next_state%|*}"
+next_exists="${next_state##*|}"
+if [ "$next_exists" = 't' ]; then
+  case "$next_note" in
+    "crm rebuild-db"*) sql postgres -c "DROP DATABASE \"${next}\" WITH (FORCE);" ;;
+    *) fail "${next} already exists and was not created by crm rebuild-db" ;;
+  esac
+fi
 
-echo "== taking ${pristine} as the way back"
-sql postgres <<<"CREATE DATABASE \"${pristine}\" OWNER crm_ops TEMPLATE \"${db}\";" || { start "$serving"; exit 1; }
+original_limit="$(sql postgres -c "SELECT datconnlimit FROM pg_database WHERE datname = '${db}'" | tr -d '[:space:]')"
+[[ "$original_limit" =~ ^-?[0-9]+$ ]] || original_limit='-1'
+
+if [ "$DRY_RUN" = 'true' ]; then
+  dump="${work}/${db}-${stamp}.data"
+else
+  echo "== putting ${db} into read-only mode (api and background stay up)"
+  sql postgres -c "ALTER DATABASE \"${db}\" SET default_transaction_read_only = on;"
+  read_only_active=true
+  sql postgres -c "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = '${db}' AND pid <> pg_backend_pid();" >/dev/null
+  sleep 1
+  writes_before="$(writes_to_live)"
+  echo "== read-only active; writes snapshot=${writes_before}"
+fi
+
+echo "== creating ${next} beside ${db}"
+sql postgres -c "
+  SELECT format('CREATE DATABASE %I OWNER %I TEMPLATE template0 ENCODING %L LOCALE_PROVIDER %s LC_COLLATE %L LC_CTYPE %L%s%s;',
+           '${next}', pg_get_userbyid(datdba), pg_encoding_to_char(encoding),
+           CASE datlocprovider WHEN 'i' THEN 'icu' WHEN 'b' THEN 'builtin' ELSE 'libc' END,
+           datcollate, datctype,
+           CASE datlocprovider
+             WHEN 'i' THEN format(' ICU_LOCALE %L', coalesce(to_jsonb(d) ->> 'datlocale', to_jsonb(d) ->> 'daticulocale'))
+             WHEN 'b' THEN format(' BUILTIN_LOCALE %L', to_jsonb(d) ->> 'datlocale')
+             ELSE '' END,
+           CASE WHEN to_jsonb(d) ->> 'daticurules' IS NOT NULL THEN format(' ICU_RULES %L', to_jsonb(d) ->> 'daticurules') ELSE '' END)
+  FROM pg_database d WHERE datname = '${db}'" >"${work}/create.sql"
+sql postgres -f "${work}/create.sql"
+next_created=true
+sql postgres -c "COMMENT ON DATABASE \"${next}\" IS 'crm rebuild-db ${stamp} of ${db}';"
+
+sql postgres -c "
+  SELECT 'REVOKE ALL ON DATABASE \"${next}\" FROM PUBLIC;' FROM pg_database WHERE datname = '${db}' AND datacl IS NOT NULL
+  UNION ALL
+  SELECT format('GRANT %s ON DATABASE %I TO %s%s;', a.privilege_type, '${next}',
+                CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END,
+                CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END)
+  FROM pg_database d, aclexplode(d.datacl) a
+  WHERE d.datname = '${db}' AND a.grantee <> d.datdba" >"${work}/database-acl.sql"
+sql postgres -1 -f "${work}/database-acl.sql"
+
+sql postgres -c "
+  SELECT format('SELECT set_config(%L, %L, false); ALTER %s SET %s FROM CURRENT;',
+                split_part(c, '=', 1), substr(c, strpos(c, '=') + 1),
+                CASE WHEN s.setrole = 0 THEN format('DATABASE %I', '${next}')
+                     ELSE format('ROLE %I IN DATABASE %I', pg_get_userbyid(s.setrole), '${next}') END,
+                split_part(c, '=', 1))
+  FROM pg_db_role_setting s, unnest(s.setconfig) c
+  WHERE s.setdatabase = (SELECT oid FROM pg_database WHERE datname = '${db}')
+    AND split_part(c, '=', 1) <> 'default_transaction_read_only'
+  ORDER BY s.setrole" >"${work}/settings.sql"
+if [ -s "${work}/settings.sql" ]; then
+  sql "$next" -f "${work}/settings.sql" >/dev/null
+fi
+
+sql "$db" -c "
+  SELECT format('ALTER SCHEMA public OWNER TO %I;', pg_get_userbyid(nspowner)) FROM pg_namespace WHERE nspname = 'public'
+  UNION ALL
+  SELECT 'REVOKE ALL ON SCHEMA public FROM PUBLIC;' FROM pg_namespace WHERE nspname = 'public'
+  UNION ALL
+  SELECT format('GRANT %s ON SCHEMA public TO %s%s;', a.privilege_type,
+                CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END,
+                CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END)
+  FROM pg_namespace s, aclexplode(coalesce(s.nspacl, acldefault('n', s.nspowner))) a
+  WHERE s.nspname = 'public' AND a.grantee <> s.nspowner" >"${work}/public-schema.sql"
+sql "$next" -1 -f "${work}/public-schema.sql"
+
+echo "== rebuilding the schema at ${tag} on ${next}"
+CRM_IMAGE="$image" docker compose run --rm -T --no-deps --pull never -e "DATABASE_URL=${next_url}" migrate migrate:fresh --force || fail "migrate:fresh failed on ${next}"
 
 echo "== reading the tables being replaced"
 tables="$(sql "$db" <<'SQL'
@@ -48,33 +212,76 @@ FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND N
 WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> 'migrations'
 GROUP BY c.relname ORDER BY c.relname
 SQL
-)" || rollback "the tables could not be read"
+)" || fail "the tables could not be read"
 
 echo "== dumping the rows to ${dump}"
-docker exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$0" --data-only --format=custom --exclude-table-data=migrations' "$db" > "$dump" \
-  || rollback "the dump failed"
+docker exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$0" --data-only --format=custom --exclude-table-data=migrations' "$db" >"$dump" \
+  || fail "the dump failed"
+chmod 600 "$dump"
 
-echo "== rebuilding the schema at ${tag}"
-CRM_IMAGE="$image" docker compose run --rm --no-deps migrate migrate:fresh --force || rollback "migrate:fresh failed"
-
-echo "== loading the rows into the previous schema"
+echo "== loading the rows into the previous schema on ${next}"
 {
   echo 'CREATE SCHEMA previous;'
   echo "$tables"
-  docker exec -i postgres pg_restore --data-only -f - < "$dump" \
+  docker exec -i postgres pg_restore --data-only -f - <"$dump" \
     | sed -E '/^SELECT pg_catalog\.setval\(/d; s/^COPY public\./COPY previous./'
-} | sql "$db" --single-transaction >/dev/null || rollback "the rows did not load"
+} | sql "$next" --single-transaction >/dev/null || fail "the rows did not load"
 
 echo "== carrying the rows into the new schema"
-report="$(sql "$db" <<'SQL'
+report="$(sql "$next" <<'SQL'
 BEGIN;
 SET LOCAL session_replication_role = replica;
 SELECT carry_over();
 DROP SCHEMA previous CASCADE;
 COMMIT;
 SQL
-)" || rollback "the rows did not carry over"
+)" || fail "the rows did not carry over"
 echo "== ${report}"
 
-./deploy "$tag" || rollback "the deploy failed"
+sql "$next" <<'SQL' >/dev/null
+DO $$
+DECLARE
+    tbl record;
+BEGIN
+    FOR tbl IN SELECT format('%I.%I', n.nspname, c.relname) AS qname
+               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE n.nspname = 'public' AND c.relkind = 'r'
+    LOOP
+        EXECUTE 'ANALYZE ' || tbl.qname;
+    END LOOP;
+END;
+$$;
+SQL
+
+if [ "$DRY_RUN" = 'true' ]; then
+  sql postgres -c "DROP DATABASE \"${next}\" WITH (FORCE);"
+  next_created=false
+  echo "== dry run succeeded for ${db} at ${tag}"
+  exit 0
+fi
+
+[ "$(writes_to_live)" = "$writes_before" ] || fail "writes occurred on ${db} during read-only rebuild"
+
+echo "== stopping ${apps[*]} for atomic swap"
+CRM_IMAGE="$serving" docker compose stop "${apps[@]}" || fail "could not stop ${apps[*]}"
+stack_down=true
+clear_sessions "$db" || fail "could not terminate sessions on ${db}"
+clear_sessions "$next" || fail "could not terminate sessions on ${next}"
+
+[ "$(writes_to_live)" = "$writes_before" ] || fail "writes occurred on ${db} before cutover"
+clear_sessions "$db" || fail "could not terminate sessions on ${db}"
+
+echo "== swapping ${next} into ${db}"
+sql postgres -1 \
+  -c "ALTER DATABASE \"${db}\" RENAME TO \"${pristine}\";" \
+  -c "ALTER DATABASE \"${next}\" RENAME TO \"${db}\";" \
+  -c "COMMENT ON DATABASE \"${db}\" IS NULL;" \
+  -c "COMMENT ON DATABASE \"${pristine}\" IS 'crm rebuild-db ${stamp}: ${db} before ${tag}';"
+swapped=true
+next_created=false
+read_only_active=false
+sql postgres -c "ALTER DATABASE \"${pristine}\" CONNECTION LIMIT 0;" >/dev/null
+
+./deploy "$tag" || fail "the deploy failed"
+stack_down=false
 echo "== rebuilt ${db} at ${tag}; the way back is ${pristine}, the rows are in ${dump}"
