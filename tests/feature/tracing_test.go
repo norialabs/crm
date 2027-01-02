@@ -2,15 +2,18 @@ package feature_test
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
+	"go.laravel.com/config"
 	"go.laravel.com/model"
 	"go.laravel.com/tracing"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"app/actions"
+	"app/bootstrap"
 	"app/models"
 	"app/reach"
 	"app/telegram"
@@ -152,5 +155,59 @@ func TestTracingRecordsTransferCommitSpan(t *testing.T) {
 	})
 	if imports != 1 {
 		t.Fatalf("expected 1 import record, got %d", imports)
+	}
+}
+
+func TestTracingExcludesHealthChecksAndProbes(t *testing.T) {
+	client, exporter := tests.Traced(t)
+	exporter.Reset()
+
+	for _, path := range []string{"/up", "/status"} {
+		client.Get(path).AssertOK()
+	}
+	if spans := exporter.GetSpans(); len(spans) != 0 {
+		t.Fatalf("expected no spans for health check endpoints, got %d (%+v)", len(spans), spans)
+	}
+
+	for _, name := range []string{"health", "status:probe"} {
+		ctx, span := tracing.Start(client.Context(), name)
+		_, child := tracing.Start(ctx, "child.db")
+		child.End()
+		span.End()
+	}
+	if spans := exporter.GetSpans(); len(spans) != 0 {
+		t.Fatalf("expected no spans for excluded probe/health tasks or their children, got %d (%+v)", len(spans), spans)
+	}
+
+	ctx, schedSpan := tracing.Start(client.Context(), "schedule:run")
+	probeCtx, probeSpan := tracing.Start(ctx, "status:probe")
+	_, child := tracing.Start(probeCtx, "child.db")
+	child.End()
+	probeSpan.End()
+	schedSpan.End()
+
+	spans := exporter.GetSpans()
+	if len(spans) != 1 || spans[0].Name != "schedule:run" {
+		t.Fatalf("expected only schedule:run span, got %d (%+v)", len(spans), spans)
+	}
+
+	origArgs := os.Args
+	t.Cleanup(func() { os.Args = origArgs })
+	configure := bootstrap.Options().Configure
+	env := config.NewEnv(map[string]string{})
+	const endpoint = "http://127.0.0.1:4318/v1/traces"
+
+	os.Args = []string{"crm", "health"}
+	cfgHealth := config.Config{Tracing: config.Tracing{Endpoint: endpoint}}
+	configure(&cfgHealth, env)
+	if cfgHealth.Tracing.Endpoint != "" {
+		t.Fatalf("expected tracing endpoint cleared for health command, got %q", cfgHealth.Tracing.Endpoint)
+	}
+
+	os.Args = []string{"crm", "serve"}
+	cfgServe := config.Config{Tracing: config.Tracing{Endpoint: endpoint}}
+	configure(&cfgServe, env)
+	if cfgServe.Tracing.Endpoint != endpoint {
+		t.Fatalf("expected tracing endpoint preserved for serve command, got %q", cfgServe.Tracing.Endpoint)
 	}
 }

@@ -3,7 +3,9 @@ package bootstrap
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"uuid"
@@ -46,6 +48,7 @@ import (
 
 func Options() laravel.Options {
 	var proxies []string
+	tp := &otlpTracerProvider{}
 	automations.Assist = assistant.Assist
 	automations.WriteStep = agents.WriteStep
 	automations.Consented = outreachAllowed
@@ -56,9 +59,14 @@ func Options() laravel.Options {
 			proxies = env.List("TRUSTED_PROXIES")
 			cfg.Cache.RedisConnection = "default"
 			cfg.Tracing.IgnoreIncomingTraces = true
+			if isExcludedHealthCommand(os.Args) {
+				cfg.Tracing.Endpoint = ""
+			}
+			tp.configure(cfg)
 			configureMail(cfg, env)
 			configureStorage(cfg, env)
 		},
+		TracerProvider: tp,
 		Routes: laravel.Routes{
 			Web:      routes.Web,
 			API:      routes.API,
@@ -83,7 +91,7 @@ func Options() laravel.Options {
 		Views:      resources.Views,
 		LogHandler: logging.Handler,
 		Password:   rule.Password.Min(10),
-		Errors:     web.Errors{Report: telegram.ReportFailure},
+		Errors:     web.Errors{Report: telegram.ReportFailure, Render: renderReadOnlyError},
 		Register:   registerMail,
 
 		Drivers:    []db.Driver{postgres.Driver},
@@ -161,6 +169,17 @@ func seats(ctx context.Context, user models.User) ([]seat, error) {
 	})
 
 	return result, nil
+}
+
+func renderReadOnlyError(_ *web.Request, err error) *web.Response {
+	var pgErr interface{ SQLState() string }
+	if errors.As(err, &pgErr) && pgErr.SQLState() == "25006" {
+		return web.JSON(map[string]string{
+			"message": "Noria CRM is updating in read-only mode; try again in a moment.",
+			"code":    "maintenance_read_only",
+		}).WithStatus(http.StatusServiceUnavailable).WithHeader("Retry-After", "5")
+	}
+	return nil
 }
 
 func outreachAllowed(ctx context.Context, workspaceID, contactID uuid.UUID, channel models.Channel) bool {
